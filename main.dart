@@ -1,3098 +1,2413 @@
-import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math' as math;
+// ==UserScript==
+// @name         Grok Video Studio
+// @namespace    https://grok.com/
+// @version      2.7.0
+// @description  Удобная студия для генерации видео в Grok (Первый кадр и Референс, 480p / 720p)
+// @match        https://grok.com/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
 
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+(async () => {
+  'use strict';
 
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: Brightness.light,
-    ),
-  );
-  runApp(const ProvodnikApp());
-}
+  // Защита от повторного запуска на одной странице
+  if (window.__sgsLoaded) return;
+  window.__sgsLoaded = true;
 
-/* ============================================================================
-   НАТИВНЫЙ МОСТ С ANDROID (РАЗРЕШЕНИЯ, ПАМЯТЬ, ОТКРЫТИЕ ФАЙЛОВ)
-   ============================================================================ */
+  const MAX_RECENT = 200;
+  const DAY_TTL_MS = 24 * 60 * 60 * 1000;   // 24 часа хранения видео
+  const TRASH_TTL_MS = 60 * 60 * 1000;      // 1 час хранения в корзине
+  const STORAGE_KEY = 'grok_video_studio_prefs_v2';
+  const FALLBACK_VIDEOS_KEY = 'grok_video_studio_videos_fallback_v1';
+  const DB_NAME = 'grok_video_studio_db_v1';
+  const DB_STORE = 'videos';
 
-class NativeBridge {
-  static const _channel = MethodChannel('provodnik/native');
+  const REF_PROMPT_LINE_1 = '@Image1 is the exact first frame of the video.';
+  const REF_PROMPT_LINE_2 = '@Image2 is the exact last frame of the video.';
+  const REF_PROMPT_PREFIX = `${REF_PROMPT_LINE_1}\n${REF_PROMPT_LINE_2}`;
 
-  static Future<bool> hasStoragePermission() async {
+  let busy = false;
+  let cancelRequested = false;
+  let activeWs = null;
+  let recent = [];
+  let trash = [];
+  let activeGalleryTab = 'results'; // 'results' | 'trash'
+  let cachedUid = '';
+
+  // Состояние загруженных файлов и URL превью
+  const slots = {
+    first: { file: null, url: null },
+    second: { file: null, url: null },
+  };
+
+  // Загружаем сохранённые настройки интерфейса
+  function loadPrefs() {
     try {
-      final result = await _channel.invokeMethod<bool>('checkStoragePermission');
-      return result ?? false;
-    } catch (_) {
-      return false;
+      return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    } catch {
+      return {};
     }
   }
 
-  static Future<void> requestStoragePermission() async {
+  function savePrefs(patch) {
     try {
-      await _channel.invokeMethod('requestStoragePermission');
-    } catch (_) {}
+      const next = { ...loadPrefs(), ...patch };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    } catch {}
   }
 
-  static Future<StorageStats> getStorageInfo() async {
-    try {
-      final map = await _channel.invokeMethod<Map>('getStorageInfo');
-      if (map != null) {
-        return StorageStats(
-          totalBytes: (map['totalBytes'] as num?)?.toInt() ?? 0,
-          freeBytes: (map['freeBytes'] as num?)?.toInt() ?? 0,
-          rootPath: (map['rootPath'] as String?) ?? '/storage/emulated/0',
-        );
-      }
-    } catch (_) {}
-    return const StorageStats(
-      totalBytes: 128 * 1024 * 1024 * 1024,
-      freeBytes: 64 * 1024 * 1024 * 1024,
-      rootPath: '/storage/emulated/0',
-    );
+  const prefs = loadPrefs();
+  let currentTheme = prefs.theme === 'light' ? 'light' : 'dark';
+  let currentMode = ['first', 'ref'].includes(prefs.mode) ? prefs.mode : 'first';
+  let currentRes = ['480p', '720p'].includes(prefs.res) ? prefs.res : '720p';
+  let currentDur = ['5', '6', '8', '10', '15'].includes(String(prefs.dur)) ? String(prefs.dur) : '6';
+  let currentAr = ['2:3', '16:9', '1:1', '9:16', '3:2'].includes(prefs.ar) ? prefs.ar : '2:3';
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const rid = () => crypto.randomUUID().replace(/-/g, '');
+
+  // ---------- Хранилище видео (IndexedDB + fallback в localStorage) ----------
+  let dbPromise = null;
+
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve, reject) => {
+      if (!('indexedDB' in window)) return reject(new Error('IndexedDB недоступен'));
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) {
+          db.createObjectStore(DB_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error('Ошибка открытия IndexedDB'));
+    });
+    return dbPromise;
   }
 
-  static Future<bool> openFile(String path) async {
+  function serializeFile(file) {
+    if (!file || !(file instanceof Blob)) return null;
+    return {
+      blob: file,
+      name: file.name || 'image.png',
+      type: file.type || 'image/png',
+      lastModified: file.lastModified || Date.now(),
+    };
+  }
+
+  function deserializeFile(entry) {
+    if (!entry || !entry.blob) return null;
     try {
-      final ok = await _channel.invokeMethod<bool>('openFile', {'path': path});
-      return ok ?? false;
-    } catch (_) {
-      return false;
+      return new File([entry.blob], entry.name || 'image.png', {
+        type: entry.type || entry.blob.type || 'image/png',
+        lastModified: entry.lastModified || Date.now(),
+      });
+    } catch {
+      return entry.blob;
     }
   }
 
-  static Future<String?> getConfigDir() async {
+  function toDbRecord(item) {
+    return {
+      id: item.id,
+      url: item.url,
+      prompt: item.prompt,
+      meta: item.meta || {},
+      createdAt: item.createdAt || Date.now(),
+      deletedAt: item.deletedAt || null,
+      params: item.params
+        ? {
+            mode: item.params.mode,
+            res: item.params.res,
+            dur: item.params.dur,
+            ar: item.params.ar,
+            prompt: item.params.prompt,
+            files: {
+              first: serializeFile(item.params.files?.first),
+              second: serializeFile(item.params.files?.second),
+            },
+          }
+        : null,
+    };
+  }
+
+  function fromDbRecord(rec) {
+    return {
+      id: rec.id,
+      url: rec.url,
+      prompt: rec.prompt || '',
+      meta: rec.meta || {},
+      createdAt: Number(rec.createdAt) || Date.now(),
+      deletedAt: rec.deletedAt ? Number(rec.deletedAt) : null,
+      params: rec.params
+        ? {
+            mode: rec.params.mode,
+            res: rec.params.res,
+            dur: rec.params.dur,
+            ar: rec.params.ar,
+            prompt: rec.params.prompt || rec.prompt || '',
+            files: {
+              first: deserializeFile(rec.params.files?.first),
+              second: deserializeFile(rec.params.files?.second),
+            },
+          }
+        : null,
+    };
+  }
+
+  function saveFallbackVideos() {
     try {
-      return await _channel.invokeMethod<String>('getAppConfigDir');
-    } catch (_) {
+      const stripFiles = (item) => ({
+        id: item.id,
+        url: item.url,
+        prompt: item.prompt,
+        meta: item.meta,
+        createdAt: item.createdAt,
+        deletedAt: item.deletedAt || null,
+        params: item.params
+          ? {
+              mode: item.params.mode,
+              res: item.params.res,
+              dur: item.params.dur,
+              ar: item.params.ar,
+              prompt: item.params.prompt,
+              files: { first: null, second: null },
+            }
+          : null,
+      });
+      const all = [...recent, ...trash].map(stripFiles);
+      localStorage.setItem(FALLBACK_VIDEOS_KEY, JSON.stringify(all));
+    } catch {}
+  }
+
+  function loadFallbackVideos() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FALLBACK_VIDEOS_KEY) || '[]');
+      return Array.isArray(raw) ? raw.map(fromDbRecord) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function dbPut(item) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).put(toDbRecord(item));
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      saveFallbackVideos();
+    }
+  }
+
+  async function dbDelete(id) {
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        tx.objectStore(DB_STORE).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch {
+      saveFallbackVideos();
+    }
+  }
+
+  async function dbGetAll() {
+    try {
+      const db = await openDb();
+      const rows = await new Promise((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readonly');
+        const req = tx.objectStore(DB_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      return rows.map(fromDbRecord);
+    } catch {
+      return loadFallbackVideos();
+    }
+  }
+
+  // ---------- Сессия ----------
+  async function getSession() {
+    const r = await fetch('/api/auth/session', { credentials: 'include' });
+    if (!r.ok) return null;
+    const d = await r.json();
+    if (d?.status !== 'authenticated' || !d.session?.userId) return null;
+    cachedUid = d.session.userId;
+    return d.session;
+  }
+
+  // ---------- Загрузка картинки ----------
+  async function uploadImage(file, isRef) {
+    if (!file || (file.type && !file.type.startsWith('image/'))) {
+      throw new Error('Нужен файл изображения (PNG, JPG, WebP).');
+    }
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'image.png');
+    if (isRef) fd.append('file_source', 'IMAGINE_SELF_UPLOAD_FILE_SOURCE');
+    const res = await fetch('/http/upload-file-v2/direct', {
+      method: 'POST',
+      body: fd,
+      credentials: 'include',
+    });
+    if (!res.ok) throw new Error(`Ошибка загрузки изображения (${res.status})`);
+    const id = (await res.json())?.fileMetadata?.fileMetadataId;
+    if (!id) throw new Error('Сервер не вернул fileMetadataId.');
+    return id;
+  }
+
+  // ---------- Вспомогательное ----------
+  function hasRefPrefix(text) {
+    const s = String(text || '');
+    return s.includes(REF_PROMPT_LINE_1) && s.includes(REF_PROMPT_LINE_2);
+  }
+
+  function ensureRefPrefixText(text) {
+    const trimmed = String(text || '').trim();
+    if (hasRefPrefix(trimmed)) return trimmed;
+    return trimmed ? `${REF_PROMPT_PREFIX}\n${trimmed}` : REF_PROMPT_PREFIX;
+  }
+
+  function formatRemainingTrash(deletedAt) {
+    const leftMs = TRASH_TTL_MS - (Date.now() - deletedAt);
+    if (leftMs <= 0) return 'скоро удалится';
+    const mins = Math.ceil(leftMs / 60000);
+    if (mins <= 1) return 'менее 1 мин';
+    return `${mins} мин`;
+  }
+
+  function safeVideoUrl(url) {
+    if (typeof url !== 'string' || !url.trim()) return null;
+    try {
+      const u = new URL(url.trim(), 'https://assets.grok.com/');
+      return u.protocol === 'https:' && u.hostname === 'assets.grok.com' ? u.href : null;
+    } catch {
       return null;
     }
   }
-}
 
-/* ============================================================================
-   МОДЕЛИ ДАННЫХ И ЦВЕТОВАЯ ПАЛИТРА
-   ============================================================================ */
-
-class StorageStats {
-  final int totalBytes;
-  final int freeBytes;
-  final String rootPath;
-
-  const StorageStats({
-    required this.totalBytes,
-    required this.freeBytes,
-    required this.rootPath,
-  });
-
-  int get usedBytes => math.max(0, totalBytes - freeBytes);
-  double get usedPercent => totalBytes > 0 ? (usedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
-}
-
-class PaletteColor {
-  final String id;
-  final String name;
-  final Color primary;
-  final Color secondary;
-
-  const PaletteColor(this.id, this.name, this.primary, this.secondary);
-}
-
-const List<PaletteColor> kPalette = [
-  PaletteColor('indigo', 'Индиго', Color(0xFF4F46E5), Color(0xFF7C3AED)),
-  PaletteColor('rose', 'Розовый', Color(0xFFF43F5E), Color(0xFFEC4899)),
-  PaletteColor('cyan', 'Бирюза', Color(0xFF06B6D4), Color(0xFF2563EB)),
-  PaletteColor('amber', 'Янтарь', Color(0xFFF59E0B), Color(0xFFEA580C)),
-  PaletteColor('emerald', 'Изумруд', Color(0xFF10B981), Color(0xFF0D9488)),
-  PaletteColor('violet', 'Фиолет', Color(0xFF8B5CF6), Color(0xFF9333EA)),
-  PaletteColor('orange', 'Оранж', Color(0xFFF97316), Color(0xFFEF4444)),
-  PaletteColor('blue', 'Синий', Color(0xFF3B82F6), Color(0xFF4F46E5)),
-  PaletteColor('slate', 'Графит', Color(0xFF64748B), Color(0xFF334155)),
-];
-
-PaletteColor getPaletteById(String? id) {
-  return kPalette.firstWhere((c) => c.id == id, orElse: () => kPalette.first);
-}
-
-enum FileCategory { folder, image, video, audio, doc, archive, apk, junk, other }
-
-class ExplorerItem {
-  final String path;
-  final String name;
-  final bool isDirectory;
-  final int sizeBytes;
-  final DateTime modified;
-  final FileCategory category;
-  final String? cleanupReason;
-  final String? cleanupTag;
-
-  const ExplorerItem({
-    required this.path,
-    required this.name,
-    required this.isDirectory,
-    required this.sizeBytes,
-    required this.modified,
-    required this.category,
-    this.cleanupReason,
-    this.cleanupTag,
-  });
-
-  int get daysSinceModified => DateTime.now().difference(modified).inDays;
-
-  String get parentPath => File(path).parent.path;
-}
-
-/* ============================================================================
-   ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
-   ============================================================================ */
-
-String formatBytes(int bytes) {
-  if (bytes <= 0) return '0 Б';
-  const units = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ'];
-  int idx = 0;
-  double val = bytes.toDouble();
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
-    idx++;
-  }
-  if (idx == 0) return '${val.round()} Б';
-  if (val < 10) return '${val.toStringAsFixed(1).replaceAll('.', ',')} ${units[idx]}';
-  return '${val.round()} ${units[idx]}';
-}
-
-String formatDateShort(DateTime dt) {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final target = DateTime(dt.year, dt.month, dt.day);
-  final diff = today.difference(target).inDays;
-
-  final hh = dt.hour.toString().padLeft(2, '0');
-  final mm = dt.minute.toString().padLeft(2, '0');
-
-  if (diff == 0) return 'Сегодня, $hh:$mm';
-  if (diff == 1) return 'Вчера, $hh:$mm';
-  const months = [
-    'янв.', 'февр.', 'мар.', 'апр.', 'мая', 'июн.',
-    'июл.', 'авг.', 'сент.', 'окт.', 'нояб.', 'дек.'
-  ];
-  if (dt.year == now.year) {
-    return '${dt.day} ${months[dt.month - 1]}';
-  }
-  return '${dt.day} ${months[dt.month - 1]} ${dt.year}';
-}
-
-String pluralRu(int count, String one, String few, String many) {
-  final m10 = count % 10;
-  final m100 = count % 100;
-  if (m10 == 1 && m100 != 11) return '$count $one';
-  if (m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20)) return '$count $few';
-  return '$count $many';
-}
-
-FileCategory detectCategory(String name, bool isDir) {
-  if (isDir) return FileCategory.folder;
-  final lower = name.toLowerCase();
-  final dot = lower.lastIndexOf('.');
-  final ext = dot != -1 ? lower.substring(dot + 1) : '';
-
-  if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'svg'].contains(ext)) {
-    return FileCategory.image;
-  }
-  if (['mp4', 'mkv', 'avi', 'mov', 'webm', '3gp', 'm4v'].contains(ext)) {
-    return FileCategory.video;
-  }
-  if (['mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus'].contains(ext)) {
-    return FileCategory.audio;
-  }
-  if (['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'csv', 'md', 'epub', 'fb2'].contains(ext)) {
-    return FileCategory.doc;
-  }
-  if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2'].contains(ext)) {
-    return FileCategory.archive;
-  }
-  if (ext == 'apk' || ext == 'apks' || ext == 'xapk') {
-    return FileCategory.apk;
-  }
-  if (['tmp', 'temp', 'log', 'bak', 'cache', 'dmp'].contains(ext)) {
-    return FileCategory.junk;
-  }
-  return FileCategory.other;
-}
-
-IconData categoryIcon(FileCategory cat) {
-  switch (cat) {
-    case FileCategory.folder:
-      return Icons.folder_rounded;
-    case FileCategory.image:
-      return Icons.photo_rounded;
-    case FileCategory.video:
-      return Icons.play_circle_fill_rounded;
-    case FileCategory.audio:
-      return Icons.music_note_rounded;
-    case FileCategory.doc:
-      return Icons.description_rounded;
-    case FileCategory.archive:
-      return Icons.inventory_2_rounded;
-    case FileCategory.apk:
-      return Icons.android_rounded;
-    case FileCategory.junk:
-      return Icons.cleaning_services_rounded;
-    case FileCategory.other:
-      return Icons.insert_drive_file_rounded;
-  }
-}
-
-PaletteColor defaultCategoryPalette(FileCategory cat, String name) {
-  switch (cat) {
-    case FileCategory.folder:
-      final lower = name.toLowerCase();
-      if (lower.contains('download') || lower.contains('загруз')) return getPaletteById('cyan');
-      if (lower.contains('dcim') || lower.contains('picture') || lower.contains('photo') || lower.contains('фото')) {
-        return getPaletteById('rose');
+  function extractChunk(card) {
+    if (!card || typeof card !== 'object') return null;
+    for (const k of [
+      'render_generated_video',
+      'renderGeneratedVideo',
+      'streamingVideoGenerationResponse',
+      'streaming_video_generation_response',
+    ]) {
+      if (card[k]) {
+        const inner = extractChunk(card[k]);
+        if (inner) return inner;
       }
-      if (lower.contains('music') || lower.contains('audio') || lower.contains('музык')) return getPaletteById('emerald');
-      if (lower.contains('movie') || lower.contains('video') || lower.contains('видео')) return getPaletteById('violet');
-      if (lower.contains('doc') || lower.contains('документ')) return getPaletteById('blue');
-      if (lower.contains('telegram') || lower.contains('whatsapp')) return getPaletteById('indigo');
-      final idx = name.codeUnits.fold<int>(0, (a, b) => a + b) % (kPalette.length - 1);
-      return kPalette[idx];
-    case FileCategory.image:
-      return getPaletteById('rose');
-    case FileCategory.video:
-      return getPaletteById('violet');
-    case FileCategory.audio:
-      return getPaletteById('emerald');
-    case FileCategory.doc:
-      return getPaletteById('blue');
-    case FileCategory.archive:
-      return getPaletteById('amber');
-    case FileCategory.apk:
-      return getPaletteById('orange');
-    case FileCategory.junk:
-      return getPaletteById('slate');
-    case FileCategory.other:
-      return getPaletteById('indigo');
-  }
-}
-
-/* ============================================================================
-   КОРНЕВОЕ ПРИЛОЖЕНИЕ И ПЕРЕКЛЮЧЕНИЕ ТЕМЫ
-   ============================================================================ */
-
-class ProvodnikApp extends StatefulWidget {
-  const ProvodnikApp({super.key});
-
-  @override
-  State<ProvodnikApp> createState() => _ProvodnikAppState();
-}
-
-class _ProvodnikAppState extends State<ProvodnikApp> {
-  ThemeMode _themeMode = ThemeMode.light;
-  bool _showSplash = true;
-
-  void _toggleTheme() {
-    setState(() {
-      _themeMode = _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Проводник',
-      debugShowCheckedModeBanner: false,
-      themeMode: _themeMode,
-      theme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.light,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF4F46E5),
-          brightness: Brightness.light,
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF4F6FB),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        brightness: Brightness.dark,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF6366F1),
-          brightness: Brightness.dark,
-        ),
-        scaffoldBackgroundColor: const Color(0xFF0D1117),
-      ),
-      home: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 550),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
-        child: _showSplash
-            ? SplashScreen(
-                key: const ValueKey('splash'),
-                onFinished: () {
-                  if (mounted) {
-                    setState(() => _showSplash = false);
-                  }
-                },
-              )
-            : MainShellScreen(
-                key: const ValueKey('main'),
-                isDark: _themeMode == ThemeMode.dark,
-                onToggleTheme: _toggleTheme,
-              ),
-      ),
-    );
-  }
-}
-
-/* ============================================================================
-   КРАСИВАЯ АНИМИРОВАННАЯ ЗАСТАВКА (SPLASH SCREEN)
-   ============================================================================ */
-
-class SplashScreen extends StatefulWidget {
-  final VoidCallback onFinished;
-
-  const SplashScreen({super.key, required this.onFinished});
-
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMixin {
-  late final AnimationController _introCtrl;
-  late final AnimationController _pulseCtrl;
-  late final Animation<double> _logoScale;
-  late final Animation<double> _textOpacity;
-  late final Animation<Offset> _textSlide;
-  late final Animation<double> _progressAnim;
-
-  @override
-  void initState() {
-    super.initState();
-
-    _introCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2100),
-    );
-
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1600),
-    )..repeat(reverse: true);
-
-    _logoScale = CurvedAnimation(
-      parent: _introCtrl,
-      curve: const Interval(0.0, 0.45, curve: Curves.easeOutBack),
-    );
-
-    _textOpacity = CurvedAnimation(
-      parent: _introCtrl,
-      curve: const Interval(0.25, 0.65, curve: Curves.easeOut),
-    );
-
-    _textSlide = Tween<Offset>(
-      begin: const Offset(0, 0.35),
-      end: Offset.zero,
-    ).animate(
-      CurvedAnimation(
-        parent: _introCtrl,
-        curve: const Interval(0.25, 0.65, curve: Curves.easeOutCubic),
-      ),
-    );
-
-    _progressAnim = CurvedAnimation(
-      parent: _introCtrl,
-      curve: const Interval(0.2, 0.95, curve: Curves.easeInOutCubic),
-    );
-
-    _introCtrl.forward().whenComplete(() {
-      Future.delayed(const Duration(milliseconds: 220), widget.onFinished);
-    });
-  }
-
-  @override
-  void dispose() {
-    _introCtrl.dispose();
-    _pulseCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color(0xFF312E81),
-              Color(0xFF4F46E5),
-              Color(0xFF7C3AED),
-              Color(0xFFDB2777),
-            ],
-          ),
-        ),
-        child: Stack(
-          children: [
-            // Декоративные светящиеся сферы на фоне
-            AnimatedBuilder(
-              animation: _pulseCtrl,
-              builder: (_, __) {
-                final shift = _pulseCtrl.value * 18;
-                return Stack(
-                  children: [
-                    Positioned(
-                      top: -70 + shift,
-                      right: -60,
-                      child: Container(
-                        width: 240,
-                        height: 240,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.cyanAccent.withAlpha(38),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      bottom: -90 - shift,
-                      left: -70,
-                      child: Container(
-                        width: 280,
-                        height: 280,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.amberAccent.withAlpha(35),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: MediaQuery.of(context).size.height * 0.36,
-                      left: -40 + shift,
-                      child: Container(
-                        width: 130,
-                        height: 130,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white.withAlpha(20),
-                        ),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-
-            // Центральная композиция заставки
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 36),
-                child: Column(
-                  children: [
-                    const Spacer(flex: 2),
-                    ScaleTransition(
-                      scale: _logoScale,
-                      child: AnimatedBuilder(
-                        animation: _pulseCtrl,
-                        builder: (_, child) {
-                          return Container(
-                            padding: EdgeInsets.all(14 + _pulseCtrl.value * 6),
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white.withAlpha(28),
-                              border: Border.all(
-                                color: Colors.white.withAlpha(70),
-                                width: 1.5,
-                              ),
-                            ),
-                            child: child,
-                          );
-                        },
-                        child: Container(
-                          width: 108,
-                          height: 108,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(32),
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Color(0xFFFFFFFF),
-                                Color(0xFFE0E7FF),
-                              ],
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withAlpha(65),
-                                blurRadius: 28,
-                                offset: const Offset(0, 14),
-                              ),
-                            ],
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              const Icon(
-                                Icons.folder_rounded,
-                                size: 64,
-                                color: Color(0xFF4F46E5),
-                              ),
-                              Positioned(
-                                right: 20,
-                                bottom: 20,
-                                child: Container(
-                                  width: 26,
-                                  height: 26,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(
-                                      colors: [Color(0xFFF43F5E), Color(0xFFF59E0B)],
-                                    ),
-                                  ),
-                                  child: const Icon(
-                                    Icons.auto_awesome_rounded,
-                                    size: 15,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    FadeTransition(
-                      opacity: _textOpacity,
-                      child: SlideTransition(
-                        position: _textSlide,
-                        child: Column(
-                          children: [
-                            const Text(
-                              'Проводник',
-                              style: TextStyle(
-                                fontSize: 34,
-                                fontWeight: FontWeight.w900,
-                                color: Colors.white,
-                                letterSpacing: -0.6,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withAlpha(32),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: const Text(
-                                'Яркая навигация и умная очистка',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const Spacer(flex: 2),
-                    // Плавная полоса загрузки снизу
-                    AnimatedBuilder(
-                      animation: _progressAnim,
-                      builder: (_, __) {
-                        return Column(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(12),
-                              child: LinearProgressIndicator(
-                                value: _progressAnim.value,
-                                minHeight: 6,
-                                backgroundColor: Colors.white.withAlpha(45),
-                                valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              'Подготовка файловой системы...',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.white.withAlpha(215),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/* ============================================================================
-   ГЛАВНЫЙ ЭКРАН ПРИЛОЖЕНИЯ (НАВИГАЦИЯ, ПОИСК, ХРАНИЛИЩЕ, ОЧИСТКА)
-   ============================================================================ */
-
-class MainShellScreen extends StatefulWidget {
-  final bool isDark;
-  final VoidCallback onToggleTheme;
-
-  const MainShellScreen({
-    super.key,
-    required this.isDark,
-    required this.onToggleTheme,
-  });
-
-  @override
-  State<MainShellScreen> createState() => _MainShellScreenState();
-}
-
-class _MainShellScreenState extends State<MainShellScreen> with WidgetsBindingObserver {
-  int _tabIndex = 0; // 0: Обзор, 1: Файлы, 2: Загрузки, 3: Очистка
-  bool _hasPermission = false;
-  bool _isLoading = true;
-  bool _isIndexing = false;
-
-  StorageStats _storage = const StorageStats(
-    totalBytes: 0,
-    freeBytes: 0,
-    rootPath: '/storage/emulated/0',
-  );
-
-  // Текущая директория и данные проводника
-  String _currentPath = '/storage/emulated/0';
-  FileCategory? _activeCategoryFilter;
-  List<ExplorerItem> _currentEntries = [];
-  List<ExplorerItem> _rootFolders = [];
-
-  // Проиндексированные файлы устройства (для категорий, поиска, загрузок и очистки)
-  List<ExplorerItem> _allIndexedFiles = [];
-  List<ExplorerItem> _recentDownloads = [];
-  List<ExplorerItem> _cleanupCandidates = [];
-  final Set<String> _selectedCleanupPaths = {};
-
-  // Пользовательские цвета папок (сохраняются в JSON)
-  Map<String, String> _customFolderColors = {};
-  String? _configFilePath;
-
-  // Параметры отображения и фильтрации
-  bool _isGridView = true;
-  String _sortBy = 'name'; // 'name' | 'date' | 'size'
-  String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
-  String _searchQuery = '';
-  String _searchTypeFilter = 'all';
-  int _totalFreedBytesSession = 0;
-
-  final TextEditingController _searchController = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    _initApp();
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  // Автоматическая проверка разрешения после возврата из настроек Android
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _recheckPermissionOnResume();
     }
-  }
-
-  Future<void> _recheckPermissionOnResume() async {
-    final granted = await NativeBridge.hasStoragePermission();
-    if (granted && !_hasPermission) {
-      setState(() => _hasPermission = true);
-      await _loadAllData();
+    if (card.video_chunk || card.videoChunk) return card.video_chunk || card.videoChunk;
+    if (
+      'videoUrl' in card ||
+      'video_url' in card ||
+      ('progress' in card && ('videoId' in card || 'videoUuid' in card || 'video_uuid' in card))
+    ) {
+      return card;
     }
+    return null;
   }
 
-  Future<void> _initApp() async {
-    await _loadCustomColors();
-    final granted = await NativeBridge.hasStoragePermission();
-    final info = await NativeBridge.getStorageInfo();
-    if (!mounted) return;
-    setState(() {
-      _hasPermission = granted;
-      _storage = info;
-      _currentPath = info.rootPath;
-      _isLoading = false;
-    });
-    if (granted) {
-      await _loadAllData();
-    }
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   }
 
-  Future<void> _loadCustomColors() async {
-    try {
-      final dir = await NativeBridge.getConfigDir();
-      if (dir == null) return;
-      _configFilePath = '$dir/provodnik_colors.json';
-      final file = File(_configFilePath!);
-      if (await file.exists()) {
-        final content = await file.readAsString();
-        final decoded = jsonDecode(content);
-        if (decoded is Map) {
-          _customFolderColors = decoded.map((k, v) => MapEntry(k.toString(), v.toString()));
-        }
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _saveCustomColors() async {
-    try {
-      if (_configFilePath == null) return;
-      await File(_configFilePath!).writeAsString(jsonEncode(_customFolderColors));
-    } catch (_) {}
-  }
-
-  Future<void> _loadAllData() async {
-    final info = await NativeBridge.getStorageInfo();
-    if (!mounted) return;
-    setState(() {
-      _storage = info;
-      _isIndexing = true;
-    });
-
-    await _loadDirectory(_currentPath);
-    await _loadRootFolders();
-    await _scanDeviceFiles();
-  }
-
-  Future<void> _loadRootFolders() async {
-    final items = await _listSingleDirectory(_storage.rootPath);
-    if (!mounted) return;
-    setState(() {
-      _rootFolders = items.where((e) => e.isDirectory && !e.name.startsWith('.')).toList();
-    });
-  }
-
-  Future<void> _loadDirectory(String dirPath) async {
-    final items = await _listSingleDirectory(dirPath);
-    if (!mounted) return;
-    setState(() {
-      _currentPath = dirPath;
-      _currentEntries = items;
-    });
-  }
-
-  Future<List<ExplorerItem>> _listSingleDirectory(String dirPath) async {
-    final List<ExplorerItem> result = [];
-    try {
-      final dir = Directory(dirPath);
-      if (!await dir.exists()) return result;
-      final entities = dir.listSync(followLinks: false);
-      for (final entity in entities) {
+  function errText(e) {
+    if (!e || typeof e !== 'object') return String(e || 'Ошибка Grok');
+    const msg =
+      e.message ||
+      e.detail ||
+      e.reason ||
+      e.error?.message ||
+      e.code ||
+      (() => {
         try {
-          final path = entity.path;
-          final name = path.split('/').last;
-          if (name.isEmpty || name.startsWith('.')) continue;
-          final stat = entity.statSync();
-          final isDir = stat.type == FileSystemEntityType.directory;
-          result.add(
-            ExplorerItem(
-              path: path,
-              name: name,
-              isDirectory: isDir,
-              sizeBytes: isDir ? 0 : stat.size,
-              modified: stat.modified,
-              category: detectCategory(name, isDir),
-            ),
-          );
-        } catch (_) {}
-      }
-    } catch (_) {}
-    return _sortItems(result);
+          const s = JSON.stringify(e);
+          return s && s !== '{}' ? s.slice(0, 260) : 'Ошибка потока Grok';
+        } catch {
+          return 'Ошибка потока Grok';
+        }
+      })();
+    if (
+      e.renderToolRateLimited !== undefined ||
+      e.render_tool_rate_limited !== undefined ||
+      /rate.?limit|quota|limits? (?:have been |has been )?reached/i.test(String(msg))
+    ) {
+      return `429 — лимит исчерпан (${msg})`;
+    }
+    return String(msg);
   }
 
-  List<ExplorerItem> _sortItems(List<ExplorerItem> items) {
-    final copy = List<ExplorerItem>.from(items);
-    copy.sort((a, b) {
-      if (a.isDirectory && !b.isDirectory) return -1;
-      if (!a.isDirectory && b.isDirectory) return 1;
-      if (_sortBy == 'size') return b.sizeBytes.compareTo(a.sizeBytes);
-      if (_sortBy == 'date') return b.modified.compareTo(a.modified);
-      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    });
-    return copy;
-  }
-
-  // Безопасное индексирование файлов (с пропуском системных Android/data и Android/obb)
-  Future<void> _scanDeviceFiles() async {
-    final List<ExplorerItem> indexed = [];
-    final List<ExplorerItem> downloads = [];
-    final List<ExplorerItem> cleanup = [];
-
-    final root = _storage.rootPath;
-    final downloadDirLower = '$root/download'.toLowerCase();
-    final now = DateTime.now();
-
-    Future<void> walk(String path, int depth) async {
-      if (depth > 5 || indexed.length > 5000) return;
+  // Если URL видео не пришёл по потоку — ищем его в истории разговора
+  async function fetchHistoryUrl(convId, responseId, srcIds) {
+    for (let i = 0; i < 10; i++) {
+      if (cancelRequested) return null;
+      let d = null;
       try {
-        final dir = Directory(path);
-        if (!dir.existsSync()) return;
-        final children = dir.listSync(followLinks: false);
-        int step = 0;
-        for (final entity in children) {
-          step++;
-          if (step % 40 == 0) {
-            await Future<void>.delayed(Duration.zero);
-          }
-          try {
-            final p = entity.path;
-            final name = p.split('/').last;
-            if (name.isEmpty || name.startsWith('.')) continue;
+        const r = await fetch(
+          `/rest/app-chat/conversations/${encodeURIComponent(convId)}/responses?includeThreads=true`,
+          { credentials: 'include' }
+        );
+        if (r.ok) d = await r.json();
+      } catch {}
 
-            final lowerP = p.toLowerCase();
-            if (lowerP.endsWith('/android/data') ||
-                lowerP.endsWith('/android/obb') ||
-                lowerP.endsWith('/android/media')) {
-              continue;
-            }
-
-            final stat = entity.statSync();
-            final isDir = stat.type == FileSystemEntityType.directory;
-            final cat = detectCategory(name, isDir);
-
-            if (isDir) {
-              indexed.add(
-                ExplorerItem(
-                  path: p,
-                  name: name,
-                  isDirectory: true,
-                  sizeBytes: 0,
-                  modified: stat.modified,
-                  category: FileCategory.folder,
-                ),
-              );
-              await walk(p, depth + 1);
-            } else {
-              final daysOld = now.difference(stat.modified).inDays;
-              String? reason;
-              String? tag;
-
-              if (cat == FileCategory.junk || stat.size == 0) {
-                reason = stat.size == 0 ? 'Пустой файл (0 Б)' : 'Временный кэш / лог';
-                tag = 'junk';
-              } else if (cat == FileCategory.apk) {
-                reason = 'Установочный APK (${daysOld > 0 ? '$daysOld дн.' : 'новый'})';
-                tag = 'apk';
-              } else if (daysOld >= 90 && stat.size >= 512 * 1024) {
-                reason = 'Не использовался $daysOld дн.';
-                tag = 'unused';
-              } else if (stat.size >= 50 * 1024 * 1024) {
-                reason = 'Крупный файл (${formatBytes(stat.size)})';
-                tag = 'large';
-              }
-
-              final item = ExplorerItem(
-                path: p,
-                name: name,
-                isDirectory: false,
-                sizeBytes: stat.size,
-                modified: stat.modified,
-                category: cat,
-                cleanupReason: reason,
-                cleanupTag: tag,
-              );
-
-              indexed.add(item);
-
-              if (lowerP.startsWith(downloadDirLower) || lowerP.contains('/telegram/')) {
-                downloads.add(item);
-              }
-
-              if (reason != null) {
-                cleanup.add(item);
-              }
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
-    }
-
-    await walk(root, 0);
-
-    downloads.sort((a, b) => b.modified.compareTo(a.modified));
-    cleanup.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
-
-    if (!mounted) return;
-    setState(() {
-      _allIndexedFiles = indexed;
-      _recentDownloads = downloads;
-      _cleanupCandidates = cleanup;
-      _selectedCleanupPaths.removeWhere(
-        (p) => !cleanup.any((c) => c.path == p),
+      const item = (d?.responses || []).find(
+        (x) => x?.responseId === responseId && x?.sender === 'assistant'
       );
-      _isIndexing = false;
-    });
-  }
+      if (item) {
+        if (item.streamErrors?.length) throw new Error(errText(item.streamErrors[0]));
 
-  PaletteColor _colorForItem(ExplorerItem item) {
-    if (item.isDirectory && _customFolderColors.containsKey(item.path)) {
-      return getPaletteById(_customFolderColors[item.path]);
-    }
-    return defaultCategoryPalette(item.category, item.name);
-  }
-
-  void _showSnack(String text, {bool isError = false, bool isSuccess = false}) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(text, style: const TextStyle(fontWeight: FontWeight.w600)),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: isError
-            ? const Color(0xFFE11D48)
-            : isSuccess
-                ? const Color(0xFF059669)
-                : const Color(0xFF1E293B),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        margin: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        duration: const Duration(seconds: 2),
-      ),
-    );
-  }
-
-  Future<void> _openItem(ExplorerItem item) async {
-    if (item.isDirectory) {
-      setState(() {
-        _tabIndex = 1;
-        _activeCategoryFilter = null;
-        _searchQuery = '';
-        _searchController.clear();
-      });
-      await _loadDirectory(item.path);
-    } else {
-      final ok = await NativeBridge.openFile(item.path);
-      if (!ok) {
-        _showSnack('Нет подходящего приложения для открытия этого файла', isError: true);
-      }
-    }
-  }
-
-  void _jumpToFolder(String folderPath) {
-    setState(() {
-      _tabIndex = 1;
-      _activeCategoryFilter = null;
-      _searchQuery = '';
-      _searchController.clear();
-    });
-    _loadDirectory(folderPath);
-  }
-
-  /* ==========================================================================
-     ОПЕРАЦИИ С ФАЙЛАМИ: СОЗДАНИЕ ПАПКИ, ЦВЕТ, ПЕРЕИМЕНОВАНИЕ, УДАЛЕНИЕ
-     ========================================================================== */
-
-  void _showCreateFolderSheet() {
-    final nameCtrl = TextEditingController();
-    String selectedColorId = 'indigo';
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final isDark = Theme.of(ctx).brightness == Brightness.dark;
-            return Padding(
-              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF161B26) : Colors.white,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 44,
-                        height: 5,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withAlpha(80),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Новая цветная папка',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 14),
-                    TextField(
-                      controller: nameCtrl,
-                      autofocus: true,
-                      decoration: InputDecoration(
-                        hintText: 'Например: Отпуск, Важное, Учёба...',
-                        filled: true,
-                        fillColor: isDark ? const Color(0xFF1F2735) : const Color(0xFFF1F5F9),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Цвет папки',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                    ),
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: kPalette.map((p) {
-                        final selected = p.id == selectedColorId;
-                        return GestureDetector(
-                          onTap: () => setModalState(() => selectedColorId = p.id),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 180),
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              gradient: LinearGradient(colors: [p.primary, p.secondary]),
-                              border: selected
-                                  ? Border.all(
-                                      color: isDark ? Colors.white : Colors.black87,
-                                      width: 3,
-                                    )
-                                  : null,
-                            ),
-                            child: selected
-                                ? const Icon(Icons.check_rounded, color: Colors.white, size: 18)
-                                : null,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                            ),
-                            child: const Text('Отмена'),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () async {
-                              final name = nameCtrl.text.trim();
-                              if (name.isEmpty) {
-                                _showSnack('Введите название папки', isError: true);
-                                return;
-                              }
-                              final newPath = '$_currentPath/$name';
-                              try {
-                                await Directory(newPath).create(recursive: false);
-                                _customFolderColors[newPath] = selectedColorId;
-                                await _saveCustomColors();
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                await _loadDirectory(_currentPath);
-                                await _loadRootFolders();
-                                _showSnack('Папка «$name» создана', isSuccess: true);
-                              } catch (e) {
-                                _showSnack('Не удалось создать папку (возможно, уже существует)', isError: true);
-                              }
-                            },
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                            ),
-                            child: const Text('Создать', style: TextStyle(fontWeight: FontWeight.w700)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
-  void _showItemActionsSheet(ExplorerItem item) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final palette = _colorForItem(item);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return Container(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161B26) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 44,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: Colors.grey.withAlpha(80),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(14),
-                      gradient: LinearGradient(colors: [palette.primary, palette.secondary]),
-                    ),
-                    child: Icon(categoryIcon(item.category), color: Colors.white),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateShort(item.modified)}',
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              const Divider(),
-              ListTile(
-                leading: const Icon(Icons.open_in_new_rounded, color: Color(0xFF4F46E5)),
-                title: Text(item.isDirectory ? 'Открыть папку' : 'Открыть файл'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openItem(item);
-                },
-              ),
-              if (item.isDirectory)
-                ListTile(
-                  leading: const Icon(Icons.palette_rounded, color: Color(0xFF9333EA)),
-                  title: const Text('Сменить цвет папки'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showChangeColorSheet(item);
-                  },
-                )
-              else
-                ListTile(
-                  leading: const Icon(Icons.folder_open_rounded, color: Color(0xFF06B6D4)),
-                  title: const Text('Показать в папке'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _jumpToFolder(item.parentPath);
-                  },
-                ),
-              ListTile(
-                leading: const Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFFF59E0B)),
-                title: const Text('Переименовать'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showRenameDialog(item);
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                title: const Text(
-                  'Удалить',
-                  style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w700),
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _confirmDeleteSingle(item);
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showChangeColorSheet(ExplorerItem folder) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return Container(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161B26) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Цвет для «${folder.name}»',
-                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 16),
-              Wrap(
-                spacing: 10,
-                runSpacing: 10,
-                children: kPalette.map((p) {
-                  return ActionChip(
-                    avatar: CircleAvatar(backgroundColor: p.primary),
-                    label: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    onPressed: () async {
-                      _customFolderColors[folder.path] = p.id;
-                      await _saveCustomColors();
-                      if (ctx.mounted) Navigator.pop(ctx);
-                      setState(() {});
-                      _showSnack('Цвет папки изменён на «${p.name}»', isSuccess: true);
-                    },
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showRenameDialog(ExplorerItem item) {
-    final ctrl = TextEditingController(text: item.name);
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Переименовать'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          FilledButton(
-            onPressed: () async {
-              final newName = ctrl.text.trim();
-              if (newName.isEmpty || newName == item.name) {
-                Navigator.pop(ctx);
-                return;
-              }
-              final newPath = '${item.parentPath}/$newName';
-              try {
-                if (item.isDirectory) {
-                  await Directory(item.path).rename(newPath);
-                  if (_customFolderColors.containsKey(item.path)) {
-                    _customFolderColors[newPath] = _customFolderColors.remove(item.path)!;
-                    await _saveCustomColors();
-                  }
-                } else {
-                  await File(item.path).rename(newPath);
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-                await _loadAllData();
-                _showSnack('Переименовано в «$newName»', isSuccess: true);
-              } catch (_) {
-                _showSnack('Ошибка переименования', isError: true);
-              }
-            },
-            child: const Text('Сохранить'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  void _confirmDeleteSingle(ExplorerItem item) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Удалить ${item.isDirectory ? 'папку' : 'файл'}?'),
-        content: Text(
-          'Объект «${item.name}»${item.isDirectory ? ' и всё его содержимое будут' : ' будет'} удалён безвозвратно.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
-            onPressed: () async {
-              try {
-                if (item.isDirectory) {
-                  await Directory(item.path).delete(recursive: true);
-                } else {
-                  await File(item.path).delete();
-                }
-                if (ctx.mounted) Navigator.pop(ctx);
-                await _loadAllData();
-                _showSnack('Удалено: ${item.name}', isSuccess: true);
-              } catch (_) {
-                _showSnack('Не удалось удалить объект', isError: true);
-              }
-            },
-            child: const Text('Удалить'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ПОДТВЕРЖДЕНИЕ УМНОЙ ОЧИСТКИ ПОЛЬЗОВАТЕЛЕМ
-  void _showCleanupConfirmSheet() {
-    final selectedItems = _cleanupCandidates
-        .where((c) => _selectedCleanupPaths.contains(c.path))
-        .toList();
-    if (selectedItems.isEmpty) return;
-
-    final totalBytes = selectedItems.fold<int>(0, (sum, e) => sum + e.sizeBytes);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return Container(
-          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.78),
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161B26) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 44,
-                  height: 5,
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withAlpha(80),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF43F5E).withAlpha(32),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFE11D48), size: 26),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Подтвердите очистку',
-                          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-                        ),
-                        Text(
-                          'Освободится ${formatBytes(totalBytes)} (${pluralRu(selectedItems.length, 'файл', 'файла', 'файлов')})',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFFE11D48),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Проверьте список перед безвозвратным удалением:',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-              ),
-              const SizedBox(height: 10),
-              Flexible(
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: selectedItems.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (_, i) {
-                    final item = selectedItems[i];
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF1F2735) : const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  item.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                ),
-                                Text(
-                                  item.cleanupReason ?? '',
-                                  style: const TextStyle(fontSize: 11, color: Color(0xFFE11D48)),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            formatBytes(item.sizeBytes),
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      ),
-                      child: const Text('Отмена'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFE11D48),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      ),
-                      onPressed: () async {
-                        int deletedCount = 0;
-                        int freedBytes = 0;
-                        for (final item in selectedItems) {
-                          try {
-                            final f = File(item.path);
-                            if (await f.exists()) {
-                              await f.delete();
-                              deletedCount++;
-                              freedBytes += item.sizeBytes;
-                            }
-                          } catch (_) {}
-                        }
-                        _selectedCleanupPaths.clear();
-                        _totalFreedBytesSession += freedBytes;
-                        if (ctx.mounted) Navigator.pop(ctx);
-                        await _loadAllData();
-                        _showSnack(
-                          'Удалено $deletedCount • Освобождено ${formatBytes(freedBytes)}',
-                          isSuccess: true,
-                        );
-                      },
-                      child: const Text(
-                        'Подтвердить удаление',
-                        style: TextStyle(fontWeight: FontWeight.w800),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  /* ==========================================================================
-     ОСНОВНОЙ ИНТЕРФЕЙС (SCAFFOLD + НАВИГАЦИЯ)
-     ========================================================================== */
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final canPopFolder = _tabIndex == 1 &&
-        _activeCategoryFilter == null &&
-        _searchQuery.isEmpty &&
-        _currentPath != _storage.rootPath;
-
-    return PopScope(
-      canPop: !canPopFolder && _searchQuery.isEmpty && _activeCategoryFilter == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
-        if (_searchQuery.isNotEmpty) {
-          setState(() {
-            _searchQuery = '';
-            _searchController.clear();
-          });
-        } else if (_activeCategoryFilter != null) {
-          setState(() {
-            _activeCategoryFilter = null;
-            _tabIndex = 0;
-          });
-        } else if (canPopFolder) {
-          final parent = Directory(_currentPath).parent.path;
-          _loadDirectory(parent.startsWith(_storage.rootPath) ? parent : _storage.rootPath);
+        const candidates = [];
+        for (const raw of item.cardAttachmentsJson || []) {
+          try { candidates.push(typeof raw === 'string' ? JSON.parse(raw) : raw); } catch {}
         }
-      },
-      child: Scaffold(
-        body: SafeArea(
-          child: Column(
-            children: [
-              _buildHeader(isDark),
-              Expanded(
-                child: _isLoading
-                    ? const Center(child: CircularProgressIndicator())
-                    : !_hasPermission
-                        ? _buildPermissionRequestView(isDark)
-                        : _searchQuery.isNotEmpty
-                            ? _buildSearchView(isDark)
-                            : _buildActiveTab(isDark),
-              ),
-            ],
-          ),
-        ),
-        floatingActionButton: (_hasPermission &&
-                _tabIndex == 1 &&
-                _activeCategoryFilter == null &&
-                _searchQuery.isEmpty)
-            ? FloatingActionButton.extended(
-                onPressed: _showCreateFolderSheet,
-                backgroundColor: const Color(0xFF4F46E5),
-                foregroundColor: Colors.white,
-                icon: const Icon(Icons.create_new_folder_rounded),
-                label: const Text('Новая папка', style: TextStyle(fontWeight: FontWeight.w700)),
-              )
-            : null,
-        bottomNavigationBar: _hasPermission ? _buildBottomNav(isDark) : null,
-      ),
-    );
-  }
+        candidates.push(...(item.outputChunks || []));
 
-  Widget _buildHeader(bool isDark) {
-    final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF4F46E5), Color(0xFF9333EA), Color(0xFFEC4899)],
-                  ),
-                ),
-                child: const Icon(Icons.folder_rounded, color: Colors.white, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Проводник',
-                      style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, letterSpacing: -0.3),
-                    ),
-                    Text(
-                      _hasPermission
-                          ? 'Свободно ${formatBytes(_storage.freeBytes)} из ${formatBytes(_storage.totalBytes)}'
-                          : 'Требуется доступ к памяти',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-              ),
-              if (_hasPermission)
-                IconButton(
-                  onPressed: _isIndexing ? null : _loadAllData,
-                  style: IconButton.styleFrom(backgroundColor: cardColor),
-                  icon: _isIndexing
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.refresh_rounded, size: 20),
-                  tooltip: 'Обновить',
-                ),
-              const SizedBox(width: 6),
-              IconButton(
-                onPressed: widget.onToggleTheme,
-                style: IconButton.styleFrom(backgroundColor: cardColor),
-                icon: Icon(
-                  widget.isDark ? Icons.wb_sunny_rounded : Icons.dark_mode_rounded,
-                  size: 20,
-                  color: widget.isDark ? Colors.amber : const Color(0xFF4F46E5),
-                ),
-                tooltip: 'Сменить тему',
-              ),
-            ],
-          ),
-          if (_hasPermission) ...[
-            const SizedBox(height: 12),
-            TextField(
-              controller: _searchController,
-              onChanged: (v) => setState(() => _searchQuery = v.trim()),
-              decoration: InputDecoration(
-                hintText: 'Поиск файлов, папок, документов...',
-                hintStyle: TextStyle(fontSize: 14, color: Colors.grey.shade500),
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close_rounded),
-                        onPressed: () {
-                          _searchController.clear();
-                          setState(() {
-                            _searchQuery = '';
-                            _searchTypeFilter = 'all';
-                          });
-                        },
-                      )
-                    : null,
-                filled: true,
-                fillColor: cardColor,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide(color: Colors.grey.withAlpha(45)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide(color: Colors.grey.withAlpha(45)),
-                ),
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+        for (const cand of candidates) {
+          const c = extractChunk(cand);
+          if (c?.moderated) throw new Error('Отклонено модерацией Grok.');
+          const u = safeVideoUrl(c?.video_url || c?.videoUrl);
+          const id = c?.videoUuid || c?.video_uuid || c?.videoId || c?.video_id;
+          if (u && !srcIds.has(id)) return { id, url: u };
+        }
 
-  Widget _buildBottomNav(bool isDark) {
-    final cleanupCount = _cleanupCandidates.length;
-    return NavigationBar(
-      selectedIndex: _tabIndex,
-      backgroundColor: isDark ? const Color(0xFF151A24) : Colors.white,
-      indicatorColor: const Color(0xFF4F46E5).withAlpha(40),
-      onDestinationSelected: (idx) {
-        setState(() {
-          _tabIndex = idx;
-          _activeCategoryFilter = null;
-          _searchQuery = '';
-          _searchController.clear();
-        });
-      },
-      destinations: [
-        const NavigationDestination(
-          icon: Icon(Icons.dashboard_outlined),
-          selectedIcon: Icon(Icons.dashboard_rounded, color: Color(0xFF4F46E5)),
-          label: 'Обзор',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.folder_outlined),
-          selectedIcon: Icon(Icons.folder_rounded, color: Color(0xFF4F46E5)),
-          label: 'Файлы',
-        ),
-        const NavigationDestination(
-          icon: Icon(Icons.download_outlined),
-          selectedIcon: Icon(Icons.download_rounded, color: Color(0xFF06B6D4)),
-          label: 'Загрузки',
-        ),
-        NavigationDestination(
-          icon: Badge(
-            isLabelVisible: cleanupCount > 0,
-            label: Text(cleanupCount > 99 ? '99+' : '$cleanupCount'),
-            backgroundColor: const Color(0xFFE11D48),
-            child: const Icon(Icons.cleaning_services_outlined),
-          ),
-          selectedIcon: Badge(
-            isLabelVisible: cleanupCount > 0,
-            label: Text(cleanupCount > 99 ? '99+' : '$cleanupCount'),
-            backgroundColor: const Color(0xFFE11D48),
-            child: const Icon(Icons.cleaning_services_rounded, color: Color(0xFFE11D48)),
-          ),
-          label: 'Очистка',
-        ),
-      ],
-    );
-  }
+        for (const a of item.fileAttachmentAssetMetadata || []) {
+          if (a?.isDeleted) continue;
+          if (a?.auxKeys?.moderated === 'true') throw new Error('Отклонено модерацией Grok.');
+          if (String(a?.mimeType || '').startsWith('video/')) {
+            const u = safeVideoUrl(a.key);
+            if (u && !srcIds.has(a.assetId)) return { id: a.assetId, url: u };
+          }
+        }
 
-  Widget _buildPermissionRequestView(bool isDark) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF161B26) : Colors.white,
-            borderRadius: BorderRadius.circular(28),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withAlpha(20),
-                blurRadius: 24,
-                offset: const Offset(0, 10),
-              ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 76,
-                height: 76,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF4F46E5), Color(0xFFEC4899)],
-                  ),
-                ),
-                child: const Icon(Icons.sd_storage_rounded, color: Colors.white, size: 38),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Доступ к файлам устройства',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Чтобы Проводник мог показывать ваши папки, искать документы, находить последние загрузки и очищать ненужные файлы по вашему подтверждению, разрешите доступ ко всем файлам в настройках Android.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13.5, color: Colors.grey.shade500, height: 1.45),
-              ),
-              const SizedBox(height: 22),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    await NativeBridge.requestStoragePermission();
-                  },
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F46E5),
-                    padding: const EdgeInsets.symmetric(vertical: 15),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                  ),
-                  icon: const Icon(Icons.lock_open_rounded),
-                  label: const Text(
-                    'Разрешить доступ',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextButton(
-                onPressed: _initApp,
-                child: const Text('Я уже разрешил — проверить'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildActiveTab(bool isDark) {
-    switch (_tabIndex) {
-      case 0:
-        return _buildHomeTab(isDark);
-      case 1:
-        return _buildFilesTab(isDark);
-      case 2:
-        return _buildDownloadsTab(isDark);
-      case 3:
-        return _buildCleanupTab(isDark);
-      default:
-        return _buildHomeTab(isDark);
+        if (item.message && /rate.?limit|limits? (?:have been |has been )?reached/i.test(item.message)) {
+          throw new Error(`429: ${item.message}`);
+        }
+      }
+      await sleep(500);
     }
+    return null;
   }
 
-  /* ==========================================================================
-     ВКЛАДКА 1: ОБЗОР
-     ========================================================================== */
+  // ---------- Генерация видео ----------
+  async function generateVideo({
+    userId,
+    isRef,
+    ids,
+    prompt,
+    duration,
+    resolutionName,
+    aspectRatio,
+    sourceFiles,
+    onProgress,
+  }) {
+    // В режиме Reference @Image1/@Image2 превращаются в <IMAGE_0>/<IMAGE_1>
+    const cleanPrompt = isRef
+      ? prompt.replace(/@Image(1[0-4]|[1-9])\b/gi, (_, n) => `<IMAGE_${Number(n) - 1}>`)
+      : prompt;
 
-  Widget _buildHomeTab(bool isDark) {
-    final cardBg = isDark ? const Color(0xFF161B26) : Colors.white;
-    final cleanupSize = _cleanupCandidates.fold<int>(0, (s, e) => s + e.sizeBytes);
-
-    final categories = [
-      (FileCategory.image, 'Фото', getPaletteById('rose')),
-      (FileCategory.video, 'Видео', getPaletteById('violet')),
-      (FileCategory.audio, 'Аудио', getPaletteById('emerald')),
-      (FileCategory.doc, 'Документы', getPaletteById('blue')),
-      (FileCategory.archive, 'Архивы', getPaletteById('amber')),
-      (FileCategory.apk, 'APK', getPaletteById('orange')),
-    ];
-
-    return RefreshIndicator(
-      onRefresh: _loadAllData,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-        children: [
-          // Карточка памяти
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: cardBg,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: Colors.grey.withAlpha(35)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF4F46E5).withAlpha(30),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Icon(Icons.smartphone_rounded, color: Color(0xFF4F46E5)),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Внутренняя память', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
-                          Text(
-                            'Занято ${formatBytes(_storage.usedBytes)} из ${formatBytes(_storage.totalBytes)}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                          ),
-                        ],
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => _jumpToFolder(_storage.rootPath),
-                      child: const Text('Открыть', style: TextStyle(fontWeight: FontWeight.w700)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: LinearProgressIndicator(
-                    value: _storage.usedPercent,
-                    minHeight: 11,
-                    backgroundColor: isDark ? Colors.white12 : const Color(0xFFE2E8F0),
-                    valueColor: AlwaysStoppedAnimation<Color>(
-                      _storage.usedPercent > 0.85 ? const Color(0xFFE11D48) : const Color(0xFF4F46E5),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Свободно: ${formatBytes(_storage.freeBytes)}',
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
-                    ),
-                    Text(
-                      '${(_storage.usedPercent * 100).round()}%',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 14),
-
-          // Баннер умной очистки
-          GestureDetector(
-            onTap: () => setState(() => _tabIndex = 3),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(24),
-                gradient: LinearGradient(
-                  colors: _cleanupCandidates.isNotEmpty
-                      ? const [Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFF97316)]
-                      : const [Color(0xFF10B981), Color(0xFF0D9488)],
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: (_cleanupCandidates.isNotEmpty ? const Color(0xFFF43F5E) : const Color(0xFF10B981))
-                        .withAlpha(70),
-                    blurRadius: 18,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withAlpha(48),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Icon(
-                      _cleanupCandidates.isNotEmpty ? Icons.auto_awesome_rounded : Icons.check_circle_rounded,
-                      color: Colors.white,
-                      size: 26,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _cleanupCandidates.isNotEmpty ? 'УМНАЯ ОЧИСТКА' : 'ПАМЯТЬ В ПОРЯДКЕ',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white70,
-                            letterSpacing: 0.6,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _cleanupCandidates.isNotEmpty
-                              ? 'Можно освободить ${formatBytes(cleanupSize)}'
-                              : 'Ненужных файлов не найдено',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                          ),
-                        ),
-                        if (_cleanupCandidates.isNotEmpty)
-                          Text(
-                            pluralRu(_cleanupCandidates.length, 'кандидат на очистку', 'кандидата на очистку', 'кандидатов на очистку'),
-                            style: const TextStyle(fontSize: 12, color: Colors.white70),
-                          ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.chevron_right_rounded, color: Colors.white, size: 28),
-                ],
-              ),
-            ),
-          ),
-
-          const SizedBox(height: 20),
-
-          // Категории
-          const Text('Категории', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-          const SizedBox(height: 10),
-          GridView.builder(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 3,
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 0.96,
-            ),
-            itemCount: categories.length,
-            itemBuilder: (_, i) {
-              final (cat, label, pal) = categories[i];
-              final items = _allIndexedFiles.where((f) => f.category == cat).toList();
-              final total = items.fold<int>(0, (s, f) => s + f.sizeBytes);
-              return GestureDetector(
-                onTap: () {
-                  setState(() {
-                    _activeCategoryFilter = cat;
-                    _tabIndex = 1;
-                  });
-                },
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: cardBg,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(color: pal.primary.withAlpha(55)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              color: pal.primary.withAlpha(32),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(categoryIcon(cat), color: pal.primary, size: 20),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: pal.primary.withAlpha(28),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '${items.length}',
-                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: pal.primary),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(label, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-                          Text(
-                            formatBytes(total),
-                            style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-
-          if (_rootFolders.isNotEmpty) ...[
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text('Цветные папки', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-                TextButton(
-                  onPressed: () => _jumpToFolder(_storage.rootPath),
-                  child: const Text('Все →'),
-                ),
-              ],
-            ),
-            SizedBox(
-              height: 112,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: math.min(_rootFolders.length, 10),
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, i) {
-                  final folder = _rootFolders[i];
-                  final pal = _colorForItem(folder);
-                  return GestureDetector(
-                    onTap: () => _openItem(folder),
-                    onLongPress: () => _showItemActionsSheet(folder),
-                    child: Container(
-                      width: 118,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: cardBg,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: pal.primary.withAlpha(60)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(13),
-                              gradient: LinearGradient(colors: [pal.primary, pal.secondary]),
-                            ),
-                            child: const Icon(Icons.folder_rounded, color: Colors.white, size: 22),
-                          ),
-                          Text(
-                            folder.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-
-          const SizedBox(height: 20),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text('Последние загрузки', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
-              TextButton(
-                onPressed: () => setState(() => _tabIndex = 2),
-                child: const Text('Все →'),
-              ),
-            ],
-          ),
-          if (_recentDownloads.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(20)),
-              child: Text(
-                _isIndexing ? 'Сканируем загрузки...' : 'Недавних загрузок пока нет',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey.shade500),
-              ),
-            )
-          else
-            ..._recentDownloads.take(4).map((f) => _buildFileListTile(f, isDark)),
-        ],
-      ),
-    );
-  }
-
-  /* ==========================================================================
-     ВКЛАДКА 2: ПРОВОДНИК ФАЙЛОВ И ПАПОК
-     ========================================================================== */
-
-  Widget _buildFilesTab(bool isDark) {
-    final List<ExplorerItem> items = _activeCategoryFilter != null
-        ? _sortItems(_allIndexedFiles.where((f) => f.category == _activeCategoryFilter).toList())
-        : _sortItems(_currentEntries);
-
-    return Column(
-      children: [
-        // Хлебные крошки или заголовок категории
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-          child: _activeCategoryFilter != null
-              ? _buildCategoryBanner(_activeCategoryFilter!, items)
-              : _buildBreadcrumbs(isDark),
-        ),
-
-        // Панель сортировки и переключения Сетка/Список
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-          child: Row(
-            children: [
-              _sortChip('Имя', 'name', isDark),
-              const SizedBox(width: 6),
-              _sortChip('Дата', 'date', isDark),
-              const SizedBox(width: 6),
-              _sortChip('Размер', 'size', isDark),
-              const Spacer(),
-              Container(
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF161B26) : Colors.white,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.grid_view_rounded,
-                        size: 20,
-                        color: _isGridView ? const Color(0xFF4F46E5) : Colors.grey,
-                      ),
-                      onPressed: () => setState(() => _isGridView = true),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        Icons.view_list_rounded,
-                        size: 20,
-                        color: !_isGridView ? const Color(0xFF4F46E5) : Colors.grey,
-                      ),
-                      onPressed: () => setState(() => _isGridView = false),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-
-        // Список или сетка
-        Expanded(
-          child: items.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.folder_open_rounded, size: 56, color: Colors.grey.withAlpha(110)),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Здесь пока пусто',
-                        style: TextStyle(fontWeight: FontWeight.w700, color: Colors.grey.shade500),
-                      ),
-                    ],
-                  ),
-                )
-              : _isGridView
-                  ? GridView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 2,
-                        mainAxisSpacing: 10,
-                        crossAxisSpacing: 10,
-                        childAspectRatio: 1.25,
-                      ),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) => _buildFileGridCard(items[i], isDark),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 90),
-                      itemCount: items.length,
-                      itemBuilder: (_, i) => _buildFileListTile(items[i], isDark),
-                    ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCategoryBanner(FileCategory cat, List<ExplorerItem> items) {
-    final pal = defaultCategoryPalette(cat, '');
-    final names = {
-      FileCategory.image: 'Фотографии',
-      FileCategory.video: 'Видеозаписи',
-      FileCategory.audio: 'Аудио и музыка',
-      FileCategory.doc: 'Документы',
-      FileCategory.archive: 'Архивы',
-      FileCategory.apk: 'Установочные APK',
+    const native = {
+      prompt: cleanPrompt,
+      input_assets: ids,
+      aspect_ratio: aspectRatio,
+      duration,
+      resolution_name: resolutionName,
+      skip_audio: false,
+      model_name: 'imagine-video-gen',
     };
-    final total = items.fold<int>(0, (s, e) => s + e.sizeBytes);
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        gradient: LinearGradient(colors: [pal.primary, pal.secondary]),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            onPressed: () => setState(() {
-              _activeCategoryFilter = null;
-              _tabIndex = 0;
-            }),
-            style: IconButton.styleFrom(backgroundColor: Colors.white.withAlpha(48)),
-            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  names[cat] ?? 'Категория',
-                  style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900),
-                ),
-                Text(
-                  '${pluralRu(items.length, 'файл', 'файла', 'файлов')} • ${formatBytes(total)}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
-          Icon(categoryIcon(cat), color: Colors.white, size: 28),
-        ],
-      ),
-    );
+    if (!isRef) native.mode = 'custom';
+
+    const srcIds = new Set(ids);
+    const initId = 'evt_init_' + rid();
+    const reqId = crypto.randomUUID();
+    let sessionId = null, convId = null, responseId = null;
+    let vidId = null, vidUrl = null, submitted = false, doneFlag = false;
+
+    await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`wss://grok.com/ws/mgw/?uid=${encodeURIComponent(userId)}`);
+      activeWs = ws;
+
+      const hb = setInterval(() => {
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ event: { type: 'ping', event_id: 'evt_hb_' + rid() } }));
+        }
+      }, 3000);
+
+      // Для длинных роликов (10–15 с) даём увеличенный таймаут
+      const timeoutMs = duration >= 10 ? 240000 : 180000;
+      const timer = setTimeout(
+        () => finish(new Error(`Таймаут генерации (${Math.round(timeoutMs / 1000)} с).`)),
+        timeoutMs
+      );
+
+      let finished = false;
+      function finish(err) {
+        if (finished) return;
+        finished = true;
+        clearInterval(hb);
+        clearTimeout(timer);
+        if (activeWs === ws) activeWs = null;
+        try { if (ws.readyState < 2) ws.close(); } catch {}
+        err ? reject(err) : resolve();
+      }
+
+      function inspectCard(card) {
+        const c = extractChunk(card);
+        if (!c) return;
+        const aid = c.videoUuid || c.video_uuid;
+        if (aid && !srcIds.has(aid)) vidId = aid;
+        if (c.moderated === true) return finish(new Error('Отклонено модерацией Grok.'));
+        const rej = c.rejection_reason ?? c.rejectionReason;
+        if (rej !== undefined && rej !== null && rej !== 0 && rej !== '' && rej !== 'MEDIA_REJECTION_REASON_UNSPECIFIED') {
+          return finish(new Error(`Отклонено: ${rej}`));
+        }
+        if (c.systemErrCode) return finish(new Error(String(c.systemErrCode)));
+        if (typeof c.progress === 'number') onProgress(Math.min(100, Math.max(0, c.progress)));
+        if ((c.progress ?? 0) >= 100 || c.is_final || c.isFinal) {
+          const u = safeVideoUrl(c.video_url || c.videoUrl);
+          if (u && !srcIds.has(aid)) vidUrl = u;
+        }
+      }
+
+      ws.onopen = () => {
+        if (cancelRequested) return finish(new Error('Отменено пользователем.'));
+        ws.send(JSON.stringify({
+          event: {
+            type: 'session.create',
+            event_id: initId,
+            session: {
+              model: 'imagine-video-gen',
+              x_grok: {
+                protocol_capabilities: ['conversation_attached', 'custom_methods_v1', 'workspace_servers_v1'],
+                use_chunk: true,
+                accept_interleaved_phases: true,
+                enable_image_generation: true,
+                enable_side_by_side: false,
+                disable_artifact: true,
+                disable_text_follow_ups: true,
+              },
+            },
+          },
+        }));
+      };
+
+      ws.onerror = () => finish(new Error(cancelRequested ? 'Отменено пользователем.' : 'Ошибка WebSocket.'));
+      ws.onclose = () => {
+        if (!doneFlag) {
+          finish(new Error(cancelRequested ? 'Отменено пользователем.' : 'Соединение закрылось до завершения.'));
+        }
+      };
+
+      ws.onmessage = (e) => {
+        let env;
+        try { env = JSON.parse(e.data); } catch { return; }
+        const ev = env?.event;
+        if (!ev) return;
+
+        if (ev.type === 'session.created' && ev.client_event_id === initId && env.session_id) {
+          sessionId = env.session_id;
+          return;
+        }
+
+        if (sessionId && env.session_id === sessionId && ev.type === 'conversation.attached') {
+          convId = ev.conversation?.id;
+          if (!convId) return finish(new Error('Нет id разговора.'));
+          if (!submitted) {
+            submitted = true;
+            ws.send(JSON.stringify({
+              session_id: sessionId,
+              event: {
+                type: 'response.create',
+                event_id: 'evt_studio_' + reqId,
+                item: {
+                  type: 'message',
+                  role: 'user',
+                  x_grok: {
+                    client_message_id: reqId,
+                    input_chunks: [
+                      { text: { text: cleanPrompt } },
+                      { media_gen: isRef ? { reference_to_video: native } : { image_to_video: native } },
+                    ],
+                  },
+                },
+              },
+            }));
+          }
+          return;
+        }
+
+        if (ev.type === 'error' && (!env.session_id || env.session_id === sessionId)) {
+          return finish(new Error(errText(ev.error || env)));
+        }
+        if (sessionId && env.session_id !== sessionId) return;
+
+        if (ev.type === 'response.created') {
+          if (!responseId) responseId = ev.response?.id;
+          return;
+        }
+        const r = ev.response_id || ev.response?.id;
+        if (responseId && r && r !== responseId) return;
+
+        if (ev.type === 'response.chunk') {
+          inspectCard(ev.chunk);
+        } else if (ev.type === 'response.grok.output') {
+          inspectCard(ev.output?.card_attachment);
+          if (ev.output?.stream_error) {
+            return finish(new Error(errText(ev.output.stream_error)));
+          }
+        } else if (ev.type === 'response.done') {
+          doneFlag = true;
+          const st = ev.response?.status;
+          if (st !== 'completed') return finish(new Error(`Генерация завершилась со статусом ${st}.`));
+          finish();
+        } else if (ev.type === 'session.ended') {
+          if (!doneFlag) finish(new Error('Сессия закрылась раньше времени.'));
+        }
+      };
+    });
+
+    if (cancelRequested) throw new Error('Отменено пользователем.');
+
+    if (!vidUrl && convId && responseId) {
+      const hist = await fetchHistoryUrl(convId, responseId, srcIds);
+      if (hist) { vidId = hist.id || vidId; vidUrl = hist.url; }
+    }
+    if (!vidUrl) throw new Error('Генерация завершилась, но ссылки на видео нет.');
+
+    return {
+      id: vidId || `${Date.now()}_${rid().slice(0, 6)}`,
+      url: vidUrl,
+      prompt,
+      createdAt: Date.now(),
+      deletedAt: null,
+      meta: {
+        mode: isRef ? 'Референс' : 'Первый кадр',
+        res: resolutionName,
+        dur: `${duration}с`,
+        ar: aspectRatio,
+      },
+      // Снимок всех исходных параметров и изображений для быстрого повтора генерации
+      params: {
+        mode: isRef ? 'ref' : 'first',
+        res: resolutionName,
+        dur: String(duration),
+        ar: aspectRatio,
+        prompt,
+        files: {
+          first: sourceFiles?.first || null,
+          second: isRef ? (sourceFiles?.second || null) : null,
+        },
+      },
+    };
   }
 
-  Widget _buildBreadcrumbs(bool isDark) {
-    final root = _storage.rootPath;
-    final rel = _currentPath.startsWith(root)
-        ? _currentPath.substring(root.length)
-        : '';
-    final parts = rel.split('/').where((s) => s.isNotEmpty).toList();
-
-    return SizedBox(
-      height: 36,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          _crumbChip('Память', root, parts.isEmpty, isDark),
-          for (int i = 0; i < parts.length; i++) ...[
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 4),
-              child: Icon(Icons.chevron_right_rounded, size: 18, color: Colors.grey),
-            ),
-            _crumbChip(
-              parts[i],
-              '$root/${parts.sublist(0, i + 1).join('/')}',
-              i == parts.length - 1,
-              isDark,
-            ),
-          ],
-        ],
-      ),
-    );
+  // Ждём готовности DOM на случай раннего запуска
+  if (!document.head || !document.body) {
+    await new Promise((resolve) => {
+      document.addEventListener('DOMContentLoaded', resolve, { once: true });
+    });
   }
+  if (document.getElementById('sgs-root')) return;
 
-  Widget _crumbChip(String label, String path, bool active, bool isDark) {
-    return GestureDetector(
-      onTap: () => _loadDirectory(path),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active
-              ? const Color(0xFF4F46E5)
-              : (isDark ? const Color(0xFF161B26) : Colors.white),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? Colors.white : null,
-          ),
-        ),
-      ),
-    );
-  }
+  // ---------- Стили интерфейса ----------
+  const style = document.createElement('style');
+  style.id = 'sgs-styles';
+  style.textContent = `
+    #sgs-root {
+      --bg: #0b0d12;
+      --surface: #131620;
+      --surface-2: #1a1f2e;
+      --surface-hover: #22283a;
+      --border: rgba(255, 255, 255, 0.09);
+      --border-strong: rgba(255, 255, 255, 0.18);
+      --text: #f3f5f9;
+      --text-muted: #949eb3;
+      --accent: #6366f1;
+      --accent-2: #8b5cf6;
+      --accent-soft: rgba(99, 102, 241, 0.16);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.14);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.14);
+      --warn: #f59e0b;
+      --shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
 
-  Widget _sortChip(String label, String key, bool isDark) {
-    final active = _sortBy == key;
-    return GestureDetector(
-      onTap: () => setState(() => _sortBy = key),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: active
-              ? (isDark ? Colors.white : const Color(0xFF0F172A))
-              : (isDark ? const Color(0xFF161B26) : Colors.white),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-            color: active ? (isDark ? Colors.black : Colors.white) : Colors.grey.shade500,
-          ),
-        ),
-      ),
-    );
-  }
+      position: fixed;
+      inset: 0;
+      z-index: 999999;
+      background:
+        radial-gradient(900px 500px at 10% -10%, rgba(99, 102, 241, 0.14), transparent 60%),
+        radial-gradient(700px 420px at 95% 0%, rgba(139, 92, 246, 0.12), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      box-sizing: border-box;
+    }
 
-  Widget _buildFileGridCard(ExplorerItem item, bool isDark) {
-    final pal = _colorForItem(item);
-    return GestureDetector(
-      onTap: () => _openItem(item),
-      onLongPress: () => _showItemActionsSheet(item),
-      child: Container(
-        padding: const EdgeInsets.all(13),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF161B26) : Colors.white,
-          borderRadius: BorderRadius.circular(22),
-          border: Border.all(
-            color: item.isDirectory ? pal.primary.withAlpha(55) : Colors.grey.withAlpha(35),
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(14),
-                    gradient: item.isDirectory
-                        ? LinearGradient(colors: [pal.primary, pal.secondary])
-                        : null,
-                    color: item.isDirectory ? null : pal.primary.withAlpha(32),
-                  ),
-                  child: Icon(
-                    categoryIcon(item.category),
-                    color: item.isDirectory ? Colors.white : pal.primary,
-                    size: 23,
-                  ),
-                ),
-                InkWell(
-                  onTap: () => _showItemActionsSheet(item),
-                  borderRadius: BorderRadius.circular(10),
-                  child: const Padding(
-                    padding: EdgeInsets.all(4),
-                    child: Icon(Icons.more_vert_rounded, size: 19, color: Colors.grey),
-                  ),
-                ),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  item.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  item.isDirectory
-                      ? formatDateShort(item.modified)
-                      : '${formatBytes(item.sizeBytes)} • ${formatDateShort(item.modified)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+    #sgs-root[data-theme="light"] {
+      --bg: #f4f6fa;
+      --surface: #ffffff;
+      --surface-2: #f0f3f8;
+      --surface-hover: #e5eaf3;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
+      --text: #0f172a;
+      --text-muted: #5a657b;
+      --accent: #4f46e5;
+      --accent-2: #7c3aed;
+      --accent-soft: rgba(79, 70, 229, 0.11);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.1);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+    }
 
-  Widget _buildFileListTile(ExplorerItem item, bool isDark) {
-    final pal = _colorForItem(item);
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF161B26) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.grey.withAlpha(30)),
-      ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        onTap: () => _openItem(item),
-        onLongPress: () => _showItemActionsSheet(item),
-        leading: Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
-            gradient: item.isDirectory
-                ? LinearGradient(colors: [pal.primary, pal.secondary])
-                : null,
-            color: item.isDirectory ? null : pal.primary.withAlpha(32),
-          ),
-          child: Icon(
-            categoryIcon(item.category),
-            color: item.isDirectory ? Colors.white : pal.primary,
-            size: 22,
-          ),
-        ),
-        title: Text(
-          item.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-        ),
-        subtitle: Text(
-          item.isDirectory
-              ? formatDateShort(item.modified)
-              : '${formatBytes(item.sizeBytes)} • ${formatDateShort(item.modified)}',
-          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
-        ),
-        trailing: IconButton(
-          icon: const Icon(Icons.more_vert_rounded, size: 20, color: Colors.grey),
-          onPressed: () => _showItemActionsSheet(item),
-        ),
-      ),
-    );
-  }
+    #sgs-root *, #sgs-root *::before, #sgs-root *::after {
+      box-sizing: border-box;
+    }
 
-  /* ==========================================================================
-     ВКЛАДКА 3: ПОСЛЕДНИЕ ЗАГРУЗКИ
-     ========================================================================== */
+    /* Шапка */
+    .sgs-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      flex-shrink: 0;
+    }
 
-  Widget _buildDownloadsTab(bool isDark) {
-    final totalBytes = _recentDownloads.fold<int>(0, (s, f) => s + f.sizeBytes);
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    .sgs-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
 
-    final todayList = <ExplorerItem>[];
-    final yesterdayList = <ExplorerItem>[];
-    final weekList = <ExplorerItem>[];
-    final olderList = <ExplorerItem>[];
+    .sgs-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-size: 15px;
+      box-shadow: 0 4px 14px rgba(99, 102, 241, 0.35);
+    }
 
-    for (final item in _recentDownloads) {
-      final d = DateTime(item.modified.year, item.modified.month, item.modified.day);
-      final diff = today.difference(d).inDays;
-      if (diff <= 0) {
-        todayList.add(item);
-      } else if (diff == 1) {
-        yesterdayList.add(item);
-      } else if (diff <= 7) {
-        weekList.add(item);
-      } else {
-        olderList.add(item);
+    .sgs-header-right {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .sgs-auth-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .sgs-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warn);
+      flex-shrink: 0;
+    }
+    .sgs-dot.ok { background: var(--success); box-shadow: 0 0 8px rgba(34, 197, 94, 0.6); }
+    .sgs-dot.err { background: var(--danger); }
+
+    .sgs-icon-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, transform 0.1s;
+    }
+    .sgs-icon-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+    .sgs-icon-btn:active { transform: scale(0.98); }
+
+    /* Рабочая область */
+    .sgs-body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(380px, 470px) 1fr;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    @media (max-width: 960px) {
+      .sgs-body {
+        grid-template-columns: 1fr;
+        overflow-y: auto;
       }
     }
 
-    return RefreshIndicator(
-      onRefresh: _loadAllData,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              gradient: const LinearGradient(
-                colors: [Color(0xFF06B6D4), Color(0xFF2563EB)],
-              ),
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'ИСТОРИЯ СКАЧИВАНИЙ',
-                        style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white70),
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Последние загрузки',
-                        style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: Colors.white),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        '${pluralRu(_recentDownloads.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
-                        style: const TextStyle(fontSize: 12.5, color: Colors.white70),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(48),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Icon(Icons.download_rounded, color: Colors.white, size: 26),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (_recentDownloads.isEmpty)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 48),
-                child: Text(
-                  'В папке «Загрузки» пока нет файлов',
-                  style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.w600),
-                ),
-              ),
-            )
-          else ...[
-            if (todayList.isNotEmpty) ..._buildDownloadGroup('Сегодня', todayList, isDark),
-            if (yesterdayList.isNotEmpty) ..._buildDownloadGroup('Вчера', yesterdayList, isDark),
-            if (weekList.isNotEmpty) ..._buildDownloadGroup('На этой неделе', weekList, isDark),
-            if (olderList.isNotEmpty) ..._buildDownloadGroup('Ранее', olderList.take(40).toList(), isDark),
-          ],
-        ],
-      ),
-    );
+    /* Левая колонка — управление */
+    .sgs-sidebar {
+      padding: 18px 20px 24px;
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+      overflow-anchor: none;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      background: var(--surface);
+    }
+
+    .sgs-section-label {
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Сегментированный переключатель режимов */
+    .sgs-tabs {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 4px;
+      padding: 4px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .sgs-tab {
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      padding: 8px 10px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sgs-tab:hover { color: var(--text); }
+    .sgs-tab.active {
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.35);
+    }
+
+    /* Зоны загрузки изображений */
+    .sgs-drop-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      position: relative;
+      align-items: stretch;
+    }
+    .sgs-drop-grid.dual {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .sgs-dropzone {
+      position: relative;
+      min-height: 146px;
+      border-radius: 13px;
+      border: 1.5px dashed var(--border-strong);
+      background: var(--surface-2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }
+    .sgs-dropzone:hover,
+    .sgs-dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .sgs-dropzone.has-file {
+      border-style: solid;
+      border-color: var(--border-strong);
+      background: #080a0f;
+    }
+    .sgs-dropzone input[type="file"] {
+      display: none !important;
+    }
+
+    .sgs-drop-empty {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px 12px;
+      gap: 4px;
+      pointer-events: none;
+    }
+    .sgs-dropzone.has-file .sgs-drop-empty {
+      display: none;
+    }
+    .sgs-drop-icon {
+      font-size: 24px;
+      line-height: 1;
+      margin-bottom: 4px;
+    }
+    .sgs-drop-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .sgs-drop-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .sgs-preview-wrap {
+      display: none;
+      position: relative;
+      width: 100%;
+      height: 156px;
+    }
+    .sgs-dropzone.has-file .sgs-preview-wrap {
+      display: block;
+    }
+    .sgs-preview-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .sgs-preview-tag {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(11, 13, 18, 0.78);
+      backdrop-filter: blur(4px);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+    .sgs-clear-img {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(11, 13, 18, 0.8);
+      color: #fff;
+      font-size: 15px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .sgs-clear-img:hover {
+      background: var(--danger);
+      border-color: var(--danger);
+    }
+    .sgs-preview-bar {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 18px 8px 6px;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.82), transparent);
+      color: #e5e7eb;
+      font-size: 11px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sgs-swap-btn {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 3;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 14px;
+      place-items: center;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      transition: background 0.15s, transform 0.15s;
+    }
+    .sgs-swap-btn:hover {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+      transform: translate(-50%, -50%) scale(1.06);
+    }
+
+    /* Кнопки-пилюли параметров */
+    .sgs-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .sgs-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 7px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+    .sgs-pill:hover {
+      background: var(--surface-hover);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .sgs-pill.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--text);
+    }
+    .sgs-badge-hd {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      letter-spacing: 0.03em;
+    }
+
+    /* Блок повторов */
+    .sgs-control-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      min-height: 40px;
+    }
+    .sgs-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .sgs-step-btn {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 15px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .sgs-step-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+    }
+
+    /* Промпт */
+    .sgs-prompt-tools {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .sgs-chip-btn {
+      padding: 2px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .sgs-chip-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+    }
+    .sgs-textarea {
+      width: 100%;
+      min-height: 112px;
+      resize: vertical;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13.5px;
+      line-height: 1.45;
+      outline: none;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .sgs-textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+    .sgs-textarea::placeholder {
+      color: var(--text-muted);
+      opacity: 0.8;
+    }
+    .sgs-help {
+      margin-top: 6px;
+      font-size: 12px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* Кнопки запуска и отмены */
+    .sgs-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .sgs-primary-btn {
+      flex: 1;
+      padding: 11px 16px;
+      border-radius: 11px;
+      border: 0;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      color: #fff;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 20px rgba(99, 102, 241, 0.34);
+      transition: filter 0.15s, transform 0.1s, opacity 0.15s, box-shadow 0.2s;
+    }
+    .sgs-primary-btn:hover:not(:disabled) { filter: brightness(1.08); }
+    .sgs-primary-btn:active:not(:disabled) { transform: scale(0.99); }
+    .sgs-primary-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .sgs-primary-btn.pulse {
+      box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.45), 0 8px 24px rgba(99, 102, 241, 0.5);
+    }
+
+    .sgs-stop-btn {
+      display: none;
+      padding: 11px 14px;
+      border-radius: 11px;
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .sgs-stop-btn.show { display: inline-flex; align-items: center; }
+    .sgs-stop-btn:hover {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    /* Статус и прогресс-бар */
+    .sgs-status-box {
+      display: none;
+      padding: 10px 12px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      font-size: 12.5px;
+      color: var(--text);
+      word-break: break-word;
+    }
+    .sgs-status-box.show { display: block; }
+    .sgs-status-box.error {
+      border-color: rgba(239, 68, 68, 0.45);
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+    .sgs-progress-track {
+      display: none;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface);
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .sgs-progress-track.show { display: block; }
+    .sgs-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--accent), var(--accent-2));
+      transition: width 0.25s ease;
+    }
+
+    /* Правая колонка — галерея */
+    .sgs-main {
+      padding: 18px 22px 28px;
+      overflow-y: auto;
+      overflow-anchor: none;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+    .sgs-gallery-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .sgs-gal-tabs {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 11px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .sgs-gal-tab {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 0;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+    .sgs-gal-tab:hover { color: var(--text); }
+    .sgs-gal-tab.active {
+      background: var(--accent-soft);
+      color: var(--text);
+    }
+    .sgs-count-badge {
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .sgs-gal-tab.active .sgs-count-badge {
+      border-color: rgba(99, 102, 241, 0.35);
+      color: var(--text);
+    }
+
+    .sgs-empty {
+      flex: 1;
+      min-height: 280px;
+      border-radius: 16px;
+      border: 1.5px dashed var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 28px;
+      gap: 8px;
+      color: var(--text-muted);
+    }
+    .sgs-empty-icon {
+      font-size: 36px;
+      margin-bottom: 4px;
+    }
+
+    .sgs-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 16px;
+      align-items: start;
+    }
+    .sgs-card {
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      overflow: hidden;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+    }
+    .sgs-card video {
+      width: 100%;
+      max-height: 360px;
+      background: #000;
+      display: block;
+    }
+    .sgs-card-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .sgs-card-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .sgs-tag {
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+    .sgs-tag.trash-timer {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.32);
+      color: var(--danger);
+    }
+    .sgs-card-prompt {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .sgs-card-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+    .sgs-card-btn {
+      padding: 7px 8px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .sgs-card-btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .sgs-card-btn.primary {
+      background: var(--accent-soft);
+      border-color: rgba(99, 102, 241, 0.35);
+      color: var(--text);
+    }
+    .sgs-card-btn.repeat {
+      background: rgba(139, 92, 246, 0.14);
+      border-color: rgba(139, 92, 246, 0.38);
+      color: var(--text);
+    }
+    .sgs-card-btn.repeat:hover {
+      background: rgba(139, 92, 246, 0.24);
+      border-color: var(--accent-2);
+    }
+    .sgs-card-btn.restore {
+      background: var(--success-soft);
+      border-color: rgba(34, 197, 94, 0.38);
+      color: var(--success);
+    }
+    .sgs-card-btn.restore:hover {
+      background: rgba(34, 197, 94, 0.24);
+      border-color: var(--success);
+    }
+    .sgs-card-btn.danger:hover {
+      background: var(--danger-soft);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: var(--danger);
+    }
+
+    /* Плавающая кнопка разворачивания */
+    #sgs-fab {
+      position: fixed;
+      bottom: 18px;
+      right: 18px;
+      z-index: 999999;
+      padding: 10px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: linear-gradient(135deg, #6366f1, #8b5cf6);
+      color: #fff;
+      font: 600 13px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      cursor: pointer;
+      box-shadow: 0 10px 28px rgba(99, 102, 241, 0.42);
+      display: none;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.15s, filter 0.15s;
+    }
+    #sgs-fab:hover { filter: brightness(1.08); transform: translateY(-1px); }
+    #sgs-fab.show { display: inline-flex; }
+  `;
+  document.head.appendChild(style);
+
+  // ---------- Разметка интерфейса ----------
+  const root = document.createElement('div');
+  root.id = 'sgs-root';
+  root.dataset.theme = currentTheme;
+
+  root.innerHTML = `
+    <header class="sgs-header">
+      <div class="sgs-brand">
+        <div class="sgs-logo">🎬</div>
+        <span>Grok Video Studio</span>
+      </div>
+      <div class="sgs-header-right">
+        <div class="sgs-auth-pill">
+          <span id="sgs-dot" class="sgs-dot"></span>
+          <span id="sgs-auth">Проверка сессии...</span>
+        </div>
+        <button id="sgs-theme" class="sgs-icon-btn" type="button" title="Сменить тему">☀️</button>
+        <button id="sgs-hide" class="sgs-icon-btn" type="button">Показать Grok</button>
+      </div>
+    </header>
+
+    <div class="sgs-body">
+      <aside class="sgs-sidebar" id="sgs-sidebar">
+        <!-- Режим -->
+        <div>
+          <div class="sgs-section-label"><span>Режим генерации</span></div>
+          <div class="sgs-tabs" id="sgs-modes">
+            <button type="button" class="sgs-tab" data-mode="first">Первый кадр</button>
+            <button type="button" class="sgs-tab" data-mode="ref">Референс (база + реф)</button>
+          </div>
+        </div>
+
+        <!-- Картинки -->
+        <div id="sgs-img-section">
+          <div class="sgs-section-label">
+            <span id="sgs-img-heading">Первый кадр</span>
+            <span style="font-weight:400;text-transform:none;letter-spacing:0;">Клик, Drag & Drop или Ctrl+V</span>
+          </div>
+          <div class="sgs-drop-grid" id="sgs-drop-grid">
+            <div class="sgs-dropzone" id="sgs-drop-1" data-slot="first">
+              <input id="sgs-file-1" type="file" accept="image/*">
+              <div class="sgs-drop-empty">
+                <div class="sgs-drop-icon">🖼️</div>
+                <div class="sgs-drop-title" id="sgs-drop-1-title">Первый кадр</div>
+                <div class="sgs-drop-sub">Нажмите или перетащите</div>
+              </div>
+              <div class="sgs-preview-wrap">
+                <img class="sgs-preview-img" id="sgs-prev-1" alt="">
+                <span class="sgs-preview-tag" id="sgs-tag-1">Первый кадр</span>
+                <button type="button" class="sgs-clear-img" data-clear="first" title="Удалить">×</button>
+                <div class="sgs-preview-bar"><span id="sgs-meta-1"></span></div>
+              </div>
+            </div>
+
+            <button type="button" id="sgs-swap" class="sgs-swap-btn" title="Поменять картинки местами" style="display:none;">⇄</button>
+
+            <div class="sgs-dropzone" id="sgs-drop-2" data-slot="second" style="display:none;">
+              <input id="sgs-file-2" type="file" accept="image/*">
+              <div class="sgs-drop-empty">
+                <div class="sgs-drop-icon">🎞️</div>
+                <div class="sgs-drop-title" id="sgs-drop-2-title">Референс (@Image2)</div>
+                <div class="sgs-drop-sub">Нажмите или перетащите</div>
+              </div>
+              <div class="sgs-preview-wrap">
+                <img class="sgs-preview-img" id="sgs-prev-2" alt="">
+                <span class="sgs-preview-tag" id="sgs-tag-2">@Image2</span>
+                <button type="button" class="sgs-clear-img" data-clear="second" title="Удалить">×</button>
+                <div class="sgs-preview-bar"><span id="sgs-meta-2"></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Качество -->
+        <div>
+          <div class="sgs-section-label"><span>Качество видео</span></div>
+          <div class="sgs-pills" id="sgs-res-pills">
+            <button type="button" class="sgs-pill" data-res="480p">480p</button>
+            <button type="button" class="sgs-pill" data-res="720p">720p <span class="sgs-badge-hd">HD</span></button>
+          </div>
+        </div>
+
+        <!-- Длительность -->
+        <div>
+          <div class="sgs-section-label"><span>Длительность</span></div>
+          <div class="sgs-pills" id="sgs-dur-pills">
+            <button type="button" class="sgs-pill" data-dur="5">5 с</button>
+            <button type="button" class="sgs-pill" data-dur="6">6 с</button>
+            <button type="button" class="sgs-pill" data-dur="8">8 с</button>
+            <button type="button" class="sgs-pill" data-dur="10">10 с</button>
+            <button type="button" class="sgs-pill" data-dur="15">15 с</button>
+          </div>
+        </div>
+
+        <!-- Формат -->
+        <div>
+          <div class="sgs-section-label"><span>Соотношение сторон</span></div>
+          <div class="sgs-pills" id="sgs-ar-pills">
+            <button type="button" class="sgs-pill" data-ar="2:3">2:3</button>
+            <button type="button" class="sgs-pill" data-ar="16:9">16:9</button>
+            <button type="button" class="sgs-pill" data-ar="1:1">1:1</button>
+            <button type="button" class="sgs-pill" data-ar="9:16">9:16</button>
+            <button type="button" class="sgs-pill" data-ar="3:2">3:2</button>
+          </div>
+        </div>
+
+        <!-- Повторы -->
+        <div>
+          <div class="sgs-section-label"><span>Повторов</span></div>
+          <div class="sgs-control-box">
+            <span style="font-size:12.5px;color:var(--text-muted);">Количество генераций в серии</span>
+            <div class="sgs-stepper">
+              <button type="button" class="sgs-step-btn" id="sgs-n-minus">−</button>
+              <span id="sgs-n-val" style="min-width:18px;text-align:center;font-weight:700;">1</span>
+              <button type="button" class="sgs-step-btn" id="sgs-n-plus">+</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Промпт -->
+        <div>
+          <div class="sgs-section-label">
+            <span>Промпт</span>
+            <div class="sgs-prompt-tools">
+              <button type="button" class="sgs-chip-btn" id="sgs-ins-1" style="display:none;">+ @Image1</button>
+              <button type="button" class="sgs-chip-btn" id="sgs-ins-2" style="display:none;">+ @Image2</button>
+              <span id="sgs-char-count" style="font-weight:400;text-transform:none;letter-spacing:0;">0</span>
+            </div>
+          </div>
+          <textarea id="sgs-p" class="sgs-textarea" placeholder="Опишите движение камеры, действия и атмосферу... (Ctrl+Enter для запуска)"></textarea>
+          <div id="sgs-help" class="sgs-help"></div>
+        </div>
+
+        <!-- Запуск -->
+        <div class="sgs-actions">
+          <button id="sgs-g" class="sgs-primary-btn" type="button">✨ Сгенерировать</button>
+          <button id="sgs-stop" class="sgs-stop-btn" type="button">Стоп</button>
+        </div>
+
+        <!-- Статус и прогресс -->
+        <div id="sgs-status-box" class="sgs-status-box">
+          <div id="sgs-s"></div>
+          <div id="sgs-prog-track" class="sgs-progress-track">
+            <div id="sgs-prog-fill" class="sgs-progress-fill"></div>
+          </div>
+        </div>
+      </aside>
+
+      <main class="sgs-main" id="sgs-main">
+        <div class="sgs-gallery-head">
+          <div class="sgs-gal-tabs">
+            <button type="button" id="sgs-tab-results" class="sgs-gal-tab active">
+              <span>Результаты (24ч)</span>
+              <span id="sgs-gal-count" class="sgs-count-badge">0</span>
+            </button>
+            <button type="button" id="sgs-tab-trash" class="sgs-gal-tab">
+              <span>🗑️ Корзина (1ч)</span>
+              <span id="sgs-trash-count" class="sgs-count-badge">0</span>
+            </button>
+          </div>
+          <button id="sgs-clear-all" class="sgs-icon-btn" type="button" style="display:none;">Очистить всё</button>
+        </div>
+
+        <div id="sgs-empty" class="sgs-empty">
+          <div id="sgs-empty-icon" class="sgs-empty-icon">🎥</div>
+          <div id="sgs-empty-title" style="font-weight:600;color:var(--text);font-size:15px;">Здесь появятся ваши видео</div>
+          <div id="sgs-empty-sub" style="max-width:360px;font-size:13px;">
+            Выберите режим, загрузите изображение, укажите настройки и нажмите «Сгенерировать».
+          </div>
+        </div>
+
+        <div id="sgs-gal" class="sgs-grid"></div>
+      </main>
+    </div>
+  `;
+
+  const fab = document.createElement('button');
+  fab.id = 'sgs-fab';
+  fab.type = 'button';
+  fab.textContent = '🎬 Video Studio';
+
+  document.body.appendChild(root);
+  document.body.appendChild(fab);
+
+  const $ = (id) => root.querySelector('#' + id);
+  let repeatCount = 1;
+
+  // ---------- Обновление UI ----------
+  function setStatus(text, { isError = false, progress = null } = {}) {
+    const box = $('sgs-status-box');
+    const txt = $('sgs-s');
+    const track = $('sgs-prog-track');
+    const fill = $('sgs-prog-fill');
+
+    if (!text) {
+      box.classList.remove('show', 'error');
+      track.classList.remove('show');
+      fab.textContent = '🎬 Video Studio';
+      return;
+    }
+
+    box.classList.add('show');
+    box.classList.toggle('error', isError);
+    txt.textContent = text;
+
+    if (typeof progress === 'number') {
+      track.classList.add('show');
+      fill.style.width = `${Math.min(100, Math.max(0, progress))}%`;
+      fab.textContent = `🎬 ${Math.round(progress)}%`;
+    } else {
+      track.classList.remove('show');
+      fab.textContent = busy ? '🎬 Генерация...' : '🎬 Video Studio';
+    }
   }
 
-  List<Widget> _buildDownloadGroup(String title, List<ExplorerItem> list, bool isDark) {
-    return [
-      Padding(
-        padding: const EdgeInsets.only(left: 4, top: 8, bottom: 8),
-        child: Text(
-          title.toUpperCase(),
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w800,
-            color: Colors.grey.shade500,
-            letterSpacing: 0.6,
-          ),
-        ),
-      ),
-      ...list.map((f) => _buildFileListTile(f, isDark)),
-    ];
+  function updateThemeUI() {
+    root.dataset.theme = currentTheme;
+    $('sgs-theme').textContent = currentTheme === 'dark' ? '☀️' : '🌙';
   }
 
-  /* ==========================================================================
-     ВКЛАДКА 4: УМНАЯ ОЧИСТКА С ПОДТВЕРЖДЕНИЕМ ПОЛЬЗОВАТЕЛЯ
-     ========================================================================== */
-
-  Widget _buildCleanupTab(bool isDark) {
-    final filtered = _cleanupCandidates.where((f) {
-      if (_cleanupFilter == 'all') return true;
-      return f.cleanupTag == _cleanupFilter;
-    }).toList();
-
-    final totalAvailable = _cleanupCandidates.fold<int>(0, (s, e) => s + e.sizeBytes);
-    final selectedItems = _cleanupCandidates.where((f) => _selectedCleanupPaths.contains(f.path)).toList();
-    final selectedBytes = selectedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
-    final allVisibleSelected =
-        filtered.isNotEmpty && filtered.every((f) => _selectedCleanupPaths.contains(f.path));
-
-    return Column(
-      children: [
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: _loadAllData,
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              children: [
-                // Шапка анализатора
-                Container(
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    gradient: LinearGradient(
-                      colors: _cleanupCandidates.isNotEmpty
-                          ? const [Color(0xFFE11D48), Color(0xFFDB2777), Color(0xFFF97316)]
-                          : const [Color(0xFF10B981), Color(0xFF0D9488)],
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'УМНЫЙ АНАЛИЗАТОР',
-                                  style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Colors.white70),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _cleanupCandidates.isNotEmpty ? formatBytes(totalAvailable) : 'Чисто!',
-                                  style: const TextStyle(
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w900,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                                Text(
-                                  _cleanupCandidates.isNotEmpty
-                                      ? 'Найдено ${pluralRu(_cleanupCandidates.length, 'файл', 'файла', 'файлов')}'
-                                      : (_totalFreedBytesSession > 0
-                                          ? 'Освобождено за сеанс: ${formatBytes(_totalFreedBytesSession)}'
-                                          : 'Давно неиспользуемых файлов нет'),
-                                  style: const TextStyle(fontSize: 12.5, color: Colors.white70),
-                                ),
-                              ],
-                            ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: _isIndexing ? null : _loadAllData,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white.withAlpha(50),
-                              foregroundColor: Colors.white,
-                            ),
-                            icon: const Icon(Icons.radar_rounded, size: 18),
-                            label: const Text('Скан'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withAlpha(35),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.verified_user_rounded, color: Colors.white, size: 16),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                'Ничего не удаляется само — только после вашего личного подтверждения.',
-                                style: TextStyle(fontSize: 11.5, color: Colors.white, fontWeight: FontWeight.w500),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                if (_cleanupCandidates.isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        _cleanupFilterChip('all', 'Все (${_cleanupCandidates.length})', isDark),
-                        _cleanupFilterChip('unused', 'Давно не открывались', isDark),
-                        _cleanupFilterChip('junk', 'Кэш и мусор', isDark),
-                        _cleanupFilterChip('apk', 'APK файлы', isDark),
-                        _cleanupFilterChip('large', 'Крупные >50 МБ', isDark),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      TextButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            if (allVisibleSelected) {
-                              for (final f in filtered) {
-                                _selectedCleanupPaths.remove(f.path);
-                              }
-                            } else {
-                              for (final f in filtered) {
-                                _selectedCleanupPaths.add(f.path);
-                              }
-                            }
-                          });
-                        },
-                        icon: Icon(
-                          allVisibleSelected ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
-                          size: 20,
-                        ),
-                        label: Text(allVisibleSelected ? 'Снять все' : 'Выбрать показанные'),
-                      ),
-                      Text(
-                        'Выбрано: ${selectedItems.length}',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w700),
-                      ),
-                    ],
-                  ),
-                  if (filtered.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 36),
-                      child: Center(
-                        child: Text(
-                          'В этой категории ничего не найдено',
-                          style: TextStyle(color: Colors.grey.shade500),
-                        ),
-                      ),
-                    )
-                  else
-                    ...filtered.map((item) {
-                      final checked = _selectedCleanupPaths.contains(item.path);
-                      final pal = _colorForItem(item);
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF161B26) : Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: checked ? const Color(0xFFE11D48) : Colors.grey.withAlpha(35),
-                            width: checked ? 1.8 : 1,
-                          ),
-                        ),
-                        child: ListTile(
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          onTap: () {
-                            setState(() {
-                              if (checked) {
-                                _selectedCleanupPaths.remove(item.path);
-                              } else {
-                                _selectedCleanupPaths.add(item.path);
-                              }
-                            });
-                          },
-                          leading: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Checkbox(
-                                value: checked,
-                                activeColor: const Color(0xFFE11D48),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                onChanged: (_) {
-                                  setState(() {
-                                    if (checked) {
-                                      _selectedCleanupPaths.remove(item.path);
-                                    } else {
-                                      _selectedCleanupPaths.add(item.path);
-                                    }
-                                  });
-                                },
-                              ),
-                              Container(
-                                width: 40,
-                                height: 40,
-                                decoration: BoxDecoration(
-                                  color: pal.primary.withAlpha(30),
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                                child: Icon(categoryIcon(item.category), color: pal.primary, size: 20),
-                              ),
-                            ],
-                          ),
-                          title: Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                          ),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const SizedBox(height: 3),
-                              Row(
-                                children: [
-                                  Flexible(
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFE11D48).withAlpha(28),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        item.cleanupReason ?? '',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w700,
-                                          color: Color(0xFFE11D48),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    formatBytes(item.sizeBytes),
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          trailing: IconButton(
-                            icon: const Icon(Icons.visibility_outlined, size: 20),
-                            tooltip: 'Открыть файл',
-                            onPressed: () => _openItem(item),
-                          ),
-                        ),
-                      );
-                    }),
-                ],
-              ],
-            ),
-          ),
-        ),
-
-        // Нижняя кнопка перехода к подтверждению очистки
-        if (_cleanupCandidates.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: selectedItems.isEmpty ? null : _showCleanupConfirmSheet,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFE11D48),
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      selectedItems.isEmpty
-                          ? 'Выберите файлы для очистки'
-                          : 'Перейти к очистке (${selectedItems.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withAlpha(45),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        formatBytes(selectedBytes),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
+  function updatePills() {
+    root.querySelectorAll('#sgs-res-pills .sgs-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.res === currentRes);
+    });
+    root.querySelectorAll('#sgs-dur-pills .sgs-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.dur === currentDur);
+    });
+    root.querySelectorAll('#sgs-ar-pills .sgs-pill').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.ar === currentAr);
+    });
   }
 
-  Widget _cleanupFilterChip(String id, String label, bool isDark) {
-    final active = _cleanupFilter == id;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: ChoiceChip(
-        label: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-        selected: active,
-        onSelected: (_) => setState(() => _cleanupFilter = id),
-      ),
-    );
-  }
+  function syncPromptPrefixForMode(mode) {
+    const ta = $('sgs-p');
+    if (!ta) return;
 
-  /* ==========================================================================
-     ЭКРАН ПОИСКА
-     ========================================================================== */
-
-  Widget _buildSearchView(bool isDark) {
-    final q = _searchQuery.toLowerCase();
-    final results = _allIndexedFiles.where((item) {
-      if (!item.name.toLowerCase().contains(q)) return false;
-      if (_searchTypeFilter == 'all') return true;
-      if (_searchTypeFilter == 'folder') return item.isDirectory;
-      if (_searchTypeFilter == 'image') return item.category == FileCategory.image;
-      if (_searchTypeFilter == 'video') return item.category == FileCategory.video;
-      if (_searchTypeFilter == 'audio') return item.category == FileCategory.audio;
-      if (_searchTypeFilter == 'doc') return item.category == FileCategory.doc;
-      if (_searchTypeFilter == 'archive') {
-        return item.category == FileCategory.archive || item.category == FileCategory.apk;
+    if (mode === 'ref') {
+      if (!hasRefPrefix(ta.value)) {
+        const trimmed = ta.value.trim();
+        ta.value = trimmed ? `${REF_PROMPT_PREFIX}\n${trimmed}` : `${REF_PROMPT_PREFIX}\n`;
       }
-      return true;
-    }).take(100).toList();
+    } else if (ta.value.startsWith(REF_PROMPT_PREFIX)) {
+      ta.value = ta.value.slice(REF_PROMPT_PREFIX.length).replace(/^\r?\n/, '');
+    }
 
-    final filters = [
-      ('all', 'Все'),
-      ('folder', 'Папки'),
-      ('doc', 'Документы'),
-      ('image', 'Фото'),
-      ('video', 'Видео'),
-      ('audio', 'Аудио'),
-      ('archive', 'Архивы/APK'),
-    ];
-
-    return Column(
-      children: [
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: filters.map((f) {
-              return Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: ChoiceChip(
-                  label: Text(f.$2, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                  selected: _searchTypeFilter == f.$1,
-                  onSelected: (_) => setState(() => _searchTypeFilter = f.$1),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Expanded(
-          child: results.isEmpty
-              ? Center(
-                  child: Text(
-                    'По запросу «$_searchQuery» ничего не найдено',
-                    style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.w600),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
-                  itemCount: results.length,
-                  itemBuilder: (_, i) {
-                    final item = results[i];
-                    final pal = _colorForItem(item);
-                    final shortPath = item.parentPath.replaceFirst(_storage.rootPath, 'Память');
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF161B26) : Colors.white,
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: ListTile(
-                        onTap: () => _openItem(item),
-                        leading: Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(13),
-                            color: pal.primary.withAlpha(32),
-                          ),
-                          child: Icon(categoryIcon(item.category), color: pal.primary),
-                        ),
-                        title: Text(
-                          item.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
-                        ),
-                        subtitle: Text(
-                          '$shortPath • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
-                        ),
-                        trailing: TextButton(
-                          onPressed: () => _jumpToFolder(item.parentPath),
-                          child: const Text('В папку', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
-      ],
-    );
+    $('sgs-char-count').textContent = String(ta.value.length);
   }
-}
+
+  function updateModeUI() {
+    root.querySelectorAll('#sgs-modes .sgs-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.mode === currentMode);
+    });
+
+    const grid = $('sgs-drop-grid');
+    const drop2 = $('sgs-drop-2');
+    const swapBtn = $('sgs-swap');
+    const ins1 = $('sgs-ins-1');
+    const ins2 = $('sgs-ins-2');
+
+    if (currentMode === 'first') {
+      grid.classList.remove('dual');
+      drop2.style.display = 'none';
+      swapBtn.style.display = 'none';
+      ins1.style.display = 'none';
+      ins2.style.display = 'none';
+      $('sgs-img-heading').textContent = 'Первый кадр';
+      $('sgs-drop-1-title').textContent = 'Базовая картинка';
+      $('sgs-tag-1').textContent = '1-й кадр';
+      $('sgs-help').textContent = 'Первый кадр: видео начинается с базовой картинки и развивается по промпту.';
+    } else {
+      grid.classList.add('dual');
+      drop2.style.display = '';
+      swapBtn.style.display = 'grid';
+      ins1.style.display = '';
+      ins2.style.display = '';
+      $('sgs-img-heading').textContent = 'База и референс';
+      $('sgs-drop-1-title').textContent = 'База (@Image1)';
+      $('sgs-tag-1').textContent = '@Image1';
+      $('sgs-drop-2-title').textContent = 'Референс (@Image2)';
+      $('sgs-tag-2').textContent = '@Image2';
+      $('sgs-help').textContent = 'Референс: @Image1 (первый кадр) и @Image2 (последний кадр) автоматически добавляются в начало промпта.';
+    }
+  }
+
+  function renderSlot(slotName) {
+    const idx = slotName === 'first' ? '1' : '2';
+    const zone = $(`sgs-drop-${idx}`);
+    const img = $(`sgs-prev-${idx}`);
+    const meta = $(`sgs-meta-${idx}`);
+    const data = slots[slotName];
+
+    if (data.file && data.url) {
+      zone.classList.add('has-file');
+      img.src = data.url;
+      meta.textContent = `${data.file.name || 'image.png'} · ${formatBytes(data.file.size)}`;
+    } else {
+      zone.classList.remove('has-file');
+      img.removeAttribute('src');
+      meta.textContent = '';
+    }
+  }
+
+  function setSlotFile(slotName, file) {
+    if (!file) return;
+    if (file.type && !file.type.startsWith('image/')) {
+      setStatus('Можно загружать только изображения.', { isError: true });
+      return;
+    }
+    if (slots[slotName].url) URL.revokeObjectURL(slots[slotName].url);
+    slots[slotName].file = file;
+    slots[slotName].url = URL.createObjectURL(file);
+    renderSlot(slotName);
+  }
+
+  function clearSlot(slotName) {
+    if (slots[slotName].url) URL.revokeObjectURL(slots[slotName].url);
+    slots[slotName].file = null;
+    slots[slotName].url = null;
+    const input = $(slotName === 'first' ? 'sgs-file-1' : 'sgs-file-2');
+    if (input) input.value = '';
+    renderSlot(slotName);
+  }
+
+  // Подставляет в форму все параметры и исходные изображения БЕЗ прокрутки и дёргания меню
+  function restoreGenerationParams(params) {
+    if (!params) return;
+
+    const sidebar = $('sgs-sidebar');
+    const prevScrollTop = sidebar ? sidebar.scrollTop : 0;
+
+    // 1. Режим, качество, длительность и соотношение сторон
+    if (['first', 'ref'].includes(params.mode)) currentMode = params.mode;
+    if (['480p', '720p'].includes(params.res)) currentRes = params.res;
+    if (['5', '6', '8', '10', '15'].includes(String(params.dur))) currentDur = String(params.dur);
+    if (['2:3', '16:9', '1:1', '9:16', '3:2'].includes(params.ar)) currentAr = params.ar;
+
+    savePrefs({
+      mode: currentMode,
+      res: currentRes,
+      dur: currentDur,
+      ar: currentAr,
+    });
+
+    updateModeUI();
+    updatePills();
+
+    // 2. Изображения (первый кадр и при необходимости референс)
+    if (params.files?.first) {
+      setSlotFile('first', params.files.first);
+    } else {
+      clearSlot('first');
+    }
+
+    if (currentMode === 'ref' && params.files?.second) {
+      setSlotFile('second', params.files.second);
+    } else {
+      clearSlot('second');
+    }
+
+    // 3. Промпт и счётчик символов (без фокуса, чтобы браузер не прокручивал сайдбар)
+    const ta = $('sgs-p');
+    const nextPrompt = currentMode === 'ref'
+      ? ensureRefPrefixText(params.prompt || '')
+      : (params.prompt || '');
+    ta.value = nextPrompt;
+    $('sgs-char-count').textContent = String(ta.value.length);
+
+    // 4. Подсвечиваем кнопку генерации, сохраняя точное положение скролла меню
+    const genBtn = $('sgs-g');
+    genBtn.classList.add('pulse');
+    setTimeout(() => genBtn.classList.remove('pulse'), 1100);
+
+    if (sidebar) {
+      sidebar.scrollTop = prevScrollTop;
+      requestAnimationFrame(() => {
+        sidebar.scrollTop = prevScrollTop;
+      });
+    }
+  }
+
+  // ---------- Обработчики событий ----------
+  $('sgs-theme').onclick = () => {
+    currentTheme = currentTheme === 'dark' ? 'light' : 'dark';
+    savePrefs({ theme: currentTheme });
+    updateThemeUI();
+  };
+
+  $('sgs-hide').onclick = () => {
+    root.style.display = 'none';
+    fab.classList.add('show');
+  };
+
+  fab.onclick = () => {
+    root.style.display = 'flex';
+    fab.classList.remove('show');
+  };
+
+  root.querySelectorAll('#sgs-modes .sgs-tab').forEach((tab) => {
+    tab.onclick = () => {
+      currentMode = tab.dataset.mode;
+      savePrefs({ mode: currentMode });
+      updateModeUI();
+      syncPromptPrefixForMode(currentMode);
+    };
+  });
+
+  root.querySelectorAll('#sgs-res-pills .sgs-pill').forEach((btn) => {
+    btn.onclick = () => {
+      currentRes = btn.dataset.res;
+      savePrefs({ res: currentRes });
+      updatePills();
+    };
+  });
+
+  root.querySelectorAll('#sgs-dur-pills .sgs-pill').forEach((btn) => {
+    btn.onclick = () => {
+      currentDur = btn.dataset.dur;
+      savePrefs({ dur: currentDur });
+      updatePills();
+    };
+  });
+
+  root.querySelectorAll('#sgs-ar-pills .sgs-pill').forEach((btn) => {
+    btn.onclick = () => {
+      currentAr = btn.dataset.ar;
+      savePrefs({ ar: currentAr });
+      updatePills();
+    };
+  });
+
+  $('sgs-n-minus').onclick = () => {
+    repeatCount = Math.max(1, repeatCount - 1);
+    $('sgs-n-val').textContent = String(repeatCount);
+  };
+
+  $('sgs-n-plus').onclick = () => {
+    repeatCount = Math.min(10, repeatCount + 1);
+    $('sgs-n-val').textContent = String(repeatCount);
+  };
+
+  // Drag & Drop и выбор файлов
+  ['first', 'second'].forEach((slotName) => {
+    const idx = slotName === 'first' ? '1' : '2';
+    const zone = $(`sgs-drop-${idx}`);
+    const input = $(`sgs-file-${idx}`);
+
+    zone.addEventListener('click', (e) => {
+      if (e.target.closest('.sgs-clear-img')) return;
+      input.click();
+    });
+
+    input.addEventListener('change', () => {
+      if (input.files?.[0]) setSlotFile(slotName, input.files[0]);
+    });
+
+    zone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      zone.classList.add('dragover');
+    });
+
+    zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+
+    zone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      zone.classList.remove('dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) setSlotFile(slotName, file);
+    });
+  });
+
+  root.querySelectorAll('.sgs-clear-img').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      clearSlot(btn.dataset.clear);
+    };
+  });
+
+  // Поменять кадры местами
+  $('sgs-swap').onclick = () => {
+    const tmp = { ...slots.first };
+    slots.first.file = slots.second.file;
+    slots.first.url = slots.second.url;
+    slots.second.file = tmp.file;
+    slots.second.url = tmp.url;
+    renderSlot('first');
+    renderSlot('second');
+  };
+
+  // Вставка картинки из буфера обмена (Ctrl+V)
+  document.addEventListener('paste', (e) => {
+    if (root.style.display === 'none') return;
+    const items = Array.from(e.clipboardData?.items || []);
+    const imgItem = items.find((i) => i.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    if (!slots.first.file || currentMode === 'first') {
+      setSlotFile('first', file);
+    } else {
+      setSlotFile('second', file);
+    }
+  });
+
+  // Быстрая вставка @Image1 / @Image2
+  function insertAtCursor(snippet) {
+    const ta = $('sgs-p');
+    const start = ta.selectionStart ?? ta.value.length;
+    const end = ta.selectionEnd ?? ta.value.length;
+    const prefix = start > 0 && !/\s$/.test(ta.value.slice(0, start)) ? ' ' : '';
+    const suffix = end < ta.value.length && !/^\s/.test(ta.value.slice(end)) ? ' ' : '';
+    ta.value = ta.value.slice(0, start) + prefix + snippet + suffix + ta.value.slice(end);
+    const pos = start + prefix.length + snippet.length + suffix.length;
+    ta.focus();
+    ta.setSelectionRange(pos, pos);
+    $('sgs-char-count').textContent = String(ta.value.length);
+  }
+
+  $('sgs-ins-1').onclick = () => insertAtCursor('@Image1');
+  $('sgs-ins-2').onclick = () => insertAtCursor('@Image2');
+
+  $('sgs-p').addEventListener('input', () => {
+    $('sgs-char-count').textContent = String($('sgs-p').value.length);
+  });
+
+  $('sgs-p').addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !busy) {
+      e.preventDefault();
+      $('sgs-g').click();
+    }
+  });
+
+  // Переключение вкладок галереи (Результаты / Корзина)
+  $('sgs-tab-results').onclick = () => {
+    if (activeGalleryTab === 'results') return;
+    activeGalleryTab = 'results';
+    renderGallery();
+  };
+
+  $('sgs-tab-trash').onclick = () => {
+    if (activeGalleryTab === 'trash') return;
+    activeGalleryTab = 'trash';
+    pruneExpiredItems();
+    renderGallery();
+  };
+
+  // Очистить всё / Очистить корзину
+  $('sgs-clear-all').onclick = async () => {
+    if (activeGalleryTab === 'results') {
+      const now = Date.now();
+      const moved = recent.map((item) => ({ ...item, deletedAt: now }));
+      trash = [...moved, ...trash];
+      recent = [];
+      for (const item of moved) await dbPut(item);
+      renderGallery();
+    } else {
+      const toRemove = [...trash];
+      trash = [];
+      for (const item of toRemove) await dbDelete(item.id);
+      renderGallery();
+    }
+  };
+
+  // Отмена генерации
+  $('sgs-stop').onclick = () => {
+    if (!busy) return;
+    cancelRequested = true;
+    setStatus('Останавливаем генерацию...');
+    try { if (activeWs && activeWs.readyState < 2) activeWs.close(); } catch {}
+  };
+
+  // ---------- Сессия при старте ----------
+  getSession()
+    .then((s) => {
+      const dot = $('sgs-dot');
+      if (s) {
+        dot.classList.add('ok');
+        $('sgs-auth').textContent = s.email ? s.email : 'Авторизован';
+      } else {
+        dot.classList.add('err');
+        $('sgs-auth').textContent = 'Не авторизованы — войдите на grok.com';
+      }
+    })
+    .catch(() => {
+      $('sgs-dot').classList.add('err');
+      $('sgs-auth').textContent = 'Ошибка проверки сессии';
+    });
+
+  // ---------- Скачивание, корзина и галерея ----------
+  async function downloadVideo(item, btn) {
+    const name = `grok_${item.meta?.res || 'vid'}_${String(item.id).replace(/[^a-zA-Z0-9_-]/g, '')}.mp4`;
+    const prev = btn.textContent;
+    btn.textContent = 'Загрузка...';
+    btn.disabled = true;
+    try {
+      const res = await fetch(item.url, { credentials: 'include' });
+      if (!res.ok) throw new Error(res.status);
+      const blobUrl = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a');
+      a.href = blobUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 2500);
+    } catch {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+    } finally {
+      btn.textContent = prev;
+      btn.disabled = false;
+    }
+  }
+
+  function updateGalleryChrome() {
+    $('sgs-gal-count').textContent = String(recent.length);
+    $('sgs-trash-count').textContent = String(trash.length);
+
+    $('sgs-tab-results').classList.toggle('active', activeGalleryTab === 'results');
+    $('sgs-tab-trash').classList.toggle('active', activeGalleryTab === 'trash');
+
+    const list = activeGalleryTab === 'results' ? recent : trash;
+    const empty = $('sgs-empty');
+    const clearAll = $('sgs-clear-all');
+
+    empty.style.display = list.length ? 'none' : 'flex';
+    clearAll.style.display = list.length ? '' : 'none';
+    clearAll.textContent = activeGalleryTab === 'results' ? 'В корзину всё' : 'Очистить корзину';
+
+    if (activeGalleryTab === 'results') {
+      $('sgs-empty-icon').textContent = '🎥';
+      $('sgs-empty-title').textContent = 'Здесь появятся ваши видео';
+      $('sgs-empty-sub').textContent =
+        'Выберите режим, загрузите изображение, укажите настройки и нажмите «Сгенерировать». Все ролики сохраняются на 24 часа.';
+    } else {
+      $('sgs-empty-icon').textContent = '🗑️';
+      $('sgs-empty-title').textContent = 'Корзина пуста';
+      $('sgs-empty-sub').textContent =
+        'Удалённые видео попадают сюда и хранятся 1 час, после чего удаляются автоматически.';
+    }
+  }
+
+  function removeCardInPlace(card) {
+    const mainEl = $('sgs-main');
+    const prevScroll = mainEl ? mainEl.scrollTop : 0;
+    if (card && card.parentNode) card.remove();
+    updateGalleryChrome();
+    if (mainEl) {
+      mainEl.scrollTop = prevScroll;
+      requestAnimationFrame(() => {
+        mainEl.scrollTop = prevScroll;
+      });
+    }
+  }
+
+  function createVideoCard(item, { isTrash = false } = {}) {
+    const card = document.createElement('article');
+    card.className = 'sgs-card';
+    card.dataset.id = item.id;
+
+    const vid = document.createElement('video');
+    vid.controls = true;
+    vid.playsInline = true;
+    vid.loop = true;
+    vid.src = item.url;
+
+    const body = document.createElement('div');
+    body.className = 'sgs-card-body';
+
+    const tags = document.createElement('div');
+    tags.className = 'sgs-card-tags';
+    [item.meta?.mode, item.meta?.res, item.meta?.dur, item.meta?.ar]
+      .filter(Boolean)
+      .forEach((t) => {
+        const span = document.createElement('span');
+        span.className = 'sgs-tag';
+        span.textContent = t;
+        tags.appendChild(span);
+      });
+
+    if (isTrash && item.deletedAt) {
+      const timerSpan = document.createElement('span');
+      timerSpan.className = 'sgs-tag trash-timer';
+      timerSpan.dataset.trashTimer = item.id;
+      timerSpan.textContent = `⏳ ${formatRemainingTrash(item.deletedAt)}`;
+      tags.appendChild(timerSpan);
+    }
+
+    const promptEl = document.createElement('div');
+    promptEl.className = 'sgs-card-prompt';
+    promptEl.textContent = item.prompt;
+    promptEl.title = item.prompt;
+
+    const actions = document.createElement('div');
+    actions.className = 'sgs-card-actions';
+
+    if (!isTrash) {
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'sgs-card-btn primary';
+      dlBtn.textContent = '⬇ Скачать';
+      dlBtn.onclick = () => downloadVideo(item, dlBtn);
+
+      const repeatBtn = document.createElement('button');
+      repeatBtn.type = 'button';
+      repeatBtn.className = 'sgs-card-btn repeat';
+      repeatBtn.textContent = '🔁 Повторить';
+      repeatBtn.title = 'Подставить эти изображения, промпт и настройки для повторной генерации';
+      repeatBtn.onclick = () => {
+        restoreGenerationParams(item.params);
+        repeatBtn.textContent = '✓ Подставлено';
+        setTimeout(() => { repeatBtn.textContent = '🔁 Повторить'; }, 1400);
+      };
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'sgs-card-btn';
+      copyBtn.textContent = '📋 Промпт';
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(item.prompt);
+          copyBtn.textContent = '✓ Скопировано';
+          setTimeout(() => { copyBtn.textContent = '📋 Промпт'; }, 1400);
+        } catch {}
+      };
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'sgs-card-btn danger';
+      rmBtn.textContent = 'Удалить';
+      rmBtn.title = 'Переместить в корзину (хранится 1 час)';
+      rmBtn.onclick = () => {
+        recent = recent.filter((x) => x.id !== item.id);
+        const trashedItem = { ...item, deletedAt: Date.now() };
+        trash = [trashedItem, ...trash];
+        dbPut(trashedItem);
+        // Удаляем только эту карточку без перерисовки остальных и без скачка скролла
+        removeCardInPlace(card);
+      };
+
+      actions.append(dlBtn, repeatBtn, copyBtn, rmBtn);
+    } else {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'sgs-card-btn restore';
+      restoreBtn.textContent = '↩ Восстановить';
+      restoreBtn.onclick = () => {
+        trash = trash.filter((x) => x.id !== item.id);
+        const restoredItem = { ...item, deletedAt: null };
+        recent = [restoredItem, ...recent].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        dbPut(restoredItem);
+        removeCardInPlace(card);
+      };
+
+      const dlBtn = document.createElement('button');
+      dlBtn.type = 'button';
+      dlBtn.className = 'sgs-card-btn primary';
+      dlBtn.textContent = '⬇ Скачать';
+      dlBtn.onclick = () => downloadVideo(item, dlBtn);
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'sgs-card-btn';
+      copyBtn.textContent = '📋 Промпт';
+      copyBtn.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(item.prompt);
+          copyBtn.textContent = '✓ Скопировано';
+          setTimeout(() => { copyBtn.textContent = '📋 Промпт'; }, 1400);
+        } catch {}
+      };
+
+      const permRmBtn = document.createElement('button');
+      permRmBtn.type = 'button';
+      permRmBtn.className = 'sgs-card-btn danger';
+      permRmBtn.textContent = 'Навсегда';
+      permRmBtn.title = 'Удалить окончательно';
+      permRmBtn.onclick = () => {
+        trash = trash.filter((x) => x.id !== item.id);
+        dbDelete(item.id);
+        removeCardInPlace(card);
+      };
+
+      actions.append(restoreBtn, dlBtn, copyBtn, permRmBtn);
+    }
+
+    body.append(tags, promptEl, actions);
+    card.append(vid, body);
+    return card;
+  }
+
+  function renderGallery() {
+    const gal = $('sgs-gal');
+    const list = activeGalleryTab === 'results' ? recent : trash;
+    const isTrash = activeGalleryTab === 'trash';
+
+    updateGalleryChrome();
+    gal.innerHTML = '';
+
+    for (const item of list) {
+      gal.appendChild(createVideoCard(item, { isTrash }));
+    }
+  }
+
+  async function addGeneratedVideo(item) {
+    recent = [item, ...recent];
+    await dbPut(item);
+
+    // Если превышен общий лимит, удаляем самые старые
+    while (recent.length > MAX_RECENT) {
+      const removed = recent.pop();
+      if (removed) {
+        await dbDelete(removed.id);
+        const oldCard = $('sgs-gal')?.querySelector(`.sgs-card[data-id="${CSS.escape(removed.id)}"]`);
+        if (oldCard) oldCard.remove();
+      }
+    }
+
+    if (activeGalleryTab === 'results') {
+      const gal = $('sgs-gal');
+      gal.prepend(createVideoCard(item, { isTrash: false }));
+    }
+    updateGalleryChrome();
+  }
+
+  async function pruneExpiredItems() {
+    const now = Date.now();
+    const expiredRecent = recent.filter((x) => now - (x.createdAt || now) >= DAY_TTL_MS);
+    const expiredTrash = trash.filter((x) => now - (x.deletedAt || now) >= TRASH_TTL_MS);
+
+    if (expiredRecent.length) {
+      const ids = new Set(expiredRecent.map((x) => x.id));
+      recent = recent.filter((x) => !ids.has(x.id));
+      for (const item of expiredRecent) {
+        await dbDelete(item.id);
+        if (activeGalleryTab === 'results') {
+          const card = $('sgs-gal')?.querySelector(`.sgs-card[data-id="${CSS.escape(item.id)}"]`);
+          if (card) removeCardInPlace(card);
+        }
+      }
+    }
+
+    if (expiredTrash.length) {
+      const ids = new Set(expiredTrash.map((x) => x.id));
+      trash = trash.filter((x) => !ids.has(x.id));
+      for (const item of expiredTrash) {
+        await dbDelete(item.id);
+        if (activeGalleryTab === 'trash') {
+          const card = $('sgs-gal')?.querySelector(`.sgs-card[data-id="${CSS.escape(item.id)}"]`);
+          if (card) removeCardInPlace(card);
+        }
+      }
+    }
+
+    // Обновляем отображение оставшегося времени в корзине
+    if (activeGalleryTab === 'trash') {
+      for (const item of trash) {
+        const el = $('sgs-gal')?.querySelector(`[data-trash-timer="${CSS.escape(item.id)}"]`);
+        if (el) el.textContent = `⏳ ${formatRemainingTrash(item.deletedAt)}`;
+      }
+    }
+
+    if (expiredRecent.length || expiredTrash.length) {
+      updateGalleryChrome();
+    }
+  }
+
+  async function restorePersistedVideos() {
+    const all = await dbGetAll();
+    const now = Date.now();
+    const nextRecent = [];
+    const nextTrash = [];
+    const toDelete = [];
+
+    for (const item of all) {
+      if (item.deletedAt) {
+        if (now - item.deletedAt >= TRASH_TTL_MS) {
+          toDelete.push(item.id);
+        } else {
+          nextTrash.push(item);
+        }
+      } else {
+        if (now - (item.createdAt || now) >= DAY_TTL_MS) {
+          toDelete.push(item.id);
+        } else {
+          nextRecent.push(item);
+        }
+      }
+    }
+
+    nextRecent.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    nextTrash.sort((a, b) => (b.deletedAt || 0) - (a.deletedAt || 0));
+
+    recent = nextRecent.slice(0, MAX_RECENT);
+    trash = nextTrash;
+
+    for (const id of toDelete) await dbDelete(id);
+    renderGallery();
+  }
+
+  // Периодически проверяем срок хранения (1 час для корзины, 24 часа для видео)
+  setInterval(() => {
+    pruneExpiredItems();
+  }, 30000);
+
+  // ---------- Запуск генерации ----------
+  $('sgs-g').onclick = async () => {
+    if (busy) return;
+
+    // Фиксируем текущие параметры на момент старта, чтобы они точно сохранились в истории
+    const genMode = currentMode;
+    const isRef = genMode === 'ref';
+    const genRes = currentRes;
+    const genDur = Number(currentDur);
+    const genAr = currentAr;
+    const genRepeatCount = repeatCount;
+    const f1 = slots.first.file;
+    const f2 = isRef ? slots.second.file : null;
+
+    let prompt = $('sgs-p').value.trim();
+    if (isRef) {
+      prompt = ensureRefPrefixText(prompt);
+      if ($('sgs-p').value.trim() !== prompt) {
+        $('sgs-p').value = prompt;
+        $('sgs-char-count').textContent = String(prompt.length);
+      }
+    }
+
+    if (!f1) {
+      setStatus('Загрузите базовую картинку.', { isError: true });
+      return;
+    }
+    if (isRef && !f2) {
+      setStatus('В режиме «Референс» загрузите вторую картинку.', { isError: true });
+      return;
+    }
+    if (!prompt) {
+      setStatus('Введите текстовый промпт для видео.', { isError: true });
+      return;
+    }
+
+    busy = true;
+    cancelRequested = false;
+    $('sgs-g').disabled = true;
+    $('sgs-stop').classList.add('show');
+
+    try {
+      const uid = cachedUid || (await getSession())?.userId;
+      if (!uid) throw new Error('Не авторизованы на grok.com.');
+
+      setStatus('Загрузка базовой картинки...', { progress: 5 });
+      const ids = [await uploadImage(f1, isRef)];
+
+      if (isRef) {
+        setStatus('Загрузка референса...', { progress: 12 });
+        ids.push(await uploadImage(f2, true));
+      }
+
+      // Повторы идут строго по очереди, не параллельно
+      let ok = 0;
+      for (let i = 1; i <= genRepeatCount; i++) {
+        if (cancelRequested) break;
+        const tag = genRepeatCount > 1 ? `[${i}/${genRepeatCount}] ` : '';
+        try {
+          setStatus(`${tag}Подключение к Grok (${genRes})...`, { progress: 15 });
+          const item = await generateVideo({
+            userId: uid,
+            isRef,
+            ids,
+            prompt,
+            duration: genDur,
+            resolutionName: genRes,
+            aspectRatio: genAr,
+            sourceFiles: { first: f1, second: f2 },
+            onProgress: (p) => setStatus(`${tag}Генерация ${genRes} (${Math.round(p)}%)...`, { progress: p }),
+          });
+          await addGeneratedVideo(item);
+          ok++;
+        } catch (e) {
+          setStatus(`${tag}Ошибка: ${e.message}`, { isError: true });
+          if (cancelRequested || /429|лимит/i.test(e.message)) break;
+          await sleep(1500);
+        }
+      }
+
+      if (cancelRequested) {
+        setStatus(ok ? `Остановлено. Успело сгенерироваться: ${ok} из ${genRepeatCount}.` : 'Генерация остановлена.');
+      } else if (ok) {
+        setStatus(`Готово: ${ok} из ${genRepeatCount}.`, { progress: 100 });
+      }
+    } catch (e) {
+      setStatus(`Ошибка: ${e.message}`, { isError: true });
+    } finally {
+      busy = false;
+      cancelRequested = false;
+      $('sgs-g').disabled = false;
+      $('sgs-stop').classList.remove('show');
+    }
+  };
+
+  // Первичная инициализация UI и загрузка сохранённой истории
+  updateThemeUI();
+  updatePills();
+  updateModeUI();
+  syncPromptPrefixForMode(currentMode);
+  await restorePersistedVideos();
+})();
