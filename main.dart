@@ -2034,7 +2034,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
           File(item.path),
           fit: BoxFit.cover,
           cacheWidth: cachePx,
-          errorBuilder: (_, __, ___) => _buildFallbackBox(),
+          errorBuilder: (_, _, _) => _buildFallbackBox(),
         ),
       );
     }
@@ -2548,7 +2548,7 @@ class _TreemapTileWidgetState extends State<TreemapTileWidget> {
                     File(node.path),
                     fit: BoxFit.cover,
                     cacheWidth: 360,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   )
                 else if (isVideo && _videoBytes != null)
                   Image.memory(
@@ -4179,7 +4179,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _showZipInspectorSheet(ExplorerItem zipItem) async {
     final entries = await NativeBridge.listZipEntries(zipItem.path);
     if (!mounted) return;
-    bool extracting = false;
     final fileCount = entries.where((e) => !e.isDirectory).length;
     final totalUnpacked = entries.fold<int>(0, (s, e) => s + e.size);
 
@@ -4191,9 +4190,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return SafeArea(
+        return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
                 child: Column(
@@ -4260,7 +4257,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           : ListView.separated(
                               shrinkWrap: true,
                               itemCount: entries.length,
-                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              separatorBuilder: (_, _) => const Divider(height: 1),
                               itemBuilder: (_, i) {
                                 final e = entries[i];
                                 final parts = e.name
@@ -4305,12 +4302,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
-                            onPressed: extracting
-                                ? null
-                                : () {
-                                    Navigator.pop(ctx);
-                                    _shareItem(zipItem);
-                                  },
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _shareItem(zipItem);
+                            },
                             style: OutlinedButton.styleFrom(
                               padding: const EdgeInsets.symmetric(vertical: 13),
                               shape: RoundedRectangleBorder(
@@ -4325,7 +4320,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         Expanded(
                           flex: 2,
                           child: FilledButton.icon(
-                            onPressed: extracting || entries.isEmpty
+                            onPressed: entries.isEmpty
                                 ? null
                                 : () {
                                     Navigator.pop(ctx);
@@ -4351,8 +4346,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
               ),
             );
-          },
-        );
       },
     );
   }
@@ -6008,7 +6001,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       }
 
-      final initialBytes = item.isDirectory ? item.sizeBytes : item.sizeBytes;
+      final initialBytes = item.sizeBytes;
       final trashEntry = TrashItem(
         id: id,
         trashPath: destPath,
@@ -6881,7 +6874,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     width: double.infinity,
                     fit: BoxFit.contain,
                     cacheWidth: 900,
-                    errorBuilder: (_, __, ___) => const SizedBox(
+                    errorBuilder: (_, _, _) => const SizedBox(
                       height: 120,
                       child: Center(child: Icon(Icons.broken_image_rounded, size: 48)),
                     ),
@@ -7555,7 +7548,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   child: ListView.separated(
                     shrinkWrap: true,
                     itemCount: selectedItems.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
                     itemBuilder: (_, idx) {
                       final item = selectedItems[idx];
                       final pal = _colorForItem(item);
@@ -8583,7 +8576,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: _tags.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
               itemBuilder: (_, i) {
                 final tag = _tags[i];
                 final count = _fileTags.values.where((v) => v.contains(tag.id)).length;
@@ -9167,7 +9160,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.symmetric(horizontal: 16),
         itemCount: crumbs.length,
-        separatorBuilder: (_, __) => const Padding(
+        separatorBuilder: (_, _) => const Padding(
           padding: EdgeInsets.symmetric(horizontal: 4),
           child: Center(child: Icon(Icons.chevron_right_rounded, size: 18)),
         ),
@@ -9892,7 +9885,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: orderedKeys.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        separatorBuilder: (_, _) => const SizedBox(height: 10),
                         itemBuilder: (_, i) {
                           final key = orderedKeys[i];
                           final meta = groupMeta[key]!;
@@ -9977,7 +9970,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   child: ListView.separated(
                                     scrollDirection: Axis.horizontal,
                                     itemCount: list.length.clamp(0, 6),
-                                    separatorBuilder: (_, __) =>
+                                    separatorBuilder: (_, _) =>
                                         const SizedBox(width: 6),
                                     itemBuilder: (_, idx) {
                                       final f = list[idx];
@@ -12350,7 +12343,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                     child: Image.file(
                       File(p.path),
                       fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => const Icon(
+                      errorBuilder: (_, _, _) => const Icon(
                         Icons.broken_image_rounded,
                         color: Colors.white54,
                         size: 64,
@@ -13534,7 +13527,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               fit: BoxFit.contain,
               width: cardW,
               gaplessPlayback: true,
-              errorBuilder: (_, __, ___) {
+              errorBuilder: (_, _, _) {
                 return Center(
                   child: TextButton.icon(
                     onPressed: () => _schedulePageRender(index, forceRetry: true),
@@ -13767,6 +13760,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                               },
                               child: ListView.builder(
                                 controller: _scrollController,
+                                // ignore: deprecated_member_use
                                 cacheExtent: 1200,
                                 padding: const EdgeInsets.symmetric(vertical: 8),
                                 itemCount: _pageCount,
@@ -14430,7 +14424,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                 File(art),
                 fit: BoxFit.cover,
                 cacheWidth: (size * 2.5).round().clamp(88, 240),
-                errorBuilder: (_, __, ___) => _buildFallbackCover(size, active, radius, pal),
+                errorBuilder: (_, _, _) => _buildFallbackCover(size, active, radius, pal),
               ),
               if (active)
                 Container(
@@ -19670,7 +19664,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                           scrollDirection: Axis.horizontal,
                           physics: const BouncingScrollPhysics(),
                           itemCount: yearsList.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          separatorBuilder: (_, _) => const SizedBox(width: 6),
                           itemBuilder: (_, idx) {
                             final y = yearsList[idx];
                             final selected = y == pickerYear;
@@ -20177,7 +20171,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                 itemCount: chips.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (_, i) {
                   final (key, label) = chips[i];
                   final selected = _filter == key;
