@@ -1132,10 +1132,10 @@ jobs:
                               intent.data?.let { uris.add(it) }
                           }
                           Intent.ACTION_SEND -> {
-                              val u = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                              val u: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                   intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                               } else {
-                                  intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                                  intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
                               }
                               if (u != null) uris.add(u)
                               else intent.clipData?.let { cd ->
@@ -1145,10 +1145,10 @@ jobs:
                               }
                           }
                           Intent.ACTION_SEND_MULTIPLE -> {
-                              val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                              val list: ArrayList<Uri>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                   intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
                               } else {
-                                  intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                                  intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
                               }
                               if (list != null) uris.addAll(list)
                               else intent.clipData?.let { cd ->
@@ -2066,7 +2066,7 @@ jobs:
                                           val code = numStr.toIntOrNull()
                                           if (code != null) {
                                               val u = if (code < 0) code + 65536 else code
-                                              sb.append(u.toChar())
+                                              if (u in 0..0xFFFF) sb.append(Char(u))
                                               if (idx < raw.length && raw[idx] == '?') idx++
                                           }
                                       }
@@ -2278,7 +2278,7 @@ jobs:
                                       ch == 0x00AB || ch == 0x00BB || ch == 0x2013 || ch == 0x2014 ||
                                       ch == 0x2116 || ch == 0x201C || ch == 0x201D || ch == 0x2026
                                   if (valid) {
-                                      if (ch == 0x000D) cur16.append('\n') else cur16.append(ch.toChar())
+                                      if (ch == 0x000D) cur16.append('\n') else cur16.append(Char(ch))
                                   } else {
                                       if (cur16.length >= 12) {
                                           val s = cur16.toString().trim()
@@ -2783,7 +2783,7 @@ jobs:
         run: |
           TAG="v1.7.${{ github.run_number }}"
           TITLE="Проводник v1.7.${{ github.run_number }}"
-          NOTES="Готовый установочный файл **Provodnik.apk** v1.7 (компактный arm64 для быстрой установки + Provodnik-32bit.apk): системная интеграция «Открыть с помощью» и «Поделиться в Проводник»; автообновление файлов; наглядный прогресс распаковки ZIP; восстановлен просмотр PDF/DOC/DOCX/RTF/ODT; точное сохранение формата при Wi-Fi обмене и упрощённый интерфейс Chrome; увеличенные шрифты и значки в Обзоре, Категориях и Файлах без увеличения фреймов; контрастное чередование цветов папок; оттенки зелёного для аудио без обложек; поиск в Аудиотеке и на Главной по трекам, видео и исполнителям; очищен текст Корзины."
+          NOTES="Готовый установочный файл **Provodnik.apk** v1.7 (компактный arm64 + Provodnik-32bit.apk): офлайн-режим «Точка доступа» для обмена с ПК и телефонами без интернета и серверов; мгновенное удаление навсегда и перенос в Корзину без 10-секундных зависаний; системная интеграция «Открыть с помощью» и «Поделиться в Проводник»; автообновление файлов; наглядный прогресс распаковки ZIP; просмотр PDF/DOC/DOCX/RTF/ODT; точное сохранение формата при Wi-Fi обмене; увеличенные шрифты без увеличения фреймов; контрастное чередование цветов папок и оттенки зелёного для аудио; поиск по трекам, видео и исполнителям."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Provodnik.apk Provodnik-32bit.apk --clobber
           else
