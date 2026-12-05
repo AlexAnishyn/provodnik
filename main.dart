@@ -161,6 +161,94 @@ class NativeBridge {
     return {'ok': false, 'error': 'Не удалось распаковать архив'};
   }
 
+  static Future<Map<String, dynamic>> getExtractProgress() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getExtractProgress');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'active': false,
+      'currentFile': '',
+      'done': 0,
+      'total': 0,
+      'percent': 0,
+    };
+  }
+
+  static Future<Map<String, dynamic>?> getPendingExternalIntent() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getPendingExternalIntent');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<void> Function(Map<String, dynamic> payload)? _externalIntentCb;
+  static VoidCallback? _hotspotStoppedCb;
+  static bool _channelHandlerBound = false;
+
+  static void _ensureMethodCallHandler() {
+    if (_channelHandlerBound) return;
+    _channelHandlerBound = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onExternalIntent' && call.arguments is Map) {
+        final cb = _externalIntentCb;
+        if (cb != null) {
+          final data = Map<String, dynamic>.from(call.arguments as Map);
+          await cb(data);
+        }
+      } else if (call.method == 'onHotspotStopped') {
+        _hotspotStoppedCb?.call();
+      }
+      return null;
+    });
+  }
+
+  static void setExternalIntentHandler(
+    Future<void> Function(Map<String, dynamic> payload) onIntent,
+  ) {
+    _externalIntentCb = onIntent;
+    _ensureMethodCallHandler();
+  }
+
+  static void setHotspotStoppedHandler(VoidCallback? onStopped) {
+    _hotspotStoppedCb = onStopped;
+    _ensureMethodCallHandler();
+  }
+
+  static Future<Map<String, dynamic>> startLocalHotspot() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('startLocalHotspot');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'code': 'exception', 'message': 'Ошибка запуска точки доступа: $e'};
+    }
+    return {'ok': false, 'code': 'empty', 'message': 'Не удалось запустить точку доступа'};
+  }
+
+  static Future<void> stopLocalHotspot() async {
+    try {
+      await _channel.invokeMethod('stopLocalHotspot');
+    } catch (_) {}
+  }
+
+  static Future<bool> openHotspotSettings() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openHotspotSettings');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>?> getHotspotIp() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getHotspotIp');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<bool> canUseBiometrics() async {
     try {
       final ok = await _channel.invokeMethod<bool>('canUseBiometrics');
@@ -1278,8 +1366,85 @@ bool isTextPreviewable(String ext) {
 }
 
 bool isDocumentReadable(String ext) {
-  const exts = {'doc', 'docx', 'rtf'};
+  const exts = {'doc', 'docx', 'rtf', 'odt'};
   return exts.contains(ext.toLowerCase());
+}
+
+// 8 выразительных зелёных градиентов (чередуются светлые и глубокие оттенки)
+// для аудиофайлов без встроенной обложки, чтобы соседние треки отличались по тону
+const List<FolderColorPalette> kAudioGreenPalettes = [
+  FolderColorPalette(
+    key: 'audio_g0',
+    name: 'Изумрудный',
+    primary: Color(0xFF10B981),
+    secondary: Color(0xFF047857),
+  ),
+  FolderColorPalette(
+    key: 'audio_g1',
+    name: 'Светлая мята',
+    primary: Color(0xFF4ADE80),
+    secondary: Color(0xFF16A34A),
+  ),
+  FolderColorPalette(
+    key: 'audio_g2',
+    name: 'Тёмная хвоя',
+    primary: Color(0xFF0F766E),
+    secondary: Color(0xFF064E3B),
+  ),
+  FolderColorPalette(
+    key: 'audio_g3',
+    name: 'Сочный лайм',
+    primary: Color(0xFF84CC16),
+    secondary: Color(0xFF15803D),
+  ),
+  FolderColorPalette(
+    key: 'audio_g4',
+    name: 'Бирюзовый нефрит',
+    primary: Color(0xFF14B8A6),
+    secondary: Color(0xFF0D9488),
+  ),
+  FolderColorPalette(
+    key: 'audio_g5',
+    name: 'Глубокий лес',
+    primary: Color(0xFF15803D),
+    secondary: Color(0xFF14532D),
+  ),
+  FolderColorPalette(
+    key: 'audio_g6',
+    name: 'Весенний лист',
+    primary: Color(0xFF34D399),
+    secondary: Color(0xFF059669),
+  ),
+  FolderColorPalette(
+    key: 'audio_g7',
+    name: 'Оливковый мох',
+    primary: Color(0xFF65A30D),
+    secondary: Color(0xFF166534),
+  ),
+];
+
+FolderColorPalette audioGreenPaletteForIndex(int index) {
+  return kAudioGreenPalettes[index.abs() % kAudioGreenPalettes.length];
+}
+
+FolderColorPalette audioGreenPaletteForPath(String path) {
+  int h = 0;
+  for (final code in path.codeUnits) {
+    h = ((h * 31) + code) & 0x7FFFFFFF;
+  }
+  return kAudioGreenPalettes[h % kAudioGreenPalettes.length];
+}
+
+Map<String, FolderColorPalette> buildAudioPalettesForList(List<ExplorerItem> items) {
+  final out = <String, FolderColorPalette>{};
+  int audioIdx = 0;
+  for (final item in items) {
+    if (!item.isDirectory && item.category == FileCategory.audio) {
+      out[item.path] = kAudioGreenPalettes[audioIdx % kAudioGreenPalettes.length];
+      audioIdx++;
+    }
+  }
+  return out;
 }
 
 class FolderVisual {
@@ -1294,24 +1459,48 @@ class FolderVisual {
   });
 }
 
+// Группировка оттенков по контрастным семействам, чтобы соседние папки
+// (слева/справа и сверху/снизу в сетке) всегда были разного цвета
+const Map<String, String> kFolderColorFamily = {
+  'indigo': 'blue',
+  'blue': 'blue',
+  'cobalt': 'blue',
+  'cyan': 'cyan',
+  'telegram': 'cyan',
+  'emerald': 'green',
+  'mint': 'green',
+  'android': 'green',
+  'whatsapp': 'green',
+  'teal': 'green',
+  'rose': 'red',
+  'coral': 'red',
+  'violet': 'purple',
+  'plum': 'purple',
+  'fuchsia': 'purple',
+  'amber': 'warm',
+  'orange': 'warm',
+  'gold': 'warm',
+  'slate': 'neutral',
+};
+
+// Цикл контрастных цветов: каждый следующий ключ принадлежит другому семейству
 const List<String> kDistinctFolderColorKeys = [
   'indigo',
-  'cyan',
-  'blue',
+  'amber',
   'emerald',
   'rose',
-  'violet',
-  'amber',
+  'cyan',
   'orange',
+  'violet',
+  'mint',
+  'coral',
+  'cobalt',
+  'gold',
+  'plum',
   'teal',
   'fuchsia',
-  'coral',
-  'plum',
-  'gold',
-  'cobalt',
-  'mint',
+  'blue',
   'android',
-  'telegram',
   'slate',
 ];
 
@@ -1429,80 +1618,82 @@ FolderVisual folderVisualForName(String name) {
 }
 
 Map<String, FolderVisual> buildSiblingFolderVisuals(
-  List<ExplorerItem> items,
+  List<ExplorerItem> orderedItems,
   Map<String, String> customColors,
 ) {
   final result = <String, FolderVisual>{};
   final usedColors = <String>{};
   final usedIcons = <int>{};
-  final dirs = items.where((e) => e.isDirectory).toList()
-    ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  // Сохраняем точный порядок отображения на экране (по имени / дате / размеру),
+  // чтобы гарантированно чередовать контрастные оттенки между соседями (i-1 и i-2 в 2-колоночной сетке)
+  final dirs = orderedItems.where((e) => e.isDirectory).toList();
+  final assignedKeys = <String>[];
 
-  // Проход 1: резервируем фирменные и пользовательские цвета/иконки для известных папок
-  final unknownDirs = <ExplorerItem>[];
-  for (final d in dirs) {
+  String familyOf(String key) => kFolderColorFamily[key] ?? key;
+
+  for (int i = 0; i < dirs.length; i++) {
+    final d = dirs[i];
     final known = knownFolderVisualForName(d.name);
-    if (known != null) {
-      String cKey = customColors[d.path] ?? known.colorKey;
-      if (usedColors.contains(cKey) && !customColors.containsKey(d.path)) {
-        cKey = kDistinctFolderColorKeys.firstWhere(
-          (k) => !usedColors.contains(k),
-          orElse: () => cKey,
-        );
-      }
-      IconData ico = known.icon;
-      if (usedIcons.contains(ico.codePoint) && known.brandKind == null) {
-        ico = kDistinctFolderFallbackIcons.firstWhere(
-          (ic) => !usedIcons.contains(ic.codePoint),
-          orElse: () => ico,
-        );
-      }
-      usedColors.add(cKey);
-      usedIcons.add(ico.codePoint);
-      result[d.path] = FolderVisual(
-        icon: ico,
-        colorKey: cKey,
-        brandKind: known.brandKind,
-      );
+    final custom = customColors[d.path];
+
+    final forbiddenFamilies = <String>{};
+    if (i >= 1) forbiddenFamilies.add(familyOf(assignedKeys[i - 1]));
+    if (i >= 2) forbiddenFamilies.add(familyOf(assignedKeys[i - 2]));
+
+    String cKey;
+    if (custom != null && kPalette.containsKey(custom)) {
+      cKey = custom;
     } else {
-      unknownDirs.add(d);
+      final preferred = known?.colorKey;
+      final isBrand = known?.brandKind != null;
+      if (preferred != null &&
+          (isBrand || (!forbiddenFamilies.contains(familyOf(preferred)) && !usedColors.contains(preferred)))) {
+        cKey = preferred;
+      } else {
+        final start = (i * 3 + d.name.toLowerCase().hashCode.abs()) % kDistinctFolderColorKeys.length;
+        String? picked;
+        // 1-й приоритет: не использовался и не совпадает по семейству с соседями (слева и сверху)
+        for (int off = 0; off < kDistinctFolderColorKeys.length; off++) {
+          final cand = kDistinctFolderColorKeys[(start + off) % kDistinctFolderColorKeys.length];
+          if (!usedColors.contains(cand) && !forbiddenFamilies.contains(familyOf(cand))) {
+            picked = cand;
+            break;
+          }
+        }
+        // 2-й приоритет: хотя бы контрастное семейство к соседям
+        picked ??= kDistinctFolderColorKeys.firstWhere(
+          (cand) => !forbiddenFamilies.contains(familyOf(cand)),
+          orElse: () => kDistinctFolderColorKeys[i % kDistinctFolderColorKeys.length],
+        );
+        cKey = picked;
+      }
     }
-  }
 
-  // Проход 2: для остальных папок подбираем строго неповторяющиеся цвет и форму значка
-  for (final d in unknownDirs) {
-    final h = d.name.toLowerCase().hashCode.abs();
-    String cKey = customColors[d.path] ??
-        kDistinctFolderColorKeys[h % kDistinctFolderColorKeys.length];
-    if (!customColors.containsKey(d.path) && usedColors.contains(cKey)) {
-      final start = h % kDistinctFolderColorKeys.length;
-      for (int off = 0; off < kDistinctFolderColorKeys.length; off++) {
-        final cand =
-            kDistinctFolderColorKeys[(start + off) % kDistinctFolderColorKeys.length];
-        if (!usedColors.contains(cand)) {
-          cKey = cand;
-          break;
+    IconData ico;
+    if (known != null && (!usedIcons.contains(known.icon.codePoint) || known.brandKind != null)) {
+      ico = known.icon;
+    } else {
+      final h = d.name.toLowerCase().hashCode.abs();
+      ico = kDistinctFolderFallbackIcons[(h + i) % kDistinctFolderFallbackIcons.length];
+      if (usedIcons.contains(ico.codePoint)) {
+        for (int off = 0; off < kDistinctFolderFallbackIcons.length; off++) {
+          final cand = kDistinctFolderFallbackIcons[(h + off) % kDistinctFolderFallbackIcons.length];
+          if (!usedIcons.contains(cand.codePoint)) {
+            ico = cand;
+            break;
+          }
         }
       }
     }
 
-    IconData ico =
-        kDistinctFolderFallbackIcons[h % kDistinctFolderFallbackIcons.length];
-    if (usedIcons.contains(ico.codePoint)) {
-      final start = h % kDistinctFolderFallbackIcons.length;
-      for (int off = 0; off < kDistinctFolderFallbackIcons.length; off++) {
-        final cand = kDistinctFolderFallbackIcons[
-            (start + off) % kDistinctFolderFallbackIcons.length];
-        if (!usedIcons.contains(cand.codePoint)) {
-          ico = cand;
-          break;
-        }
-      }
-    }
-
+    assignedKeys.add(cKey);
     usedColors.add(cKey);
     usedIcons.add(ico.codePoint);
-    result[d.path] = FolderVisual(icon: ico, colorKey: cKey);
+    result[d.path] = FolderVisual(
+      icon: ico,
+      colorKey: cKey,
+      brandKind: known?.brandKind,
+    );
   }
 
   return result;
@@ -2768,17 +2959,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   List<String> _lastDownloadSortCreatedDirs = [];
   bool _isSortingDownloads = false;
 
+  // Автообновление списка файлов в фоне и системные Intent («Открыть с помощью» / «Поделиться»)
+  Timer? _autoRefreshTimer;
+  bool _silentRefreshing = false;
+  int _autoRefreshTicks = 0;
+  bool _handlingExternalIntent = false;
+
   final TextEditingController _searchController = TextEditingController();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NativeBridge.setExternalIntentHandler(_handleExternalIntent);
     _initExplorer();
+    _startAutoRefresh();
   }
 
   @override
   void dispose() {
+    _autoRefreshTimer?.cancel();
     _audioTimer?.cancel();
     NativeBridge.audioStop();
     WidgetsBinding.instance.removeObserver(this);
@@ -2790,6 +2990,278 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermissionAfterResume();
+      _startAutoRefresh();
+      _silentRefresh(includeScan: false);
+      _checkPendingExternalIntent();
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
+      _autoRefreshTimer?.cancel();
+      _autoRefreshTimer = null;
+    }
+  }
+
+  void _startAutoRefresh() {
+    _autoRefreshTimer?.cancel();
+    _autoRefreshTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      _autoRefreshTicks++;
+      _silentRefresh(includeScan: _autoRefreshTicks % 4 == 0);
+    });
+  }
+
+  Future<void> _silentRefresh({bool includeScan = false}) async {
+    if (!mounted || !_hasPermission || _isLoading || _silentRefreshing) return;
+    if (_isSelectionMode || _isMoving || _isWorkingZip || _isSortingDownloads) return;
+    _silentRefreshing = true;
+    try {
+      final freshVolumes = await NativeBridge.getStorageVolumes();
+      if (!mounted) return;
+      if (freshVolumes.isNotEmpty) {
+        setState(() => _volumes = freshVolumes);
+      }
+
+      if (Directory(_currentPath).existsSync()) {
+        final items = <ExplorerItem>[];
+        await for (final entity in Directory(_currentPath).list(followLinks: false)) {
+          final name = entity.path.split('/').last;
+          if (name.startsWith('.')) continue;
+          try {
+            final stat = await entity.stat();
+            final isDir = stat.type == FileSystemEntityType.directory;
+            final cat = detectCategory(name, isDir);
+            items.add(ExplorerItem(
+              path: entity.path,
+              name: name,
+              parentPath: _currentPath,
+              isDirectory: isDir,
+              sizeBytes: isDir ? 0 : stat.size,
+              modified: stat.modified,
+              category: cat,
+            ));
+          } catch (_) {}
+        }
+        if (!mounted) return;
+        final changed = items.length != _currentEntries.length ||
+            items.any((it) => !_currentEntries.any(
+                  (old) =>
+                      old.path == it.path &&
+                      old.sizeBytes == it.sizeBytes &&
+                      old.modified == it.modified,
+                ));
+        if (changed) {
+          final ordered = _sortedItems(items);
+          final visuals = buildSiblingFolderVisuals(ordered, _customFolderColors);
+          setState(() {
+            _currentEntries = items;
+            _dirFolderVisuals = visuals;
+          });
+        }
+      }
+
+      if (includeScan && !_isScanning) {
+        await _scanAllVolumes(showFeedback: false, silent: true);
+      }
+    } catch (_) {
+    } finally {
+      _silentRefreshing = false;
+    }
+  }
+
+  Future<void> _checkPendingExternalIntent() async {
+    if (!_hasPermission || _handlingExternalIntent) return;
+    final payload = await NativeBridge.getPendingExternalIntent();
+    if (payload != null && mounted) {
+      await _handleExternalIntent(payload);
+    }
+  }
+
+  Future<void> _handleExternalIntent(Map<String, dynamic> payload) async {
+    if (!mounted || _handlingExternalIntent) return;
+    final rawPaths = payload['paths'];
+    if (rawPaths is! List || rawPaths.isEmpty) return;
+    final paths = rawPaths.map((e) => e.toString()).where((p) => p.isNotEmpty).toList();
+    if (paths.isEmpty) return;
+
+    final action = ((payload['action'] as String?) ?? 'view').toLowerCase();
+    final incoming = <ExplorerItem>[];
+    for (final p in paths) {
+      try {
+        final f = File(p);
+        if (!await f.exists()) continue;
+        final stat = await f.stat();
+        final name = p.split('/').last;
+        incoming.add(ExplorerItem(
+          path: p,
+          name: name,
+          parentPath: f.parent.path,
+          isDirectory: false,
+          sizeBytes: stat.size,
+          modified: stat.modified,
+          category: detectCategory(name, false),
+        ));
+      } catch (_) {}
+    }
+    if (incoming.isEmpty || !mounted) return;
+
+    _handlingExternalIntent = true;
+    try {
+      if (action == 'view' && incoming.length == 1) {
+        final item = incoming.first;
+        if (item.extension == 'pdf') {
+          await _openPdfViewer(item);
+        } else if (isDocumentReadable(item.extension) || isTextPreviewable(item.extension)) {
+          await _openDocumentViewer(item);
+        } else if (item.extension == 'zip') {
+          await _showZipInspectorSheet(item);
+        } else if (item.category == FileCategory.image) {
+          await _openImageGallery(item, [item]);
+        } else if (item.category == FileCategory.audio) {
+          await _playAudioItem(item, playlist: [item]);
+        } else {
+          await _showPreviewSheet(item);
+        }
+        return;
+      }
+
+      // action == 'send' / 'send_multiple' — предлагаем сохранить, отправить по Wi-Fi, убрать в Сейф или открыть
+      final single = incoming.length == 1 ? incoming.first : null;
+      final totalBytes = incoming.fold<int>(0, (s, e) => s + e.sizeBytes);
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (ctx) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        gradient: kPalette['indigo']!.gradient,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: const Icon(Icons.drive_file_move_rounded, color: Colors.white),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            single != null
+                                ? single.name
+                                : 'Получено ${pluralize(incoming.length, 'файл', 'файла', 'файлов')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                          ),
+                          Text(
+                            'Передано в Проводник • ${formatBytes(totalBytes)}',
+                            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const Divider(height: 18),
+                if (single != null)
+                  ListTile(
+                    leading: const Icon(Icons.open_in_new_rounded, color: Color(0xFF6366F1)),
+                    title: const Text('Открыть в Проводнике', style: TextStyle(fontWeight: FontWeight.w700)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _handlePrimaryTap(single, [single]);
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.download_done_rounded, color: Color(0xFF10B981)),
+                  title: const Text('Сохранить в папку Загрузки', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    final root = _volumes.isNotEmpty ? _volumes.first.path : '/storage/emulated/0';
+                    final dlDir = Directory('$root/Download');
+                    if (!await dlDir.exists()) await dlDir.create(recursive: true);
+                    int saved = 0;
+                    final savedPaths = <String>[];
+                    for (final item in incoming) {
+                      try {
+                        final dst = _resolveUniquePath(dlDir.path, item.name, false);
+                        await File(item.path).copy(dst);
+                        savedPaths.add(dst);
+                        saved++;
+                      } catch (_) {}
+                    }
+                    if (savedPaths.isNotEmpty) {
+                      await NativeBridge.notifyMediaScanner(savedPaths);
+                    }
+                    await _loadAllData();
+                    _jumpToFolder(dlDir.path);
+                    _showSnack(
+                      'Сохранено в Загрузки: ${pluralize(saved, 'файл', 'файла', 'файлов')}',
+                      isSuccess: true,
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.folder_copy_rounded, color: Color(0xFF3B82F6)),
+                  title: const Text('Выбрать папку для сохранения...', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _startMoveItems(incoming);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.wifi_tethering_rounded, color: Color(0xFF0EA5E9)),
+                  title: const Text('Отправить по Wi-Fi (QR)', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openWifiTransfer(incoming);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.lock_rounded, color: Color(0xFF7C3AED)),
+                  title: const Text('Убрать в Личный Сейф', style: TextStyle(fontWeight: FontWeight.w700)),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    int hidden = 0;
+                    for (final it in incoming) {
+                      if (await _moveItemToVault(it)) hidden++;
+                    }
+                    if (hidden > 0) {
+                      await _loadAllData();
+                      _showSnack(
+                        'Скрыто в Сейф: ${pluralize(hidden, 'файл', 'файла', 'файлов')}',
+                        isSuccess: true,
+                      );
+                    }
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _handlingExternalIntent = false;
     }
   }
 
@@ -2820,6 +3292,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() => _hasPermission = true);
     await _purgeExpiredTrash(silent: true);
     await _loadAllData();
+    await _checkPendingExternalIntent();
   }
 
   Future<void> _loadCustomColors() async {
@@ -2906,6 +3379,88 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  /// Быстрое обновление свободного места в шапке без полного сканирования файлов.
+  Future<void> _refreshStorageVolumesFast() async {
+    try {
+      final volumes = await NativeBridge.getStorageVolumes();
+      if (!mounted || volumes.isEmpty) return;
+      final activeVol = _activeVolume != null &&
+              volumes.any((v) => v.path == _activeVolume!.path)
+          ? volumes.firstWhere((v) => v.path == _activeVolume!.path)
+          : volumes.first;
+      setState(() {
+        _volumes = volumes;
+        _activeVolume = activeVol;
+      });
+    } catch (_) {}
+  }
+
+  /// Мгновенное удаление объектов из всех списков UI без 10-секундного пересканирования памяти.
+  /// Статистика томов, MediaStore и (при удалении папки) фоновый индекс обновляются асинхронно.
+  void _applyFastRemoveFromState(
+    Iterable<String> removedPaths, {
+    bool hadDirectory = false,
+    bool notifyMedia = true,
+  }) {
+    final pathList = removedPaths.where((p) => p.isNotEmpty).toList();
+    if (pathList.isEmpty) return;
+    final pathSet = pathList.toSet();
+
+    bool isRemoved(String p) {
+      if (pathSet.contains(p)) return true;
+      if (hadDirectory) {
+        for (final r in pathList) {
+          if (p.startsWith('$r/')) return true;
+        }
+      }
+      return false;
+    }
+
+    if (mounted) {
+      setState(() {
+        _currentEntries.removeWhere((e) => isRemoved(e.path));
+        _dirFolderVisuals = buildSiblingFolderVisuals(
+          _sortedItems(_currentEntries),
+          _customFolderColors,
+        );
+        _indexedFiles.removeWhere((e) => isRemoved(e.path));
+        _downloadItems.removeWhere((e) => isRemoved(e.path));
+        _cleanupCandidates.removeWhere((e) => isRemoved(e.path));
+        _selectedPaths.removeWhere(isRemoved);
+        _selectedCleanupPaths.removeWhere(isRemoved);
+        _selectedDuplicatePaths.removeWhere(isRemoved);
+
+        if (_duplicateGroups.isNotEmpty) {
+          final updatedGroups = <DuplicateGroup>[];
+          for (final g in _duplicateGroups) {
+            final remaining = g.items.where((it) => !isRemoved(it.path)).toList();
+            if (remaining.length >= 2) {
+              updatedGroups.add(
+                DuplicateGroup(
+                  sha256: g.sha256,
+                  sizeBytes: g.sizeBytes,
+                  items: remaining,
+                ),
+              );
+            }
+          }
+          _duplicateGroups = updatedGroups;
+        }
+      });
+    }
+
+    if (notifyMedia) {
+      unawaited(NativeBridge.notifyMediaScanner(pathList));
+    }
+    unawaited(_refreshStorageVolumesFast());
+    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+      unawaited(_loadTreemapDirectory(_treemapPath));
+    }
+    if (hadDirectory) {
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    }
+  }
+
   Future<void> _loadDirectory(String dirPath) async {
     final items = <ExplorerItem>[];
     try {
@@ -2933,7 +3488,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {}
 
     if (!mounted) return;
-    final visuals = buildSiblingFolderVisuals(items, _customFolderColors);
+    final visuals = buildSiblingFolderVisuals(_sortedItems(items), _customFolderColors);
     setState(() {
       _currentPath = dirPath;
       _currentEntries = items;
@@ -2941,14 +3496,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
   }
 
-  Future<void> _scanAllVolumes({bool showFeedback = false}) async {
+  Future<void> _scanAllVolumes({bool showFeedback = false, bool silent = false}) async {
     if (_isScanning) return;
-    setState(() {
-      _isScanning = true;
-      _scannedEntriesCount = 0;
-    });
-    // Даём интерфейсу отрисовать индикатор сканирования до обхода файлов
-    await Future<void>.delayed(const Duration(milliseconds: 24));
+    if (!silent) {
+      setState(() {
+        _isScanning = true;
+        _scannedEntriesCount = 0;
+      });
+      // Даём интерфейсу отрисовать индикатор сканирования до обхода файлов
+      await Future<void>.delayed(const Duration(milliseconds: 24));
+    }
 
     final freshVolumes = await NativeBridge.getStorageVolumes();
     if (!mounted) return;
@@ -3074,6 +3631,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _hasCompletedInitialScan = true;
     });
 
+    // Подгружаем ID3-метаданные аудио в фоне для мгновенного поиска по исполнителю и названию
+    final indexedAudio = indexed
+        .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+        .toList();
+    if (indexedAudio.isNotEmpty) {
+      unawaited(_prefetchAudioMetaFor(indexedAudio));
+    }
+
     if (showFeedback) {
       final totalCandBytes = candidates.fold<int>(0, (s, f) => s + f.sizeBytes);
       if (candidates.isNotEmpty) {
@@ -3103,13 +3668,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return base;
   }
 
-  FolderColorPalette _colorForItem(ExplorerItem item) {
+  FolderColorPalette _colorForItem(
+    ExplorerItem item, {
+    FolderVisual? folderVisualOverride,
+    FolderColorPalette? paletteOverride,
+  }) {
+    if (paletteOverride != null) return paletteOverride;
     if (item.isDirectory) {
       if (_customFolderColors.containsKey(item.path)) {
         return kPalette[_customFolderColors[item.path]!] ?? kPalette['indigo']!;
       }
-      final fv = _dirFolderVisuals[item.path] ?? folderVisualForName(item.name);
+      final fv = folderVisualOverride ?? _dirFolderVisuals[item.path] ?? folderVisualForName(item.name);
       return kPalette[fv.colorKey] ?? kPalette['indigo']!;
+    }
+    if (item.category == FileCategory.audio) {
+      return audioGreenPaletteForPath(item.path);
     }
     final key = defaultColorKeyForCategory(item.category, item.name);
     return kPalette[key] ?? kPalette['blue']!;
@@ -3447,7 +4020,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         title: Text('Удалить ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}?'),
         content: Text(
           'Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')} (${formatBytes(totalBytes)}).\n\n'
-          'Можно перенести в безопасную корзину (.ProvodnikTrash, автоочистка через $_trashRetentionDays дн.) или удалить навсегда без возможности восстановления.',
+          'Можно перенести в безопасную корзину (автоочистка через $_trashRetentionDays дн.) или удалить навсегда без возможности восстановления.',
         ),
         actions: [
           TextButton(
@@ -3471,17 +4044,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (choice == 'trash') {
       int moved = 0;
+      bool hadDir = false;
+      final movedPaths = <String>[];
       for (final item in selected) {
-        if (await _moveItemToTrash(item)) {
-          _selectedCleanupPaths.remove(item.path);
+        if (await _moveItemToTrash(item, saveIndex: false)) {
+          movedPaths.add(item.path);
+          if (item.isDirectory) hadDir = true;
           moved++;
         }
       }
-      setState(() => _selectedPaths.clear());
-      ThumbnailCache.clear();
-      await _loadAllData();
-      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-        await _loadTreemapDirectory(_treemapPath);
+      if (moved > 0) {
+        await _saveTrashIndex();
+        _applyFastRemoveFromState(movedPaths, hadDirectory: hadDir, notifyMedia: true);
+      } else {
+        setState(() => _selectedPaths.clear());
       }
       _showSnack(
         'В корзине: ${pluralize(moved, 'объект', 'объекта', 'объектов')}',
@@ -3491,27 +4067,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     int deleted = 0;
+    bool hadDir = false;
     final deletedPaths = <String>[];
     for (final item in selected) {
       try {
         if (item.isDirectory) {
           await Directory(item.path).delete(recursive: true);
+          hadDir = true;
         } else {
           await File(item.path).delete();
         }
-        _selectedCleanupPaths.remove(item.path);
         deletedPaths.add(item.path);
         deleted++;
       } catch (_) {}
     }
     if (deletedPaths.isNotEmpty) {
-      await NativeBridge.notifyMediaScanner(deletedPaths);
-    }
-    setState(() => _selectedPaths.clear());
-    ThumbnailCache.clear();
-    await _loadAllData();
-    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-      await _loadTreemapDirectory(_treemapPath);
+      _applyFastRemoveFromState(deletedPaths, hadDirectory: hadDir, notifyMedia: true);
+    } else {
+      setState(() => _selectedPaths.clear());
     }
     _showSnack(
       deleted > 0
@@ -3754,33 +4327,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: FilledButton.icon(
                             onPressed: extracting || entries.isEmpty
                                 ? null
-                                : () async {
-                                    setModalState(() => extracting = true);
-                                    final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
-                                        ? zipItem.name.substring(0, zipItem.name.length - 4)
-                                        : '${zipItem.name}_распаковано';
-                                    final destDir = _resolveUniquePath(
-                                      zipItem.parentPath,
-                                      folderBase,
-                                      true,
-                                    );
-                                    final res = await NativeBridge.extractZip(zipItem.path, destDir);
-                                    if (!ctx.mounted) return;
+                                : () {
                                     Navigator.pop(ctx);
-                                    if (res['ok'] == true) {
-                                      final count = (res['count'] as num?)?.toInt() ?? 0;
-                                      await _loadAllData();
-                                      _jumpToFolder(destDir);
-                                      _showSnack(
-                                        'Распаковано ${pluralize(count, 'файл', 'файла', 'файлов')}',
-                                        isSuccess: true,
-                                      );
-                                    } else {
-                                      _showSnack(
-                                        (res['error'] as String?) ?? 'Ошибка распаковки',
-                                        isError: true,
-                                      );
-                                    }
+                                    _extractZipWithProgressDialog(zipItem);
                                   },
                             style: FilledButton.styleFrom(
                               backgroundColor: const Color(0xFFF59E0B),
@@ -3789,19 +4338,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 borderRadius: BorderRadius.circular(14),
                               ),
                             ),
-                            icon: extracting
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.unarchive_rounded, size: 19),
-                            label: Text(
-                              extracting ? 'Распаковка...' : 'Распаковать в 1 клик',
-                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            icon: const Icon(Icons.unarchive_rounded, size: 19),
+                            label: const Text(
+                              'Распаковать в 1 клик',
+                              style: TextStyle(fontWeight: FontWeight.w800),
                             ),
                           ),
                         ),
@@ -3815,6 +4355,164 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
       },
     );
+  }
+
+  Future<void> _extractZipWithProgressDialog(ExplorerItem zipItem) async {
+    if (_isWorkingZip || !mounted) return;
+    _isWorkingZip = true;
+
+    final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
+        ? zipItem.name.substring(0, zipItem.name.length - 4)
+        : '${zipItem.name}_распаковано';
+    final destDir = _resolveUniquePath(zipItem.parentPath, folderBase, true);
+    final destFolderName = destDir.split('/').last;
+
+    int pct = 0;
+    int doneCount = 0;
+    int totalCount = 0;
+    String currentFile = 'Подготовка архива...';
+    StateSetter? dialogSetState;
+    bool dialogOpen = true;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => PopScope(
+        canPop: false,
+        child: StatefulBuilder(
+          builder: (dialogCtx, setDlgState) {
+            dialogSetState = setDlgState;
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+              title: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: kPalette['amber']!.gradient,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.unarchive_rounded, color: Colors.white, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Text(
+                      'Распаковка архива',
+                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+                    ),
+                  ),
+                  Text(
+                    '$pct%',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 16,
+                      color: Color(0xFFD97706),
+                    ),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    zipItem.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Папка: $destFolderName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                  ),
+                  const SizedBox(height: 14),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: LinearProgressIndicator(
+                      value: totalCount > 0 ? (pct / 100.0).clamp(0.0, 1.0) : null,
+                      minHeight: 8,
+                      color: const Color(0xFFD97706),
+                      backgroundColor: const Color(0xFFD97706).withAlpha(35),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          currentFile,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                        ),
+                      ),
+                      if (totalCount > 0) ...[
+                        const SizedBox(width: 8),
+                        Text(
+                          '$doneCount из $totalCount',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFD97706),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    ).whenComplete(() => dialogOpen = false);
+
+    final pollTimer = Timer.periodic(const Duration(milliseconds: 110), (_) async {
+      final p = await NativeBridge.getExtractProgress();
+      if (!dialogOpen || dialogSetState == null) return;
+      final newPct = (p['percent'] as num?)?.toInt() ?? pct;
+      final newDone = (p['done'] as num?)?.toInt() ?? doneCount;
+      final newTotal = (p['total'] as num?)?.toInt() ?? totalCount;
+      final newFile = (p['currentFile'] as String?) ?? '';
+      dialogSetState!(() {
+        pct = newPct;
+        doneCount = newDone;
+        totalCount = newTotal;
+        if (newFile.isNotEmpty) currentFile = newFile;
+      });
+    });
+
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.extractZip(zipItem.path, destDir);
+    } finally {
+      pollTimer.cancel();
+      _isWorkingZip = false;
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+    }
+
+    if (!mounted) return;
+    if (res['ok'] == true) {
+      final count = (res['count'] as num?)?.toInt() ?? 0;
+      await _loadAllData();
+      _jumpToFolder(destDir);
+      _showSnack(
+        'Распаковано ${pluralize(count, 'файл', 'файла', 'файлов')} в «$destFolderName»',
+        isSuccess: true,
+      );
+    } else {
+      _showSnack(
+        (res['error'] as String?) ?? 'Ошибка распаковки',
+        isError: true,
+      );
+    }
   }
 
   /* =========================================================================
@@ -4208,7 +4906,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ),
       );
       await _saveVaultIndex();
-      await NativeBridge.notifyMediaScanner([item.path]);
+      unawaited(NativeBridge.notifyMediaScanner([item.path]));
       return true;
     } catch (_) {
       return false;
@@ -4223,12 +4921,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     if (!await _ensureVaultAuthConfigured()) return;
     int moved = 0;
+    final movedPaths = <String>[];
     for (final f in files) {
-      if (await _moveItemToVault(f)) moved++;
+      if (await _moveItemToVault(f)) {
+        moved++;
+        movedPaths.add(f.path);
+      }
     }
-    setState(() => _selectedPaths.clear());
-    ThumbnailCache.clear();
-    await _loadAllData();
+    if (movedPaths.isNotEmpty) {
+      _applyFastRemoveFromState(movedPaths, hadDirectory: false, notifyMedia: false);
+    } else {
+      setState(() => _selectedPaths.clear());
+    }
     _showSnack(
       'Скрыто в Сейф: ${pluralize(moved, 'файл', 'файла', 'файлов')} (не видны в Галерее)',
       isSuccess: true,
@@ -4248,11 +4952,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         await File(item.vaultPath).copy(targetPath);
         await File(item.vaultPath).delete();
       }
-      _vaultItems.removeWhere((v) => v.id == item.id);
+      if (mounted) {
+        setState(() {
+          _vaultItems.removeWhere((v) => v.id == item.id);
+        });
+      } else {
+        _vaultItems.removeWhere((v) => v.id == item.id);
+      }
       await _saveVaultIndex();
-      await NativeBridge.notifyMediaScanner([targetPath]);
-      ThumbnailCache.clear();
-      await _loadAllData();
+      if (_currentPath == item.originalParent) {
+        await _loadDirectory(_currentPath);
+      }
+      unawaited(NativeBridge.notifyMediaScanner([targetPath]));
+      unawaited(_refreshStorageVolumesFast());
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       return true;
     } catch (_) {
       return false;
@@ -4266,6 +4979,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _vaultItems.removeWhere((v) => v.id == item.id);
       await _saveVaultIndex();
       if (mounted) setState(() {});
+      unawaited(_refreshStorageVolumesFast());
       return true;
     } catch (_) {
       return false;
@@ -4810,8 +5524,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               : (item) async {
                   final ok = await _moveItemToVault(item);
                   if (ok) {
-                    ThumbnailCache.clear();
-                    await _loadAllData();
+                    _applyFastRemoveFromState(
+                      [item.path],
+                      hadDirectory: item.isDirectory,
+                      notifyMedia: true,
+                    );
                     _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
                   }
                   return ok;
@@ -4820,11 +5537,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             if (isVault) return false;
             final ok = await _moveItemToTrash(item);
             if (ok) {
-              ThumbnailCache.clear();
-              await _loadAllData();
-              if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-                await _loadTreemapDirectory(_treemapPath);
-              }
+              _applyFastRemoveFromState(
+                [item.path],
+                hadDirectory: item.isDirectory,
+                notifyMedia: true,
+              );
               _showSnack('В корзине: ${item.name}', isSuccess: true);
             }
             return ok;
@@ -5258,7 +5975,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return total;
   }
 
-  Future<bool> _moveItemToTrash(ExplorerItem item) async {
+  Future<bool> _moveItemToTrash(ExplorerItem item, {bool saveIndex = true}) async {
     try {
       final volRoot = _volumeRootForPath(item.path);
       final trashDir = Directory('$volRoot/.ProvodnikTrash');
@@ -5273,10 +5990,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
       final id = '${DateTime.now().microsecondsSinceEpoch}_${item.name.hashCode.abs()}';
       final destPath = '${trashDir.path}/${id}_${item.name}';
-      final totalBytes = item.isDirectory
-          ? await _computeEntitySize(item.path, true)
-          : item.sizeBytes;
 
+      // Сначала мгновенно переносим (rename — O(1)), без ожидания рекурсивного подсчёта размера папки
       if (item.isDirectory) {
         try {
           await Directory(item.path).rename(destPath);
@@ -5293,21 +6008,48 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       }
 
-      _trashItems.insert(
-        0,
-        TrashItem(
-          id: id,
-          trashPath: destPath,
-          originalPath: item.path,
-          originalParent: item.parentPath,
-          name: item.name,
-          isDirectory: item.isDirectory,
-          sizeBytes: totalBytes,
-          deletedAt: DateTime.now(),
-          category: item.category,
-        ),
+      final initialBytes = item.isDirectory ? item.sizeBytes : item.sizeBytes;
+      final trashEntry = TrashItem(
+        id: id,
+        trashPath: destPath,
+        originalPath: item.path,
+        originalParent: item.parentPath,
+        name: item.name,
+        isDirectory: item.isDirectory,
+        sizeBytes: initialBytes,
+        deletedAt: DateTime.now(),
+        category: item.category,
       );
-      await _saveTrashIndex();
+      _trashItems.insert(0, trashEntry);
+      if (saveIndex) {
+        await _saveTrashIndex();
+      }
+
+      // Для папок точный вес досчитываем в фоне, не задерживая UI
+      if (item.isDirectory && initialBytes <= 0) {
+        unawaited(() async {
+          try {
+            final computed = await _computeEntitySize(destPath, true);
+            final idx = _trashItems.indexWhere((t) => t.id == id);
+            if (idx != -1 && computed > 0) {
+              final cur = _trashItems[idx];
+              _trashItems[idx] = TrashItem(
+                id: cur.id,
+                trashPath: cur.trashPath,
+                originalPath: cur.originalPath,
+                originalParent: cur.originalParent,
+                name: cur.name,
+                isDirectory: cur.isDirectory,
+                sizeBytes: computed,
+                deletedAt: cur.deletedAt,
+                category: cur.category,
+              );
+              await _saveTrashIndex();
+              if (mounted) setState(() {});
+            }
+          } catch (_) {}
+        }());
+      }
       return true;
     } catch (_) {
       return false;
@@ -5336,10 +6078,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           await File(item.trashPath).delete();
         }
       }
-      _trashItems.removeWhere((t) => t.id == item.id);
+      if (mounted) {
+        setState(() {
+          _trashItems.removeWhere((t) => t.id == item.id);
+        });
+      } else {
+        _trashItems.removeWhere((t) => t.id == item.id);
+      }
       await _saveTrashIndex();
-      ThumbnailCache.clear();
-      await _loadAllData();
+      if (_currentPath == item.originalParent) {
+        await _loadDirectory(_currentPath);
+      }
+      unawaited(NativeBridge.notifyMediaScanner([targetPath]));
+      unawaited(_refreshStorageVolumesFast());
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       _showSnack('Восстановлено в ${_formatReadablePath(item.originalParent)}', isSuccess: true);
     } catch (_) {
       _showSnack('Не удалось восстановить файл', isError: true);
@@ -5355,10 +6107,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final f = File(item.trashPath);
         if (await f.exists()) await f.delete();
       }
-      _trashItems.removeWhere((t) => t.id == item.id);
+      if (mounted) {
+        setState(() {
+          _trashItems.removeWhere((t) => t.id == item.id);
+          _totalFreedBytesSession += item.sizeBytes;
+        });
+      } else {
+        _trashItems.removeWhere((t) => t.id == item.id);
+        _totalFreedBytesSession += item.sizeBytes;
+      }
       await _saveTrashIndex();
-      _totalFreedBytesSession += item.sizeBytes;
-      await _loadAllData();
+      unawaited(_refreshStorageVolumesFast());
       _showSnack('Удалено навсегда: ${item.name}', isSuccess: true);
     } catch (_) {
       _showSnack('Не удалось удалить окончательно', isError: true);
@@ -5403,10 +6162,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         removed++;
       } catch (_) {}
     }
-    _trashItems.clear();
+    if (mounted) {
+      setState(() {
+        _trashItems.clear();
+        _totalFreedBytesSession += totalBytes;
+      });
+    } else {
+      _trashItems.clear();
+      _totalFreedBytesSession += totalBytes;
+    }
     await _saveTrashIndex();
-    _totalFreedBytesSession += totalBytes;
-    await _loadAllData();
+    unawaited(_refreshStorageVolumesFast());
     _showSnack('Корзина очищена • Удалено $removed • Освобождено ${formatBytes(totalBytes)}', isSuccess: true);
   }
 
@@ -5545,7 +6311,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       builder: (ctx) => AlertDialog(
         title: const Text('Переместить копии в корзину?'),
         content: Text(
-          '${pluralize(targets.length, 'дубликат', 'дубликата', 'дубликатов')} (${formatBytes(totalBytes)}) будут перенесены в безопасную корзину .ProvodnikTrash. Оригиналы останутся нетронутыми.',
+          '${pluralize(targets.length, 'дубликат', 'дубликата', 'дубликатов')} (${formatBytes(totalBytes)}) будут перенесены в безопасную корзину. Оригиналы останутся нетронутыми.',
         ),
         actions: [
           TextButton(
@@ -5563,14 +6329,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (confirmed != true) return;
 
     int moved = 0;
+    final movedPaths = <String>[];
     for (final item in targets) {
-      final ok = await _moveItemToTrash(item);
-      if (ok) moved++;
+      final ok = await _moveItemToTrash(item, saveIndex: false);
+      if (ok) {
+        moved++;
+        movedPaths.add(item.path);
+      }
     }
-    _selectedDuplicatePaths.clear();
-    ThumbnailCache.clear();
-    await _loadAllData();
-    await _scanDuplicates(showFeedback: false);
+    if (moved > 0) {
+      await _saveTrashIndex();
+      _applyFastRemoveFromState(movedPaths, hadDirectory: false, notifyMedia: true);
+    } else {
+      setState(() => _selectedDuplicatePaths.clear());
+    }
     _showSnack(
       'В корзину перенесено ${pluralize(moved, 'копия', 'копии', 'копий')} (${formatBytes(totalBytes)})',
       isSuccess: true,
@@ -5710,7 +6482,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       builder: (ctx) => AlertDialog(
         title: Text('Удалить ${item.isDirectory ? 'папку' : 'файл'}?'),
         content: Text(
-          '«${item.name}» будет перенесён в безопасную корзину (.ProvodnikTrash) с автоочисткой через $_trashRetentionDays дн. Вы сможете вернуть его в исходную папку одним нажатием.',
+          '«${item.name}» будет перенесён в безопасную корзину с автоочисткой через $_trashRetentionDays дн. Вы сможете вернуть его в исходную папку одним нажатием.',
         ),
         actions: [
           TextButton(
@@ -5735,12 +6507,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (choice == 'trash') {
       final ok = await _moveItemToTrash(item);
       if (ok) {
-        _selectedCleanupPaths.remove(item.path);
-        _selectedPaths.remove(item.path);
-        await _loadAllData();
-        if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-          await _loadTreemapDirectory(_treemapPath);
-        }
+        _applyFastRemoveFromState(
+          [item.path],
+          hadDirectory: item.isDirectory,
+          notifyMedia: true,
+        );
         _showSnack('В корзине: ${item.name}', isSuccess: true);
       } else {
         _showSnack('Не удалось перенести в корзину', isError: true);
@@ -5754,13 +6525,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       } else {
         await File(item.path).delete();
       }
-      _selectedCleanupPaths.remove(item.path);
-      _selectedPaths.remove(item.path);
-      await NativeBridge.notifyMediaScanner([item.path]);
-      await _loadAllData();
-      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-        await _loadTreemapDirectory(_treemapPath);
-      }
+      _applyFastRemoveFromState(
+        [item.path],
+        hadDirectory: item.isDirectory,
+        notifyMedia: true,
+      );
       _showSnack('Удалено навсегда: ${item.name}', isSuccess: true);
     } catch (_) {
       _showSnack('Не удалось удалить объект', isError: true);
@@ -5894,7 +6663,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _playAudioItem(item, playlist: _currentEntries);
                       },
                     ),
-                  if (!item.isDirectory && item.extension == 'zip')
+                  if (!item.isDirectory && item.extension == 'zip') ...[
+                    actionTile(
+                      icon: Icons.unarchive_rounded,
+                      color: const Color(0xFFD97706),
+                      title: 'Распаковать в 1 клик',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _extractZipWithProgressDialog(item);
+                      },
+                    ),
                     actionTile(
                       icon: Icons.folder_zip_rounded,
                       color: const Color(0xFFF59E0B),
@@ -5904,6 +6682,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showZipInspectorSheet(item);
                       },
                     ),
+                  ],
                   if (!item.isDirectory && isTextPreviewable(item.extension))
                     actionTile(
                       icon: Icons.menu_book_rounded,
@@ -5952,8 +6731,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         Navigator.pop(ctx);
                         final ok = await _moveItemToVault(item);
                         if (ok) {
-                          ThumbnailCache.clear();
-                          await _loadAllData();
+                          _applyFastRemoveFromState(
+                            [item.path],
+                            hadDirectory: false,
+                            notifyMedia: false,
+                          );
                           _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
                         }
                       },
@@ -6646,11 +7428,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 Navigator.pop(ctx);
                                 final ok = await _moveItemToVault(item);
                                 if (ok) {
-                                  ThumbnailCache.clear();
-                                  await _loadAllData();
-                                  if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-                                    await _loadTreemapDirectory(_treemapPath);
-                                  }
+                                  _applyFastRemoveFromState(
+                                    [item.path],
+                                    hadDirectory: false,
+                                    notifyMedia: false,
+                                  );
                                   _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
                                 }
                               },
@@ -6867,18 +7649,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     int movedCount = 0;
     int freedBytes = 0;
+    bool hadDir = false;
+    final movedPaths = <String>[];
     for (final item in selectedItems) {
-      final ok = await _moveItemToTrash(item);
+      final ok = await _moveItemToTrash(item, saveIndex: false);
       if (ok) {
         movedCount++;
         freedBytes += item.sizeBytes;
+        movedPaths.add(item.path);
+        if (item.isDirectory) hadDir = true;
       }
     }
 
-    _selectedCleanupPaths.clear();
     _totalFreedBytesSession += freedBytes;
-    ThumbnailCache.clear();
-    await _loadAllData();
+    if (movedCount > 0) {
+      await _saveTrashIndex();
+      _applyFastRemoveFromState(movedPaths, hadDirectory: hadDir, notifyMedia: true);
+    } else {
+      setState(() => _selectedCleanupPaths.clear());
+    }
 
     _showSnack(
       'В корзине ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)} (автоочистка $_trashRetentionDays дн.)',
@@ -6966,9 +7755,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             const SizedBox(height: 12),
             TextField(
               controller: _searchController,
-              onChanged: (v) => setState(() => _searchQuery = v.trim()),
+              onChanged: (v) {
+                final trimmed = v.trim();
+                setState(() => _searchQuery = trimmed);
+                if (trimmed.isNotEmpty) {
+                  final audioList = _indexedFiles
+                      .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+                      .toList();
+                  if (audioList.isNotEmpty) {
+                    unawaited(_prefetchAudioMetaFor(audioList));
+                  }
+                }
+              },
               decoration: InputDecoration(
-                hintText: 'Поиск файлов и папок...',
+                hintText: 'Поиск файлов, папок, аудио и видео...',
                 prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
@@ -7502,7 +8302,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   },
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
                     decoration: BoxDecoration(
                       color: cardColor,
                       borderRadius: BorderRadius.circular(20),
@@ -7521,21 +8321,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: const Icon(
                             Icons.grid_view_rounded,
                             color: Color(0xFF6366F1),
-                            size: 19,
+                            size: 20,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Карта',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        const SizedBox(height: 5),
+                        const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Карта',
+                            maxLines: 1,
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                          ),
                         ),
                         Text(
                           'Treemap',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                         ),
                       ],
                     ),
@@ -7556,7 +8359,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   },
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
                     decoration: BoxDecoration(
                       color: cardColor,
                       borderRadius: BorderRadius.circular(20),
@@ -7575,21 +8378,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: const Icon(
                             Icons.copy_all_rounded,
                             color: Color(0xFF0284C7),
-                            size: 19,
+                            size: 20,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Дубликаты',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        const SizedBox(height: 5),
+                        const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Дубликаты',
+                            maxLines: 1,
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                          ),
                         ),
                         Text(
                           'SHA-256',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                         ),
                       ],
                     ),
@@ -7602,7 +8408,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   onTap: _openVaultFlow,
                   child: Container(
                     margin: const EdgeInsets.only(bottom: 16),
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
                     decoration: BoxDecoration(
                       color: cardColor,
                       borderRadius: BorderRadius.circular(20),
@@ -7621,21 +8427,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: const Icon(
                             Icons.lock_rounded,
                             color: Colors.white,
-                            size: 18,
+                            size: 19,
                           ),
                         ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Сейф',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        const SizedBox(height: 5),
+                        const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'Сейф',
+                            maxLines: 1,
+                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                          ),
                         ),
                         Text(
                           _vaultItems.isEmpty ? 'PIN / Палец' : '${_vaultItems.length} скрыто',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                         ),
                       ],
                     ),
@@ -7831,7 +8640,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   });
                 },
                 child: Container(
-                  padding: const EdgeInsets.all(12),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
                     color: cardColor,
                     borderRadius: BorderRadius.circular(22),
@@ -7851,22 +8660,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Container(
-                            width: 38,
-                            height: 38,
+                            width: 44,
+                            height: 44,
                             decoration: BoxDecoration(
                               color: pal.primary.withAlpha(34),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(13),
                             ),
                             child: Icon(
                               iconForCategory(c.$1),
                               color: pal.primary,
-                              size: 20,
+                              size: 25,
                             ),
                           ),
                           Text(
                             '${items.length}',
                             style: TextStyle(
-                              fontSize: 12,
+                              fontSize: 13,
                               fontWeight: FontWeight.w800,
                               color: pal.primary,
                             ),
@@ -7876,13 +8685,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            c.$2,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              c.$2,
+                              maxLines: 1,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 16,
+                              ),
                             ),
                           ),
                           Text(
@@ -7890,7 +8702,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 12,
                               color: Colors.grey.shade500,
                             ),
                           ),
@@ -8020,6 +8832,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     .toList(),
               )
             : _sortedItems(_currentEntries);
+
+    // Чередующиеся контрастные цвета для папок и разные оттенки зелёного для аудио без обложки
+    final displayFolderVisuals = buildSiblingFolderVisuals(items, _customFolderColors);
+    final displayAudioPalettes = buildAudioPalettesForList(items);
 
     return Column(
       children: [
@@ -8299,6 +9115,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             items[i],
                             isDark,
                             contextItems: items,
+                            folderVisualOverride: displayFolderVisuals[items[i].path],
+                            paletteOverride: displayAudioPalettes[items[i].path],
                           ),
                         )
                       : ListView.builder(
@@ -8309,6 +9127,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             isDark,
                             showPath: activeTag != null || _activeCategoryFilter != null,
                             contextItems: items,
+                            folderVisualOverride: displayFolderVisuals[items[i].path],
+                            paletteOverride: displayAudioPalettes[items[i].path],
                           ),
                         ),
                 ),
@@ -8385,8 +9205,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ExplorerItem item,
     bool isDark, {
     List<ExplorerItem> contextItems = const [],
+    FolderVisual? folderVisualOverride,
+    FolderColorPalette? paletteOverride,
   }) {
-    final pal = _colorForItem(item);
+    final fv = folderVisualOverride ?? _folderVisualForItem(item);
+    final pal = _colorForItem(
+      item,
+      folderVisualOverride: fv,
+      paletteOverride: paletteOverride,
+    );
     final isSelected = _selectedPaths.contains(item.path);
     final itemTags = _tagsForPath(item.path);
 
@@ -8428,7 +9255,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       palette: pal,
                       borderRadius: 15,
                       fill: true,
-                      folderVisual: _folderVisualForItem(item),
+                      folderVisual: fv,
                     ),
                     // Чекбокс мультивыбора или точки тегов в левом верхнем углу
                     if (_isSelectionMode)
@@ -8507,7 +9334,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+              padding: const EdgeInsets.fromLTRB(9, 6, 9, 7),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -8515,16 +9342,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     item.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 1.5),
                   Text(
                     item.isDirectory
                         ? formatDateRu(item.modified)
                         : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                    style: TextStyle(fontSize: 12.2, color: Colors.grey.shade500),
                   ),
                 ],
               ),
@@ -8540,8 +9367,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     bool isDark, {
     bool showPath = false,
     List<ExplorerItem> contextItems = const [],
+    FolderVisual? folderVisualOverride,
+    FolderColorPalette? paletteOverride,
+    String? subtitleOverride,
   }) {
-    final pal = _colorForItem(item);
+    final fv = folderVisualOverride ?? _folderVisualForItem(item);
+    final pal = _colorForItem(
+      item,
+      folderVisualOverride: fv,
+      paletteOverride: paletteOverride,
+    );
     final isSelected = _selectedPaths.contains(item.path);
     final itemTags = _tagsForPath(item.path);
 
@@ -8578,7 +9413,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     palette: pal,
                     size: 62,
                     borderRadius: 14,
-                    folderVisual: _folderVisualForItem(item),
+                    folderVisual: fv,
                   ),
                   if (_isSelectionMode)
                     Positioned(
@@ -8610,16 +9445,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       item.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
                     ),
-                    const SizedBox(height: 3),
+                    const SizedBox(height: 2.5),
                     Text(
-                      showPath
-                          ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
-                          : '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                      subtitleOverride ??
+                          (showPath
+                              ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
+                              : '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                      style: TextStyle(fontSize: 13.0, color: Colors.grey.shade500),
                     ),
                     if (itemTags.isNotEmpty) ...[
                       const SizedBox(height: 4),
@@ -9370,6 +10206,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           item: item,
           onShare: () => _shareItem(item),
           onSendWifi: () => _openWifiTransfer([item]),
+          onOpenExternal: () => _openItem(item),
         ),
       ),
     );
@@ -9382,6 +10219,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           item: item,
           onShare: () => _shareItem(item),
           onSendWifi: () => _openWifiTransfer([item]),
+          onOpenExternal: () => _openItem(item),
           onEdit: isTextPreviewable(item.extension)
               ? () => _openTextEditor(item)
               : null,
@@ -9575,7 +10413,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _isScanning
                             ? 'Проверено объектов: $_scannedEntriesCount...'
                             : _cleanupCandidates.isNotEmpty
-                                ? 'Файлы безопасно переносятся в корзину .ProvodnikTrash с возможностью возврата.'
+                                ? 'Файлы безопасно переносятся в корзину с возможностью возврата.'
                                 : _totalFreedBytesSession > 0
                                     ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
                                     : 'Давно неиспользуемых и временных файлов не найдено.',
@@ -10355,10 +11193,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Корзина (.ProvodnikTrash)',
+                          'Корзина',
                           style: TextStyle(
                             color: Colors.white70,
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -10385,11 +11223,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       label: const Text('Очистить'),
                     ),
                 ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                'Файлы скрыты от Галереи (.nomedia) и хранятся $_trashRetentionDays дн. перед автоудалением.',
-                style: TextStyle(color: Colors.white.withAlpha(220), fontSize: 12),
               ),
             ],
           ),
@@ -10535,7 +11368,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Widget _buildSearchView(bool isDark) {
     final q = _searchQuery.toLowerCase();
     final results = _indexedFiles.where((f) {
-      if (!f.name.toLowerCase().contains(q)) return false;
+      bool matches = f.name.toLowerCase().contains(q);
+      if (!matches && !f.isDirectory && f.category == FileCategory.audio) {
+        final meta = _audioMetaCache[f.path];
+        final artist = _artistNameForAudio(f).toLowerCase();
+        if (artist.contains(q) ||
+            (meta != null && meta.title.toLowerCase().contains(q)) ||
+            (meta != null && meta.album.toLowerCase().contains(q))) {
+          matches = true;
+        }
+      }
+      if (!matches) return false;
       if (_searchTypeFilter == 'all') return true;
       if (_searchTypeFilter == 'folder') return f.isDirectory;
       if (_searchTypeFilter == 'image') return f.category == FileCategory.image;
@@ -10547,6 +11390,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
       return true;
     }).toList();
+
+    final searchAudioPalettes = buildAudioPalettesForList(results);
+    final searchFolderVisuals = buildSiblingFolderVisuals(results, _customFolderColors);
 
     return Column(
       children: [
@@ -10587,12 +11433,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                   itemCount: results.length,
-                  itemBuilder: (_, i) => _buildFileListTile(
-                    results[i],
-                    isDark,
-                    showPath: true,
-                    contextItems: results,
-                  ),
+                  itemBuilder: (_, i) {
+                    final item = results[i];
+                    String? sub;
+                    if (!item.isDirectory && item.category == FileCategory.audio) {
+                      final artist = _artistNameForAudio(item);
+                      final meta = _audioMetaCache[item.path];
+                      final titleHint = (meta != null && meta.title.isNotEmpty) ? '${meta.title} • ' : '';
+                      sub = '$artist • $titleHint${formatBytes(item.sizeBytes)}';
+                    }
+                    return _buildFileListTile(
+                      item,
+                      isDark,
+                      showPath: true,
+                      contextItems: results,
+                      folderVisualOverride: searchFolderVisuals[item.path],
+                      paletteOverride: searchAudioPalettes[item.path],
+                      subtitleOverride: sub,
+                    );
+                  },
                 ),
         ),
       ],
@@ -11613,7 +12472,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                                 context: context,
                                 builder: (ctx) => AlertDialog(
                                   title: const Text('Удалить фото в корзину?'),
-                                  content: Text('«${current.name}» будет перемещено в .ProvodnikTrash.'),
+                                  content: Text('«${current.name}» будет перемещено в корзину.'),
                                   actions: [
                                     TextButton(
                                       onPressed: () => Navigator.pop(ctx, false),
@@ -12319,12 +13178,14 @@ class PdfViewerScreen extends StatefulWidget {
   final ExplorerItem item;
   final VoidCallback onShare;
   final VoidCallback onSendWifi;
+  final VoidCallback? onOpenExternal;
 
   const PdfViewerScreen({
     super.key,
     required this.item,
     required this.onShare,
     required this.onSendWifi,
+    this.onOpenExternal,
   });
 
   @override
@@ -12340,10 +13201,12 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   String? _error;
 
   double _zoomScale = 1.0;
+  double _pinchBaseScale = 1.0;
   List<double> _pageRatios = const [];
 
-  // Дисковый кеш путей к отрендеренным страницам (не занимает RAM и не вытесняет видимые страницы!)
+  // Дисковый кеш путей к отрендеренным страницам + резервный кеш байтов в памяти
   final Map<int, String> _pageFiles = {};
+  final Map<int, Uint8List> _pageBytes = {};
   final Set<int> _failedPages = {};
   final Set<int> _queuedPages = {};
   bool _pumping = false;
@@ -12385,7 +13248,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     final ratio = (index >= 0 && index < _pageRatios.length)
         ? _pageRatios[index]
         : 1.414;
-    final cardW = (_lastViewportWidth - 20).clamp(240.0, 960.0);
+    final cardW = (_lastViewportWidth - 20).clamp(240.0, 960.0) *
+        (_continuousMode ? _zoomScale : 1.0);
     // Высота самой страницы + вертикальные отступы и подпись номера
     return (cardW * ratio) + 36.0;
   }
@@ -12421,6 +13285,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       _loading = true;
       _error = null;
       _pageFiles.clear();
+      _pageBytes.clear();
       _failedPages.clear();
       _queuedPages.clear();
       _currentPage = 0;
@@ -12448,7 +13313,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       setState(() {
         _loading = false;
         _error =
-            'Не удалось открыть PDF-документ (возможно, файл защищён паролем или повреждён).';
+            'Не удалось открыть PDF-документ во встроенной читалке (возможно, файл защищён паролем или повреждён).';
       });
       return;
     }
@@ -12476,8 +13341,11 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     if (forceRetry) {
       _failedPages.remove(index);
       _pageFiles.remove(index);
+      _pageBytes.remove(index);
     }
-    if (_pageFiles.containsKey(index) || _failedPages.contains(index)) return;
+    if (_pageFiles.containsKey(index) || _pageBytes.containsKey(index) || _failedPages.contains(index)) {
+      return;
+    }
     if (!_queuedPages.add(index)) return;
     if (!_pumping) {
       _pumpRenderQueue(_sessionGen);
@@ -12500,7 +13368,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           }
         }
         _queuedPages.remove(nextIdx);
-        if (_pageFiles.containsKey(nextIdx)) continue;
+        if (_pageFiles.containsKey(nextIdx) || _pageBytes.containsKey(nextIdx)) continue;
 
         final renderedPath = await NativeBridge.renderPdfPageToFile(
           widget.item.path,
@@ -12509,13 +13377,27 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         );
         if (!mounted || gen != _sessionGen) return;
 
-        if (renderedPath != null && renderedPath.isNotEmpty) {
+        if (renderedPath != null && renderedPath.isNotEmpty && File(renderedPath).existsSync()) {
           setState(() {
             _pageFiles[nextIdx] = renderedPath;
             _failedPages.remove(nextIdx);
           });
         } else {
-          setState(() => _failedPages.add(nextIdx));
+          // Резервный рендер напрямую в память, если файловый кеш недоступен
+          final bytes = await NativeBridge.renderPdfPage(
+            widget.item.path,
+            nextIdx,
+            maxWidth: 1280,
+          );
+          if (!mounted || gen != _sessionGen) return;
+          if (bytes != null && bytes.isNotEmpty) {
+            setState(() {
+              _pageBytes[nextIdx] = bytes;
+              _failedPages.remove(nextIdx);
+            });
+          } else {
+            setState(() => _failedPages.add(nextIdx));
+          }
         }
       }
     } finally {
@@ -12623,17 +13505,19 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     );
   }
 
-  Widget _buildPageCard(int index, double viewportWidth) {
+  Widget _buildPageCard(int index, double viewportWidth, {double scale = 1.0}) {
     final ratio = (index >= 0 && index < _pageRatios.length)
         ? _pageRatios[index]
         : 1.414;
-    final cardW = (viewportWidth - 20).clamp(240.0, 960.0);
+    final baseW = (viewportWidth - 20).clamp(240.0, 960.0);
+    final cardW = baseW * scale;
     final cardH = cardW * ratio;
 
     final filePath = _pageFiles[index];
+    final memBytes = _pageBytes[index];
     final failed = _failedPages.contains(index);
 
-    if (filePath == null && !failed) {
+    if (filePath == null && memBytes == null && !failed) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           _schedulePageRender(index);
@@ -12643,22 +13527,29 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     }
 
     Widget inner;
-    if (filePath != null) {
-      final img = Image.file(
-        File(filePath),
-        fit: BoxFit.contain,
-        width: cardW,
-        gaplessPlayback: true,
-        errorBuilder: (_, __, ___) {
-          return Center(
-            child: TextButton.icon(
-              onPressed: () => _schedulePageRender(index, forceRetry: true),
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Повторить страницу'),
-            ),
-          );
-        },
-      );
+    if (filePath != null || memBytes != null) {
+      final Widget img = filePath != null
+          ? Image.file(
+              File(filePath),
+              fit: BoxFit.contain,
+              width: cardW,
+              gaplessPlayback: true,
+              errorBuilder: (_, __, ___) {
+                return Center(
+                  child: TextButton.icon(
+                    onPressed: () => _schedulePageRender(index, forceRetry: true),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Повторить страницу'),
+                  ),
+                );
+              },
+            )
+          : Image.memory(
+              memBytes!,
+              fit: BoxFit.contain,
+              width: cardW,
+              gaplessPlayback: true,
+            );
       inner = _sepiaTint
           ? ColorFiltered(
               colorFilter: const ColorFilter.mode(
@@ -12783,6 +13674,12 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                     : Icons.view_day_rounded,
               ),
             ),
+          if (widget.onOpenExternal != null)
+            IconButton(
+              onPressed: widget.onOpenExternal,
+              tooltip: 'Открыть в другом приложении',
+              icon: const Icon(Icons.open_in_new_rounded),
+            ),
           IconButton(
             onPressed: widget.onSendWifi,
             tooltip: 'Отправить по Wi-Fi',
@@ -12828,10 +13725,23 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: _initPdf,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Повторить'),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _initPdf,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Повторить'),
+                            ),
+                            if (widget.onOpenExternal != null)
+                              OutlinedButton.icon(
+                                onPressed: widget.onOpenExternal,
+                                icon: const Icon(Icons.open_in_new_rounded),
+                                label: const Text('В другом приложении'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -12846,22 +13756,35 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                           if (_continuousMode) {
                             return GestureDetector(
                               onDoubleTap: _toggleDoubleTapZoom,
-                              child: InteractiveViewer(
-                                transformationController: _txController,
-                                minScale: 1.0,
-                                maxScale: 4.0,
-                                panEnabled: _zoomScale > 1.02,
-                                child: ListView.builder(
-                                  controller: _scrollController,
-                                  cacheExtent: 1200,
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  itemCount: _pageCount,
-                                  itemBuilder: (_, i) => Column(
+                              onScaleStart: (_) => _pinchBaseScale = _zoomScale,
+                              onScaleUpdate: (d) {
+                                if ((d.scale - 1.0).abs() > 0.04) {
+                                  final next = (_pinchBaseScale * d.scale).clamp(1.0, 3.2);
+                                  if ((next - _zoomScale).abs() > 0.03) {
+                                    setState(() => _zoomScale = next);
+                                  }
+                                }
+                              },
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                cacheExtent: 1200,
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                itemCount: _pageCount,
+                                itemBuilder: (_, i) {
+                                  final card = _buildPageCard(
+                                    i,
+                                    constraints.maxWidth,
+                                    scale: _zoomScale,
+                                  );
+                                  return Column(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Center(
-                                        child: _buildPageCard(i, constraints.maxWidth),
-                                      ),
+                                      _zoomScale > 1.02
+                                          ? SingleChildScrollView(
+                                              scrollDirection: Axis.horizontal,
+                                              child: card,
+                                            )
+                                          : Center(child: card),
                                       Padding(
                                         padding: const EdgeInsets.only(bottom: 6),
                                         child: Text(
@@ -12874,8 +13797,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                         ),
                                       ),
                                     ],
-                                  ),
-                                ),
+                                  );
+                                },
                               ),
                             );
                           }
@@ -13017,6 +13940,7 @@ class DocumentViewerScreen extends StatefulWidget {
   final ExplorerItem item;
   final VoidCallback onShare;
   final VoidCallback onSendWifi;
+  final VoidCallback? onOpenExternal;
   final VoidCallback? onEdit;
 
   const DocumentViewerScreen({
@@ -13024,6 +13948,7 @@ class DocumentViewerScreen extends StatefulWidget {
     required this.item,
     required this.onShare,
     required this.onSendWifi,
+    this.onOpenExternal,
     this.onEdit,
   });
 
@@ -13061,32 +13986,48 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     });
     final res = await NativeBridge.extractDocumentText(widget.item.path);
     if (!mounted) return;
-    if (res == null || res['paragraphs'] is! List) {
-      setState(() {
-        _loading = false;
-        _error =
-            'Не удалось прочитать документ. Возможно, файл защищён паролем или имеет неподдерживаемую структуру.';
-      });
-      return;
-    }
-    final rawList = res['paragraphs'] as List;
     final parsed = <_DocParagraph>[];
-    for (final entry in rawList) {
-      if (entry is Map) {
-        final txt = (entry['text'] as String?) ?? '';
-        if (txt.trim().isEmpty) continue;
-        parsed.add(_DocParagraph(
-          text: txt,
-          isHeading: entry['isHeading'] == true,
-          level: (entry['level'] as num?)?.toInt() ?? 0,
-        ));
+    if (res != null && res['paragraphs'] is List) {
+      final rawList = res['paragraphs'] as List;
+      for (final entry in rawList) {
+        if (entry is Map) {
+          final txt = (entry['text'] as String?) ?? '';
+          if (txt.trim().isEmpty) continue;
+          parsed.add(_DocParagraph(
+            text: txt,
+            isHeading: entry['isHeading'] == true,
+            level: (entry['level'] as num?)?.toInt() ?? 0,
+          ));
+        }
       }
     }
+
+    // Резервное чтение на чистом Dart для текстовых/RTF/HTML-файлов, если нативный парсер вернул пусто
+    if (parsed.isEmpty) {
+      try {
+        final f = File(widget.item.path);
+        if (await f.exists() && await f.length() <= 4 * 1024 * 1024) {
+          final rawBytes = await f.readAsBytes();
+          final decoded = utf8.decode(rawBytes, allowMalformed: true);
+          final lines = decoded.replaceAll('\r\n', '\n').split('\n');
+          for (final line in lines) {
+            final t = line.trim();
+            if (t.length >= 2 && !t.contains('\uFFFD\uFFFD\uFFFD')) {
+              parsed.add(_DocParagraph(text: t));
+            }
+            if (parsed.length >= 1500) break;
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!mounted) return;
     setState(() {
       _paragraphs = parsed;
       _loading = false;
       if (parsed.isEmpty) {
-        _error = 'В документе не найдено текстового содержимого.';
+        _error =
+            'Не удалось прочитать документ во встроенной читалке (возможно, файл защищён паролем или использует редкий формат).';
       }
     });
   }
@@ -13165,6 +14106,12 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                       : Icons.light_mode_rounded,
             ),
           ),
+          if (widget.onOpenExternal != null)
+            IconButton(
+              onPressed: widget.onOpenExternal,
+              tooltip: 'Открыть в другом приложении',
+              icon: const Icon(Icons.open_in_new_rounded),
+            ),
           if (widget.onEdit != null)
             IconButton(
               onPressed: widget.onEdit,
@@ -13216,10 +14163,23 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        FilledButton.icon(
-                          onPressed: _loadDoc,
-                          icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Повторить'),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            FilledButton.icon(
+                              onPressed: _loadDoc,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Повторить'),
+                            ),
+                            if (widget.onOpenExternal != null)
+                              OutlinedButton.icon(
+                                onPressed: widget.onOpenExternal,
+                                icon: const Icon(Icons.open_in_new_rounded),
+                                label: const Text('В другом приложении'),
+                              ),
+                          ],
                         ),
                       ],
                     ),
@@ -13389,6 +14349,8 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
   String _sortMode = 'artist'; // artist | name | date
   bool _loadingMeta = false;
   String? _playingPath;
+  String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -13396,6 +14358,12 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     _playlists = List<AudioPlaylist>.from(widget.playlists);
     _playingPath = widget.currentPlayingPath;
     _loadMissingMetadata();
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadMissingMetadata() async {
@@ -13443,8 +14411,12 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     double size = 44,
     bool active = false,
     double radius = 13,
+    int? colorIndex,
   }) {
     final art = _artPathFor(item);
+    final pal = colorIndex != null
+        ? audioGreenPaletteForIndex(colorIndex)
+        : audioGreenPaletteForPath(item.path);
     if (art.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(radius),
@@ -13458,7 +14430,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                 File(art),
                 fit: BoxFit.cover,
                 cacheWidth: (size * 2.5).round().clamp(88, 240),
-                errorBuilder: (_, __, ___) => _buildFallbackCover(size, active, radius),
+                errorBuilder: (_, __, ___) => _buildFallbackCover(size, active, radius, pal),
               ),
               if (active)
                 Container(
@@ -13474,16 +14446,20 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
         ),
       );
     }
-    return _buildFallbackCover(size, active, radius);
+    return _buildFallbackCover(size, active, radius, pal);
   }
 
-  Widget _buildFallbackCover(double size, bool active, double radius) {
+  Widget _buildFallbackCover(
+    double size,
+    bool active,
+    double radius,
+    FolderColorPalette palette,
+  ) {
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        gradient: (kPalette[active ? 'emerald' : 'cyan'] ?? kPalette['indigo']!)
-            .gradient,
+        gradient: active ? kPalette['emerald']!.gradient : palette.gradient,
         borderRadius: BorderRadius.circular(radius),
       ),
       child: Icon(
@@ -13940,7 +14916,22 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     }
   }
 
-  Widget _buildTrackTile(ExplorerItem item, List<ExplorerItem> queue, bool isDark) {
+  bool _matchesAudioQuery(ExplorerItem item, String q) {
+    if (q.isEmpty) return true;
+    final meta = widget.metaCache[item.path];
+    if (_titleFor(item).toLowerCase().contains(q)) return true;
+    if (_artistFor(item).toLowerCase().contains(q)) return true;
+    if (item.name.toLowerCase().contains(q)) return true;
+    if (meta != null && meta.album.toLowerCase().contains(q)) return true;
+    return false;
+  }
+
+  Widget _buildTrackTile(
+    ExplorerItem item,
+    List<ExplorerItem> queue,
+    bool isDark, {
+    int colorIndex = 0,
+  }) {
     final active = _playingPath == item.path;
     final meta = widget.metaCache[item.path];
     final durStr = (meta != null && meta.durationMs > 0)
@@ -13957,14 +14948,20 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-        leading: _buildTrackCover(item, size: 46, active: active, radius: 13),
+        leading: _buildTrackCover(
+          item,
+          size: 46,
+          active: active,
+          radius: 13,
+          colorIndex: colorIndex,
+        ),
         title: Text(
           _titleFor(item),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontWeight: FontWeight.w800,
-            fontSize: 14,
+            fontSize: 15,
             color: active ? const Color(0xFF14B8A6) : null,
           ),
         ),
@@ -13972,7 +14969,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
           '${_artistFor(item)}$durStr',
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+          style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
         ),
         trailing: IconButton(
           tooltip: 'Добавить в плейлист',
@@ -13987,12 +14984,14 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final sorted = _sortedTracks();
+    final q = _searchQuery.trim().toLowerCase();
+    final sorted = _sortedTracks().where((f) => _matchesAudioQuery(f, q)).toList();
 
-    // Группировка по исполнителям без учёта регистра (одинаковые исполнители в одном плейлисте)
+    // Группировка по исполнителям без учёта регистра (с учётом живого поиска)
     final artistDisplayNames = <String, String>{};
     final byArtistKey = <String, List<ExplorerItem>>{};
     for (final f in widget.audioFiles) {
+      if (!_matchesAudioQuery(f, q)) continue;
       final rawArtist = _artistFor(f).trim();
       final key = rawArtist.toLowerCase();
       artistDisplayNames.putIfAbsent(key, () => rawArtist);
@@ -14006,10 +15005,21 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
         return a.compareTo(b);
       });
 
-    // Авто-плейлисты по исполнителям (где у исполнителя >= 1 трека, без «Неизвестный исполнитель»)
+    // Авто-плейлисты по исполнителям (с учётом поиска)
     final autoArtistKeys = artistKeys
         .where((k) => k != 'неизвестный исполнитель' && (byArtistKey[k]?.isNotEmpty ?? false))
         .toList();
+
+    final byPathAll = {for (final f in widget.audioFiles) f.path: f};
+    final filteredPlaylists = q.isEmpty
+        ? _playlists
+        : _playlists.where((pl) {
+            if (pl.name.toLowerCase().contains(q)) return true;
+            return pl.trackPaths.any((p) {
+              final f = byPathAll[p];
+              return f != null && _matchesAudioQuery(f, q);
+            });
+          }).toList();
 
     return DefaultTabController(
       length: 3,
@@ -14044,6 +15054,34 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                 minHeight: 2.5,
                 color: Color(0xFF14B8A6),
               ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 14, 4),
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: (v) => setState(() => _searchQuery = v),
+                decoration: InputDecoration(
+                  hintText: 'Поиск по названию трека или исполнителю...',
+                  prefixIcon: const Icon(Icons.search_rounded, size: 21),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                  filled: true,
+                  isDense: true,
+                  fillColor: isDark ? const Color(0xFF161B26) : Colors.white,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+            ),
             Expanded(
               child: TabBarView(
                 children: [
@@ -14085,15 +15123,21 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                         child: sorted.isEmpty
                             ? Center(
                                 child: Text(
-                                  'Аудиофайлы на устройстве не найдены',
+                                  q.isEmpty
+                                      ? 'Аудиофайлы на устройстве не найдены'
+                                      : 'По запросу «$_searchQuery» треки не найдены',
                                   style: TextStyle(color: Colors.grey.shade500),
                                 ),
                               )
                             : ListView.builder(
                                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
                                 itemCount: sorted.length,
-                                itemBuilder: (_, i) =>
-                                    _buildTrackTile(sorted[i], sorted, isDark),
+                                itemBuilder: (_, i) => _buildTrackTile(
+                                  sorted[i],
+                                  sorted,
+                                  isDark,
+                                  colorIndex: i,
+                                ),
                               ),
                       ),
                     ],
@@ -14184,35 +15228,36 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                     ),
                                   ],
                                 ),
-                                children: tracks
-                                    .map(
-                                      (t) => ListTile(
-                                        dense: true,
-                                        leading: _buildTrackCover(
-                                          t,
-                                          size: 36,
-                                          active: _playingPath == t.path,
-                                          radius: 9,
-                                        ),
-                                        title: Text(
-                                          _titleFor(t),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            color: _playingPath == t.path
-                                                ? const Color(0xFF14B8A6)
-                                                : null,
-                                          ),
-                                        ),
-                                        trailing: IconButton(
-                                          icon: const Icon(Icons.playlist_add_rounded, size: 20),
-                                          onPressed: () => _showAddToPlaylistSheet(t),
-                                        ),
-                                        onTap: () => _play(t, tracks),
+                                children: tracks.asMap().entries.map((entry) {
+                                  final idx = entry.key;
+                                  final t = entry.value;
+                                  return ListTile(
+                                    dense: true,
+                                    leading: _buildTrackCover(
+                                      t,
+                                      size: 36,
+                                      active: _playingPath == t.path,
+                                      radius: 9,
+                                      colorIndex: idx,
+                                    ),
+                                    title: Text(
+                                      _titleFor(t),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        color: _playingPath == t.path
+                                            ? const Color(0xFF14B8A6)
+                                            : null,
                                       ),
-                                    )
-                                    .toList(),
+                                    ),
+                                    trailing: IconButton(
+                                      icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                                      onPressed: () => _showAddToPlaylistSheet(t),
+                                    ),
+                                    onTap: () => _play(t, tracks),
+                                  );
+                                }).toList(),
                               ),
                             );
                           },
@@ -14241,7 +15286,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                         ),
                       ),
                       const SizedBox(height: 14),
-                      if (_playlists.isNotEmpty) ...[
+                      if (filteredPlaylists.isNotEmpty) ...[
                         Padding(
                           padding: const EdgeInsets.only(left: 4, bottom: 8),
                           child: Text(
@@ -14253,7 +15298,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                             ),
                           ),
                         ),
-                        ..._playlists.map((pl) {
+                        ...filteredPlaylists.map((pl) {
                           final byPath = {for (final f in widget.audioFiles) f.path: f};
                           final plTracks = pl.trackPaths
                               .map((p) => byPath[p])
@@ -14922,7 +15967,8 @@ class WifiTransferScreen extends StatefulWidget {
   State<WifiTransferScreen> createState() => _WifiTransferScreenState();
 }
 
-class _WifiTransferScreenState extends State<WifiTransferScreen> {
+class _WifiTransferScreenState extends State<WifiTransferScreen>
+    with WidgetsBindingObserver {
   HttpServer? _server;
   String? _serverUrl;
   String? _error;
@@ -14931,6 +15977,17 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
   bool _appIsDark = true;
   bool _processingPending = false;
   int _pendingSeq = 0;
+
+  // Режим передачи: false = «Одна сеть Wi-Fi», true = «Точка доступа (офлайн без интернета)»
+  bool _hotspotMode = false;
+  bool _hotspotActive = false;
+  bool _hotspotStarting = false;
+  bool _manualHotspotDetected = false;
+  bool _showWifiJoinQr = false;
+  String? _hotspotSsid;
+  String? _hotspotPassword;
+  String? _hotspotError;
+
   late List<ExplorerItem> _sharedFiles;
   final List<_WifiPendingUpload> _pendingUploads = [];
   final Map<String, Map<String, dynamic>> _uploadStatuses = {};
@@ -14941,6 +15998,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NativeBridge.setHotspotStoppedHandler(_onSystemHotspotStopped);
     _sharedFiles = List<ExplorerItem>.from(widget.initialFiles);
     for (int i = 0; i < _sharedFiles.length; i++) {
       _sharedClientStatus[i] = 'pending';
@@ -14949,10 +16008,34 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Если пользователь включал системную точку доступа в настройках и вернулся — автоматически подхватываем адрес
+    if (state == AppLifecycleState.resumed && _hotspotMode && !_hotspotActive) {
+      _detectManualHotspotAndStart(showNotFoundError: false);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NativeBridge.setHotspotStoppedHandler(null);
+    if (_hotspotActive) {
+      NativeBridge.stopLocalHotspot();
+    }
     _server?.close(force: true);
     _cleanupPendingTempFilesSync();
     super.dispose();
+  }
+
+  void _onSystemHotspotStopped() {
+    if (!mounted) return;
+    setState(() {
+      _hotspotActive = false;
+      _hotspotSsid = null;
+      _hotspotPassword = null;
+      _showWifiJoinQr = false;
+    });
+    _addLog('Локальная точка доступа остановлена системой');
   }
 
   void _cleanupPendingTempFilesSync() {
@@ -15216,6 +16299,19 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         return ContentType('image', 'webp');
       case 'gif':
         return ContentType('image', 'gif');
+      case 'bmp':
+        return ContentType('image', 'bmp');
+      case 'tif':
+      case 'tiff':
+        return ContentType('image', 'tiff');
+      case 'heic':
+        return ContentType('image', 'heic');
+      case 'heif':
+        return ContentType('image', 'heif');
+      case 'avif':
+        return ContentType('image', 'avif');
+      case 'svg':
+        return ContentType('image', 'svg+xml');
       case 'mp4':
       case 'm4v':
         return ContentType('video', 'mp4');
@@ -15225,6 +16321,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         return ContentType('video', 'webm');
       case 'mov':
         return ContentType('video', 'quicktime');
+      case 'avi':
+        return ContentType('video', 'x-msvideo');
       case 'mp3':
         return ContentType('audio', 'mpeg');
       case 'wav':
@@ -15235,10 +16333,18 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         return ContentType('audio', 'flac');
       case 'm4a':
         return ContentType('audio', 'mp4');
+      case 'aac':
+        return ContentType('audio', 'aac');
       case 'pdf':
         return ContentType('application', 'pdf');
       case 'zip':
         return ContentType('application', 'zip');
+      case 'rar':
+        return ContentType('application', 'vnd.rar');
+      case '7z':
+        return ContentType('application', 'x-7z-compressed');
+      case 'apk':
+        return ContentType('application', 'vnd.android.package-archive');
       case 'txt':
       case 'md':
       case 'log':
@@ -15246,6 +16352,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         return ContentType('text', 'plain', charset: 'utf-8');
       case 'json':
         return ContentType('application', 'json', charset: 'utf-8');
+      case 'rtf':
+        return ContentType('application', 'rtf');
+      case 'odt':
+        return ContentType('application', 'vnd.oasis.opendocument.text');
       case 'doc':
         return ContentType('application', 'msword');
       case 'docx':
@@ -15260,9 +16370,61 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
           'application',
           'vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         );
+      case 'ppt':
+        return ContentType('application', 'vnd.ms-powerpoint');
+      case 'pptx':
+        return ContentType(
+          'application',
+          'vnd.openxmlformats-officedocument.presentationml.presentation',
+        );
       default:
         return ContentType.binary;
     }
+  }
+
+  String _detectExtFromBytesOrMime(Uint8List head, String mime) {
+    if (head.length >= 4) {
+      if (head[0] == 0x89 && head[1] == 0x50 && head[2] == 0x4E && head[3] == 0x47) return 'png';
+      if (head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF) return 'jpg';
+      if (head[0] == 0x25 && head[1] == 0x50 && head[2] == 0x44 && head[3] == 0x46) return 'pdf';
+      if (head[0] == 0x47 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x38) return 'gif';
+      if (head[0] == 0x42 && head[1] == 0x4D) return 'bmp';
+      if (head.length >= 12 &&
+          head[0] == 0x52 && head[1] == 0x49 && head[2] == 0x46 && head[3] == 0x46 &&
+          head[8] == 0x57 && head[9] == 0x45 && head[10] == 0x42 && head[11] == 0x50) {
+        return 'webp';
+      }
+      if ((head[0] == 0x49 && head[1] == 0x49 && head[2] == 0x2A && head[3] == 0x00) ||
+          (head[0] == 0x4D && head[1] == 0x4D && head[2] == 0x00 && head[3] == 0x2A)) {
+        return 'tiff';
+      }
+      if (head[0] == 0x50 && head[1] == 0x4B && head[2] == 0x03 && head[3] == 0x04) {
+        if (mime.contains('wordprocessingml')) return 'docx';
+        if (mime.contains('spreadsheetml')) return 'xlsx';
+        if (mime.contains('presentationml')) return 'pptx';
+        if (mime.contains('opendocument.text')) return 'odt';
+        return 'zip';
+      }
+      if (head.length >= 8 && head[4] == 0x66 && head[5] == 0x74 && head[6] == 0x79 && head[7] == 0x70) {
+        return 'mp4';
+      }
+      if (head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33) return 'mp3';
+    }
+    final m = mime.toLowerCase();
+    if (m.contains('jpeg') || m.contains('jpg')) return 'jpg';
+    if (m.contains('png')) return 'png';
+    if (m.contains('webp')) return 'webp';
+    if (m.contains('gif')) return 'gif';
+    if (m.contains('bmp')) return 'bmp';
+    if (m.contains('tiff')) return 'tiff';
+    if (m.contains('pdf')) return 'pdf';
+    if (m.contains('mp4')) return 'mp4';
+    if (m.contains('mpeg') || m.contains('mp3')) return 'mp3';
+    if (m.contains('wav')) return 'wav';
+    if (m.contains('wordprocessingml')) return 'docx';
+    if (m.contains('msword')) return 'doc';
+    if (m.contains('text/plain')) return 'txt';
+    return '';
   }
 
   String _asciiFallbackName(String name) {
@@ -15270,7 +16432,72 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
     return replaced.isEmpty ? 'file.bin' : replaced;
   }
 
-  Future<String?> _findLocalIpv4() async {
+  String _escapeWifiQr(String value) {
+    return value
+        .replaceAll('\\', '\\\\')
+        .replaceAll(';', '\\;')
+        .replaceAll(',', '\\,')
+        .replaceAll(':', '\\:')
+        .replaceAll('"', '\\"');
+  }
+
+  String _buildWifiJoinQrPayload(String ssid, String password) {
+    final s = _escapeWifiQr(ssid);
+    final p = _escapeWifiQr(password);
+    if (p.isEmpty) return 'WIFI:T:nopass;S:$s;;';
+    return 'WIFI:T:WPA;S:$s;P:$p;;';
+  }
+
+  Future<String?> _findLocalIpv4({bool preferHotspot = false}) async {
+    if (preferHotspot) {
+      final nativeInfo = await NativeBridge.getHotspotIp();
+      final nativeIp = (nativeInfo?['ip'] as String?)?.trim() ?? '';
+      final isHotspotIface = (nativeInfo?['isHotspotInterface'] as bool?) ?? false;
+      if (nativeIp.isNotEmpty && isHotspotIface) {
+        return nativeIp;
+      }
+      try {
+        final ifaces = await NetworkInterface.list(
+          type: InternetAddressType.IPv4,
+          includeLinkLocal: false,
+        );
+        String? hotspotIp;
+        String? lanIp;
+        for (final iface in ifaces) {
+          final name = iface.name.toLowerCase();
+          final isAp = name.startsWith('ap') ||
+              name.contains('softap') ||
+              name.contains('swlan') ||
+              name == 'wlan1' ||
+              name == 'wlan2' ||
+              name.contains('p2p') ||
+              name.contains('rndis');
+          for (final addr in iface.addresses) {
+            final ip = addr.address;
+            if (ip.startsWith('127.') || ip.startsWith('169.254.')) continue;
+            final isApSubnet = ip.startsWith('192.168.43.') ||
+                ip.startsWith('192.168.49.') ||
+                ip.startsWith('192.168.137.');
+            if (isAp || isApSubnet) {
+              hotspotIp = ip;
+              break;
+            }
+            if ((ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) &&
+                lanIp == null) {
+              lanIp = ip;
+            }
+          }
+          if (hotspotIp != null) break;
+        }
+        if (hotspotIp != null) return hotspotIp;
+        if (nativeIp.isNotEmpty) return nativeIp;
+        if (lanIp != null) return lanIp;
+      } catch (_) {
+        if (nativeIp.isNotEmpty) return nativeIp;
+      }
+      return null;
+    }
+
     try {
       final ifaces = await NetworkInterface.list(
         type: InternetAddressType.IPv4,
@@ -15283,7 +16510,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         final isWifi = name.contains('wlan') ||
             name.contains('wifi') ||
             name.contains('en') ||
-            name.contains('ap');
+            name.contains('ap') ||
+            name.contains('swlan');
         for (final addr in iface.addresses) {
           final ip = addr.address;
           if (ip.startsWith('127.') || ip.startsWith('169.254.')) continue;
@@ -15301,7 +16529,149 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
     }
   }
 
-  Future<void> _startServer() async {
+  Future<void> _switchTransferMode(bool toHotspot) async {
+    if (_hotspotMode == toHotspot) return;
+    if (!toHotspot) {
+      if (_hotspotActive) {
+        await NativeBridge.stopLocalHotspot();
+      }
+      if (!mounted) return;
+      setState(() {
+        _hotspotMode = false;
+        _hotspotActive = false;
+        _hotspotStarting = false;
+        _manualHotspotDetected = false;
+        _showWifiJoinQr = false;
+        _hotspotSsid = null;
+        _hotspotPassword = null;
+        _hotspotError = null;
+      });
+      await _startServer(preferHotspot: false);
+    } else {
+      setState(() {
+        _hotspotMode = true;
+        _hotspotError = null;
+        _manualHotspotDetected = false;
+        _showWifiJoinQr = false;
+      });
+      // Если системная точка доступа уже включена — сразу подхватим её без лишних шагов
+      await _detectManualHotspotAndStart(showNotFoundError: false);
+    }
+  }
+
+  Future<void> _detectManualHotspotAndStart({bool showNotFoundError = true}) async {
+    final info = await NativeBridge.getHotspotIp();
+    final ip = (info?['ip'] as String?)?.trim() ?? '';
+    final isHotspotIface = (info?['isHotspotInterface'] as bool?) ?? false;
+    if (!mounted) return;
+    if (ip.isNotEmpty && isHotspotIface) {
+      setState(() {
+        _manualHotspotDetected = true;
+        _hotspotError = null;
+      });
+      await _startServer(preferHotspot: true, explicitIp: ip);
+      _addLog('Обнаружена точка доступа: $ip');
+      return;
+    }
+    if (showNotFoundError) {
+      setState(() {
+        _manualHotspotDetected = false;
+        _hotspotError =
+            'Активная точка доступа не найдена. Нажмите «Запустить точку доступа» выше или включите «Точку доступа / Режим модема» в настройках телефона.';
+      });
+    } else {
+      setState(() {
+        _manualHotspotDetected = false;
+        _serverUrl = null;
+        _starting = false;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _startLocalHotspotFlow() async {
+    if (_hotspotStarting) return;
+    setState(() {
+      _hotspotStarting = true;
+      _hotspotError = null;
+      _manualHotspotDetected = false;
+    });
+
+    final res = await NativeBridge.startLocalHotspot();
+    if (!mounted) return;
+
+    final ok = (res['ok'] as bool?) ?? false;
+    if (!ok) {
+      final msg = (res['message'] as String?) ??
+          'Не удалось автоматически запустить точку доступа. Попробуйте включить её в настройках телефона.';
+      setState(() {
+        _hotspotStarting = false;
+        _hotspotActive = false;
+        _hotspotError = msg;
+      });
+      _addLog('Точка доступа: $msg');
+      return;
+    }
+
+    final ssid = (res['ssid'] as String?)?.trim() ?? '';
+    final pass = (res['password'] as String?)?.trim() ?? '';
+
+    setState(() {
+      _hotspotActive = true;
+      _hotspotSsid = ssid.isNotEmpty ? ssid : 'AndroidShare';
+      _hotspotPassword = pass;
+      _hotspotError = null;
+    });
+    _addLog('Локальная точка доступа создана: $_hotspotSsid');
+
+    // Даём системе до ~2.5 сек поднять IPv4 интерфейс (ap0/swlan0/192.168.43.x)
+    String? detectedIp;
+    for (int attempt = 0; attempt < 6; attempt++) {
+      await Future.delayed(Duration(milliseconds: attempt == 0 ? 350 : 450));
+      if (!mounted || !_hotspotActive) return;
+      final info = await NativeBridge.getHotspotIp();
+      final ip = (info?['ip'] as String?)?.trim() ?? '';
+      final isHotspotIface = (info?['isHotspotInterface'] as bool?) ?? false;
+      if (ip.isNotEmpty && isHotspotIface) {
+        detectedIp = ip;
+        break;
+      }
+      final dartIp = await _findLocalIpv4(preferHotspot: true);
+      if (dartIp != null &&
+          (dartIp.startsWith('192.168.43.') ||
+              dartIp.startsWith('192.168.49.') ||
+              attempt >= 4)) {
+        detectedIp = dartIp;
+        break;
+      }
+    }
+
+    if (!mounted) return;
+    setState(() => _hotspotStarting = false);
+    await _startServer(preferHotspot: true, explicitIp: detectedIp);
+  }
+
+  Future<void> _stopLocalHotspotFlow() async {
+    await NativeBridge.stopLocalHotspot();
+    await _server?.close(force: true);
+    _server = null;
+    if (!mounted) return;
+    setState(() {
+      _hotspotActive = false;
+      _hotspotStarting = false;
+      _manualHotspotDetected = false;
+      _showWifiJoinQr = false;
+      _hotspotSsid = null;
+      _hotspotPassword = null;
+      _serverUrl = null;
+      _error = null;
+      _starting = false;
+    });
+    _addLog('Локальная точка доступа остановлена');
+  }
+
+  Future<void> _startServer({bool? preferHotspot, String? explicitIp}) async {
+    final useHotspot = preferHotspot ?? _hotspotMode;
     setState(() {
       _starting = true;
       _error = null;
@@ -15309,13 +16679,17 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
     await _server?.close(force: true);
     _server = null;
 
-    final ip = await _findLocalIpv4();
+    final ip = (explicitIp != null && explicitIp.isNotEmpty)
+        ? explicitIp
+        : await _findLocalIpv4(preferHotspot: useHotspot);
     if (!mounted) return;
     if (ip == null) {
       setState(() {
         _starting = false;
-        _error =
-            'Не найден локальный Wi-Fi адрес.\nПодключите телефон к Wi-Fi сети (или включите точку доступа) и нажмите «Обновить».';
+        _serverUrl = null;
+        _error = useHotspot
+            ? 'Не удалось получить IP точки доступа.\nУбедитесь, что точка доступа включена, и нажмите «Обновить».'
+            : 'Не найден локальный Wi-Fi адрес.\nПодключите телефон к Wi-Fi сети или переключитесь на вкладку «Точка доступа» для работы без интернета.';
       });
       return;
     }
@@ -15335,12 +16709,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         _serverUrl = url;
         _starting = false;
       });
-      _addLog('Сервер запущен: $url');
+      _addLog(useHotspot ? 'Сервер точки доступа: $url' : 'Сервер запущен: $url');
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _starting = false;
-        _error = 'Не удалось запустить Wi-Fi сервер: $e';
+        _error = 'Не удалось запустить сервер обмена: $e';
       });
     }
   }
@@ -15448,9 +16822,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
       }
 
       if (req.method == 'POST' && path == '/upload') {
-        final rawName = req.uri.queryParameters['name'] ?? 'upload.bin';
+        final rawName = req.uri.queryParameters['name'] ?? 'upload';
         final rawDir = req.uri.queryParameters['dir'] ?? 'Download';
-        final safeName = _sanitizeUploadName(rawName);
+        final rawMime = req.uri.queryParameters['mime'] ?? '';
+        String safeName = _sanitizeUploadName(rawName);
         final target = _resolveTargetFolder(rawDir);
 
         final stagingDir = await _ensureStagingDir();
@@ -15461,9 +16836,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
 
         IOSink? sink;
         int written = 0;
+        final headBuf = BytesBuilder(copy: false);
         try {
           sink = stagedFile.openWrite();
           await for (final chunk in req) {
+            if (headBuf.length < 32) {
+              final need = 32 - headBuf.length;
+              headBuf.add(chunk.length <= need ? chunk : chunk.sublist(0, need));
+            }
             sink.add(chunk);
             written += chunk.length;
           }
@@ -15486,6 +16866,18 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
           }));
           await req.response.close();
           return;
+        }
+
+        // Если браузер или сканер отправил файл без расширения (или .bin/.blob),
+        // аккуратно восстанавливаем исходный формат по сигнатуре байтов, не меняя сами данные
+        final dot = safeName.lastIndexOf('.');
+        final curExt = dot > 0 ? safeName.substring(dot + 1).toLowerCase() : '';
+        if (curExt.isEmpty || curExt == 'bin' || curExt == 'blob') {
+          final detected = _detectExtFromBytesOrMime(headBuf.toBytes(), rawMime);
+          if (detected.isNotEmpty) {
+            final baseName = dot > 0 ? safeName.substring(0, dot) : safeName;
+            safeName = '$baseName.$detected';
+          }
         }
 
         if (!await stagedFile.exists()) {
@@ -15996,7 +17388,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
       </div>
     </div>
 
-    <div class="pc-save-bar">
+    <div id="pcSaveBar" class="pc-save-bar" style="display:none;">
       <div class="pc-save-info">
         <div class="pc-save-ico">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -16004,36 +17396,13 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
           </svg>
         </div>
         <div>
-          <div class="pc-save-title">Папка сохранения на компьютере</div>
-          <div id="pcFolderLabel" class="pc-save-path">Папка загрузок Chrome (по умолчанию)</div>
+          <div class="pc-save-title">Папка сохранения на ПК</div>
+          <div id="pcFolderLabel" class="pc-save-path"></div>
         </div>
       </div>
       <div class="pc-save-actions">
-        <button type="button" id="pickPcFolderBtn" class="btn-ghost">Выбрать папку на ПК</button>
-        <button type="button" id="resetPcFolderBtn" class="btn-ghost" style="display:none;">По умолчанию</button>
-      </div>
-    </div>
-
-    <div id="pcFolderHelp" class="pc-help">
-      <div class="pc-help-head">
-        <span>Как выбрать любую папку на компьютере в Chrome</span>
-        <button type="button" id="closeHelpBtn" class="btn-ghost" style="padding:4px 9px;font-size:11.5px;">Скрыть</button>
-      </div>
-      <div>По умолчанию Chrome не даёт обычным локальным HTTP-сайтам напрямую открывать проводник Windows/macOS. Если ничего не менять, файлы сохраняются в стандартную папку <b>Загрузки</b>. Чтобы выбирать папку:</div>
-      <div class="pc-help-step">
-        <b>1. Самый простой способ:</b> откройте в Chrome настройки загрузок и включите «Всегда указывать место для скачивания»:
-        <div class="code-row">
-          <span class="code-pill">chrome://settings/downloads</span>
-          <button type="button" class="btn-ghost copy-btn" data-copy="chrome://settings/downloads" style="padding:5px 10px;font-size:11.5px;">Копировать</button>
-        </div>
-      </div>
-      <div class="pc-help-step">
-        <b>2. Прямой выбор папки кнопкой выше:</b> добавьте адрес этого сервера в флаг Chrome и перезапустите браузер:
-        <div class="code-row">
-          <span class="code-pill">chrome://flags/#unsafely-treat-insecure-origin-as-secure</span>
-          <button type="button" class="btn-ghost copy-btn" data-copy="chrome://flags/#unsafely-treat-insecure-origin-as-secure" style="padding:5px 10px;font-size:11.5px;">Копировать флаг</button>
-          <button type="button" id="copyOriginBtn" class="btn-ghost" style="padding:5px 10px;font-size:11.5px;">Копировать адрес</button>
-        </div>
+        <button type="button" id="pickPcFolderBtn" class="btn-ghost">Выбрать папку</button>
+        <button type="button" id="resetPcFolderBtn" class="btn-ghost" style="display:none;">Сбросить</button>
       </div>
     </div>
 
@@ -16104,69 +17473,41 @@ function renderFolders() {
 }
 renderFolders();
 
+const pcSaveBar = document.getElementById('pcSaveBar');
 const pcFolderLabel = document.getElementById('pcFolderLabel');
 const pickPcFolderBtn = document.getElementById('pickPcFolderBtn');
 const resetPcFolderBtn = document.getElementById('resetPcFolderBtn');
-const pcFolderHelp = document.getElementById('pcFolderHelp');
-const closeHelpBtn = document.getElementById('closeHelpBtn');
-const copyOriginBtn = document.getElementById('copyOriginBtn');
+
+// Показываем кнопку выбора папки на ПК только когда браузер поддерживает системный выбор папки напрямую
+if (typeof window.showDirectoryPicker === 'function') {
+  pcSaveBar.style.display = 'flex';
+}
 
 function updatePcFolderUi() {
   if (pcDirHandle) {
-    pcFolderLabel.textContent = 'Выбранная папка: ' + pcDirHandle.name;
+    pcFolderLabel.textContent = pcDirHandle.name;
     resetPcFolderBtn.style.display = 'inline-flex';
-    pcFolderHelp.classList.remove('open');
   } else {
-    pcFolderLabel.textContent = 'Папка загрузок Chrome (по умолчанию)';
+    pcFolderLabel.textContent = '';
     resetPcFolderBtn.style.display = 'none';
   }
 }
 
 pickPcFolderBtn.addEventListener('click', async () => {
-  if (typeof window.showDirectoryPicker === 'function') {
-    try {
-      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
-      pcDirHandle = handle;
-      updatePcFolderUi();
-      return;
-    } catch (err) {
-      if (err && err.name === 'AbortError') return;
-    }
+  if (typeof window.showDirectoryPicker !== 'function') return;
+  try {
+    const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    pcDirHandle = handle;
+    updatePcFolderUi();
+  } catch (err) {
+    if (err && err.name === 'AbortError') return;
   }
-  pcFolderHelp.classList.toggle('open');
 });
 
 resetPcFolderBtn.addEventListener('click', () => {
   pcDirHandle = null;
   updatePcFolderUi();
 });
-
-closeHelpBtn.addEventListener('click', () => {
-  pcFolderHelp.classList.remove('open');
-});
-
-async function copyText(text, btnEl) {
-  const prev = btnEl.textContent;
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    }
-    btnEl.textContent = 'Скопировано ✓';
-    setTimeout(() => { btnEl.textContent = prev; }, 1600);
-  } catch (_) {}
-}
-
-document.querySelectorAll('.copy-btn').forEach(btn => {
-  btn.addEventListener('click', () => copyText(btn.getAttribute('data-copy') || '', btn));
-});
-copyOriginBtn.addEventListener('click', () => copyText(window.location.origin, copyOriginBtn));
 
 // Файлы с телефона — с подтверждением каждого файла и кнопкой «Подтвердить все»
 const filesEl = document.getElementById('files');
@@ -16247,46 +17588,15 @@ async function downloadFileItem(ctrl) {
         try { await writable.abort(); } catch (_) {}
         throw writeErr;
       }
-    } else if (f.bytes && f.bytes > 250 * 1024 * 1024) {
+    } else {
+      // Прямое скачивание файла браузером без JS Blob-конвертации — 100% сохраняет исходное имя и формат
       const a = document.createElement('a');
       a.href = '/download/' + f.idx;
       a.download = f.name;
       document.body.appendChild(a);
       a.click();
       a.remove();
-    } else {
-      const res = await fetch('/download/' + f.idx, { cache: 'no-store' });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const total = Number(res.headers.get('Content-Length') || f.bytes || 0);
-      const mime = res.headers.get('Content-Type') || 'application/octet-stream';
-      let blob;
-      if (res.body && res.body.getReader) {
-        const reader = res.body.getReader();
-        const chunks = [];
-        let received = 0;
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-          received += value.length;
-          if (total > 0) {
-            const pct = Math.min(100, Math.round((received / total) * 100));
-            dlBar.style.width = pct + '%';
-            confirmBtn.textContent = 'Загрузка ' + pct + '%';
-          }
-        }
-        blob = new Blob(chunks, { type: mime });
-      } else {
-        blob = await res.blob();
-      }
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = f.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+      dlBar.style.width = '100%';
     }
 
     await notifyPhoneConfirm(f.idx, 'accept');
@@ -16588,7 +17898,9 @@ async function processQueue() {
 function uploadSingleFile(file, targetDir, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const url = '/upload?name=' + encodeURIComponent(file.name) + '&dir=' + encodeURIComponent(targetDir);
+    const url = '/upload?name=' + encodeURIComponent(file.name) +
+      '&dir=' + encodeURIComponent(targetDir) +
+      '&mime=' + encodeURIComponent(file.type || '');
     xhr.open('POST', url, true);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
     xhr.upload.onprogress = (e) => {
@@ -16698,9 +18010,15 @@ function uploadSingleFile(file, targetDir, onProgress) {
           ),
           actions: [
             IconButton(
-              onPressed: _startServer,
+              onPressed: () {
+                if (_hotspotMode && !_hotspotActive) {
+                  _detectManualHotspotAndStart(showNotFoundError: true);
+                } else {
+                  _startServer();
+                }
+              },
               icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Обновить Wi-Fi адрес',
+              tooltip: 'Обновить адрес',
             ),
           ],
         ),
@@ -16711,6 +18029,107 @@ function uploadSingleFile(file, targetDir, onProgress) {
             ),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
+              // Переключатель режима: «Одна сеть Wi-Fi» vs «Точка доступа (офлайн без интернета)»
+              Container(
+                padding: const EdgeInsets.all(4),
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF161B26) : const Color(0xFFEFF3F9),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: Colors.grey.withAlpha(isDark ? 36 : 45),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _switchTransferMode(false),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: !_hotspotMode
+                                ? const Color(0xFF4F46E5)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.wifi_rounded,
+                                size: 17,
+                                color: !_hotspotMode
+                                    ? Colors.white
+                                    : (isDark ? Colors.grey.shade400 : Colors.grey.shade700),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'Одна сеть Wi-Fi',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.8,
+                                    fontWeight: FontWeight.w800,
+                                    color: !_hotspotMode
+                                        ? Colors.white
+                                        : (isDark ? Colors.grey.shade300 : Colors.grey.shade800),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _switchTransferMode(true),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: _hotspotMode
+                                ? const Color(0xFF0D9488)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.wifi_tethering_rounded,
+                                size: 17,
+                                color: _hotspotMode
+                                    ? Colors.white
+                                    : (isDark ? Colors.grey.shade400 : Colors.grey.shade700),
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  'Точка доступа',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12.8,
+                                    fontWeight: FontWeight.w800,
+                                    color: _hotspotMode
+                                        ? Colors.white
+                                        : (isDark ? Colors.grey.shade300 : Colors.grey.shade800),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               if (_pendingUploads.isNotEmpty) ...[
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -16889,106 +18308,608 @@ function uploadSingleFile(file, targetDir, onProgress) {
                 ),
                 const SizedBox(height: 16),
               ],
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
-                  ),
-                  borderRadius: BorderRadius.circular(26),
-                ),
-                child: Column(
-                  children: [
-                    if (_starting)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 44),
-                        child: CircularProgressIndicator(color: Colors.white),
-                      )
-                    else if (_error != null) ...[
-                      const Icon(
-                        Icons.wifi_off_rounded,
-                        color: Colors.white,
-                        size: 48,
+              if (_hotspotMode) ...[
+                if (!_hotspotActive && !_manualHotspotDetected) ...[
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: const Color(0xFF0D9488).withAlpha(110),
+                        width: 1.2,
                       ),
-                      const SizedBox(height: 12),
-                      Text(
-                        _error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                      ),
-                      const SizedBox(height: 14),
-                      FilledButton.tonalIcon(
-                        onPressed: _startServer,
-                        icon: const Icon(Icons.refresh_rounded),
-                        label: const Text('Повторить'),
-                      ),
-                    ] else if (_serverUrl != null) ...[
-                      QrCodeWidget(data: _serverUrl!, size: 196),
-                      const SizedBox(height: 14),
-                      const Text(
-                        'Отсканируйте QR или откройте в браузере ПК:',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      GestureDetector(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: _serverUrl!));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Ссылка скопирована в буфер обмена'),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 42,
+                              height: 42,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488).withAlpha(32),
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              child: const Icon(
+                                Icons.wifi_tethering_rounded,
+                                color: Color(0xFF0D9488),
+                                size: 24,
+                              ),
                             ),
-                          );
-                        },
-                        child: Container(
+                            const SizedBox(width: 12),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Офлайн-точка доступа',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 16,
+                                    ),
+                                  ),
+                                  SizedBox(height: 2),
+                                  Text(
+                                    'Без роутера, интернета и серверов',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF0D9488),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Телефон создаст прямую Wi-Fi сеть. Подключите к ней компьютер (Windows / Mac / Linux) или другой смартфон и откройте адрес обмена в браузере — файлы пойдут напрямую на максимальной скорости.',
+                          style: TextStyle(
+                            fontSize: 12.8,
+                            height: 1.4,
+                            color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            onPressed: _hotspotStarting ? null : _startLocalHotspotFlow,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0D9488),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: _hotspotStarting
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.bolt_rounded, size: 20),
+                            label: Text(
+                              _hotspotStarting
+                                  ? 'Запуск точки доступа...'
+                                  : 'Запустить точку доступа',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () => NativeBridge.openHotspotSettings(),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.settings_rounded, size: 17),
+                                label: const Text(
+                                  'Настройки',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    _detectManualHotspotAndStart(showNotFoundError: true),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                    horizontal: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.radar_rounded, size: 17),
+                                label: const Text(
+                                  'Я уже включил',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_hotspotError != null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B).withAlpha(isDark ? 32 : 24),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B).withAlpha(110),
+                              ),
+                            ),
+                            child: Text(
+                              _hotspotError!,
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: isDark
+                                    ? const Color(0xFFFDE68A)
+                                    : const Color(0xFF92400E),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ] else if (_hotspotActive) ...[
+                  // Шаг 1: Имя сети и пароль созданной точки доступа (для ПК и второго телефона)
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(22),
+                      border: Border.all(
+                        color: const Color(0xFF0D9488).withAlpha(150),
+                        width: 1.3,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 34,
+                              height: 34,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0D9488).withAlpha(34),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                Icons.wifi_tethering_rounded,
+                                color: Color(0xFF0D9488),
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Шаг 1 · Подключите ПК или телефон к Wi-Fi',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Точка доступа активна (интернет не требуется)',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF0D9488),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
+                            horizontal: 12,
                             vertical: 10,
                           ),
                           decoration: BoxDecoration(
-                            color: Colors.white.withAlpha(35),
+                            color: isDark
+                                ? const Color(0xFF111622)
+                                : const Color(0xFFF8FAFC),
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white.withAlpha(80)),
+                            border: Border.all(
+                              color: Colors.grey.withAlpha(isDark ? 36 : 45),
+                            ),
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Column(
                             children: [
-                              Text(
-                                _serverUrl!,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w900,
-                                  fontFamily: 'monospace',
-                                ),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Сеть (Wi-Fi): ',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      _hotspotSsid ?? '—',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    onPressed: () {
+                                      if ((_hotspotSsid ?? '').isEmpty) return;
+                                      Clipboard.setData(
+                                        ClipboardData(text: _hotspotSsid!),
+                                      );
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Имя Wi-Fi сети скопировано'),
+                                        ),
+                                      );
+                                    },
+                                    icon: const Icon(Icons.copy_rounded, size: 17),
+                                    tooltip: 'Скопировать имя сети',
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
-                              const Icon(
-                                Icons.copy_rounded,
-                                color: Colors.white,
-                                size: 17,
+                              Divider(
+                                height: 10,
+                                color: Colors.grey.withAlpha(isDark ? 30 : 40),
+                              ),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Пароль: ',
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: Text(
+                                      (_hotspotPassword ?? '').isEmpty
+                                          ? 'Без пароля'
+                                          : _hotspotPassword!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w900,
+                                        fontFamily: 'monospace',
+                                      ),
+                                    ),
+                                  ),
+                                  if ((_hotspotPassword ?? '').isNotEmpty)
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: () {
+                                        Clipboard.setData(
+                                          ClipboardData(text: _hotspotPassword!),
+                                        );
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(
+                                            content: Text('Пароль Wi-Fi скопирован'),
+                                          ),
+                                        );
+                                      },
+                                      icon: const Icon(Icons.copy_rounded, size: 17),
+                                      tooltip: 'Скопировать пароль',
+                                    ),
+                                ],
                               ),
                             ],
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Оба устройства должны быть в одной сети Wi-Fi.\nВсе входящие и исходящие файлы подтверждаются получателем.',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white.withAlpha(220),
-                          fontSize: 11.5,
+                        if (_showWifiJoinQr && (_hotspotSsid ?? '').isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Center(
+                            child: Column(
+                              children: [
+                                QrCodeWidget(
+                                  data: _buildWifiJoinQrPayload(
+                                    _hotspotSsid!,
+                                    _hotspotPassword ?? '',
+                                  ),
+                                  size: 168,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Отсканируйте камерой второго телефона для автоподключения к Wi-Fi',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: () =>
+                                    setState(() => _showWifiJoinQr = !_showWifiJoinQr),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 9,
+                                    horizontal: 8,
+                                  ),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                                label: Text(
+                                  _showWifiJoinQr ? 'Скрыть QR Wi-Fi' : 'QR входа в Wi-Fi',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            OutlinedButton.icon(
+                              onPressed: _stopLocalHotspotFlow,
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFFF43F5E),
+                                side: BorderSide(
+                                  color: const Color(0xFFF43F5E).withAlpha(110),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                  horizontal: 10,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.stop_circle_outlined, size: 17),
+                              label: const Text(
+                                'Остановить',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
+                      ],
+                    ),
+                  ),
+                ] else if (_manualHotspotDetected) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: const Color(0xFF10B981).withAlpha(130),
                       ),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.wifi_tethering_rounded,
+                          color: Color(0xFF10B981),
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Системная точка доступа активна',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              Text(
+                                'Подключите ПК или другой телефон к вашей точке доступа и откройте ссылку ниже',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => NativeBridge.openHotspotSettings(),
+                          icon: const Icon(Icons.settings_rounded, size: 19),
+                          tooltip: 'Настройки точки доступа',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+              if (!_hotspotMode || _hotspotActive || _manualHotspotDetected)
+                Container(
+                  padding: const EdgeInsets.all(18),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: _hotspotMode
+                          ? const [Color(0xFF0D9488), Color(0xFF0284C7)]
+                          : const [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
+                    ),
+                    borderRadius: BorderRadius.circular(26),
+                  ),
+                  child: Column(
+                    children: [
+                      if (_starting)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 44),
+                          child: CircularProgressIndicator(color: Colors.white),
+                        )
+                      else if (_error != null) ...[
+                        const Icon(
+                          Icons.wifi_off_rounded,
+                          color: Colors.white,
+                          size: 48,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 14),
+                        FilledButton.tonalIcon(
+                          onPressed: () => _startServer(),
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Повторить'),
+                        ),
+                      ] else if (_serverUrl != null) ...[
+                        if (_hotspotMode) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            margin: const EdgeInsets.only(bottom: 10),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(36),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Text(
+                              'Шаг 2 · Откройте на ПК или телефоне',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                        QrCodeWidget(data: _serverUrl!, size: 196),
+                        const SizedBox(height: 14),
+                        Text(
+                          _hotspotMode
+                              ? 'Введите этот адрес в браузере ПК (или отсканируйте QR):'
+                              : 'Отсканируйте QR или откройте в браузере ПК:',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        GestureDetector(
+                          onTap: () {
+                            Clipboard.setData(ClipboardData(text: _serverUrl!));
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Ссылка скопирована в буфер обмена'),
+                              ),
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(35),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(color: Colors.white.withAlpha(80)),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _serverUrl!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w900,
+                                    fontFamily: 'monospace',
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Icon(
+                                  Icons.copy_rounded,
+                                  color: Colors.white,
+                                  size: 17,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _hotspotMode
+                              ? 'Работает без интернета, роутера и серверов — подходит для ПК, ноутбука и второго телефона.\nВсе входящие и исходящие файлы подтверждаются получателем.'
+                              : 'Оба устройства должны быть в одной сети Wi-Fi.\nВсе входящие и исходящие файлы подтверждаются получателем.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white.withAlpha(220),
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
               if (_receivedFiles.isNotEmpty) ...[
                 const SizedBox(height: 16),
                 Container(
