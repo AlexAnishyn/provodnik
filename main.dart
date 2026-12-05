@@ -91,6 +91,148 @@ class NativeBridge {
     }
   }
 
+  static Future<bool> shareMultipleFiles(List<String> paths) async {
+    if (paths.isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'shareMultipleFiles',
+        {'paths': paths},
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> notifyMediaScanner(List<String> paths) async {
+    if (paths.isEmpty) return;
+    try {
+      await _channel.invokeMethod('notifyMediaScanner', {'paths': paths});
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> createZip(
+    List<String> paths,
+    String outputPath,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('createZip', {
+        'paths': paths,
+        'outputPath': outputPath,
+      });
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось создать архив'};
+  }
+
+  static Future<List<ZipEntryInfo>> listZipEntries(String path) async {
+    try {
+      final list = await _channel.invokeMethod<List<dynamic>>(
+        'listZipEntries',
+        {'path': path},
+      );
+      if (list == null) return [];
+      return list.map((raw) {
+        final m = Map<String, dynamic>.from(raw as Map);
+        return ZipEntryInfo(
+          name: (m['name'] as String?) ?? '',
+          size: (m['size'] as num?)?.toInt() ?? 0,
+          compressedSize: (m['compressedSize'] as num?)?.toInt() ?? 0,
+          isDirectory: (m['isDirectory'] as bool?) ?? false,
+        );
+      }).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<Map<String, dynamic>> extractZip(
+    String path,
+    String destDir,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('extractZip', {
+        'path': path,
+        'destDir': destDir,
+      });
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось распаковать архив'};
+  }
+
+  static Future<bool> canUseBiometrics() async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('canUseBiometrics');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> authenticateBiometric({
+    String title = 'Личный Сейф',
+    String subtitle = 'Подтвердите вход отпечатком пальца',
+  }) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('authenticateBiometric', {
+        'title': title,
+        'subtitle': subtitle,
+      });
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> audioPlay(String path) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'audioPlay',
+        {'path': path},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false};
+  }
+
+  static Future<void> audioPause() async {
+    try {
+      await _channel.invokeMethod('audioPause');
+    } catch (_) {}
+  }
+
+  static Future<void> audioResume() async {
+    try {
+      await _channel.invokeMethod('audioResume');
+    } catch (_) {}
+  }
+
+  static Future<void> audioSeek(int positionMs) async {
+    try {
+      await _channel.invokeMethod('audioSeek', {'positionMs': positionMs});
+    } catch (_) {}
+  }
+
+  static Future<void> audioStop() async {
+    try {
+      await _channel.invokeMethod('audioStop');
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> audioStatus() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('audioStatus');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'active': false,
+      'isPlaying': false,
+      'positionMs': 0,
+      'durationMs': 0,
+      'path': '',
+    };
+  }
+
   static Future<Uint8List?> getThumbnail(
     String path,
     String type, {
@@ -365,6 +507,119 @@ class DuplicateGroup {
   int get reclaimableBytes => items.length > 1 ? sizeBytes * (items.length - 1) : 0;
 }
 
+class ZipEntryInfo {
+  final String name;
+  final int size;
+  final int compressedSize;
+  final bool isDirectory;
+
+  const ZipEntryInfo({
+    required this.name,
+    required this.size,
+    required this.compressedSize,
+    required this.isDirectory,
+  });
+}
+
+class VaultItem {
+  final String id;
+  final String vaultPath;
+  final String originalPath;
+  final String originalParent;
+  final String name;
+  final int sizeBytes;
+  final DateTime movedAt;
+  final FileCategory category;
+
+  VaultItem({
+    required this.id,
+    required this.vaultPath,
+    required this.originalPath,
+    required this.originalParent,
+    required this.name,
+    required this.sizeBytes,
+    required this.movedAt,
+    required this.category,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'vaultPath': vaultPath,
+        'originalPath': originalPath,
+        'originalParent': originalParent,
+        'name': name,
+        'sizeBytes': sizeBytes,
+        'movedAt': movedAt.toIso8601String(),
+        'category': category.name,
+      };
+
+  static VaultItem? fromJson(Map<String, dynamic> m) {
+    try {
+      final catName = (m['category'] as String?) ?? 'other';
+      final cat = FileCategory.values.firstWhere(
+        (c) => c.name == catName,
+        orElse: () => FileCategory.other,
+      );
+      return VaultItem(
+        id: m['id'] as String,
+        vaultPath: m['vaultPath'] as String,
+        originalPath: m['originalPath'] as String,
+        originalParent: m['originalParent'] as String,
+        name: m['name'] as String,
+        sizeBytes: (m['sizeBytes'] as num?)?.toInt() ?? 0,
+        movedAt: DateTime.tryParse((m['movedAt'] as String?) ?? '') ?? DateTime.now(),
+        category: cat,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class FileTag {
+  final String id;
+  final String name;
+  final String colorKey;
+  final bool isFavorite;
+
+  const FileTag({
+    required this.id,
+    required this.name,
+    required this.colorKey,
+    this.isFavorite = false,
+  });
+
+  FolderColorPalette get palette => kPalette[colorKey] ?? kPalette['indigo']!;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'colorKey': colorKey,
+        'isFavorite': isFavorite,
+      };
+
+  static FileTag? fromJson(Map<String, dynamic> m) {
+    try {
+      return FileTag(
+        id: m['id'] as String,
+        name: m['name'] as String,
+        colorKey: (m['colorKey'] as String?) ?? 'indigo',
+        isFavorite: (m['isFavorite'] as bool?) ?? false,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+const List<FileTag> kDefaultTags = [
+  FileTag(id: 'fav', name: 'Избранное', colorKey: 'amber', isFavorite: true),
+  FileTag(id: 'important', name: '#Важное', colorKey: 'rose'),
+  FileTag(id: 'receipts', name: '#Чеки', colorKey: 'emerald'),
+  FileTag(id: 'work', name: '#Работа', colorKey: 'blue'),
+  FileTag(id: 'trip', name: '#Поездка', colorKey: 'violet'),
+];
+
 class TreemapNode {
   final String path;
   final String name;
@@ -608,6 +863,92 @@ class PureDartSha256 {
       return null;
     }
   }
+
+  static String hashString(String input) {
+    final data = utf8.encode(input);
+    final h = <int>[
+      0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+      0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+    ];
+    final w = Uint32List(64);
+    final block = Uint8List(64);
+    int blockLen = 0;
+
+    void compress(Uint8List b) {
+      for (int i = 0; i < 16; i++) {
+        final j = i * 4;
+        w[i] = ((b[j] << 24) | (b[j + 1] << 16) | (b[j + 2] << 8) | b[j + 3]) & 0xffffffff;
+      }
+      for (int i = 16; i < 64; i++) {
+        final s0 = _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+        final s1 = _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+      }
+      int a = h[0], b0 = h[1], c = h[2], d = h[3], e = h[4], f0 = h[5], g = h[6], hh = h[7];
+      for (int i = 0; i < 64; i++) {
+        final s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+        final ch = (e & f0) ^ ((~e & 0xffffffff) & g);
+        final t1 = (hh + s1 + ch + _k[i] + w[i]) & 0xffffffff;
+        final s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+        final maj = (a & b0) ^ (a & c) ^ (b0 & c);
+        final t2 = (s0 + maj) & 0xffffffff;
+        hh = g;
+        g = f0;
+        f0 = e;
+        e = (d + t1) & 0xffffffff;
+        d = c;
+        c = b0;
+        b0 = a;
+        a = (t1 + t2) & 0xffffffff;
+      }
+      h[0] = (h[0] + a) & 0xffffffff;
+      h[1] = (h[1] + b0) & 0xffffffff;
+      h[2] = (h[2] + c) & 0xffffffff;
+      h[3] = (h[3] + d) & 0xffffffff;
+      h[4] = (h[4] + e) & 0xffffffff;
+      h[5] = (h[5] + f0) & 0xffffffff;
+      h[6] = (h[6] + g) & 0xffffffff;
+      h[7] = (h[7] + hh) & 0xffffffff;
+    }
+
+    int offset = 0;
+    while (offset < data.length) {
+      final take = math.min(64 - blockLen, data.length - offset);
+      block.setRange(blockLen, blockLen + take, data, offset);
+      blockLen += take;
+      offset += take;
+      if (blockLen == 64) {
+        compress(block);
+        blockLen = 0;
+      }
+    }
+    block[blockLen++] = 0x80;
+    if (blockLen > 56) {
+      block.fillRange(blockLen, 64, 0);
+      compress(block);
+      blockLen = 0;
+    }
+    block.fillRange(blockLen, 56, 0);
+    final bitLen = data.length * 8;
+    for (int i = 0; i < 8; i++) {
+      block[56 + i] = (bitLen >>> (56 - i * 8)) & 0xff;
+    }
+    compress(block);
+
+    final sb = StringBuffer();
+    for (final v in h) {
+      sb.write(v.toRadixString(16).padLeft(8, '0'));
+    }
+    return sb.toString();
+  }
+}
+
+String formatDurationMs(int ms) {
+  if (ms <= 0) return '00:00';
+  final totalSec = ms ~/ 1000;
+  final mins = (totalSec ~/ 60).toString().padLeft(2, '0');
+  final secs = (totalSec % 60).toString().padLeft(2, '0');
+  return '$mins:$secs';
 }
 
 /* =========================================================================
@@ -860,13 +1201,15 @@ class FileThumbnailWidget extends StatefulWidget {
   final FolderColorPalette palette;
   final double size;
   final double borderRadius;
+  final bool fill;
 
   const FileThumbnailWidget({
     super.key,
     required this.item,
     required this.palette,
-    this.size = 48,
+    this.size = 56,
     this.borderRadius = 14,
+    this.fill = false,
   });
 
   @override
@@ -887,7 +1230,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   @override
   void didUpdateWidget(covariant FileThumbnailWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.path != widget.item.path) {
+    if (oldWidget.item.path != widget.item.path || oldWidget.fill != widget.fill) {
       _thumbBytes = null;
       _textSnippet = null;
       _requested = false;
@@ -901,7 +1244,9 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
 
     final item = widget.item;
     final ext = item.extension;
-    final targetPx = (widget.size * 2.5).round().clamp(120, 320);
+    final targetPx = widget.fill
+        ? 420
+        : (widget.size * 2.6).round().clamp(140, 380);
 
     if (item.category == FileCategory.video) {
       final bytes = await ThumbnailCache.loadBytes(item.path, 'video', maxSize: targetPx);
@@ -912,26 +1257,48 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     } else if (item.category == FileCategory.apk) {
       final bytes = await ThumbnailCache.loadBytes(item.path, 'apk', maxSize: targetPx);
       if (mounted && bytes != null) setState(() => _thumbBytes = bytes);
-    } else if (isTextPreviewable(ext) && widget.size >= 56) {
-      final txt = await ThumbnailCache.loadTextSnippet(item.path, maxChars: 110);
+    } else if (isTextPreviewable(ext) && (widget.fill || widget.size >= 56)) {
+      final txt = await ThumbnailCache.loadTextSnippet(
+        item.path,
+        maxChars: widget.fill ? 220 : 110,
+      );
       if (mounted && txt != null) setState(() => _textSnippet = txt);
     }
   }
 
+  Widget _wrapSize(Widget child) {
+    if (widget.fill) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        child: SizedBox.expand(child: child),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(widget.borderRadius),
+      child: SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: child,
+      ),
+    );
+  }
+
   Widget _buildFallbackBox() {
     final isFolder = widget.item.isDirectory;
-    return Container(
-      width: widget.size,
-      height: widget.size,
-      decoration: BoxDecoration(
-        gradient: isFolder ? widget.palette.gradient : null,
-        color: isFolder ? null : widget.palette.primary.withAlpha(34),
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-      ),
-      child: Icon(
-        iconForCategory(widget.item.category),
-        color: isFolder ? Colors.white : widget.palette.primary,
-        size: widget.size * 0.48,
+    final iconSize = widget.fill ? 46.0 : widget.size * 0.48;
+    return _wrapSize(
+      Container(
+        decoration: BoxDecoration(
+          gradient: isFolder || widget.fill ? widget.palette.gradient : null,
+          color: isFolder || widget.fill ? null : widget.palette.primary.withAlpha(34),
+        ),
+        child: Center(
+          child: Icon(
+            iconForCategory(widget.item.category),
+            color: isFolder || widget.fill ? Colors.white : widget.palette.primary,
+            size: iconSize,
+          ),
+        ),
       ),
     );
   }
@@ -941,82 +1308,154 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     final item = widget.item;
     if (item.isDirectory) return _buildFallbackBox();
 
-    // 1. Настоящие фотографии
+    // 1. Настоящие фотографии (на весь фрейм)
     if (item.category == FileCategory.image) {
-      final cachePx = (widget.size * 2.6).round().clamp(96, 360);
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-        child: SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Image.file(
-            File(item.path),
-            fit: BoxFit.cover,
-            cacheWidth: cachePx,
-            errorBuilder: (_, __, ___) => _buildFallbackBox(),
-          ),
+      final cachePx = widget.fill ? 480 : (widget.size * 2.8).round().clamp(128, 420);
+      return _wrapSize(
+        Image.file(
+          File(item.path),
+          fit: BoxFit.cover,
+          cacheWidth: cachePx,
+          errorBuilder: (_, __, ___) => _buildFallbackBox(),
         ),
       );
     }
 
-    // 2. Живой стоп-кадр видео
+    // 2. Живой стоп-кадр видео (на весь фрейм)
     if (item.category == FileCategory.video && _thumbBytes != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-        child: SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.memory(_thumbBytes!, fit: BoxFit.cover),
-              Container(color: Colors.black.withAlpha(60)),
-              Center(
+      final badgeSize = widget.fill ? 44.0 : (widget.size * 0.44).clamp(22.0, 38.0);
+      return _wrapSize(
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.memory(_thumbBytes!, fit: BoxFit.cover),
+            Container(color: Colors.black.withAlpha(48)),
+            Center(
+              child: Container(
+                width: badgeSize,
+                height: badgeSize,
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(155),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white.withAlpha(170), width: 1.5),
+                ),
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: badgeSize * 0.66,
+                ),
+              ),
+            ),
+            if (widget.fill)
+              Positioned(
+                left: 8,
+                bottom: 8,
                 child: Container(
-                  width: widget.size * 0.44,
-                  height: widget.size * 0.44,
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(140),
-                    shape: BoxShape.circle,
+                    color: Colors.black.withAlpha(160),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                  child: Icon(
-                    Icons.play_arrow_rounded,
-                    color: Colors.white,
-                    size: widget.size * 0.3,
+                  child: const Text(
+                    'ВИДЕО',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.4,
+                    ),
                   ),
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       );
     }
 
     // 3. Первая страница PDF
     if (item.extension == 'pdf' && _thumbBytes != null) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(widget.borderRadius),
-        child: SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Image.memory(_thumbBytes!, fit: BoxFit.cover),
-              Positioned(
-                right: 3,
-                bottom: 3,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFDC2626),
-                    borderRadius: BorderRadius.circular(4),
+      return _wrapSize(
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: Colors.white),
+            Image.memory(_thumbBytes!, fit: BoxFit.cover),
+            Positioned(
+              right: 6,
+              bottom: 6,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDC2626),
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: const Text(
+                  'PDF',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 8.5,
+                    fontWeight: FontWeight.w800,
                   ),
-                  child: const Text(
-                    'PDF',
-                    style: TextStyle(
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // 4. Иконка приложения из APK
+    if (item.category == FileCategory.apk && _thumbBytes != null) {
+      return _wrapSize(
+        Container(
+          padding: EdgeInsets.all(widget.fill ? 18 : widget.size * 0.12),
+          color: widget.palette.primary.withAlpha(28),
+          child: Center(child: Image.memory(_thumbBytes!, fit: BoxFit.contain)),
+        ),
+      );
+    }
+
+    // 5. Мини-лист текста для текстовых файлов и заметок
+    if (_textSnippet != null && (widget.fill || widget.size >= 56)) {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      return _wrapSize(
+        Container(
+          padding: EdgeInsets.all(widget.fill ? 10 : 5),
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF1F2636) : const Color(0xFFF1F5F9),
+            border: Border.all(
+              color: widget.palette.primary.withAlpha(70),
+              width: 1,
+            ),
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+          ),
+          child: Stack(
+            children: [
+              Text(
+                _textSnippet!,
+                maxLines: widget.fill ? 7 : 5,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: widget.fill ? 9.5 : 7.5,
+                  height: 1.25,
+                  fontFamily: 'monospace',
+                  color: isDark ? Colors.white70 : Colors.black87,
+                ),
+              ),
+              Positioned(
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: widget.palette.primary,
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  child: Text(
+                    item.extension.toUpperCase(),
+                    style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 8,
+                      fontSize: 7.5,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -1028,73 +1467,166 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
       );
     }
 
-    // 4. Иконка приложения из APK
-    if (item.category == FileCategory.apk && _thumbBytes != null) {
-      return Container(
-        width: widget.size,
-        height: widget.size,
-        padding: EdgeInsets.all(widget.size * 0.12),
-        decoration: BoxDecoration(
-          color: widget.palette.primary.withAlpha(28),
-          borderRadius: BorderRadius.circular(widget.borderRadius),
-        ),
-        child: Image.memory(_thumbBytes!, fit: BoxFit.contain),
-      );
-    }
+    return _buildFallbackBox();
+  }
+}
 
-    // 5. Мини-лист текста для текстовых файлов и логов
-    if (_textSnippet != null && widget.size >= 56) {
-      final isDark = Theme.of(context).brightness == Brightness.dark;
-      return Container(
-        width: widget.size,
-        height: widget.size,
-        padding: const EdgeInsets.all(5),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1F2636) : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(widget.borderRadius),
-          border: Border.all(
-            color: widget.palette.primary.withAlpha(70),
-            width: 1,
-          ),
-        ),
+class TreemapTileWidget extends StatefulWidget {
+  final TreemapRectItem rectItem;
+  final VoidCallback onTap;
+
+  const TreemapTileWidget({
+    super.key,
+    required this.rectItem,
+    required this.onTap,
+  });
+
+  @override
+  State<TreemapTileWidget> createState() => _TreemapTileWidgetState();
+}
+
+class _TreemapTileWidgetState extends State<TreemapTileWidget> {
+  Uint8List? _videoBytes;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _maybeLoadVideoFrame();
+  }
+
+  @override
+  void didUpdateWidget(covariant TreemapTileWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rectItem.node.path != widget.rectItem.node.path) {
+      _videoBytes = null;
+      _loaded = false;
+      _maybeLoadVideoFrame();
+    }
+  }
+
+  Future<void> _maybeLoadVideoFrame() async {
+    if (_loaded) return;
+    _loaded = true;
+    final node = widget.rectItem.node;
+    if (!node.isDirectory && node.category == FileCategory.video) {
+      final bytes = await ThumbnailCache.loadBytes(node.path, 'video', maxSize: 360);
+      if (mounted && bytes != null) {
+        setState(() => _videoBytes = bytes);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.rectItem;
+    final node = r.node;
+    final isImage = !node.isDirectory && node.category == FileCategory.image;
+    final isVideo = !node.isDirectory && node.category == FileCategory.video;
+    final hasVisualPreview = isImage || (isVideo && _videoBytes != null);
+    final showName = r.w >= 54 && r.h >= 34;
+    final showMeta = r.w >= 64 && r.h >= 54;
+
+    return GestureDetector(
+      onTap: widget.onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
         child: Stack(
+          fit: StackFit.expand,
           children: [
-            Text(
-              _textSnippet!,
-              maxLines: 5,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 7.5,
-                height: 1.2,
-                fontFamily: 'monospace',
-                color: isDark ? Colors.white70 : Colors.black87,
-              ),
+            Container(
+              decoration: BoxDecoration(gradient: node.palette.gradient),
             ),
-            Positioned(
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+            if (isImage)
+              Image.file(
+                File(node.path),
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              )
+            else if (isVideo && _videoBytes != null)
+              Image.memory(
+                _videoBytes!,
+                fit: BoxFit.cover,
+              ),
+            if (hasVisualPreview)
+              Container(
                 decoration: BoxDecoration(
-                  color: widget.palette.primary,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  item.extension.toUpperCase(),
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 7,
-                    fontWeight: FontWeight.w800,
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withAlpha(75),
+                      Colors.black.withAlpha(25),
+                      Colors.black.withAlpha(190),
+                    ],
                   ),
                 ),
               ),
-            ),
+            if (isVideo && r.w >= 42 && r.h >= 42)
+              Center(
+                child: Container(
+                  width: math.min(34.0, math.min(r.w, r.h) * 0.42),
+                  height: math.min(34.0, math.min(r.w, r.h) * 0.42),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(155),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white.withAlpha(190), width: 1.2),
+                  ),
+                  child: Icon(
+                    Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: math.min(22.0, math.min(r.w, r.h) * 0.28),
+                  ),
+                ),
+              ),
+            if (showName)
+              Padding(
+                padding: const EdgeInsets.all(7),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      node.name,
+                      maxLines: r.h >= 84 ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 11.5,
+                        shadows: [
+                          Shadow(
+                            color: Color(0xBB000000),
+                            blurRadius: 6,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (showMeta)
+                      Text(
+                        '${formatBytes(node.sizeBytes)} • ${r.percent.round()}%',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withAlpha(245),
+                          fontWeight: FontWeight.w800,
+                          fontSize: 10.5,
+                          shadows: const [
+                            Shadow(
+                              color: Color(0xCC000000),
+                              blurRadius: 6,
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
           ],
         ),
-      );
-    }
-
-    return _buildFallbackBox();
+      ),
+    );
   }
 }
 
@@ -1424,9 +1956,32 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _isLoadingTreemap = false;
   List<TreemapNode> _treemapNodes = [];
 
-  // Режим перемещения файла или папки
-  ExplorerItem? _pendingMoveItem;
+  // Режим перемещения (один или несколько объектов)
+  List<ExplorerItem> _pendingMoveItems = [];
   bool _isMoving = false;
+
+  // Множественный выбор (мультивыбор) + ZIP «на лету»
+  final Set<String> _selectedPaths = {};
+  bool get _isSelectionMode => _selectedPaths.isNotEmpty;
+  bool _isWorkingZip = false;
+
+  // Цветные теги и «Избранное»
+  List<FileTag> _tags = List<FileTag>.from(kDefaultTags);
+  Map<String, List<String>> _fileTags = {};
+  String? _activeTagFilterId;
+
+  // Личный «Сейф» (.ProvodnikVault + .nomedia + PIN / отпечаток)
+  String? _vaultPinHash;
+  List<VaultItem> _vaultItems = [];
+  bool _canUseBiometrics = false;
+
+  // Встроенный аудио-миниплеер
+  ExplorerItem? _audioItem;
+  List<ExplorerItem> _audioPlaylist = [];
+  bool _audioPlaying = false;
+  int _audioPositionMs = 0;
+  int _audioDurationMs = 0;
+  Timer? _audioTimer;
 
   final TextEditingController _searchController = TextEditingController();
 
@@ -1439,6 +1994,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   @override
   void dispose() {
+    _audioTimer?.cancel();
+    NativeBridge.audioStop();
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
@@ -1462,6 +2019,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() => _isLoading = true);
     await _loadCustomColors();
     await _loadTrashConfigAndIndex();
+    await _loadTags();
+    await _loadVaultMeta();
+    _canUseBiometrics = await NativeBridge.canUseBiometrics();
     final granted = await NativeBridge.hasStoragePermission();
     if (!mounted) return;
     if (!granted) {
@@ -1611,7 +2171,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (lowPath.contains('/android/data') ||
             lowPath.contains('/android/obb') ||
             lowPath.contains('/android/media') ||
-            lowPath.contains('/.provodniktrash')) {
+            lowPath.contains('/.provodniktrash') ||
+            lowPath.contains('/.provodnikvault')) {
           continue;
         }
 
@@ -1763,6 +2324,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (matchingVol.isNotEmpty) _activeVolume = matchingVol.first;
       _tabIndex = 1;
       _activeCategoryFilter = null;
+      _activeTagFilterId = null;
+      _selectedPaths.clear();
       _searchQuery = '';
       _searchController.clear();
     });
@@ -1781,20 +2344,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   void _startMoveItem(ExplorerItem item) {
+    _startMoveItems([item]);
+  }
+
+  void _startMoveItems(List<ExplorerItem> items) {
+    if (items.isEmpty) return;
     setState(() {
-      _pendingMoveItem = item;
+      _pendingMoveItems = List<ExplorerItem>.from(items);
+      _selectedPaths.clear();
       _tabIndex = 1;
       _activeCategoryFilter = null;
+      _activeTagFilterId = null;
       _searchQuery = '';
       _searchController.clear();
     });
-    _loadDirectory(item.parentPath);
-    _showSnack('Откройте нужную папку и нажмите «Переместить сюда»');
+    _loadDirectory(items.first.parentPath);
+    _showSnack(
+      items.length == 1
+          ? 'Откройте нужную папку и нажмите «Переместить сюда»'
+          : 'Перемещение ${pluralize(items.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения',
+    );
   }
 
   void _cancelMoveItem() {
     if (_isMoving) return;
-    setState(() => _pendingMoveItem = null);
+    setState(() => _pendingMoveItems = []);
   }
 
   String _resolveUniquePath(String destDirPath, String originalName, bool isDir) {
@@ -1828,99 +2402,1460 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  void _remapMetadataOnMove(String oldPath, String newPath, bool isDirectory) {
+    if (isDirectory) {
+      final updatedColors = <String, String>{};
+      bool colorsChanged = false;
+      _customFolderColors.forEach((k, v) {
+        if (k == oldPath) {
+          updatedColors[newPath] = v;
+          colorsChanged = true;
+        } else if (k.startsWith('$oldPath/')) {
+          updatedColors[k.replaceFirst(oldPath, newPath)] = v;
+          colorsChanged = true;
+        } else {
+          updatedColors[k] = v;
+        }
+      });
+      if (colorsChanged) {
+        _customFolderColors = updatedColors;
+        _saveCustomColors();
+      }
+    }
+    final updatedTags = <String, List<String>>{};
+    bool tagsChanged = false;
+    _fileTags.forEach((k, v) {
+      if (k == oldPath) {
+        updatedTags[newPath] = v;
+        tagsChanged = true;
+      } else if (isDirectory && k.startsWith('$oldPath/')) {
+        updatedTags[k.replaceFirst(oldPath, newPath)] = v;
+        tagsChanged = true;
+      } else {
+        updatedTags[k] = v;
+      }
+    });
+    if (tagsChanged) {
+      _fileTags = updatedTags;
+      _saveTags();
+    }
+  }
+
   Future<void> _executeMoveToCurrentFolder() async {
-    final item = _pendingMoveItem;
-    if (item == null || _isMoving) return;
+    final items = List<ExplorerItem>.from(_pendingMoveItems);
+    if (items.isEmpty || _isMoving) return;
 
     final destDir = _currentPath;
-    if (destDir == item.parentPath) {
-      _showSnack('Объект уже находится в этой папке');
-      return;
-    }
-    if (item.isDirectory &&
-        (destDir == item.path || destDir.startsWith('${item.path}/'))) {
-      _showSnack('Нельзя переместить папку саму в себя', isError: true);
-      return;
-    }
-
-    String targetPath = '$destDir/${item.name}';
-    if (FileSystemEntity.typeSync(targetPath) != FileSystemEntityType.notFound) {
-      final uniquePath = _resolveUniquePath(destDir, item.name, item.isDirectory);
-      final uniqueName = uniquePath.split('/').last;
-      final proceed = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Имя уже занято'),
-          content: Text(
-            'В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Отмена'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Переместить'),
-            ),
-          ],
-        ),
-      );
-      if (proceed != true) return;
-      targetPath = uniquePath;
+    if (items.length == 1) {
+      final item = items.first;
+      if (destDir == item.parentPath) {
+        _showSnack('Объект уже находится в этой папке');
+        return;
+      }
+      if (item.isDirectory &&
+          (destDir == item.path || destDir.startsWith('${item.path}/'))) {
+        _showSnack('Нельзя переместить папку саму в себя', isError: true);
+        return;
+      }
     }
 
     setState(() => _isMoving = true);
+    int movedCount = 0;
+    String lastMovedName = '';
+    final scanNotifyPaths = <String>[];
+
     try {
-      if (item.isDirectory) {
-        try {
-          await Directory(item.path).rename(targetPath);
-        } catch (_) {
-          // Резервный перенос между разными накопителями (внутренняя память <-> SD-карта)
-          await _copyDirectoryRecursive(Directory(item.path), Directory(targetPath));
-          await Directory(item.path).delete(recursive: true);
+      for (final item in items) {
+        if (destDir == item.parentPath) continue;
+        if (item.isDirectory &&
+            (destDir == item.path || destDir.startsWith('${item.path}/'))) {
+          continue;
         }
-        final oldPrefix = item.path;
-        final updatedColors = <String, String>{};
-        bool colorsChanged = false;
-        _customFolderColors.forEach((k, v) {
-          if (k == oldPrefix) {
-            updatedColors[targetPath] = v;
-            colorsChanged = true;
-          } else if (k.startsWith('$oldPrefix/')) {
-            updatedColors[k.replaceFirst(oldPrefix, targetPath)] = v;
-            colorsChanged = true;
+        String targetPath = '$destDir/${item.name}';
+        if (FileSystemEntity.typeSync(targetPath) != FileSystemEntityType.notFound) {
+          if (items.length == 1) {
+            final uniquePath = _resolveUniquePath(destDir, item.name, item.isDirectory);
+            final uniqueName = uniquePath.split('/').last;
+            setState(() => _isMoving = false);
+            final proceed = await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Имя уже занято'),
+                content: Text(
+                  'В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Отмена'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Переместить'),
+                  ),
+                ],
+              ),
+            );
+            if (proceed != true) return;
+            setState(() => _isMoving = true);
+            targetPath = uniquePath;
           } else {
-            updatedColors[k] = v;
+            targetPath = _resolveUniquePath(destDir, item.name, item.isDirectory);
           }
-        });
-        if (colorsChanged) {
-          _customFolderColors = updatedColors;
-          await _saveCustomColors();
         }
-      } else {
-        try {
-          await File(item.path).rename(targetPath);
-        } catch (_) {
-          await File(item.path).copy(targetPath);
-          await File(item.path).delete();
+
+        if (item.isDirectory) {
+          try {
+            await Directory(item.path).rename(targetPath);
+          } catch (_) {
+            await _copyDirectoryRecursive(Directory(item.path), Directory(targetPath));
+            await Directory(item.path).delete(recursive: true);
+          }
+        } else {
+          try {
+            await File(item.path).rename(targetPath);
+          } catch (_) {
+            await File(item.path).copy(targetPath);
+            await File(item.path).delete();
+          }
         }
+        _remapMetadataOnMove(item.path, targetPath, item.isDirectory);
+        scanNotifyPaths.add(item.path);
+        scanNotifyPaths.add(targetPath);
+        movedCount++;
+        lastMovedName = targetPath.split('/').last;
       }
 
       if (!mounted) return;
-      final movedName = targetPath.split('/').last;
       setState(() {
-        _pendingMoveItem = null;
+        _pendingMoveItems = [];
         _isMoving = false;
       });
+      await NativeBridge.notifyMediaScanner(scanNotifyPaths);
       ThumbnailCache.clear();
       await _loadAllData();
-      _showSnack('Перемещено: $movedName', isSuccess: true);
+      if (movedCount == 1) {
+        _showSnack('Перемещено: $lastMovedName', isSuccess: true);
+      } else if (movedCount > 1) {
+        _showSnack(
+          'Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}',
+          isSuccess: true,
+        );
+      } else {
+        _showSnack('Объекты уже находятся в этой папке');
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _isMoving = false);
       _showSnack('Не удалось переместить (проверьте права записи)', isError: true);
     }
+  }
+
+  /* =========================================================================
+     МУЛЬТИВЫБОР + ZIP «НА ЛЕТУ»
+     ========================================================================= */
+
+  void _toggleSelectItem(ExplorerItem item) {
+    setState(() {
+      if (_selectedPaths.contains(item.path)) {
+        _selectedPaths.remove(item.path);
+      } else {
+        _selectedPaths.add(item.path);
+      }
+    });
+  }
+
+  void _clearSelection() {
+    if (_selectedPaths.isEmpty) return;
+    setState(() => _selectedPaths.clear());
+  }
+
+  List<ExplorerItem> _resolveSelectedItems(List<ExplorerItem> visibleItems) {
+    final byPath = <String, ExplorerItem>{};
+    for (final e in visibleItems) {
+      byPath[e.path] = e;
+    }
+    for (final e in _currentEntries) {
+      byPath.putIfAbsent(e.path, () => e);
+    }
+    for (final e in _indexedFiles) {
+      byPath.putIfAbsent(e.path, () => e);
+    }
+    return _selectedPaths
+        .map((p) => byPath[p])
+        .whereType<ExplorerItem>()
+        .toList();
+  }
+
+  Future<void> _shareSelectedItems(List<ExplorerItem> selected) async {
+    final files = selected.where((e) => !e.isDirectory).map((e) => e.path).toList();
+    if (files.isEmpty) {
+      _showSnack('Выберите хотя бы один файл (папки можно упаковать в ZIP)', isError: true);
+      return;
+    }
+    final ok = await NativeBridge.shareMultipleFiles(files);
+    if (!ok) {
+      _showSnack('Не удалось открыть меню «Поделиться»', isError: true);
+    }
+  }
+
+  Future<void> _deleteSelectedItems(List<ExplorerItem> selected) async {
+    if (selected.isEmpty) return;
+    final totalBytes = selected.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Удалить ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}?'),
+        content: Text(
+          'Выбранные элементы (${formatBytes(totalBytes)}) будут перенесены в безопасную корзину (.ProvodnikTrash).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('В корзину'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    int moved = 0;
+    for (final item in selected) {
+      if (await _moveItemToTrash(item)) moved++;
+    }
+    setState(() => _selectedPaths.clear());
+    ThumbnailCache.clear();
+    await _loadAllData();
+    _showSnack(
+      'В корзине ${pluralize(moved, 'объект', 'объекта', 'объектов')}',
+      isSuccess: true,
+    );
+  }
+
+  Future<void> _zipSelectedItems(List<ExplorerItem> selected) async {
+    if (selected.isEmpty || _isWorkingZip) return;
+    final now = DateTime.now();
+    final defName = selected.length == 1
+        ? '${selected.first.name}.zip'
+        : 'Архив_${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}.zip';
+    final ctrl = TextEditingController(text: defName);
+    final archiveName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Упаковать в ZIP'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')}',
+              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: 'Имя архива',
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            icon: const Icon(Icons.folder_zip_rounded, size: 18),
+            label: const Text('Создать ZIP'),
+          ),
+        ],
+      ),
+    );
+    if (archiveName == null || archiveName.isEmpty) return;
+
+    final safeName = archiveName.toLowerCase().endsWith('.zip')
+        ? archiveName
+        : '$archiveName.zip';
+    final targetDir = (_tabIndex == 1 &&
+            _activeCategoryFilter == null &&
+            _activeTagFilterId == null &&
+            _searchQuery.isEmpty)
+        ? _currentPath
+        : selected.first.parentPath;
+    final outPath = _resolveUniquePath(targetDir, safeName, false);
+
+    setState(() => _isWorkingZip = true);
+    _showSnack('Упаковываем в ZIP...');
+    final res = await NativeBridge.createZip(
+      selected.map((e) => e.path).toList(),
+      outPath,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isWorkingZip = false;
+      _selectedPaths.clear();
+    });
+
+    if (res['ok'] == true) {
+      await _loadAllData();
+      final outName = outPath.split('/').last;
+      final outSize = (res['sizeBytes'] as num?)?.toInt() ?? 0;
+      _showSnack('Создан архив $outName (${formatBytes(outSize)})', isSuccess: true);
+    } else {
+      _showSnack(
+        (res['error'] as String?) ?? 'Ошибка при создании ZIP',
+        isError: true,
+      );
+    }
+  }
+
+  Future<void> _showZipInspectorSheet(ExplorerItem zipItem) async {
+    final entries = await NativeBridge.listZipEntries(zipItem.path);
+    if (!mounted) return;
+    bool extracting = false;
+    final fileCount = entries.where((e) => !e.isDirectory).length;
+    final totalUnpacked = entries.fold<int>(0, (s, e) => s + e.size);
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(90),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: kPalette['amber']!.gradient,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.folder_zip_rounded, color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                zipItem.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                              ),
+                              Text(
+                                '${pluralize(fileCount, 'файл', 'файла', 'файлов')} • Внутри ${formatBytes(totalUnpacked)} (архив ${formatBytes(zipItem.sizeBytes)})',
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                      ),
+                      child: entries.isEmpty
+                          ? Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 28),
+                              child: Center(
+                                child: Text(
+                                  'Архив пуст или защищён паролем',
+                                  style: TextStyle(color: Colors.grey.shade500),
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              shrinkWrap: true,
+                              itemCount: entries.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final e = entries[i];
+                                final parts = e.name
+                                    .split('/')
+                                    .where((s) => s.isNotEmpty)
+                                    .toList();
+                                final entryLeaf = parts.isNotEmpty ? parts.last : e.name;
+                                final cat = detectCategory(
+                                  entryLeaf,
+                                  e.isDirectory,
+                                );
+                                final pal = kPalette[defaultColorKeyForCategory(cat, entryLeaf)]!;
+                                return ListTile(
+                                  dense: true,
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                                  leading: Icon(
+                                    e.isDirectory ? Icons.folder_rounded : iconForCategory(cat),
+                                    color: pal.primary,
+                                    size: 22,
+                                  ),
+                                  title: Text(
+                                    e.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                  ),
+                                  trailing: e.isDirectory
+                                      ? const Text('Папка', style: TextStyle(fontSize: 11))
+                                      : Text(
+                                          formatBytes(e.size),
+                                          style: const TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                );
+                              },
+                            ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: extracting
+                                ? null
+                                : () {
+                                    Navigator.pop(ctx);
+                                    _shareItem(zipItem);
+                                  },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.share_rounded, size: 18),
+                            label: const Text('Поделиться'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          flex: 2,
+                          child: FilledButton.icon(
+                            onPressed: extracting || entries.isEmpty
+                                ? null
+                                : () async {
+                                    setModalState(() => extracting = true);
+                                    final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
+                                        ? zipItem.name.substring(0, zipItem.name.length - 4)
+                                        : '${zipItem.name}_распаковано';
+                                    final destDir = _resolveUniquePath(
+                                      zipItem.parentPath,
+                                      folderBase,
+                                      true,
+                                    );
+                                    final res = await NativeBridge.extractZip(zipItem.path, destDir);
+                                    if (!ctx.mounted) return;
+                                    Navigator.pop(ctx);
+                                    if (res['ok'] == true) {
+                                      final count = (res['count'] as num?)?.toInt() ?? 0;
+                                      await _loadAllData();
+                                      _jumpToFolder(destDir);
+                                      _showSnack(
+                                        'Распаковано ${pluralize(count, 'файл', 'файла', 'файлов')}',
+                                        isSuccess: true,
+                                      );
+                                    } else {
+                                      _showSnack(
+                                        (res['error'] as String?) ?? 'Ошибка распаковки',
+                                        isError: true,
+                                      );
+                                    }
+                                  },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFF59E0B),
+                              padding: const EdgeInsets.symmetric(vertical: 13),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: extracting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.unarchive_rounded, size: 19),
+                            label: Text(
+                              extracting ? 'Распаковка...' : 'Распаковать в 1 клик',
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /* =========================================================================
+     ЦВЕТНЫЕ ТЕГИ И «ИЗБРАННОЕ»
+     ========================================================================= */
+
+  Future<void> _loadTags() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      final f = File('$dir/provodnik_tags.json');
+      if (!await f.exists()) return;
+      final decoded = jsonDecode(await f.readAsString());
+      if (decoded is Map) {
+        final rawTags = decoded['tags'];
+        if (rawTags is List && rawTags.isNotEmpty) {
+          final parsed = <FileTag>[];
+          for (final item in rawTags) {
+            if (item is Map) {
+              final t = FileTag.fromJson(Map<String, dynamic>.from(item));
+              if (t != null) parsed.add(t);
+            }
+          }
+          if (parsed.isNotEmpty) _tags = parsed;
+        }
+        final rawMap = decoded['fileTags'];
+        if (rawMap is Map) {
+          final loaded = <String, List<String>>{};
+          rawMap.forEach((k, v) {
+            if (v is List) {
+              final list = v.map((e) => e.toString()).toList();
+              if (list.isNotEmpty) loaded[k.toString()] = list;
+            }
+          });
+          _fileTags = loaded;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveTags() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      await File('$dir/provodnik_tags.json').writeAsString(jsonEncode({
+        'tags': _tags.map((t) => t.toJson()).toList(),
+        'fileTags': _fileTags,
+      }));
+    } catch (_) {}
+  }
+
+  List<FileTag> _tagsForPath(String path) {
+    final ids = _fileTags[path];
+    if (ids == null || ids.isEmpty) return const [];
+    return _tags.where((t) => ids.contains(t.id)).toList();
+  }
+
+  Future<void> _toggleTagForPath(String path, String tagId) async {
+    final list = List<String>.from(_fileTags[path] ?? const []);
+    if (list.contains(tagId)) {
+      list.remove(tagId);
+    } else {
+      list.add(tagId);
+    }
+    if (list.isEmpty) {
+      _fileTags.remove(path);
+    } else {
+      _fileTags[path] = list;
+    }
+    await _saveTags();
+    if (mounted) setState(() {});
+  }
+
+  List<ExplorerItem> _itemsForTag(String tagId) {
+    final matchedPaths = _fileTags.entries
+        .where((e) => e.value.contains(tagId))
+        .map((e) => e.key)
+        .toList();
+    final byIndexed = <String, ExplorerItem>{
+      for (final e in _indexedFiles) e.path: e,
+    };
+    final result = <ExplorerItem>[];
+    for (final p in matchedPaths) {
+      final existing = byIndexed[p];
+      if (existing != null) {
+        result.add(existing);
+      } else {
+        final type = FileSystemEntity.typeSync(p);
+        if (type == FileSystemEntityType.notFound) continue;
+        try {
+          final isDir = type == FileSystemEntityType.directory;
+          final stat = isDir ? Directory(p).statSync() : File(p).statSync();
+          final name = p.split('/').last;
+          result.add(ExplorerItem(
+            path: p,
+            name: name,
+            parentPath: File(p).parent.path,
+            isDirectory: isDir,
+            sizeBytes: isDir ? 0 : stat.size,
+            modified: stat.modified,
+            category: detectCategory(name, isDir),
+          ));
+        } catch (_) {}
+      }
+    }
+    return _sortedItems(result);
+  }
+
+  Future<void> _showTagPickerSheet(ExplorerItem item) async {
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final assigned = _fileTags[item.path] ?? const [];
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(90),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      'Теги и Избранное',
+                      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                    ),
+                    const SizedBox(height: 14),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        ..._tags.map((tag) {
+                          final active = assigned.contains(tag.id);
+                          return FilterChip(
+                            selected: active,
+                            avatar: Icon(
+                              tag.isFavorite ? Icons.star_rounded : Icons.label_rounded,
+                              size: 16,
+                              color: active ? Colors.white : tag.palette.primary,
+                            ),
+                            selectedColor: tag.palette.primary,
+                            checkmarkColor: Colors.white,
+                            label: Text(
+                              tag.name,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: active ? Colors.white : null,
+                              ),
+                            ),
+                            onSelected: (_) async {
+                              await _toggleTagForPath(item.path, tag.id);
+                              setModalState(() {});
+                            },
+                          );
+                        }),
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded, size: 17),
+                          label: const Text('Свой тег'),
+                          onPressed: () async {
+                            await _showCreateTagDialog();
+                            setModalState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        ),
+                        child: const Text('Готово'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showCreateTagDialog() async {
+    final ctrl = TextEditingController();
+    String colorKey = 'cyan';
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Новый цветной тег'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  hintText: 'Например: Документы, Учёба...',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: kPalette.values.map((p) {
+                  final sel = p.key == colorKey;
+                  return GestureDetector(
+                    onTap: () => setDlgState(() => colorKey = p.key),
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        gradient: p.gradient,
+                        shape: BoxShape.circle,
+                        border: sel ? Border.all(color: Colors.white, width: 2.5) : null,
+                      ),
+                      child: sel ? const Icon(Icons.check_rounded, size: 16, color: Colors.white) : null,
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Создать'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created != true) return;
+    final raw = ctrl.text.trim();
+    if (raw.isEmpty) return;
+    final formatted = raw.startsWith('#') ? raw : '#$raw';
+    final newTag = FileTag(
+      id: 'tag_${DateTime.now().millisecondsSinceEpoch}',
+      name: formatted,
+      colorKey: colorKey,
+    );
+    setState(() => _tags.add(newTag));
+    await _saveTags();
+    _showSnack('Тег $formatted создан', isSuccess: true);
+  }
+
+  /* =========================================================================
+     ЛИЧНЫЙ «СЕЙФ» (.ProvodnikVault + .nomedia + PIN / ОТПЕЧАТОК)
+     ========================================================================= */
+
+  String _hashPin(String pin) => PureDartSha256.hashString('provodnik_vault_v1::$pin');
+
+  Future<void> _loadVaultMeta() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      final pinFile = File('$dir/provodnik_vault_pin.txt');
+      if (await pinFile.exists()) {
+        final v = (await pinFile.readAsString()).trim();
+        if (v.length == 64) _vaultPinHash = v;
+      }
+      final idxFile = File('$dir/provodnik_vault_index.json');
+      if (await idxFile.exists()) {
+        final decoded = jsonDecode(await idxFile.readAsString());
+        if (decoded is List) {
+          final loaded = <VaultItem>[];
+          for (final raw in decoded) {
+            if (raw is Map) {
+              final item = VaultItem.fromJson(Map<String, dynamic>.from(raw));
+              if (item != null &&
+                  FileSystemEntity.typeSync(item.vaultPath) != FileSystemEntityType.notFound) {
+                loaded.add(item);
+              }
+            }
+          }
+          _vaultItems = loaded;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveVaultIndex() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      await File('$dir/provodnik_vault_index.json').writeAsString(
+        jsonEncode(_vaultItems.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _saveVaultPin(String pin) async {
+    final hashed = _hashPin(pin);
+    _vaultPinHash = hashed;
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null) {
+        await File('$dir/provodnik_vault_pin.txt').writeAsString(hashed);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _moveItemToVault(ExplorerItem item) async {
+    if (item.isDirectory) {
+      _showSnack('В Сейф можно помещать файлы (фото, PDF, видео, документы)', isError: true);
+      return false;
+    }
+    if (_vaultPinHash == null) {
+      final createdPin = await _showPinDialog(isSetup: true);
+      if (createdPin == null) return false;
+      await _saveVaultPin(createdPin);
+    }
+    try {
+      final volRoot = _volumeRootForPath(item.path);
+      final vaultDir = Directory('$volRoot/.ProvodnikVault');
+      if (!await vaultDir.exists()) {
+        await vaultDir.create(recursive: true);
+      }
+      final nomedia = File('${vaultDir.path}/.nomedia');
+      if (!await nomedia.exists()) {
+        await nomedia.writeAsString('');
+      }
+      final id = '${DateTime.now().microsecondsSinceEpoch}_${item.name.hashCode.abs()}';
+      final destPath = '${vaultDir.path}/${id}_${item.name}';
+      try {
+        await File(item.path).rename(destPath);
+      } catch (_) {
+        await File(item.path).copy(destPath);
+        await File(item.path).delete();
+      }
+      _vaultItems.insert(
+        0,
+        VaultItem(
+          id: id,
+          vaultPath: destPath,
+          originalPath: item.path,
+          originalParent: item.parentPath,
+          name: item.name,
+          sizeBytes: item.sizeBytes,
+          movedAt: DateTime.now(),
+          category: item.category,
+        ),
+      );
+      await _saveVaultIndex();
+      await NativeBridge.notifyMediaScanner([item.path]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _moveSelectedToVault(List<ExplorerItem> selected) async {
+    final files = selected.where((e) => !e.isDirectory).toList();
+    if (files.isEmpty) {
+      _showSnack('Выберите хотя бы один файл для переноса в Сейф', isError: true);
+      return;
+    }
+    if (_vaultPinHash == null) {
+      final createdPin = await _showPinDialog(isSetup: true);
+      if (createdPin == null) return;
+      await _saveVaultPin(createdPin);
+    }
+    int moved = 0;
+    for (final f in files) {
+      if (await _moveItemToVault(f)) moved++;
+    }
+    setState(() => _selectedPaths.clear());
+    ThumbnailCache.clear();
+    await _loadAllData();
+    _showSnack(
+      'Скрыто в Сейф: ${pluralize(moved, 'файл', 'файла', 'файлов')} (не видны в Галерее)',
+      isSuccess: true,
+    );
+  }
+
+  Future<bool> _restoreFromVault(VaultItem item) async {
+    try {
+      final parent = Directory(item.originalParent);
+      if (!await parent.exists()) {
+        await parent.create(recursive: true);
+      }
+      final targetPath = _resolveUniquePath(item.originalParent, item.name, false);
+      try {
+        await File(item.vaultPath).rename(targetPath);
+      } catch (_) {
+        await File(item.vaultPath).copy(targetPath);
+        await File(item.vaultPath).delete();
+      }
+      _vaultItems.removeWhere((v) => v.id == item.id);
+      await _saveVaultIndex();
+      await NativeBridge.notifyMediaScanner([targetPath]);
+      ThumbnailCache.clear();
+      await _loadAllData();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _deleteFromVault(VaultItem item) async {
+    try {
+      final f = File(item.vaultPath);
+      if (await f.exists()) await f.delete();
+      _vaultItems.removeWhere((v) => v.id == item.id);
+      await _saveVaultIndex();
+      if (mounted) setState(() {});
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> _showPinDialog({required bool isSetup}) async {
+    String firstPin = '';
+    String entered = '';
+    bool confirming = false;
+    String errorText = '';
+
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            final title = isSetup
+                ? (confirming ? 'Повторите PIN-код' : 'Задайте PIN для Сейфа')
+                : 'Введите PIN от Сейфа';
+
+            void onDigit(String d) {
+              if (entered.length >= 4) return;
+              setDlgState(() {
+                errorText = '';
+                entered += d;
+              });
+              if (entered.length == 4) {
+                if (isSetup) {
+                  if (!confirming) {
+                    firstPin = entered;
+                    Future.delayed(const Duration(milliseconds: 140), () {
+                      if (!ctx.mounted) return;
+                      setDlgState(() {
+                        confirming = true;
+                        entered = '';
+                      });
+                    });
+                  } else {
+                    if (entered == firstPin) {
+                      Navigator.pop(ctx, entered);
+                    } else {
+                      setDlgState(() {
+                        errorText = 'PIN-коды не совпадают';
+                        entered = '';
+                        confirming = false;
+                        firstPin = '';
+                      });
+                    }
+                  }
+                } else {
+                  if (_hashPin(entered) == _vaultPinHash) {
+                    Navigator.pop(ctx, entered);
+                  } else {
+                    setDlgState(() {
+                      errorText = 'Неверный PIN-код';
+                      entered = '';
+                    });
+                  }
+                }
+              }
+            }
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26)),
+              title: Column(
+                children: [
+                  Container(
+                    width: 48,
+                    height: 48,
+                    decoration: BoxDecoration(
+                      gradient: kPalette['violet']!.gradient,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(Icons.lock_rounded, color: Colors.white, size: 24),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+                  ),
+                ],
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(4, (i) {
+                      final filled = i < entered.length;
+                      return Container(
+                        width: 16,
+                        height: 16,
+                        margin: const EdgeInsets.symmetric(horizontal: 8),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: filled ? const Color(0xFF7C3AED) : Colors.grey.withAlpha(60),
+                        ),
+                      );
+                    }),
+                  ),
+                  if (errorText.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      errorText,
+                      style: const TextStyle(
+                        color: Color(0xFFE11D48),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  ...[
+                    ['1', '2', '3'],
+                    ['4', '5', '6'],
+                    ['7', '8', '9'],
+                  ].map((row) {
+                    return Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: row.map((d) {
+                          return SizedBox(
+                            width: 60,
+                            height: 48,
+                            child: FilledButton.tonal(
+                              onPressed: () => onDigit(d),
+                              style: FilledButton.styleFrom(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: Text(
+                                d,
+                                style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    );
+                  }),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                    children: [
+                      SizedBox(
+                        width: 60,
+                        height: 48,
+                        child: (!isSetup && _canUseBiometrics)
+                            ? IconButton.filledTonal(
+                                onPressed: () async {
+                                  final ok = await NativeBridge.authenticateBiometric();
+                                  if (ok && ctx.mounted) Navigator.pop(ctx, 'BIOMETRIC_OK');
+                                },
+                                icon: const Icon(Icons.fingerprint_rounded),
+                                tooltip: 'Отпечаток пальца',
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      SizedBox(
+                        width: 60,
+                        height: 48,
+                        child: FilledButton.tonal(
+                          onPressed: () => onDigit('0'),
+                          style: FilledButton.styleFrom(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          child: const Text(
+                            '0',
+                            style: TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 60,
+                        height: 48,
+                        child: IconButton.filledTonal(
+                          onPressed: entered.isEmpty
+                              ? null
+                              : () => setDlgState(
+                                    () => entered = entered.substring(0, entered.length - 1),
+                                  ),
+                          icon: const Icon(Icons.backspace_outlined, size: 20),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Отмена'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openVaultFlow() async {
+    if (_vaultPinHash == null) {
+      final newPin = await _showPinDialog(isSetup: true);
+      if (newPin == null) return;
+      await _saveVaultPin(newPin);
+      if (!mounted) return;
+      _showSnack('PIN-код для Сейфа установлен', isSuccess: true);
+    } else {
+      bool unlocked = false;
+      if (_canUseBiometrics) {
+        unlocked = await NativeBridge.authenticateBiometric(
+          title: 'Личный Сейф',
+          subtitle: 'Приложите палец или нажмите «Ввести PIN»',
+        );
+      }
+      if (!unlocked) {
+        if (!mounted) return;
+        final res = await _showPinDialog(isSetup: false);
+        if (res == null) return;
+      }
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => VaultScreen(
+          items: _vaultItems,
+          colorForItem: _colorForItem,
+          onOpenPhoto: (item, all) => _openPhotoGallery(item, all, isVault: true),
+          onPlayAudio: (item, all) => _playAudioItem(item, playlist: all),
+          onEditText: _openTextEditor,
+          onOpenExternal: _openItem,
+          onRestore: (vItem) async {
+            final ok = await _restoreFromVault(vItem);
+            if (ok) {
+              _showSnack('Возвращено в ${_formatReadablePath(vItem.originalParent)}', isSuccess: true);
+            }
+            return ok;
+          },
+          onDelete: (vItem) async {
+            final ok = await _deleteFromVault(vItem);
+            if (ok) _showSnack('Удалено из Сейфа: ${vItem.name}', isSuccess: true);
+            return ok;
+          },
+          onChangePin: () async {
+            final pin = await _showPinDialog(isSetup: true);
+            if (pin != null) {
+              await _saveVaultPin(pin);
+              _showSnack('PIN-код Сейфа обновлён', isSuccess: true);
+            }
+          },
+          getLatestItems: () => _vaultItems,
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  /* =========================================================================
+     ВСТРОЕННЫЙ АУДИО-МИНИПЛЕЕР, СВАЙП-ГАЛЕРЕЯ ФОТО И РЕДАКТОР .TXT ЗАМЕТОК
+     ========================================================================= */
+
+  Future<void> _playAudioItem(
+    ExplorerItem item, {
+    List<ExplorerItem>? playlist,
+  }) async {
+    final res = await NativeBridge.audioPlay(item.path);
+    if (res['ok'] != true) {
+      _showSnack('Не удалось воспроизвести аудио', isError: true);
+      return;
+    }
+    final tracks = (playlist ?? _currentEntries)
+        .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+        .toList();
+    if (!tracks.any((e) => e.path == item.path)) {
+      tracks.insert(0, item);
+    }
+    final dur = (res['durationMs'] as num?)?.toInt() ?? 0;
+    _audioTimer?.cancel();
+    _audioTimer = Timer.periodic(const Duration(milliseconds: 450), (_) async {
+      final st = await NativeBridge.audioStatus();
+      if (!mounted) return;
+      if (st['active'] != true) {
+        _audioTimer?.cancel();
+        setState(() {
+          _audioPlaying = false;
+        });
+        return;
+      }
+      setState(() {
+        _audioPlaying = st['isPlaying'] == true;
+        _audioPositionMs = (st['positionMs'] as num?)?.toInt() ?? 0;
+        _audioDurationMs = (st['durationMs'] as num?)?.toInt() ?? _audioDurationMs;
+      });
+    });
+    if (!mounted) return;
+    setState(() {
+      _audioItem = item;
+      _audioPlaylist = tracks;
+      _audioPlaying = true;
+      _audioPositionMs = 0;
+      _audioDurationMs = dur;
+    });
+  }
+
+  Future<void> _toggleAudioPlayPause() async {
+    if (_audioItem == null) return;
+    if (_audioPlaying) {
+      await NativeBridge.audioPause();
+      setState(() => _audioPlaying = false);
+    } else {
+      await NativeBridge.audioResume();
+      setState(() => _audioPlaying = true);
+    }
+  }
+
+  Future<void> _seekAudio(int ms) async {
+    final clamped = ms.clamp(0, _audioDurationMs > 0 ? _audioDurationMs : 0);
+    await NativeBridge.audioSeek(clamped);
+    if (mounted) setState(() => _audioPositionMs = clamped);
+  }
+
+  Future<void> _stopAudio() async {
+    _audioTimer?.cancel();
+    await NativeBridge.audioStop();
+    if (mounted) {
+      setState(() {
+        _audioItem = null;
+        _audioPlaying = false;
+        _audioPositionMs = 0;
+        _audioDurationMs = 0;
+      });
+    }
+  }
+
+  Future<void> _playNextPrevAudio(int delta) async {
+    if (_audioItem == null || _audioPlaylist.length < 2) return;
+    final idx = _audioPlaylist.indexWhere((e) => e.path == _audioItem!.path);
+    if (idx < 0) return;
+    final nextIdx = (idx + delta + _audioPlaylist.length) % _audioPlaylist.length;
+    await _playAudioItem(_audioPlaylist[nextIdx], playlist: _audioPlaylist);
+  }
+
+  Future<void> _openPhotoGallery(
+    ExplorerItem initialItem,
+    List<ExplorerItem> sourceList, {
+    bool isVault = false,
+  }) async {
+    final photos = sourceList
+        .where((e) => !e.isDirectory && e.category == FileCategory.image)
+        .toList();
+    if (!photos.any((e) => e.path == initialItem.path)) {
+      photos.insert(0, initialItem);
+    }
+    final initialIndex = photos.indexWhere((e) => e.path == initialItem.path);
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PhotoGalleryScreen(
+          photos: photos,
+          initialIndex: initialIndex < 0 ? 0 : initialIndex,
+          isVault: isVault,
+          isFavorite: (p) => (_fileTags[p] ?? const []).contains('fav'),
+          onToggleFavorite: (item) => _toggleTagForPath(item.path, 'fav'),
+          onShare: _shareItem,
+          onOpenExternal: _openItem,
+          onMoveToVault: isVault
+              ? null
+              : (item) async {
+                  final ok = await _moveItemToVault(item);
+                  if (ok) {
+                    ThumbnailCache.clear();
+                    await _loadAllData();
+                    _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                  }
+                  return ok;
+                },
+          onDelete: (item) async {
+            if (isVault) return false;
+            final ok = await _moveItemToTrash(item);
+            if (ok) {
+              ThumbnailCache.clear();
+              await _loadAllData();
+              if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+                await _loadTreemapDirectory(_treemapPath);
+              }
+              _showSnack('В корзине: ${item.name}', isSuccess: true);
+            }
+            return ok;
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openTextEditor(ExplorerItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TextNoteEditorScreen(
+          item: item,
+          onSaved: () async {
+            ThumbnailCache.clear();
+            await _loadAllData();
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCreateNoteSheet() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Новая текстовая заметка'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: 'Например: Список_покупок.txt',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    if (name == null || name.isEmpty) return;
+    final safeName = name.contains('.') ? name : '$name.txt';
+    final targetPath = _resolveUniquePath(_currentPath, safeName, false);
+    try {
+      final f = File(targetPath);
+      await f.writeAsString('', encoding: utf8);
+      await _loadDirectory(_currentPath);
+      final stat = await f.stat();
+      if (!mounted) return;
+      await _openTextEditor(ExplorerItem(
+        path: targetPath,
+        name: targetPath.split('/').last,
+        parentPath: _currentPath,
+        isDirectory: false,
+        sizeBytes: stat.size,
+        modified: stat.modified,
+        category: FileCategory.doc,
+      ));
+    } catch (_) {
+      _showSnack('Не удалось создать заметку', isError: true);
+    }
+  }
+
+  Future<void> _handlePrimaryTap(
+    ExplorerItem item,
+    List<ExplorerItem> contextItems,
+  ) async {
+    if (_isSelectionMode) {
+      _toggleSelectItem(item);
+      return;
+    }
+    if (item.isDirectory) {
+      await _openItem(item);
+      return;
+    }
+    if (item.category == FileCategory.image) {
+      await _openPhotoGallery(item, contextItems);
+      return;
+    }
+    if (item.category == FileCategory.audio) {
+      await _playAudioItem(item, playlist: contextItems);
+      return;
+    }
+    if (item.extension == 'zip') {
+      await _showZipInspectorSheet(item);
+      return;
+    }
+    if (isTextPreviewable(item.extension)) {
+      await _openTextEditor(item);
+      return;
+    }
+    await _showPreviewSheet(item);
   }
 
   Future<void> _showCreateFolderSheet() async {
@@ -2591,7 +4526,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           final lowPath = entity.path.toLowerCase();
           if (lowPath.contains('/android/data') ||
               lowPath.contains('/android/obb') ||
-              lowPath.contains('/.provodniktrash')) {
+              lowPath.contains('/.provodniktrash') ||
+              lowPath.contains('/.provodnikvault')) {
             continue;
           }
           try {
@@ -2698,7 +4634,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final ok = await _moveItemToTrash(item);
       if (ok) {
         _selectedCleanupPaths.remove(item.path);
+        _selectedPaths.remove(item.path);
         await _loadAllData();
+        if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+          await _loadTreemapDirectory(_treemapPath);
+        }
         _showSnack('В корзине: ${item.name}', isSuccess: true);
       } else {
         _showSnack('Не удалось перенести в корзину', isError: true);
@@ -2713,7 +4653,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         await File(item.path).delete();
       }
       _selectedCleanupPaths.remove(item.path);
+      _selectedPaths.remove(item.path);
+      await NativeBridge.notifyMediaScanner([item.path]);
       await _loadAllData();
+      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+        await _loadTreemapDirectory(_treemapPath);
+      }
       _showSnack('Удалено навсегда: ${item.name}', isSuccess: true);
     } catch (_) {
       _showSnack('Не удалось удалить объект', isError: true);
@@ -2807,11 +4752,51 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ],
                   ),
                   const Divider(height: 16),
+                  if (!item.isDirectory && item.category == FileCategory.image)
+                    actionTile(
+                      icon: Icons.photo_library_rounded,
+                      color: const Color(0xFFEC4899),
+                      title: 'Открыть в галерее',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openPhotoGallery(item, _currentEntries);
+                      },
+                    ),
+                  if (!item.isDirectory && item.category == FileCategory.audio)
+                    actionTile(
+                      icon: Icons.play_circle_filled_rounded,
+                      color: const Color(0xFF14B8A6),
+                      title: 'Слушать в мини-плеере',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _playAudioItem(item, playlist: _currentEntries);
+                      },
+                    ),
+                  if (!item.isDirectory && item.extension == 'zip')
+                    actionTile(
+                      icon: Icons.folder_zip_rounded,
+                      color: const Color(0xFFF59E0B),
+                      title: 'Содержимое ZIP-архива',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showZipInspectorSheet(item);
+                      },
+                    ),
+                  if (!item.isDirectory && isTextPreviewable(item.extension))
+                    actionTile(
+                      icon: Icons.edit_note_rounded,
+                      color: const Color(0xFF0EA5E9),
+                      title: 'Редактировать заметку',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openTextEditor(item);
+                      },
+                    ),
                   if (!item.isDirectory)
                     actionTile(
                       icon: Icons.visibility_rounded,
                       color: const Color(0xFF6366F1),
-                      title: 'Предпросмотр',
+                      title: 'Предпросмотр и свойства',
                       onTap: () {
                         Navigator.pop(ctx);
                         _showPreviewSheet(item);
@@ -2820,12 +4805,47 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   actionTile(
                     icon: Icons.open_in_new_rounded,
                     color: const Color(0xFF8B5CF6),
-                    title: item.isDirectory ? 'Открыть папку' : 'Открыть',
+                    title: item.isDirectory ? 'Открыть папку' : 'Открыть внешним приложением',
                     onTap: () {
                       Navigator.pop(ctx);
                       _openItem(item);
                     },
                   ),
+                  actionTile(
+                    icon: Icons.checklist_rounded,
+                    color: const Color(0xFF06B6D4),
+                    title: _selectedPaths.contains(item.path)
+                        ? 'Снять выделение'
+                        : 'Выбрать несколько',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _toggleSelectItem(item);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.label_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: 'Теги и Избранное',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showTagPickerSheet(item);
+                    },
+                  ),
+                  if (!item.isDirectory)
+                    actionTile(
+                      icon: Icons.lock_rounded,
+                      color: const Color(0xFF7C3AED),
+                      title: 'Убрать в Личный Сейф',
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        final ok = await _moveItemToVault(item);
+                        if (ok) {
+                          ThumbnailCache.clear();
+                          await _loadAllData();
+                          _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                        }
+                      },
+                    ),
                   if (item.isDirectory)
                     actionTile(
                       icon: Icons.palette_rounded,
@@ -2856,6 +4876,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _shareItem(item);
                       },
                     ),
+                  actionTile(
+                    icon: Icons.folder_zip_outlined,
+                    color: const Color(0xFFD97706),
+                    title: 'Упаковать в ZIP',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _zipSelectedItems([item]);
+                    },
+                  ),
                   actionTile(
                     icon: Icons.drive_file_move_rounded,
                     color: const Color(0xFF3B82F6),
@@ -3082,7 +5111,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ],
                     const SizedBox(height: 14),
                     previewBox,
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
                     Row(
                       children: [
                         if (fromCleanup) ...[
@@ -3114,7 +5143,84 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               label: Text(isMarked ? 'Снять отметку' : 'На удаление'),
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 8),
+                        ],
+                        if (item.category == FileCategory.image) ...[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _openPhotoGallery(item, [item]);
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF6366F1),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                              label: const Text('Во весь экран'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ] else if (item.category == FileCategory.audio) ...[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _playAudioItem(item);
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF14B8A6),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                              label: const Text('Слушать'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ] else if (item.extension == 'zip') ...[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _showZipInspectorSheet(item);
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFFF59E0B),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.folder_zip_rounded, size: 18),
+                              label: const Text('Содержимое ZIP'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ] else if (isTextPreviewable(item.extension)) ...[
+                          Expanded(
+                            child: FilledButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _openTextEditor(item);
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0EA5E9),
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              icon: const Icon(Icons.edit_note_rounded, size: 18),
+                              label: const Text('Редактировать'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
                         ],
                         Expanded(
                           child: FilledButton.tonalIcon(
@@ -3134,7 +5240,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Row(
                       children: [
                         Expanded(
@@ -3144,16 +5250,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               _shareItem(item);
                             },
                             style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
                             ),
-                            icon: const Icon(Icons.share_rounded, size: 18, color: Color(0xFF10B981)),
-                            label: const Text('Поделиться'),
+                            icon: const Icon(Icons.share_rounded, size: 17, color: Color(0xFF10B981)),
+                            label: const Text('Поделиться', style: TextStyle(fontSize: 12.5)),
                           ),
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: 8),
                         Expanded(
                           child: OutlinedButton.icon(
                             onPressed: () {
@@ -3161,13 +5267,77 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               _startMoveItem(item);
                             },
                             style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(14),
                               ),
                             ),
-                            icon: const Icon(Icons.drive_file_move_rounded, size: 18, color: Color(0xFF3B82F6)),
-                            label: const Text('Переместить'),
+                            icon: const Icon(Icons.drive_file_move_rounded, size: 17, color: Color(0xFF3B82F6)),
+                            label: const Text('Переместить', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showTagPickerSheet(item);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.label_rounded, size: 17, color: Color(0xFFF59E0B)),
+                            label: const Text('Теги', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              final ok = await _moveItemToVault(item);
+                              if (ok) {
+                                ThumbnailCache.clear();
+                                await _loadAllData();
+                                if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+                                  await _loadTreemapDirectory(_treemapPath);
+                                }
+                                _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                              }
+                            },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.lock_rounded, size: 17, color: Color(0xFF7C3AED)),
+                            label: const Text('В Сейф', style: TextStyle(fontSize: 12.5)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _confirmDeleteSingle(item);
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFFE11D48),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                            label: const Text('Удалить', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800)),
                           ),
                         ),
                       ],
@@ -3482,27 +5652,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Widget _buildMoveBanner(bool isDark) {
-    final item = _pendingMoveItem!;
-    final pal = _colorForItem(item);
-    final inBrowser =
-        _tabIndex == 1 && _activeCategoryFilter == null && _searchQuery.isEmpty;
-    final isSameFolder = inBrowser && _currentPath == item.parentPath;
-    final isIntoSelf = inBrowser &&
-        item.isDirectory &&
-        (_currentPath == item.path || _currentPath.startsWith('${item.path}/'));
-    final canDropHere = inBrowser && !isSameFolder && !isIntoSelf && !_isMoving;
+    final items = _pendingMoveItems;
+    final first = items.first;
+    final isSingle = items.length == 1;
+    final pal = _colorForItem(first);
+    final inBrowser = _tabIndex == 1 &&
+        _activeCategoryFilter == null &&
+        _activeTagFilterId == null &&
+        _searchQuery.isEmpty;
+    final allSameFolder =
+        inBrowser && items.every((it) => _currentPath == it.parentPath);
+    final anyIntoSelf = inBrowser &&
+        items.any((it) =>
+            it.isDirectory &&
+            (_currentPath == it.path || _currentPath.startsWith('${it.path}/')));
+    final canDropHere = inBrowser && !allSameFolder && !anyIntoSelf && !_isMoving;
 
     String buttonLabel;
     if (_isMoving) {
       buttonLabel = 'Перенос...';
     } else if (!inBrowser) {
       buttonLabel = 'К папкам';
-    } else if (isSameFolder) {
+    } else if (allSameFolder) {
       buttonLabel = 'Уже здесь';
-    } else if (isIntoSelf) {
+    } else if (anyIntoSelf) {
       buttonLabel = 'Нельзя сюда';
     } else {
-      buttonLabel = 'Переместить сюда';
+      buttonLabel = isSingle ? 'Переместить сюда' : 'Сюда (${items.length})';
     }
 
     return Container(
@@ -3529,7 +5705,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           Row(
             children: [
               FileThumbnailWidget(
-                item: item,
+                item: first,
                 palette: pal,
                 size: 40,
                 borderRadius: 11,
@@ -3540,7 +5716,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Перемещение: ${item.name}',
+                      isSingle
+                          ? 'Перемещение: ${first.name}'
+                          : 'Перемещение: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -3590,6 +5768,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               setState(() {
                                 _tabIndex = 1;
                                 _activeCategoryFilter = null;
+                                _activeTagFilterId = null;
                                 _searchQuery = '';
                                 _searchController.clear();
                               });
@@ -3917,7 +6096,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
           ),
 
-          // Быстрый доступ: Тепловая карта памяти и Дубликаты SHA-256
+          // Быстрый доступ: Тепловая карта, Дубликаты и Личный Сейф
           Row(
             children: [
               Expanded(
@@ -3930,8 +6109,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     _loadTreemapDirectory(_treemapPath);
                   },
                   child: Container(
-                    margin: const EdgeInsets.only(bottom: 18),
-                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: cardColor,
                       borderRadius: BorderRadius.circular(20),
@@ -3941,34 +6120,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 34,
+                          height: 34,
                           decoration: BoxDecoration(
                             color: const Color(0xFF6366F1).withAlpha(30),
-                            borderRadius: BorderRadius.circular(11),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
                             Icons.grid_view_rounded,
                             color: Color(0xFF6366F1),
-                            size: 20,
+                            size: 19,
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         const Text(
-                          'Тепловая карта',
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          'Карта',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                         ),
-                        const SizedBox(height: 2),
                         Text(
-                          'Treemap папок',
-                          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                          'Treemap',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
               Expanded(
                 child: GestureDetector(
                   onTap: () {
@@ -3981,8 +6163,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     }
                   },
                   child: Container(
-                    margin: const EdgeInsets.only(bottom: 18),
-                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: cardColor,
                       borderRadius: BorderRadius.circular(20),
@@ -3992,27 +6174,76 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Container(
-                          width: 36,
-                          height: 36,
+                          width: 34,
+                          height: 34,
                           decoration: BoxDecoration(
                             color: const Color(0xFF0EA5E9).withAlpha(30),
-                            borderRadius: BorderRadius.circular(11),
+                            borderRadius: BorderRadius.circular(10),
                           ),
                           child: const Icon(
                             Icons.copy_all_rounded,
                             color: Color(0xFF0284C7),
-                            size: 20,
+                            size: 19,
                           ),
                         ),
-                        const SizedBox(height: 10),
+                        const SizedBox(height: 8),
                         const Text(
                           'Дубликаты',
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                         ),
-                        const SizedBox(height: 2),
                         Text(
-                          '100% по SHA-256',
-                          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                          'SHA-256',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: GestureDetector(
+                  onTap: _openVaultFlow,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF8B5CF6).withAlpha(80)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            gradient: kPalette['violet']!.gradient,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.lock_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Сейф',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                        ),
+                        Text(
+                          _vaultItems.isEmpty ? 'PIN / Палец' : '${_vaultItems.length} скрыто',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
                         ),
                       ],
                     ),
@@ -4021,6 +6252,56 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ],
           ),
+
+          // Избранное и цветные теги на главном экране
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Избранное и теги',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              ),
+              TextButton.icon(
+                onPressed: _showCreateTagDialog,
+                icon: const Icon(Icons.add_rounded, size: 17),
+                label: const Text('Тег'),
+              ),
+            ],
+          ),
+          SizedBox(
+            height: 44,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _tags.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) {
+                final tag = _tags[i];
+                final count = _fileTags.values.where((v) => v.contains(tag.id)).length;
+                return ActionChip(
+                  avatar: Icon(
+                    tag.isFavorite ? Icons.star_rounded : Icons.label_rounded,
+                    size: 16,
+                    color: tag.palette.primary,
+                  ),
+                  backgroundColor: cardColor,
+                  side: BorderSide(color: tag.palette.primary.withAlpha(90)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  label: Text(
+                    count > 0 ? '${tag.name} ($count)' : tag.name,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _activeCategoryFilter = null;
+                      _activeTagFilterId = tag.id;
+                      _tabIndex = 1;
+                    });
+                  },
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 16),
 
           // Разноцветные категории
           const Text(
@@ -4225,7 +6506,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             )
           else
-            ..._recentDownloads.take(4).map((f) => _buildFileListTile(f, isDark)),
+            ..._recentDownloads.take(4).map(
+                  (f) => _buildFileListTile(
+                    f,
+                    isDark,
+                    contextItems: _recentDownloads,
+                  ),
+                ),
         ],
       ),
     );
@@ -4244,18 +6531,121 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Widget _buildFilesTab(bool isDark) {
-    final items = _activeCategoryFilter != null
-        ? _sortedItems(
-            _indexedFiles
-                .where((e) => !e.isDirectory && e.category == _activeCategoryFilter)
-                .toList(),
+    final activeTag = _activeTagFilterId != null
+        ? _tags.firstWhere(
+            (t) => t.id == _activeTagFilterId,
+            orElse: () => _tags.first,
           )
-        : _sortedItems(_currentEntries);
+        : null;
+
+    final items = activeTag != null
+        ? _itemsForTag(activeTag.id)
+        : _activeCategoryFilter != null
+            ? _sortedItems(
+                _indexedFiles
+                    .where((e) => !e.isDirectory && e.category == _activeCategoryFilter)
+                    .toList(),
+              )
+            : _sortedItems(_currentEntries);
 
     return Column(
       children: [
-        // Переключатель накопителей (если есть SD-карта) и хлебные крошки
-        if (_activeCategoryFilter != null)
+        // Баннер мультивыбора
+        if (_isSelectionMode)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
+                ),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: _clearSelection,
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      'Выбрано: ${_selectedPaths.length}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        final allSelected =
+                            items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
+                        if (allSelected) {
+                          for (final e in items) {
+                            _selectedPaths.remove(e.path);
+                          }
+                        } else {
+                          for (final e in items) {
+                            _selectedPaths.add(e.path);
+                          }
+                        }
+                      });
+                    },
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                    child: Text(
+                      items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path))
+                          ? 'Снять всё'
+                          : 'Выбрать всё',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        // Баннер активного тега / Избранного
+        else if (activeTag != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                gradient: activeTag.palette.gradient,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => setState(() => _activeTagFilterId = null),
+                    icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                  ),
+                  Icon(
+                    activeTag.isFavorite ? Icons.star_rounded : Icons.label_rounded,
+                    color: Colors.white,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${activeTag.name} (${items.length})',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        // Баннер активной категории или переключатель накопителей + хлебные крошки
+        else if (_activeCategoryFilter != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Container(
@@ -4354,18 +6744,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.folder_open_rounded,
+                        activeTag != null
+                            ? Icons.label_off_rounded
+                            : Icons.folder_open_rounded,
                         size: 56,
                         color: Colors.grey.shade400,
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Здесь пока пусто',
+                        activeTag != null
+                            ? 'С тегом «${activeTag.name}» пока нет файлов'
+                            : 'Здесь пока пусто',
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           color: Colors.grey.shade500,
                         ),
                       ),
+                      if (activeTag != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Нажмите ⋮ на любом файле → «Теги и Избранное»',
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                        ),
+                      ],
                     ],
                   ),
                 )
@@ -4373,21 +6774,30 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   onRefresh: () => _loadDirectory(_currentPath),
                   child: _isGridView
                       ? GridView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
                             mainAxisSpacing: 10,
                             crossAxisSpacing: 10,
-                            childAspectRatio: 1.05,
+                            childAspectRatio: 0.78,
                           ),
                           itemCount: items.length,
-                          itemBuilder: (_, i) => _buildFileGridTile(items[i], isDark),
+                          itemBuilder: (_, i) => _buildFileGridTile(
+                            items[i],
+                            isDark,
+                            contextItems: items,
+                          ),
                         )
                       : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+                          padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           itemCount: items.length,
-                          itemBuilder: (_, i) => _buildFileListTile(items[i], isDark),
+                          itemBuilder: (_, i) => _buildFileListTile(
+                            items[i],
+                            isDark,
+                            showPath: activeTag != null || _activeCategoryFilter != null,
+                            contextItems: items,
+                          ),
                         ),
                 ),
         ),
@@ -4459,16 +6869,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Widget _buildFileGridTile(ExplorerItem item, bool isDark) {
+  Widget _buildFileGridTile(
+    ExplorerItem item,
+    bool isDark, {
+    List<ExplorerItem> contextItems = const [],
+  }) {
     final pal = _colorForItem(item);
+    final isSelected = _selectedPaths.contains(item.path);
+    final itemTags = _tagsForPath(item.path);
+
     return GestureDetector(
-      onTap: () => item.isDirectory ? _openItem(item) : _showPreviewSheet(item),
-      onLongPress: () => _showItemMenu(item),
-      child: Container(
-        padding: const EdgeInsets.all(12),
+      onTap: () => _handlePrimaryTap(item, contextItems),
+      onLongPress: () => _toggleSelectItem(item),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF161B26) : Colors.white,
-          borderRadius: BorderRadius.circular(22),
+          color: isSelected
+              ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 26)
+              : (isDark ? const Color(0xFF161B26) : Colors.white),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF6366F1)
+                : (isDark ? Colors.white.withAlpha(14) : Colors.black.withAlpha(10)),
+            width: isSelected ? 2.2 : 1,
+          ),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withAlpha(isDark ? 30 : 8),
@@ -4480,40 +6905,116 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                FileThumbnailWidget(
-                  item: item,
-                  palette: pal,
-                  size: 54,
-                  borderRadius: 16,
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    FileThumbnailWidget(
+                      item: item,
+                      palette: pal,
+                      borderRadius: 15,
+                      fill: true,
+                    ),
+                    // Чекбокс мультивыбора или точки тегов в левом верхнем углу
+                    if (_isSelectionMode)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFF6366F1)
+                                : Colors.black.withAlpha(120),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: isSelected
+                              ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+                              : null,
+                        ),
+                      )
+                    else if (itemTags.isNotEmpty)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withAlpha(145),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: itemTags.take(3).map((t) {
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 3),
+                                child: t.isFavorite
+                                    ? const Icon(Icons.star_rounded, color: Color(0xFFFBBF24), size: 12)
+                                    : Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: t.palette.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                    // Кнопка меню в правом верхнем углу фрейма
+                    if (!_isSelectionMode)
+                      Positioned(
+                        top: 5,
+                        right: 5,
+                        child: Material(
+                          color: Colors.black.withAlpha(125),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => _showItemMenu(item),
+                            child: const Padding(
+                              padding: EdgeInsets.all(5),
+                              child: Icon(
+                                Icons.more_vert_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
-                const Spacer(),
-                IconButton(
-                  onPressed: () => _showItemMenu(item),
-                  visualDensity: VisualDensity.compact,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                  icon: Icon(Icons.more_vert_rounded, color: Colors.grey.shade500),
-                ),
-              ],
+              ),
             ),
-            const Spacer(),
-            Text(
-              item.name,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              item.isDirectory
-                  ? formatDateRu(item.modified)
-                  : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.isDirectory
+                        ? formatDateRu(item.modified)
+                        : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -4521,13 +7022,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Widget _buildFileListTile(ExplorerItem item, bool isDark, {bool showPath = false}) {
+  Widget _buildFileListTile(
+    ExplorerItem item,
+    bool isDark, {
+    bool showPath = false,
+    List<ExplorerItem> contextItems = const [],
+  }) {
     final pal = _colorForItem(item);
+    final isSelected = _selectedPaths.contains(item.path);
+    final itemTags = _tagsForPath(item.path);
+
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF161B26) : Colors.white,
+        color: isSelected
+            ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 24)
+            : (isDark ? const Color(0xFF161B26) : Colors.white),
         borderRadius: BorderRadius.circular(18),
+        border: isSelected
+            ? Border.all(color: const Color(0xFF6366F1), width: 1.8)
+            : null,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(isDark ? 25 : 6),
@@ -4536,33 +7050,97 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ],
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-        onTap: () => item.isDirectory ? _openItem(item) : _showPreviewSheet(item),
-        onLongPress: () => _showItemMenu(item),
-        leading: FileThumbnailWidget(
-          item: item,
-          palette: pal,
-          size: 48,
-          borderRadius: 14,
-        ),
-        title: Text(
-          item.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-        ),
-        subtitle: Text(
-          showPath
-              ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
-              : '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
-        ),
-        trailing: IconButton(
-          onPressed: () => _showItemMenu(item),
-          icon: Icon(Icons.more_vert_rounded, color: Colors.grey.shade500),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _handlePrimaryTap(item, contextItems),
+        onLongPress: () => _toggleSelectItem(item),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          child: Row(
+            children: [
+              Stack(
+                children: [
+                  FileThumbnailWidget(
+                    item: item,
+                    palette: pal,
+                    size: 62,
+                    borderRadius: 14,
+                  ),
+                  if (_isSelectionMode)
+                    Positioned(
+                      top: 3,
+                      left: 3,
+                      child: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? const Color(0xFF6366F1)
+                              : Colors.black.withAlpha(130),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.8),
+                        ),
+                        child: isSelected
+                            ? const Icon(Icons.check_rounded, color: Colors.white, size: 14)
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      showPath
+                          ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
+                          : '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                    ),
+                    if (itemTags.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 2,
+                        children: itemTags.take(3).map((t) {
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: t.palette.primary.withAlpha(28),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              t.isFavorite ? '★ ${t.name}' : '#${t.name}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: t.palette.primary,
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              if (!_isSelectionMode)
+                IconButton(
+                  onPressed: () => _showItemMenu(item),
+                  icon: Icon(Icons.more_vert_rounded, color: Colors.grey.shade500),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -4604,7 +7182,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
           ),
         ),
-        ...list.map((f) => _buildFileListTile(f, isDark)),
+        ...list.map(
+          (f) => _buildFileListTile(
+            f,
+            isDark,
+            contextItems: _recentDownloads,
+          ),
+        ),
       ];
     }
 
@@ -5456,7 +8040,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ClipRRect(
             borderRadius: BorderRadius.circular(20),
             child: SizedBox(
-              height: 300,
+              height: 330,
               child: LayoutBuilder(
                 builder: (ctx, constraints) {
                   final rects = computeSquarifiedTreemap(
@@ -5466,66 +8050,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   );
                   return Stack(
                     children: rects.map((r) {
-                      final showName = r.w >= 58 && r.h >= 34;
-                      final showMeta = r.w >= 68 && r.h >= 54;
                       return Positioned(
                         left: r.x + 1.5,
                         top: r.y + 1.5,
                         width: math.max(0.0, r.w - 3.0),
                         height: math.max(0.0, r.h - 3.0),
-                        child: GestureDetector(
+                        child: TreemapTileWidget(
+                          rectItem: r,
                           onTap: () {
                             if (r.node.isDirectory) {
                               _loadTreemapDirectory(r.node.path);
                             } else {
                               final f = File(r.node.path);
+                              DateTime mod = DateTime.now();
+                              try {
+                                mod = f.statSync().modified;
+                              } catch (_) {}
                               _showPreviewSheet(ExplorerItem(
                                 path: r.node.path,
                                 name: r.node.name,
                                 parentPath: f.parent.path,
                                 isDirectory: false,
                                 sizeBytes: r.node.sizeBytes,
-                                modified: DateTime.now(),
+                                modified: mod,
                                 category: r.node.category,
                               ));
                             }
                           },
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              gradient: r.node.palette.gradient,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: showName
-                                ? Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        r.node.name,
-                                        maxLines: r.h >= 84 ? 2 : 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                      if (showMeta)
-                                        Text(
-                                          '${formatBytes(r.node.sizeBytes)} • ${r.percent.round()}%',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Colors.white.withAlpha(235),
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 10.5,
-                                          ),
-                                        ),
-                                    ],
-                                  )
-                                : const SizedBox.shrink(),
-                          ),
                         ),
                       );
                     }).toList(),
@@ -5542,47 +8093,85 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         const SizedBox(height: 8),
         ..._treemapNodes.take(12).map((node) {
           final pct = totalDirBytes > 0 ? (node.sizeBytes / totalDirBytes) * 100.0 : 0.0;
+          final f = File(node.path);
+          DateTime mod = DateTime.now();
+          if (!node.isDirectory) {
+            try {
+              mod = f.statSync().modified;
+            } catch (_) {}
+          }
+          final explorerItem = ExplorerItem(
+            path: node.path,
+            name: node.name,
+            parentPath: f.parent.path,
+            isDirectory: node.isDirectory,
+            sizeBytes: node.sizeBytes,
+            modified: mod,
+            category: node.category,
+          );
           return Container(
             margin: const EdgeInsets.only(bottom: 8),
             decoration: BoxDecoration(
               color: isDark ? const Color(0xFF161B26) : Colors.white,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: ListTile(
-              dense: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(16),
               onTap: () {
                 if (node.isDirectory) {
                   _loadTreemapDirectory(node.path);
                 } else {
-                  _jumpToFolder(File(node.path).parent.path);
+                  _showPreviewSheet(explorerItem);
                 }
               },
-              leading: Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  gradient: node.palette.gradient,
-                  borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                child: Row(
+                  children: [
+                    FileThumbnailWidget(
+                      item: explorerItem,
+                      palette: node.palette,
+                      size: 54,
+                      borderRadius: 12,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            node.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${pct.toStringAsFixed(1)}%${node.isDirectory ? ' • ${pluralize(node.fileCount, 'файл', 'файла', 'файлов')}' : ''}',
+                            style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      formatBytes(node.sizeBytes),
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+                    ),
+                    if (!node.isDirectory) ...[
+                      const SizedBox(width: 4),
+                      IconButton(
+                        onPressed: () => _confirmDeleteSingle(explorerItem),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: Color(0xFFE11D48),
+                          size: 20,
+                        ),
+                        tooltip: 'Удалить в корзину',
+                      ),
+                    ],
+                  ],
                 ),
-                child: Icon(
-                  node.isDirectory ? Icons.folder_rounded : iconForCategory(node.category),
-                  color: Colors.white,
-                  size: 19,
-                ),
-              ),
-              title: Text(
-                node.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-              ),
-              subtitle: Text(
-                '${pct.toStringAsFixed(1)}%${node.isDirectory ? ' • ${pluralize(node.fileCount, 'файл', 'файла', 'файлов')}' : ''}',
-                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-              ),
-              trailing: Text(
-                formatBytes(node.sizeBytes),
-                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
               ),
             ),
           );
@@ -5852,11 +8441,282 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                   itemCount: results.length,
-                  itemBuilder: (_, i) =>
-                      _buildFileListTile(results[i], isDark, showPath: true),
+                  itemBuilder: (_, i) => _buildFileListTile(
+                    results[i],
+                    isDark,
+                    showPath: true,
+                    contextItems: results,
+                  ),
                 ),
         ),
       ],
+    );
+  }
+
+  /* =========================================================================
+     НИЖНЯЯ ПАНЕЛЬ МУЛЬТИВЫБОРА, АУДИО МИНИ-ПЛЕЕР И FAB-МЕНЮ
+     ========================================================================= */
+
+  Widget _buildAudioMiniBar(bool isDark) {
+    final item = _audioItem!;
+    final dur = _audioDurationMs > 0 ? _audioDurationMs : 1;
+    final pos = _audioPositionMs.clamp(0, dur);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF182030) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF14B8A6).withAlpha(110), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF14B8A6).withAlpha(35),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  gradient: kPalette['teal']!.gradient,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 20),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                    Text(
+                      '${formatDurationMs(_audioPositionMs)} / ${formatDurationMs(_audioDurationMs)}',
+                      style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                    ),
+                  ],
+                ),
+              ),
+              if (_audioPlaylist.length > 1)
+                IconButton(
+                  onPressed: () => _playNextPrevAudio(-1),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.skip_previous_rounded, size: 22),
+                ),
+              IconButton(
+                onPressed: () => _seekAudio(_audioPositionMs - 10000),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.replay_10_rounded, size: 20),
+              ),
+              IconButton.filled(
+                onPressed: _toggleAudioPlayPause,
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0xFF14B8A6),
+                  foregroundColor: Colors.white,
+                ),
+                icon: Icon(
+                  _audioPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  size: 22,
+                ),
+              ),
+              IconButton(
+                onPressed: () => _seekAudio(_audioPositionMs + 10000),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.forward_10_rounded, size: 20),
+              ),
+              if (_audioPlaylist.length > 1)
+                IconButton(
+                  onPressed: () => _playNextPrevAudio(1),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.skip_next_rounded, size: 22),
+                ),
+              IconButton(
+                onPressed: _stopAudio,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded, size: 19),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+            ),
+            child: Slider(
+              value: pos.toDouble(),
+              max: dur.toDouble(),
+              activeColor: const Color(0xFF14B8A6),
+              onChanged: (v) => _seekAudio(v.round()),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMultiSelectBar(bool isDark) {
+    final selected = _resolveSelectedItems(_currentEntries);
+
+    Widget btn({
+      required IconData icon,
+      required String label,
+      required Color color,
+      required VoidCallback? onTap,
+    }) {
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: color, size: 21),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1B2333) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF6366F1).withAlpha(120), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF6366F1).withAlpha(35),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          btn(
+            icon: Icons.drive_file_move_rounded,
+            label: 'Переместить',
+            color: const Color(0xFF3B82F6),
+            onTap: selected.isEmpty ? null : () => _startMoveItems(selected),
+          ),
+          btn(
+            icon: Icons.share_rounded,
+            label: 'Поделиться',
+            color: const Color(0xFF10B981),
+            onTap: selected.isEmpty ? null : () => _shareSelectedItems(selected),
+          ),
+          btn(
+            icon: Icons.folder_zip_rounded,
+            label: _isWorkingZip ? 'ZIP...' : 'В ZIP',
+            color: const Color(0xFFF59E0B),
+            onTap: selected.isEmpty || _isWorkingZip ? null : () => _zipSelectedItems(selected),
+          ),
+          btn(
+            icon: Icons.lock_rounded,
+            label: 'В Сейф',
+            color: const Color(0xFF7C3AED),
+            onTap: selected.isEmpty ? null : () => _moveSelectedToVault(selected),
+          ),
+          btn(
+            icon: Icons.delete_outline_rounded,
+            label: 'Удалить',
+            color: const Color(0xFFE11D48),
+            onTap: selected.isEmpty ? null : () => _deleteSelectedItems(selected),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showFabCreateSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 14),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withAlpha(90),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: kPalette['indigo']!.gradient,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.create_new_folder_rounded, color: Colors.white),
+                ),
+                title: const Text('Новая цветная папка', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Создать папку с выбором цвета'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showCreateFolderSheet();
+                },
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: kPalette['cyan']!.gradient,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.note_add_rounded, color: Colors.white),
+                ),
+                title: const Text('Новая заметка (.txt)', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Создать и открыть во встроенном редакторе'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showCreateNoteSheet();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -5865,8 +8725,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      ========================================================================= */
 
   bool _canPopApp() {
+    if (_isSelectionMode) return false;
     if (_searchQuery.isNotEmpty) return false;
     if (_activeCategoryFilter != null) return false;
+    if (_activeTagFilterId != null) return false;
     if (_tabIndex == 1) {
       final isRoot = _volumes.any((v) => v.path == _currentPath);
       if (!isRoot) return false;
@@ -5880,9 +8742,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   void _handleBackNavigation() {
+    if (_isSelectionMode) {
+      _clearSelection();
+      return;
+    }
     if (_searchQuery.isNotEmpty) {
       _searchController.clear();
       setState(() => _searchQuery = '');
+      return;
+    }
+    if (_activeTagFilterId != null) {
+      setState(() => _activeTagFilterId = null);
       return;
     }
     if (_activeCategoryFilter != null) {
@@ -5915,7 +8785,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final showFab = _hasPermission &&
         _tabIndex == 1 &&
         _activeCategoryFilter == null &&
-        _searchQuery.isEmpty;
+        _activeTagFilterId == null &&
+        _searchQuery.isEmpty &&
+        !_isSelectionMode;
 
     return PopScope(
       canPop: _canPopApp(),
@@ -5936,19 +8808,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ? _buildSearchView(isDark)
                             : _buildActiveTab(isDark),
               ),
-              if (_hasPermission && _pendingMoveItem != null)
+              if (_hasPermission && _audioItem != null) _buildAudioMiniBar(isDark),
+              if (_hasPermission && _isSelectionMode) _buildMultiSelectBar(isDark),
+              if (_hasPermission && _pendingMoveItems.isNotEmpty)
                 _buildMoveBanner(isDark),
             ],
           ),
         ),
         floatingActionButton: showFab
             ? FloatingActionButton.extended(
-                onPressed: _showCreateFolderSheet,
+                onPressed: _showFabCreateSheet,
                 backgroundColor: const Color(0xFF6366F1),
                 foregroundColor: Colors.white,
-                icon: const Icon(Icons.create_new_folder_rounded),
+                icon: const Icon(Icons.add_rounded),
                 label: const Text(
-                  'Новая папка',
+                  'Создать',
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
               )
@@ -5960,7 +8834,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 onDestinationSelected: (idx) {
                   setState(() {
                     _tabIndex = idx;
-                    if (idx != 1) _activeCategoryFilter = null;
+                    if (idx != 1) {
+                      _activeCategoryFilter = null;
+                      _activeTagFilterId = null;
+                    }
                     if (_searchQuery.isNotEmpty) {
                       _searchQuery = '';
                       _searchController.clear();
@@ -6013,6 +8890,751 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               )
             : null,
       ),
+    );
+  }
+}
+
+/* ============================================================================
+   ЭКРАН ЛИЧНОГО СЕЙФА (ЗАЩИТА PIN + ОТПЕЧАТОК, АВТОБЛОКИРОВКА В ФОНЕ)
+   ============================================================================ */
+
+class VaultScreen extends StatefulWidget {
+  final List<VaultItem> items;
+  final FolderColorPalette Function(ExplorerItem item) colorForItem;
+  final Future<void> Function(ExplorerItem item, List<ExplorerItem> all) onOpenPhoto;
+  final Future<void> Function(ExplorerItem item, List<ExplorerItem> all) onPlayAudio;
+  final Future<void> Function(ExplorerItem item) onEditText;
+  final Future<void> Function(ExplorerItem item) onOpenExternal;
+  final Future<bool> Function(VaultItem item) onRestore;
+  final Future<bool> Function(VaultItem item) onDelete;
+  final Future<void> Function() onChangePin;
+  final List<VaultItem> Function() getLatestItems;
+
+  const VaultScreen({
+    super.key,
+    required this.items,
+    required this.colorForItem,
+    required this.onOpenPhoto,
+    required this.onPlayAudio,
+    required this.onEditText,
+    required this.onOpenExternal,
+    required this.onRestore,
+    required this.onDelete,
+    required this.onChangePin,
+    required this.getLatestItems,
+  });
+
+  @override
+  State<VaultScreen> createState() => _VaultScreenState();
+}
+
+class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
+  late List<VaultItem> _items;
+  bool _poppingForLock = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _items = List<VaultItem>.from(widget.items);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && !_poppingForLock && mounted) {
+      _poppingForLock = true;
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  void _refresh() {
+    if (mounted) {
+      setState(() => _items = List<VaultItem>.from(widget.getLatestItems()));
+    }
+  }
+
+  ExplorerItem _toExplorer(VaultItem v) {
+    return ExplorerItem(
+      path: v.vaultPath,
+      name: v.name,
+      parentPath: v.originalParent,
+      isDirectory: false,
+      sizeBytes: v.sizeBytes,
+      modified: v.movedAt,
+      category: v.category,
+    );
+  }
+
+  Future<void> _openVaultItem(VaultItem v) async {
+    final allExplorer = _items.map(_toExplorer).toList();
+    final cur = _toExplorer(v);
+    if (cur.category == FileCategory.image) {
+      await widget.onOpenPhoto(cur, allExplorer);
+    } else if (cur.category == FileCategory.audio) {
+      await widget.onPlayAudio(cur, allExplorer);
+    } else if (isTextPreviewable(cur.extension)) {
+      await widget.onEditText(cur);
+    } else {
+      await widget.onOpenExternal(cur);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final totalBytes = _items.fold<int>(0, (s, e) => s + e.sizeBytes);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Row(
+          children: [
+            Icon(Icons.lock_open_rounded, size: 20, color: Color(0xFF7C3AED)),
+            SizedBox(width: 8),
+            Text('Личный Сейф', style: TextStyle(fontWeight: FontWeight.w900)),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: widget.onChangePin,
+            icon: const Icon(Icons.pin_rounded),
+            tooltip: 'Сменить PIN-код',
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Container(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              gradient: kPalette['violet']!.gradient,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.verified_user_rounded, color: Colors.white, size: 28),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _items.isEmpty
+                            ? 'Сейф пуст'
+                            : '${pluralize(_items.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14.5,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Скрыто от Галереи (.nomedia) и поиска. Закрывается при сворачивании.',
+                        style: TextStyle(color: Colors.white.withAlpha(225), fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _items.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.lock_outline_rounded, size: 58, color: Colors.grey.shade400),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Личных файлов пока нет',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      mainAxisSpacing: 10,
+                      crossAxisSpacing: 10,
+                      childAspectRatio: 0.74,
+                    ),
+                    itemCount: _items.length,
+                    itemBuilder: (_, idx) {
+                      final v = _items[idx];
+                      final ex = _toExplorer(v);
+                      final pal = widget.colorForItem(ex);
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: isDark ? const Color(0xFF161B26) : Colors.white,
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: const Color(0xFF7C3AED).withAlpha(60),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => _openVaultItem(v),
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                                  child: FileThumbnailWidget(
+                                    item: ex,
+                                    palette: pal,
+                                    borderRadius: 15,
+                                    fill: true,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    v.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12.5,
+                                    ),
+                                  ),
+                                  Text(
+                                    formatBytes(v.sizeBytes),
+                                    style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: OutlinedButton(
+                                          onPressed: () async {
+                                            await widget.onRestore(v);
+                                            _refresh();
+                                          },
+                                          style: OutlinedButton.styleFrom(
+                                            padding: const EdgeInsets.symmetric(vertical: 4),
+                                            minimumSize: const Size(0, 30),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(10),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Вернуть',
+                                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      IconButton(
+                                        onPressed: () async {
+                                          final ok = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              title: const Text('Удалить из Сейфа навсегда?'),
+                                              content: Text('Файл «${v.name}» будет удалён без возможности восстановления.'),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Отмена'),
+                                                ),
+                                                FilledButton(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor: const Color(0xFFE11D48),
+                                                  ),
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Удалить'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (ok == true) {
+                                            await widget.onDelete(v);
+                                            _refresh();
+                                          }
+                                        },
+                                        visualDensity: VisualDensity.compact,
+                                        icon: const Icon(
+                                          Icons.delete_forever_rounded,
+                                          color: Color(0xFFE11D48),
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/* ============================================================================
+   ВСТРОЕННАЯ ГАЛЕРЕЯ ФОТО С ПЕРЕЛИСТЫВАНИЕМ И ЗУМОМ (БЕЗ СТОРОННИХ ПРИЛОЖЕНИЙ)
+   ============================================================================ */
+
+class PhotoGalleryScreen extends StatefulWidget {
+  final List<ExplorerItem> photos;
+  final int initialIndex;
+  final bool isVault;
+  final bool Function(String path) isFavorite;
+  final Future<void> Function(ExplorerItem item) onToggleFavorite;
+  final Future<void> Function(ExplorerItem item) onShare;
+  final Future<void> Function(ExplorerItem item) onOpenExternal;
+  final Future<bool> Function(ExplorerItem item)? onMoveToVault;
+  final Future<bool> Function(ExplorerItem item) onDelete;
+
+  const PhotoGalleryScreen({
+    super.key,
+    required this.photos,
+    required this.initialIndex,
+    required this.isVault,
+    required this.isFavorite,
+    required this.onToggleFavorite,
+    required this.onShare,
+    required this.onOpenExternal,
+    required this.onMoveToVault,
+    required this.onDelete,
+  });
+
+  @override
+  State<PhotoGalleryScreen> createState() => _PhotoGalleryScreenState();
+}
+
+class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
+  late List<ExplorerItem> _photos;
+  late PageController _pageController;
+  late int _index;
+  bool _showChrome = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _photos = List<ExplorerItem>.from(widget.photos);
+    _index = widget.initialIndex.clamp(0, math.max(0, _photos.length - 1));
+    _pageController = PageController(initialPage: _index);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _removeCurrentAndAdvance() {
+    if (_photos.length <= 1) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _photos.removeAt(_index);
+      if (_index >= _photos.length) _index = _photos.length - 1;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_photos.isEmpty) {
+      return const Scaffold(backgroundColor: Colors.black);
+    }
+    final current = _photos[_index];
+    final fav = widget.isFavorite(current.path);
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: _photos.length,
+            onPageChanged: (i) => setState(() => _index = i),
+            itemBuilder: (_, i) {
+              final p = _photos[i];
+              return GestureDetector(
+                onTap: () => setState(() => _showChrome = !_showChrome),
+                child: InteractiveViewer(
+                  minScale: 1.0,
+                  maxScale: 5.0,
+                  child: Center(
+                    child: Image.file(
+                      File(p.path),
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => const Icon(
+                        Icons.broken_image_rounded,
+                        color: Colors.white54,
+                        size: 64,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          if (_showChrome)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [Colors.black.withAlpha(210), Colors.transparent],
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                current.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              Text(
+                                '${_index + 1} / ${_photos.length} • ${formatBytes(current.sizeBytes)}',
+                                style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (!widget.isVault)
+                          IconButton(
+                            onPressed: () async {
+                              await widget.onToggleFavorite(current);
+                              setState(() {});
+                            },
+                            icon: Icon(
+                              fav ? Icons.star_rounded : Icons.star_border_rounded,
+                              color: fav ? const Color(0xFFFBBF24) : Colors.white,
+                            ),
+                            tooltip: 'В Избранное',
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (_showChrome)
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: [Colors.black.withAlpha(220), Colors.transparent],
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                      children: [
+                        _galleryBtn(
+                          icon: Icons.share_rounded,
+                          label: 'Поделиться',
+                          onTap: () => widget.onShare(current),
+                        ),
+                        if (widget.onMoveToVault != null)
+                          _galleryBtn(
+                            icon: Icons.lock_rounded,
+                            label: 'В Сейф',
+                            onTap: () async {
+                              final ok = await widget.onMoveToVault!(current);
+                              if (ok && mounted) _removeCurrentAndAdvance();
+                            },
+                          ),
+                        _galleryBtn(
+                          icon: Icons.open_in_new_rounded,
+                          label: 'Открыть',
+                          onTap: () => widget.onOpenExternal(current),
+                        ),
+                        if (!widget.isVault)
+                          _galleryBtn(
+                            icon: Icons.delete_outline_rounded,
+                            label: 'Удалить',
+                            color: const Color(0xFFFB7185),
+                            onTap: () async {
+                              final confirmed = await showDialog<bool>(
+                                context: context,
+                                builder: (ctx) => AlertDialog(
+                                  title: const Text('Удалить фото в корзину?'),
+                                  content: Text('«${current.name}» будет перемещено в .ProvodnikTrash.'),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(ctx, false),
+                                      child: const Text('Отмена'),
+                                    ),
+                                    FilledButton(
+                                      style: FilledButton.styleFrom(
+                                        backgroundColor: const Color(0xFFE11D48),
+                                      ),
+                                      onPressed: () => Navigator.pop(ctx, true),
+                                      child: const Text('В корзину'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed == true) {
+                                final ok = await widget.onDelete(current);
+                                if (ok && mounted) _removeCurrentAndAdvance();
+                              }
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _galleryBtn({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    Color color = Colors.white,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: color, size: 22),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(color: color, fontSize: 11, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/* ============================================================================
+   ВСТРОЕННЫЙ РЕДАКТОР .TXT / .MD / .JSON ЗАМЕТОК
+   ============================================================================ */
+
+class TextNoteEditorScreen extends StatefulWidget {
+  final ExplorerItem item;
+  final Future<void> Function() onSaved;
+
+  const TextNoteEditorScreen({
+    super.key,
+    required this.item,
+    required this.onSaved,
+  });
+
+  @override
+  State<TextNoteEditorScreen> createState() => _TextNoteEditorScreenState();
+}
+
+class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
+  final TextEditingController _ctrl = TextEditingController();
+  bool _loading = true;
+  bool _dirty = false;
+  bool _saving = false;
+  bool _mono = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadContent();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadContent() async {
+    try {
+      final f = File(widget.item.path);
+      final bytes = await f.readAsBytes();
+      final text = utf8.decode(bytes, allowMalformed: true);
+      if (!mounted) return;
+      _ctrl.text = text;
+      setState(() {
+        _loading = false;
+        _dirty = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'Не удалось открыть файл: $e';
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await File(widget.item.path).writeAsString(_ctrl.text, encoding: utf8);
+      await widget.onSaved();
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _dirty = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Заметка сохранена'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Color(0xFF059669),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ошибка сохранения файла'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = _ctrl.text;
+    final lines = text.isEmpty ? 0 : text.split('\n').length;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              _dirty ? 'Есть несохранённые изменения • $lines стр.' : '$lines стр. • ${text.length} симв.',
+              style: TextStyle(fontSize: 11, color: _dirty ? const Color(0xFFF59E0B) : Colors.grey.shade500),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: () => setState(() => _mono = !_mono),
+            icon: Icon(_mono ? Icons.text_fields_rounded : Icons.code_rounded),
+            tooltip: _mono ? 'Обычный шрифт' : 'Моноширинный шрифт',
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Icon(Icons.save_rounded, size: 18),
+              label: const Text('Сохранить'),
+            ),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(_error!, textAlign: TextAlign.center),
+                  ),
+                )
+              : Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: TextField(
+                    controller: _ctrl,
+                    maxLines: null,
+                    expands: true,
+                    textAlignVertical: TextAlignVertical.top,
+                    onChanged: (_) {
+                      if (!_dirty) setState(() => _dirty = true);
+                    },
+                    style: TextStyle(
+                      fontFamily: _mono ? 'monospace' : null,
+                      fontSize: 14.5,
+                      height: 1.5,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Введите текст заметки...',
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                  ),
+                ),
     );
   }
 }
