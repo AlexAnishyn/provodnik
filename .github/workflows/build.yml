@@ -592,6 +592,40 @@ jobs:
                                   }
                               }
 
+                              "getPdfPageCount" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(0)
+                                      return@setMethodCallHandler
+                                  }
+                                  thumbExecutor.execute {
+                                      val count = getPdfPageCountInternal(path)
+                                      runOnUiThread { result.success(count) }
+                                  }
+                              }
+
+                              "renderPdfPage" -> {
+                                  val path = call.argument<String>("path")
+                                  val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                                  val widthPx = (call.argument<Int>("widthPx") ?: 1200).coerceIn(320, 1600)
+                                  if (path == null) {
+                                      result.success(null)
+                                      return@setMethodCallHandler
+                                  }
+                                  thumbExecutor.execute {
+                                      val bytes = renderPdfPageInternal(path, pageIndex, widthPx)
+                                      runOnUiThread { result.success(bytes) }
+                                  }
+                              }
+
+                              "getAudioMetadataBatch" -> {
+                                  val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val meta = extractAudioMetadataBatch(paths)
+                                      runOnUiThread { result.success(meta) }
+                                  }
+                              }
+
                               else -> result.notImplemented()
                           }
                       }
@@ -1085,6 +1119,92 @@ jobs:
                       }
                   }
 
+                  private fun getPdfPageCountInternal(path: String): Int {
+                      return try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return 0
+                          val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                          val renderer = PdfRenderer(pfd)
+                          try {
+                              renderer.pageCount
+                          } finally {
+                              renderer.close()
+                              pfd.close()
+                          }
+                      } catch (_: Exception) {
+                          0
+                      }
+                  }
+
+                  private fun renderPdfPageInternal(path: String, pageIndex: Int, widthPx: Int): ByteArray? {
+                      return try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return null
+                          val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                          val renderer = PdfRenderer(pfd)
+                          try {
+                              if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+                              val page = renderer.openPage(pageIndex)
+                              try {
+                                  val pw = page.width.coerceAtLeast(1)
+                                  val ph = page.height.coerceAtLeast(1)
+                                  val ratio = widthPx.toFloat() / pw.toFloat()
+                                  val w = (pw * ratio).toInt().coerceIn(1, 1600)
+                                  val h = (ph * ratio).toInt().coerceIn(1, 2600)
+                                  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                                  bmp.eraseColor(Color.WHITE)
+                                  page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                  val out = ByteArrayOutputStream()
+                                  bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                                  bmp.recycle()
+                                  out.toByteArray()
+                              } finally {
+                                  page.close()
+                              }
+                          } finally {
+                              renderer.close()
+                              pfd.close()
+                          }
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+
+                  private fun extractAudioMetadataBatch(paths: List<String>): Map<String, Map<String, Any>> {
+                      val out = HashMap<String, Map<String, Any>>()
+                      for (path in paths) {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) continue
+                          val retriever = MediaMetadataRetriever()
+                          try {
+                              try {
+                                  FileInputStream(file).use { fis ->
+                                      retriever.setDataSource(fis.fd)
+                                  }
+                              } catch (_: Exception) {
+                                  retriever.setDataSource(path)
+                              }
+                              val artistRaw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                  ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                                  ?: ""
+                              val titleRaw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE) ?: ""
+                              val albumRaw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
+                              val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                                  ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                              out[path] = mapOf(
+                                  "artist" to artistRaw.trim(),
+                                  "title" to titleRaw.trim(),
+                                  "album" to albumRaw.trim(),
+                                  "durationMs" to durMs
+                              )
+                          } catch (_: Exception) {
+                          } finally {
+                              try { retriever.release() } catch (_: Exception) {}
+                          }
+                      }
+                      return out
+                  }
+
                   override fun onDestroy() {
                       audioGeneration++
                       try {
@@ -1105,7 +1225,8 @@ jobs:
                       val map = args as? Map<*, *>
                       val path = map?.get("path") as? String ?: ""
                       val autoPlay = map?.get("autoPlay") as? Boolean ?: true
-                      return InlineVideoPlatformView(context, messenger, viewId, path, autoPlay)
+                      val initialPositionMs = (map?.get("initialPositionMs") as? Number)?.toInt() ?: 0
+                      return InlineVideoPlatformView(context, messenger, viewId, path, autoPlay, initialPositionMs)
                   }
               }
 
@@ -1114,7 +1235,8 @@ jobs:
                   messenger: BinaryMessenger,
                   viewId: Int,
                   private val videoPath: String,
-                  private val autoPlay: Boolean
+                  private val autoPlay: Boolean,
+                  private val initialPositionMs: Int = 0
               ) : PlatformView, TextureView.SurfaceTextureListener {
 
                   private val container: FrameLayout = FrameLayout(context).apply {
@@ -1320,6 +1442,9 @@ jobs:
                                       val vol = if (muted) 0f else 1f
                                       readyPlayer.setVolume(vol, vol)
                                       container.post { applyAspectRatioTransform() }
+                                      if (initialPositionMs > 0 && (durationMs <= 0 || initialPositionMs < durationMs)) {
+                                          try { readyPlayer.seekTo(initialPositionMs) } catch (_: Exception) {}
+                                      }
                                       if (autoPlay) {
                                           readyPlayer.start()
                                       }
@@ -1420,9 +1545,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.3.${{ github.run_number }}"
-          TITLE="Проводник v1.3.${{ github.run_number }}"
-          NOTES="Готовый установочный файл **Provodnik.apk**: исправлен аудио-миниплеер (без зависаний), встроенный видео-миниплеер прямо в окне предпросмотра, открытие внутренней памяти и SD-карты тапом по карточке, умный разбор Загрузок в 1 клик с отменой, Wi-Fi Передатчик с QR-кодом и Временная шкала файлов по дням."
+          TAG="v1.4.${{ github.run_number }}"
+          TITLE="Проводник v1.4.${{ github.run_number }}"
+          NOTES="Готовый установочный файл **Provodnik.apk**: встроенный PDF-ридер, полноэкранный видео-плеер с поворотом, плейлисты и сортировка аудио по исполнителям, исправленный Wi-Fi Передатчик (выбор папки на телефоне, полоса загрузки для каждого файла, мягкое скачивание без блокировки Chrome, обновлённый дизайн), дизайнерский цветной календарь и мультивыбор во Временной шкале с отправкой по Wi-Fi, обновлённое компактное меню файлов и спокойный дизайн Обзора."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Provodnik.apk --clobber
           else
