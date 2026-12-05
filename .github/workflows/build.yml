@@ -104,7 +104,7 @@ jobs:
           manifest = manifest.replace("</application>", provider, 1)
           manifest_path.write_text(manifest, encoding="utf-8")
 
-          # 4. Находим MainActivity.kt и записываем полный нативный мост
+          # 4. Находим MainActivity.kt и записываем полный нативный мост (+ быстрый SHA-256)
           candidates = list(Path("app/android/app/src/main").rglob("MainActivity.kt"))
           if not candidates:
               raise SystemExit("Не найден MainActivity.kt")
@@ -144,11 +144,14 @@ jobs:
               import io.flutter.plugin.common.MethodChannel
               import java.io.ByteArrayOutputStream
               import java.io.File
+              import java.io.FileInputStream
+              import java.security.MessageDigest
               import java.util.concurrent.Executors
 
               class MainActivity : FlutterActivity() {
                   private val CHANNEL = "com.provodnik.app/native"
                   private val thumbExecutor = Executors.newFixedThreadPool(3)
+                  private val hashExecutor = Executors.newFixedThreadPool(2)
 
                   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                       super.configureFlutterEngine(flutterEngine)
@@ -247,6 +250,18 @@ jobs:
                                   result.success(filesDir.absolutePath)
                               }
 
+                              "computeFileSha256" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(null)
+                                      return@setMethodCallHandler
+                                  }
+                                  hashExecutor.execute {
+                                      val hash = computeSha256Hex(path)
+                                      runOnUiThread { result.success(hash) }
+                                  }
+                              }
+
                               "openFile" -> {
                                   val path = call.argument<String>("path")
                                   if (path == null) {
@@ -340,6 +355,30 @@ jobs:
                       }
                   }
 
+                  private fun computeSha256Hex(path: String): String? {
+                      return try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return null
+                          val digest = MessageDigest.getInstance("SHA-256")
+                          val buffer = ByteArray(64 * 1024)
+                          FileInputStream(file).use { fis ->
+                              var read = fis.read(buffer)
+                              while (read > 0) {
+                                  digest.update(buffer, 0, read)
+                                  read = fis.read(buffer)
+                              }
+                          }
+                          val bytes = digest.digest()
+                          val sb = StringBuilder(bytes.size * 2)
+                          for (b in bytes) {
+                              sb.append(String.format("%02x", b))
+                          }
+                          sb.toString()
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+
                   private fun scaleBitmap(bmp: Bitmap, maxSize: Int): Bitmap {
                       val w = bmp.width
                       val h = bmp.height
@@ -430,6 +469,7 @@ jobs:
 
                   override fun onDestroy() {
                       thumbExecutor.shutdownNow()
+                      hashExecutor.shutdownNow()
                       super.onDestroy()
                   }
               }
@@ -447,7 +487,7 @@ jobs:
       - name: Публикация Provodnik.apk в Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Проводник v1.0.${{ github.run_number }}
-          body: "Готовый установочный файл **Provodnik.apk**: анимированная заставка, внутренняя память и SD-карта, цветные папки, живые миниатюры и предпросмотр в очистке, перемещение файлов и кнопка «Поделиться»."
+          tag_name: v1.1.${{ github.run_number }}
+          name: Проводник v1.1.${{ github.run_number }}
+          body: "Готовый установочный файл **Provodnik.apk**: исправлено меню действий файла, улучшено сканирование очистки, общая память Внутр.+SD в шапке, безопасная корзина с таймером (.ProvodnikTrash), поиск 100% дубликатов SHA-256 и визуальная тепловая карта памяти (Treemap)."
           files: Provodnik.apk
