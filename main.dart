@@ -270,6 +270,56 @@ class NativeBridge {
     } catch (_) {}
     return PureDartSha256.hashFile(path);
   }
+
+  static Future<int> getPdfPageCount(String path) async {
+    try {
+      final count = await _channel.invokeMethod<int>(
+        'getPdfPageCount',
+        {'path': path},
+      );
+      return count ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<Uint8List?> renderPdfPage(
+    String path,
+    int pageIndex, {
+    int maxWidth = 1080,
+  }) async {
+    try {
+      return await _channel.invokeMethod<Uint8List>('renderPdfPage', {
+        'path': path,
+        'pageIndex': pageIndex,
+        'maxWidth': maxWidth,
+      });
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, Map<String, dynamic>>> getAudioMetadataBatch(
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getAudioMetadataBatch',
+        {'paths': paths},
+      );
+      if (raw == null) return {};
+      final out = <String, Map<String, dynamic>>{};
+      raw.forEach((k, v) {
+        if (k is String && v is Map) {
+          out[k] = Map<String, dynamic>.from(v);
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
 }
 
 /* =========================================================================
@@ -569,6 +619,64 @@ class VaultItem {
         sizeBytes: (m['sizeBytes'] as num?)?.toInt() ?? 0,
         movedAt: DateTime.tryParse((m['movedAt'] as String?) ?? '') ?? DateTime.now(),
         category: cat,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class AudioTrackMeta {
+  final String artist;
+  final String title;
+  final String album;
+  final int durationMs;
+
+  const AudioTrackMeta({
+    required this.artist,
+    required this.title,
+    required this.album,
+    required this.durationMs,
+  });
+}
+
+class AudioPlaylist {
+  final String id;
+  final String name;
+  final List<String> trackPaths;
+  final DateTime createdAt;
+
+  const AudioPlaylist({
+    required this.id,
+    required this.name,
+    required this.trackPaths,
+    required this.createdAt,
+  });
+
+  AudioPlaylist copyWith({String? name, List<String>? trackPaths}) =>
+      AudioPlaylist(
+        id: id,
+        name: name ?? this.name,
+        trackPaths: trackPaths ?? this.trackPaths,
+        createdAt: createdAt,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'trackPaths': trackPaths,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  static AudioPlaylist? fromJson(Map<String, dynamic> m) {
+    try {
+      final rawPaths = (m['trackPaths'] as List?) ?? const [];
+      return AudioPlaylist(
+        id: m['id'] as String,
+        name: m['name'] as String,
+        trackPaths: rawPaths.map((e) => e.toString()).toList(),
+        createdAt:
+            DateTime.tryParse((m['createdAt'] as String?) ?? '') ?? DateTime.now(),
       );
     } catch (_) {
       return null;
@@ -1978,6 +2086,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   // Встроенный аудио-миниплеер
   ExplorerItem? _audioItem;
   List<ExplorerItem> _audioPlaylist = [];
+  List<AudioPlaylist> _audioPlaylists = [];
+  final Map<String, AudioTrackMeta> _audioMetaCache = {};
   bool _audioPlaying = false;
   int _audioPositionMs = 0;
   int _audioDurationMs = 0;
@@ -2027,6 +2137,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     await _loadTrashConfigAndIndex();
     await _loadTags();
     await _loadVaultMeta();
+    await _loadAudioPlaylists();
     _canUseBiometrics = await NativeBridge.canUseBiometrics();
     final granted = await NativeBridge.hasStoragePermission();
     if (!mounted) return;
@@ -2062,6 +2173,36 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (dir == null) return;
       await File('$dir/folder_colors.json')
           .writeAsString(jsonEncode(_customFolderColors));
+    } catch (_) {}
+  }
+
+  Future<void> _loadAudioPlaylists() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      final file = File('$dir/provodnik_playlists.json');
+      if (await file.exists()) {
+        final raw = jsonDecode(await file.readAsString());
+        if (raw is List) {
+          final loaded = <AudioPlaylist>[];
+          for (final entry in raw) {
+            if (entry is Map) {
+              final pl = AudioPlaylist.fromJson(Map<String, dynamic>.from(entry));
+              if (pl != null) loaded.add(pl);
+            }
+          }
+          _audioPlaylists = loaded;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveAudioPlaylists() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      await File('$dir/provodnik_playlists.json')
+          .writeAsString(jsonEncode(_audioPlaylists.map((p) => p.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -3864,6 +4005,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _playAudioItem(item, playlist: contextItems);
       return;
     }
+    if (item.extension == 'pdf') {
+      await _openPdfViewer(item);
+      return;
+    }
     if (item.extension == 'zip') {
       await _showZipInspectorSheet(item);
       return;
@@ -4702,22 +4847,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }) {
           return ListTile(
             dense: true,
-            visualDensity: const VisualDensity(vertical: -2),
+            visualDensity: const VisualDensity(vertical: -3),
             contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             leading: Container(
-              width: 34,
-              height: 34,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
                 color: color.withAlpha(26),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, color: color, size: 19),
+              child: Icon(icon, color: color, size: 18),
             ),
             title: Text(
               title,
               style: TextStyle(
-                fontSize: 14,
+                fontSize: 15.5,
                 fontWeight: isDestructive ? FontWeight.w800 : FontWeight.w600,
                 color: isDestructive ? color : null,
               ),
@@ -4756,27 +4901,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               item.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                             ),
                             const SizedBox(height: 2),
                             Text(
                               '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
-                              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                             ),
                           ],
                         ),
                       ),
                     ],
                   ),
-                  const Divider(height: 16),
-                  if (!item.isDirectory && item.category == FileCategory.image)
+                  const Divider(height: 14),
+                  if (item.isDirectory)
                     actionTile(
-                      icon: Icons.photo_library_rounded,
-                      color: const Color(0xFFEC4899),
-                      title: 'Открыть в галерее',
+                      icon: Icons.folder_open_rounded,
+                      color: const Color(0xFF8B5CF6),
+                      title: 'Открыть папку',
                       onTap: () {
                         Navigator.pop(ctx);
-                        _openPhotoGallery(item, _currentEntries);
+                        _openItem(item);
+                      },
+                    ),
+                  if (!item.isDirectory && item.extension == 'pdf')
+                    actionTile(
+                      icon: Icons.picture_as_pdf_rounded,
+                      color: const Color(0xFFE11D48),
+                      title: 'Читать PDF здесь',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openPdfViewer(item);
                       },
                     ),
                   if (!item.isDirectory && item.category == FileCategory.audio)
@@ -4819,26 +4974,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showPreviewSheet(item);
                       },
                     ),
-                  actionTile(
-                    icon: Icons.open_in_new_rounded,
-                    color: const Color(0xFF8B5CF6),
-                    title: item.isDirectory ? 'Открыть папку' : 'Открыть внешним приложением',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _openItem(item);
-                    },
-                  ),
-                  actionTile(
-                    icon: Icons.checklist_rounded,
-                    color: const Color(0xFF06B6D4),
-                    title: _selectedPaths.contains(item.path)
-                        ? 'Снять выделение'
-                        : 'Выбрать несколько',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _toggleSelectItem(item);
-                    },
-                  ),
                   actionTile(
                     icon: Icons.label_rounded,
                     color: const Color(0xFFF59E0B),
@@ -5017,6 +5152,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   borderRadius: BorderRadius.circular(20),
                   child: InlineVideoPlayerWidget(
                     path: item.path,
+                    title: item.name,
                     height: 230,
                   ),
                 );
@@ -5122,12 +5258,49 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 );
               }
             } else if (item.extension == 'pdf' && largeThumb != null) {
-              previewBox = ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  color: Colors.white,
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: Image.memory(largeThumb, fit: BoxFit.contain),
+              previewBox = GestureDetector(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openPdfViewer(item);
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Stack(
+                    alignment: Alignment.bottomCenter,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        color: Colors.white,
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        child: Image.memory(largeThumb, fit: BoxFit.contain),
+                      ),
+                      Positioned(
+                        bottom: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F172A).withAlpha(190),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.menu_book_rounded, color: Colors.white, size: 15),
+                              SizedBox(width: 6),
+                              Text(
+                                'Нажмите, чтобы читать PDF здесь',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               );
             } else if (item.category == FileCategory.apk && largeThumb != null) {
@@ -5336,6 +5509,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
                                 label: const Text('Слушать'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                          ] else if (item.extension == 'pdf') ...[
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _openPdfViewer(item);
+                                },
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFE11D48),
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.menu_book_rounded, size: 18),
+                                label: const Text('Читать PDF'),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -6081,12 +6273,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       (FileCategory.apk, 'APK', 'orange'),
     ];
 
-    final rootPath = _activeVolume?.path ?? '/storage/emulated/0';
-    final rootFolders = _indexedFiles
-        .where((e) => e.isDirectory && e.parentPath == rootPath)
-        .take(10)
-        .toList();
-
     return RefreshIndicator(
       onRefresh: _loadAllData,
       child: ListView(
@@ -6210,19 +6396,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                   colors: _cleanupCandidates.isNotEmpty
-                      ? const [Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFF97316)]
-                      : const [Color(0xFF10B981), Color(0xFF0D9488)],
+                      ? const [Color(0xFFC26D5A), Color(0xFFD68C70)]
+                      : const [Color(0xFF3E8E7E), Color(0xFF52A090)],
                 ),
                 borderRadius: BorderRadius.circular(24),
                 boxShadow: [
                   BoxShadow(
                     color: (_cleanupCandidates.isNotEmpty
-                            ? const Color(0xFFF43F5E)
-                            : const Color(0xFF10B981))
-                        .withAlpha(75),
-                    blurRadius: 16,
-                    offset: const Offset(0, 6),
+                            ? const Color(0xFFC26D5A)
+                            : const Color(0xFF3E8E7E))
+                        .withAlpha(45),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
                   ),
                 ],
               ),
@@ -6692,81 +6880,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }).toList(),
           ),
 
-          if (rootFolders.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Цветные папки',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
-                ),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      _tabIndex = 1;
-                      _activeCategoryFilter = null;
-                    });
-                    _loadDirectory(rootPath);
-                  },
-                  child: const Text('Все папки'),
-                ),
-              ],
-            ),
-            SizedBox(
-              height: 108,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: rootFolders.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, i) {
-                  final folder = rootFolders[i];
-                  final pal = _colorForItem(folder);
-                  return GestureDetector(
-                    onTap: () => _jumpToFolder(folder.path),
-                    child: Container(
-                      width: 118,
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: cardColor,
-                        borderRadius: BorderRadius.circular(22),
-                        border: Border.all(color: pal.primary.withAlpha(65)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            decoration: BoxDecoration(
-                              gradient: pal.gradient,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: const Icon(
-                              Icons.folder_rounded,
-                              color: Colors.white,
-                              size: 20,
-                            ),
-                          ),
-                          Text(
-                            folder.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
-
           // Последние загрузки на главном экране
           const SizedBox(height: 18),
           Row(
@@ -6962,6 +7075,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                     ),
                   ),
+                  if (_activeCategoryFilter == FileCategory.audio)
+                    TextButton.icon(
+                      onPressed: _openAudioLibrary,
+                      style: TextButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        backgroundColor: Colors.white.withAlpha(36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.queue_music_rounded, size: 17),
+                      label: const Text(
+                        'Плейлисты',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -8102,11 +8232,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _openWifiTransfer(List<ExplorerItem> items) async {
     final filesOnly = items.where((e) => !e.isDirectory).toList();
     final downloadDir = _resolveDownloadsDirPath();
+    final storageRoot = _activeVolume?.path ?? '/storage/emulated/0';
     final uploadedAny = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => WifiTransferScreen(
           initialFiles: filesOnly,
           downloadDirPath: downloadDir,
+          storageRootPath: storageRoot,
         ),
       ),
     );
@@ -8126,6 +8258,46 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           formatReadablePath: _formatReadablePath,
           onTapItem: (item, ctxItems) => _handlePrimaryTap(item, ctxItems),
           onMenuItem: _showItemMenu,
+          onSendWifi: (selectedFiles) => _openWifiTransfer(selectedFiles),
+          onShareMultiple: (selectedFiles) => _shareSelectedItems(selectedFiles),
+          onDeleteMultiple: (selectedFiles) async {
+            await _deleteSelectedItems(selectedFiles);
+            return true;
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPdfViewer(ExplorerItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PdfViewerScreen(
+          item: item,
+          onShare: () => _shareItem(item),
+          onSendWifi: () => _openWifiTransfer([item]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAudioLibrary() async {
+    final audioFiles = _indexedFiles
+        .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+        .toList();
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => AudioLibraryScreen(
+          audioFiles: audioFiles,
+          playlists: _audioPlaylists,
+          metaCache: _audioMetaCache,
+          currentPlayingPath: _audioItem?.path,
+          isPlaying: _audioPlaying,
+          onPlayTrack: (track, queue) => _playAudioItem(track, playlist: queue),
+          onPlaylistsChanged: (updated) async {
+            setState(() => _audioPlaylists = updated);
+            await _saveAudioPlaylists();
+          },
         ),
       ),
     );
@@ -9345,32 +9517,45 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         children: [
           Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                decoration: BoxDecoration(
-                  gradient: (kPalette['emerald'] ?? kPalette['cyan']!).gradient,
-                  borderRadius: BorderRadius.circular(12),
+              GestureDetector(
+                onTap: _openAudioLibrary,
+                child: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    gradient: (kPalette['emerald'] ?? kPalette['cyan']!).gradient,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 20),
                 ),
-                child: const Icon(Icons.music_note_rounded, color: Colors.white, size: 20),
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-                    ),
-                    Text(
-                      '${formatDurationMs(_audioPositionMs)} / ${formatDurationMs(_audioDurationMs)}',
-                      style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
-                    ),
-                  ],
+                child: GestureDetector(
+                  onTap: _openAudioLibrary,
+                  behavior: HitTestBehavior.opaque,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        item.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                      ),
+                      Text(
+                        '${formatDurationMs(_audioPositionMs)} / ${formatDurationMs(_audioDurationMs)}',
+                        style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
+                      ),
+                    ],
+                  ),
                 ),
+              ),
+              IconButton(
+                onPressed: _openAudioLibrary,
+                visualDensity: VisualDensity.compact,
+                tooltip: 'Плейлисты и исполнители',
+                icon: const Icon(Icons.queue_music_rounded, size: 21, color: Color(0xFF14B8A6)),
               ),
               if (_audioPlaylist.length > 1)
                 IconButton(
@@ -10516,17 +10701,25 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
 }
 
 /* =========================================================================
-   11. ВСТРОЕННЫЙ ВИДЕО-МИНИПЛЕЕР (НАТИВНЫЙ TEXTUREVIEW БЕЗ ЗАВИСИМОСТЕЙ)
+   11. ВСТРОЕННЫЙ ВИДЕО-МИНИПЛЕЕР И ПОЛНОЭКРАННЫЙ ВИДЕОПЛЕЕР
    ========================================================================= */
 
 class InlineVideoPlayerWidget extends StatefulWidget {
   final String path;
+  final String? title;
   final double height;
+  final int initialPositionMs;
+  final bool isFullscreen;
+  final ValueChanged<int>? onCloseFullscreen;
 
   const InlineVideoPlayerWidget({
     super.key,
     required this.path,
+    this.title,
     this.height = 230,
+    this.initialPositionMs = 0,
+    this.isFullscreen = false,
+    this.onCloseFullscreen,
   });
 
   @override
@@ -10543,8 +10736,15 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   bool _muted = false;
   bool _hasError = false;
   bool _showControls = true;
+  bool _landscape = false;
   int _positionMs = 0;
   int _durationMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _positionMs = widget.initialPositionMs;
+  }
 
   @override
   void dispose() {
@@ -10566,7 +10766,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
           _isPlaying = raw['isPlaying'] == true;
           _muted = raw['muted'] == true;
           _hasError = raw['error'] == true;
-          _positionMs = (raw['positionMs'] as num?)?.toInt() ?? 0;
+          _positionMs = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
           _durationMs = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
         });
       } catch (_) {
@@ -10604,6 +10804,46 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     if (mounted) setState(() => _positionMs = clamped);
   }
 
+  Future<void> _openFullscreen() async {
+    final ch = _channel;
+    final currentPos = _positionMs;
+    if (ch != null && _isPlaying) {
+      try {
+        await ch.invokeMethod('pause');
+      } catch (_) {}
+      if (mounted) setState(() => _isPlaying = false);
+    }
+    if (!mounted) return;
+    final returnedPos = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) => FullScreenVideoScreen(
+          path: widget.path,
+          title: widget.title ?? widget.path.split('/').last,
+          initialPositionMs: currentPos,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (returnedPos != null && returnedPos >= 0) {
+      await _seekTo(returnedPos);
+    }
+  }
+
+  Future<void> _toggleOrientation() async {
+    final next = !_landscape;
+    setState(() => _landscape = next);
+    if (next) {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+    } else {
+      await SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+      ]);
+    }
+  }
+
   String _fmtMs(int ms) {
     final totalSec = (ms / 1000).floor().clamp(0, 359999);
     final m = totalSec ~/ 60;
@@ -10618,7 +10858,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
 
     return Container(
       width: double.infinity,
-      height: widget.height,
+      height: widget.isFullscreen ? double.infinity : widget.height,
       color: Colors.black,
       child: Stack(
         fit: StackFit.expand,
@@ -10628,6 +10868,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
             creationParams: <String, dynamic>{
               'path': widget.path,
               'autoPlay': true,
+              'initialPositionMs': widget.initialPositionMs,
             },
             creationParamsCodec: const StandardMessageCodec(),
             onPlatformViewCreated: _onPlatformViewCreated,
@@ -10639,6 +10880,64 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
               child: const SizedBox.expand(),
             ),
           ),
+          if (widget.isFullscreen && (_showControls || !_isPlaying))
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: Container(
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  MediaQuery.of(context).padding.top + 8,
+                  8,
+                  16,
+                ),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withAlpha(205),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    IconButton(
+                      onPressed: () =>
+                          widget.onCloseFullscreen?.call(_positionMs),
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                    Expanded(
+                      child: Text(
+                        widget.title ?? widget.path.split('/').last,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _toggleOrientation,
+                      tooltip: 'Повернуть экран',
+                      icon: Icon(
+                        _landscape
+                            ? Icons.stay_current_portrait_rounded
+                            : Icons.screen_rotation_rounded,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           if (_hasError)
             Container(
               color: Colors.black.withAlpha(210),
@@ -10649,9 +10948,9 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                   Icon(Icons.error_outline_rounded, color: Colors.white70, size: 36),
                   SizedBox(height: 8),
                   Text(
-                    'Формат видео не поддерживается встроенным плеером.\nНажмите «Открыть» для внешнего плеера.',
+                    'Формат видео не поддерживается встроенным плеером.',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white, fontSize: 12.5),
+                    style: TextStyle(color: Colors.white, fontSize: 13),
                   ),
                 ],
               ),
@@ -10668,25 +10967,48 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
             ),
           if (_prepared && !_hasError && (_showControls || !_isPlaying))
             Center(
-              child: GestureDetector(
-                onTap: _togglePlayPause,
-                child: Container(
-                  width: 58,
-                  height: 58,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(145),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white.withAlpha(190),
-                      width: 1.6,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (widget.isFullscreen) ...[
+                    IconButton(
+                      onPressed: () => _seekTo(_positionMs - 10000),
+                      iconSize: 36,
+                      color: Colors.white,
+                      icon: const Icon(Icons.replay_10_rounded),
+                    ),
+                    const SizedBox(width: 24),
+                  ],
+                  GestureDetector(
+                    onTap: _togglePlayPause,
+                    child: Container(
+                      width: widget.isFullscreen ? 68 : 58,
+                      height: widget.isFullscreen ? 68 : 58,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withAlpha(145),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white.withAlpha(190),
+                          width: 1.6,
+                        ),
+                      ),
+                      child: Icon(
+                        _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                        color: Colors.white,
+                        size: widget.isFullscreen ? 42 : 36,
+                      ),
                     ),
                   ),
-                  child: Icon(
-                    _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                    color: Colors.white,
-                    size: 36,
-                  ),
-                ),
+                  if (widget.isFullscreen) ...[
+                    const SizedBox(width: 24),
+                    IconButton(
+                      onPressed: () => _seekTo(_positionMs + 10000),
+                      iconSize: 36,
+                      color: Colors.white,
+                      icon: const Icon(Icons.forward_10_rounded),
+                    ),
+                  ],
+                ],
               ),
             ),
           if (_prepared && !_hasError && (_showControls || !_isPlaying))
@@ -10695,14 +11017,21 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
               right: 0,
               bottom: 0,
               child: Container(
-                padding: const EdgeInsets.fromLTRB(8, 12, 8, 4),
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  12,
+                  8,
+                  widget.isFullscreen
+                      ? MediaQuery.of(context).padding.bottom + 10
+                      : 4,
+                ),
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
                       Colors.transparent,
-                      Colors.black.withAlpha(205),
+                      Colors.black.withAlpha(210),
                     ],
                   ),
                 ),
@@ -10768,11 +11097,1272 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                         size: 20,
                       ),
                     ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: widget.isFullscreen
+                          ? 'Выйти из полноэкранного режима'
+                          : 'На весь экран',
+                      onPressed: widget.isFullscreen
+                          ? () => widget.onCloseFullscreen?.call(_positionMs)
+                          : _openFullscreen,
+                      icon: Icon(
+                        widget.isFullscreen
+                            ? Icons.fullscreen_exit_rounded
+                            : Icons.fullscreen_rounded,
+                        color: Colors.white,
+                        size: 22,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class FullScreenVideoScreen extends StatefulWidget {
+  final String path;
+  final String title;
+  final int initialPositionMs;
+
+  const FullScreenVideoScreen({
+    super.key,
+    required this.path,
+    required this.title,
+    this.initialPositionMs = 0,
+  });
+
+  @override
+  State<FullScreenVideoScreen> createState() => _FullScreenVideoScreenState();
+}
+
+class _FullScreenVideoScreenState extends State<FullScreenVideoScreen> {
+  @override
+  void initState() {
+    super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  @override
+  void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: InlineVideoPlayerWidget(
+        path: widget.path,
+        title: widget.title,
+        initialPositionMs: widget.initialPositionMs,
+        isFullscreen: true,
+        onCloseFullscreen: (posMs) {
+          Navigator.of(context).pop(posMs);
+        },
+      ),
+    );
+  }
+}
+
+/* =========================================================================
+   11.5. ВСТРОЕННЫЙ ЧИТАТЕЛЬ PDF-ДОКУМЕНТОВ (НАТИВНЫЙ ANDROID PDFRENDERER)
+   ========================================================================= */
+
+class PdfViewerScreen extends StatefulWidget {
+  final ExplorerItem item;
+  final VoidCallback onShare;
+  final VoidCallback onSendWifi;
+
+  const PdfViewerScreen({
+    super.key,
+    required this.item,
+    required this.onShare,
+    required this.onSendWifi,
+  });
+
+  @override
+  State<PdfViewerScreen> createState() => _PdfViewerScreenState();
+}
+
+class _PdfViewerScreenState extends State<PdfViewerScreen> {
+  int _pageCount = 0;
+  int _currentPage = 0;
+  bool _loading = true;
+  bool _continuousMode = false;
+  String? _error;
+
+  final Map<int, Uint8List> _pageCache = {};
+  final Set<int> _inFlight = {};
+  final PageController _pageController = PageController();
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _initPdf();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    _scrollController.dispose();
+    _pageCache.clear();
+    super.dispose();
+  }
+
+  Future<void> _initPdf() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final count = await NativeBridge.getPdfPageCount(widget.item.path);
+    if (!mounted) return;
+    if (count <= 0) {
+      setState(() {
+        _loading = false;
+        _error = 'Не удалось открыть PDF-документ (возможно, файл защищён паролем или повреждён).';
+      });
+      return;
+    }
+    setState(() {
+      _pageCount = count;
+      _loading = false;
+    });
+    _ensurePageLoaded(0);
+    if (count > 1) _ensurePageLoaded(1);
+  }
+
+  Future<void> _ensurePageLoaded(int index) async {
+    if (index < 0 || index >= _pageCount) return;
+    if (_pageCache.containsKey(index) || _inFlight.contains(index)) return;
+    _inFlight.add(index);
+    try {
+      final bytes = await NativeBridge.renderPdfPage(
+        widget.item.path,
+        index,
+        maxWidth: 1180,
+      );
+      if (!mounted) return;
+      if (bytes != null) {
+        if (_pageCache.length >= 12) {
+          final farthest = _pageCache.keys.reduce(
+            (a, b) => (a - _currentPage).abs() > (b - _currentPage).abs() ? a : b,
+          );
+          _pageCache.remove(farthest);
+        }
+        setState(() => _pageCache[index] = bytes);
+      }
+    } finally {
+      _inFlight.remove(index);
+    }
+  }
+
+  void _goToPage(int page) {
+    final target = page.clamp(0, _pageCount - 1);
+    setState(() => _currentPage = target);
+    _ensurePageLoaded(target);
+    if (target + 1 < _pageCount) _ensurePageLoaded(target + 1);
+    if (!_continuousMode && _pageController.hasClients) {
+      _pageController.jumpToPage(target);
+    }
+  }
+
+  Widget _buildPageContent(int index, {required bool zoomable}) {
+    _ensurePageLoaded(index);
+    if (index + 1 < _pageCount) _ensurePageLoaded(index + 1);
+    final bytes = _pageCache[index];
+    if (bytes == null) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 80),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(strokeWidth: 2.5),
+              SizedBox(height: 12),
+              Text('Отрисовка страницы...', style: TextStyle(fontSize: 12.5)),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final pageCard = Container(
+      margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(32),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Image.memory(
+        bytes,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+      ),
+    );
+
+    if (!zoomable) return pageCard;
+
+    return InteractiveViewer(
+      minScale: 1.0,
+      maxScale: 4.5,
+      child: Center(child: pageCard),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Scaffold(
+      backgroundColor: isDark ? const Color(0xFF0E131D) : const Color(0xFFE8ECF4),
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            if (_pageCount > 0)
+              Text(
+                'Стр. ${_currentPage + 1} из $_pageCount • ${formatBytes(widget.item.sizeBytes)}',
+                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+              ),
+          ],
+        ),
+        actions: [
+          if (_pageCount > 1)
+            IconButton(
+              onPressed: () {
+                setState(() => _continuousMode = !_continuousMode);
+                if (!_continuousMode) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (_pageController.hasClients) {
+                      _pageController.jumpToPage(_currentPage);
+                    }
+                  });
+                }
+              },
+              tooltip: _continuousMode ? 'Постраничный режим (с зумом)' : 'Режим ленты',
+              icon: Icon(
+                _continuousMode
+                    ? Icons.auto_stories_rounded
+                    : Icons.view_day_rounded,
+              ),
+            ),
+          IconButton(
+            onPressed: widget.onSendWifi,
+            tooltip: 'Отправить по Wi-Fi',
+            icon: const Icon(Icons.wifi_tethering_rounded),
+          ),
+          IconButton(
+            onPressed: widget.onShare,
+            tooltip: 'Поделиться',
+            icon: const Icon(Icons.share_rounded),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.picture_as_pdf_rounded,
+                          size: 56,
+                          color: Color(0xFFE11D48),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 16),
+                        FilledButton.icon(
+                          onPressed: _initPdf,
+                          icon: const Icon(Icons.refresh_rounded),
+                          label: const Text('Повторить'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : Column(
+                  children: [
+                    Expanded(
+                      child: _continuousMode
+                          ? InteractiveViewer(
+                              minScale: 1.0,
+                              maxScale: 3.5,
+                              child: ListView.builder(
+                                controller: _scrollController,
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                itemCount: _pageCount,
+                                itemBuilder: (_, i) => Column(
+                                  children: [
+                                    _buildPageContent(i, zoomable: false),
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: Text(
+                                        'Страница ${i + 1} из $_pageCount',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey.shade500,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : PageView.builder(
+                              controller: _pageController,
+                              itemCount: _pageCount,
+                              onPageChanged: (p) {
+                                setState(() => _currentPage = p);
+                                _ensurePageLoaded(p);
+                                if (p + 1 < _pageCount) _ensurePageLoaded(p + 1);
+                              },
+                              itemBuilder: (_, i) => _buildPageContent(i, zoomable: true),
+                            ),
+                    ),
+                    if (_pageCount > 1 && !_continuousMode)
+                      SafeArea(
+                        top: false,
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF161B26) : Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withAlpha(24),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              IconButton(
+                                onPressed: _currentPage > 0
+                                    ? () => _goToPage(_currentPage - 1)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.chevron_left_rounded),
+                              ),
+                              Text(
+                                '${_currentPage + 1} / $_pageCount',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              Expanded(
+                                child: Slider(
+                                  value: _currentPage.toDouble(),
+                                  min: 0,
+                                  max: (_pageCount - 1).toDouble(),
+                                  divisions: _pageCount - 1,
+                                  activeColor: const Color(0xFF6366F1),
+                                  onChanged: (v) => _goToPage(v.round()),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: _currentPage < _pageCount - 1
+                                    ? () => _goToPage(_currentPage + 1)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                icon: const Icon(Icons.chevron_right_rounded),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+    );
+  }
+}
+
+/* =========================================================================
+   11.6. АУДИОТЕКА: ПЛЕЙЛИСТЫ И СОРТИРОВКА ПО ИСПОЛНИТЕЛЯМ (ID3 ТЕГИ)
+   ========================================================================= */
+
+class AudioLibraryScreen extends StatefulWidget {
+  final List<ExplorerItem> audioFiles;
+  final List<AudioPlaylist> playlists;
+  final Map<String, AudioTrackMeta> metaCache;
+  final String? currentPlayingPath;
+  final bool isPlaying;
+  final Future<void> Function(ExplorerItem track, List<ExplorerItem> queue)
+      onPlayTrack;
+  final Future<void> Function(List<AudioPlaylist> updated) onPlaylistsChanged;
+
+  const AudioLibraryScreen({
+    super.key,
+    required this.audioFiles,
+    required this.playlists,
+    required this.metaCache,
+    required this.currentPlayingPath,
+    required this.isPlaying,
+    required this.onPlayTrack,
+    required this.onPlaylistsChanged,
+  });
+
+  @override
+  State<AudioLibraryScreen> createState() => _AudioLibraryScreenState();
+}
+
+class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
+  late List<AudioPlaylist> _playlists;
+  String _sortMode = 'artist'; // artist | name | date
+  bool _loadingMeta = false;
+  String? _playingPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _playlists = List<AudioPlaylist>.from(widget.playlists);
+    _playingPath = widget.currentPlayingPath;
+    _loadMissingMetadata();
+  }
+
+  Future<void> _loadMissingMetadata() async {
+    final missing = widget.audioFiles
+        .where((f) => !widget.metaCache.containsKey(f.path))
+        .map((f) => f.path)
+        .toList();
+    if (missing.isEmpty) return;
+
+    setState(() => _loadingMeta = true);
+    const batchSize = 40;
+    for (int i = 0; i < missing.length; i += batchSize) {
+      if (!mounted) return;
+      final end = math.min(i + batchSize, missing.length);
+      final chunk = missing.sublist(i, end);
+      final res = await NativeBridge.getAudioMetadataBatch(chunk);
+      if (!mounted) return;
+      setState(() {
+        res.forEach((path, m) {
+          final artist = ((m['artist'] as String?) ?? '').trim();
+          final title = ((m['title'] as String?) ?? '').trim();
+          final album = ((m['album'] as String?) ?? '').trim();
+          final dur = (m['durationMs'] as num?)?.toInt() ?? 0;
+          widget.metaCache[path] = AudioTrackMeta(
+            artist: artist,
+            title: title,
+            album: album,
+            durationMs: dur,
+          );
+        });
+      });
+    }
+    if (mounted) setState(() => _loadingMeta = false);
+  }
+
+  String _artistFor(ExplorerItem item) {
+    final meta = widget.metaCache[item.path];
+    if (meta != null && meta.artist.isNotEmpty) return meta.artist;
+    // Попытка вытащить исполнителя из имени вида "Artist - Track.mp3"
+    final base = _stripExt(item.name);
+    final sep = base.indexOf(' - ');
+    if (sep > 1 && sep < 42) {
+      return base.substring(0, sep).trim();
+    }
+    return 'Неизвестный исполнитель';
+  }
+
+  String _titleFor(ExplorerItem item) {
+    final meta = widget.metaCache[item.path];
+    if (meta != null && meta.title.isNotEmpty) return meta.title;
+    final base = _stripExt(item.name);
+    final sep = base.indexOf(' - ');
+    if (sep > 1 && sep < 42 && sep + 3 < base.length) {
+      return base.substring(sep + 3).trim();
+    }
+    return base;
+  }
+
+  String _stripExt(String name) {
+    final dot = name.lastIndexOf('.');
+    return dot > 0 ? name.substring(0, dot) : name;
+  }
+
+  List<ExplorerItem> _sortedTracks() {
+    final list = List<ExplorerItem>.from(widget.audioFiles);
+    list.sort((a, b) {
+      if (_sortMode == 'artist') {
+        final aa = _artistFor(a).toLowerCase();
+        final ba = _artistFor(b).toLowerCase();
+        const unknown = 'неизвестный исполнитель';
+        if (aa == unknown && ba != unknown) return 1;
+        if (aa != unknown && ba == unknown) return -1;
+        final cmp = aa.compareTo(ba);
+        if (cmp != 0) return cmp;
+        return _titleFor(a).toLowerCase().compareTo(_titleFor(b).toLowerCase());
+      }
+      if (_sortMode == 'date') {
+        return b.modified.compareTo(a.modified);
+      }
+      return _titleFor(a).toLowerCase().compareTo(_titleFor(b).toLowerCase());
+    });
+    return list;
+  }
+
+  Future<void> _play(ExplorerItem track, List<ExplorerItem> queue) async {
+    setState(() => _playingPath = track.path);
+    await widget.onPlayTrack(track, queue);
+  }
+
+  Future<void> _savePlaylists(List<AudioPlaylist> updated) async {
+    setState(() => _playlists = updated);
+    await widget.onPlaylistsChanged(updated);
+  }
+
+  Future<void> _createPlaylistDialog({ExplorerItem? initialTrack}) async {
+    final ctrl = TextEditingController();
+    final createdName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Text(
+          'Новый плейлист',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Например: В дорогу, Спорт, Любимые',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final text = ctrl.text.trim();
+              if (text.isNotEmpty) Navigator.pop(ctx, text);
+            },
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (createdName == null || createdName.isEmpty) return;
+
+    final pl = AudioPlaylist(
+      id: 'pl_${DateTime.now().millisecondsSinceEpoch}',
+      name: createdName,
+      trackPaths: initialTrack != null ? [initialTrack.path] : [],
+      createdAt: DateTime.now(),
+    );
+    await _savePlaylists([pl, ..._playlists]);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Плейлист «$createdName» создан')),
+      );
+    }
+  }
+
+  Future<void> _showAddToPlaylistSheet(ExplorerItem track) async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Добавить «${_titleFor(track)}» в плейлист',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFF14B8A6),
+                  child: Icon(Icons.add_rounded, color: Colors.white),
+                ),
+                title: const Text(
+                  'Создать новый плейлист',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _createPlaylistDialog(initialTrack: track);
+                },
+              ),
+              if (_playlists.isNotEmpty) const Divider(),
+              ..._playlists.map((pl) {
+                final exists = pl.trackPaths.contains(track.path);
+                return ListTile(
+                  leading: Icon(
+                    exists ? Icons.check_circle_rounded : Icons.queue_music_rounded,
+                    color: exists ? const Color(0xFF10B981) : const Color(0xFF6366F1),
+                  ),
+                  title: Text(pl.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text('${pl.trackPaths.length} трек.'),
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    if (exists) return;
+                    final updated = _playlists.map((p) {
+                      if (p.id != pl.id) return p;
+                      return p.copyWith(trackPaths: [...p.trackPaths, track.path]);
+                    }).toList();
+                    await _savePlaylists(updated);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Добавлено в «${pl.name}»')),
+                      );
+                    }
+                  },
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openPlaylistDetails(AudioPlaylist playlist) async {
+    final byPath = {for (final f in widget.audioFiles) f.path: f};
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final current = _playlists.firstWhere(
+              (p) => p.id == playlist.id,
+              orElse: () => playlist,
+            );
+            final tracks = current.trackPaths
+                .map((p) => byPath[p])
+                .whereType<ExplorerItem>()
+                .toList();
+
+            return DraggableScrollableSheet(
+              expand: false,
+              initialChildSize: 0.72,
+              maxChildSize: 0.92,
+              minChildSize: 0.45,
+              builder: (_, scrollCtrl) => SafeArea(
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 14, 12, 8),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 44,
+                            height: 44,
+                            decoration: BoxDecoration(
+                              gradient: (kPalette['emerald'] ?? kPalette['cyan']!).gradient,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: const Icon(Icons.queue_music_rounded, color: Colors.white),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  current.name,
+                                  style: const TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                  ),
+                                ),
+                                Text(
+                                  pluralize(tracks.length, 'трек', 'трека', 'треков'),
+                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (tracks.isNotEmpty)
+                            FilledButton.icon(
+                              onPressed: () {
+                                _play(tracks.first, tracks);
+                                Navigator.pop(ctx);
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF14B8A6),
+                              ),
+                              icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                              label: const Text('Играть'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await _pickTracksForPlaylist(current);
+                            setModalState(() {});
+                          },
+                          icon: const Icon(Icons.playlist_add_rounded),
+                          label: const Text('Добавить или убрать треки'),
+                        ),
+                      ),
+                    ),
+                    const Divider(),
+                    Expanded(
+                      child: tracks.isEmpty
+                          ? Center(
+                              child: Text(
+                                'В плейлисте пока нет треков',
+                                style: TextStyle(color: Colors.grey.shade500),
+                              ),
+                            )
+                          : ListView.builder(
+                              controller: scrollCtrl,
+                              itemCount: tracks.length,
+                              itemBuilder: (_, i) {
+                                final t = tracks[i];
+                                final active = _playingPath == t.path;
+                                return ListTile(
+                                  leading: Icon(
+                                    active
+                                        ? Icons.graphic_eq_rounded
+                                        : Icons.music_note_rounded,
+                                    color: active
+                                        ? const Color(0xFF14B8A6)
+                                        : Colors.grey.shade500,
+                                  ),
+                                  title: Text(
+                                    _titleFor(t),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: active ? const Color(0xFF14B8A6) : null,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    _artistFor(t),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+                                    onPressed: () async {
+                                      final nextPaths = List<String>.from(current.trackPaths)
+                                        ..remove(t.path);
+                                      final updated = _playlists
+                                          .map((p) => p.id == current.id
+                                              ? p.copyWith(trackPaths: nextPaths)
+                                              : p)
+                                          .toList();
+                                      await _savePlaylists(updated);
+                                      setModalState(() {});
+                                    },
+                                  ),
+                                  onTap: () => _play(t, tracks),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _pickTracksForPlaylist(AudioPlaylist playlist) async {
+    final selected = Set<String>.from(playlist.trackPaths);
+    final tracks = _sortedTracks();
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          maxChildSize: 0.92,
+          builder: (_, ctrl) => SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 14, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Треки для «${playlist.name}» (${selected.length})',
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Сохранить'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView.builder(
+                    controller: ctrl,
+                    itemCount: tracks.length,
+                    itemBuilder: (_, i) {
+                      final t = tracks[i];
+                      final checked = selected.contains(t.path);
+                      return CheckboxListTile(
+                        value: checked,
+                        activeColor: const Color(0xFF14B8A6),
+                        title: Text(
+                          _titleFor(t),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        subtitle: Text(
+                          _artistFor(t),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onChanged: (v) {
+                          setModalState(() {
+                            if (v == true) {
+                              selected.add(t.path);
+                            } else {
+                              selected.remove(t.path);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (saved == true) {
+      final updated = _playlists
+          .map((p) => p.id == playlist.id
+              ? p.copyWith(trackPaths: selected.toList())
+              : p)
+          .toList();
+      await _savePlaylists(updated);
+    }
+  }
+
+  Widget _buildTrackTile(ExplorerItem item, List<ExplorerItem> queue, bool isDark) {
+    final active = _playingPath == item.path;
+    final meta = widget.metaCache[item.path];
+    final durStr = (meta != null && meta.durationMs > 0)
+        ? ' • ${formatDurationMs(meta.durationMs)}'
+        : '';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF161B26) : Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: active
+            ? Border.all(color: const Color(0xFF14B8A6), width: 1.5)
+            : null,
+      ),
+      child: ListTile(
+        contentPadding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+        leading: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            gradient: (kPalette[active ? 'emerald' : 'cyan'] ?? kPalette['indigo']!)
+                .gradient,
+            borderRadius: BorderRadius.circular(13),
+          ),
+          child: Icon(
+            active ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
+            color: Colors.white,
+          ),
+        ),
+        title: Text(
+          _titleFor(item),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: 14,
+            color: active ? const Color(0xFF14B8A6) : null,
+          ),
+        ),
+        subtitle: Text(
+          '${_artistFor(item)}$durStr',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+        ),
+        trailing: IconButton(
+          tooltip: 'Добавить в плейлист',
+          icon: const Icon(Icons.playlist_add_rounded),
+          onPressed: () => _showAddToPlaylistSheet(item),
+        ),
+        onTap: () => _play(item, queue),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sorted = _sortedTracks();
+
+    // Группировка по исполнителям
+    final byArtist = <String, List<ExplorerItem>>{};
+    for (final f in widget.audioFiles) {
+      byArtist.putIfAbsent(_artistFor(f), () => []).add(f);
+    }
+    final artists = byArtist.keys.toList()
+      ..sort((a, b) {
+        const unk = 'Неизвестный исполнитель';
+        if (a == unk && b != unk) return 1;
+        if (a != unk && b == unk) return -1;
+        return a.toLowerCase().compareTo(b.toLowerCase());
+      });
+
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text(
+            'Аудиотека',
+            style: TextStyle(fontWeight: FontWeight.w900),
+          ),
+          actions: [
+            IconButton(
+              onPressed: () => _createPlaylistDialog(),
+              tooltip: 'Создать плейлист',
+              icon: const Icon(Icons.playlist_add_rounded),
+            ),
+          ],
+          bottom: const TabBar(
+            indicatorColor: Color(0xFF14B8A6),
+            labelColor: Color(0xFF14B8A6),
+            labelStyle: TextStyle(fontWeight: FontWeight.w800),
+            tabs: [
+              Tab(text: 'Все треки'),
+              Tab(text: 'Исполнители'),
+              Tab(text: 'Плейлисты'),
+            ],
+          ),
+        ),
+        body: Column(
+          children: [
+            if (_loadingMeta)
+              const LinearProgressIndicator(
+                minHeight: 2.5,
+                color: Color(0xFF14B8A6),
+              ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  // 1. Все треки с сортировкой
+                  Column(
+                    children: [
+                      SizedBox(
+                        height: 46,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                          children: [
+                            for (final opt in const [
+                              ('artist', 'По исполнителю'),
+                              ('name', 'По названию'),
+                              ('date', 'По дате'),
+                            ])
+                              Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: ChoiceChip(
+                                  label: Text(
+                                    opt.$2,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: _sortMode == opt.$1 ? Colors.white : null,
+                                    ),
+                                  ),
+                                  selected: _sortMode == opt.$1,
+                                  selectedColor: const Color(0xFF14B8A6),
+                                  onSelected: (_) =>
+                                      setState(() => _sortMode = opt.$1),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: sorted.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'Аудиофайлы на устройстве не найдены',
+                                  style: TextStyle(color: Colors.grey.shade500),
+                                ),
+                              )
+                            : ListView.builder(
+                                padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+                                itemCount: sorted.length,
+                                itemBuilder: (_, i) =>
+                                    _buildTrackTile(sorted[i], sorted, isDark),
+                              ),
+                      ),
+                    ],
+                  ),
+
+                  // 2. Исполнители
+                  artists.isEmpty
+                      ? Center(
+                          child: Text(
+                            'Нет исполнителей',
+                            style: TextStyle(color: Colors.grey.shade500),
+                          ),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+                          itemCount: artists.length,
+                          itemBuilder: (_, i) {
+                            final artist = artists[i];
+                            final tracks = byArtist[artist]!
+                              ..sort((a, b) => _titleFor(a)
+                                  .toLowerCase()
+                                  .compareTo(_titleFor(b).toLowerCase()));
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF161B26) : Colors.white,
+                                borderRadius: BorderRadius.circular(18),
+                              ),
+                              child: ExpansionTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                leading: CircleAvatar(
+                                  backgroundColor:
+                                      const Color(0xFF14B8A6).withAlpha(32),
+                                  child: const Icon(
+                                    Icons.person_rounded,
+                                    color: Color(0xFF14B8A6),
+                                  ),
+                                ),
+                                title: Text(
+                                  artist,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 14.5,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  pluralize(tracks.length, 'трек', 'трека', 'треков'),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Слушать всё',
+                                  icon: const Icon(
+                                    Icons.play_circle_filled_rounded,
+                                    color: Color(0xFF14B8A6),
+                                    size: 28,
+                                  ),
+                                  onPressed: () => _play(tracks.first, tracks),
+                                ),
+                                children: tracks
+                                    .map(
+                                      (t) => ListTile(
+                                        dense: true,
+                                        leading: Icon(
+                                          _playingPath == t.path
+                                              ? Icons.graphic_eq_rounded
+                                              : Icons.music_note_rounded,
+                                          size: 19,
+                                          color: _playingPath == t.path
+                                              ? const Color(0xFF14B8A6)
+                                              : Colors.grey.shade500,
+                                        ),
+                                        title: Text(
+                                          _titleFor(t),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontWeight: FontWeight.w700),
+                                        ),
+                                        trailing: IconButton(
+                                          icon: const Icon(Icons.playlist_add_rounded, size: 20),
+                                          onPressed: () => _showAddToPlaylistSheet(t),
+                                        ),
+                                        onTap: () => _play(t, tracks),
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            );
+                          },
+                        ),
+
+                  // 3. Плейлисты
+                  ListView(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                    children: [
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () => _createPlaylistDialog(),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF14B8A6),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                          ),
+                          icon: const Icon(Icons.add_rounded),
+                          label: const Text(
+                            'Создать плейлист',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (_playlists.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF161B26) : Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Column(
+                            children: [
+                              Icon(
+                                Icons.queue_music_rounded,
+                                size: 46,
+                                color: Colors.grey.shade400,
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'У вас пока нет плейлистов.\nСоздайте первый и добавьте любимые треки!',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ..._playlists.map((pl) {
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 10),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF161B26) : Colors.white,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: ListTile(
+                              contentPadding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
+                              leading: Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  gradient: (kPalette['emerald'] ?? kPalette['indigo']!)
+                                      .gradient,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: const Icon(
+                                  Icons.queue_music_rounded,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              title: Text(
+                                pl.name,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 15,
+                                ),
+                              ),
+                              subtitle: Text(
+                                pluralize(pl.trackPaths.length, 'трек', 'трека', 'треков'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
+                              trailing: IconButton(
+                                tooltip: 'Удалить плейлист',
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  color: Color(0xFFE11D48),
+                                ),
+                                onPressed: () async {
+                                  final updated = _playlists
+                                      .where((p) => p.id != pl.id)
+                                      .toList();
+                                  await _savePlaylists(updated);
+                                },
+                              ),
+                              onTap: () => _openPlaylistDetails(pl),
+                            ),
+                          );
+                        }),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -11202,14 +12792,50 @@ class _QrPainter extends CustomPainter {
    13. ВСТРОЕННЫЙ «WI-FI ПЕРЕДАТЧИК» (ОБМЕН С ПК / ТЕЛЕФОНОМ ПО QR-КОДУ)
    ========================================================================= */
 
+class _WifiTargetFolder {
+  final String relPath;
+  final String label;
+  final String fullPath;
+  final bool isQuick;
+
+  const _WifiTargetFolder({
+    required this.relPath,
+    required this.label,
+    required this.fullPath,
+    this.isQuick = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'relPath': relPath,
+        'label': label,
+        'isQuick': isQuick,
+      };
+}
+
+class _WifiReceivedItem {
+  final String name;
+  final String folderLabel;
+  final int bytes;
+  final String timeStr;
+
+  const _WifiReceivedItem({
+    required this.name,
+    required this.folderLabel,
+    required this.bytes,
+    required this.timeStr,
+  });
+}
+
 class WifiTransferScreen extends StatefulWidget {
   final List<ExplorerItem> initialFiles;
   final String downloadDirPath;
+  final String storageRootPath;
 
   const WifiTransferScreen({
     super.key,
     required this.initialFiles,
     required this.downloadDirPath,
+    this.storageRootPath = '/storage/emulated/0',
   });
 
   @override
@@ -11223,6 +12849,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
   bool _starting = true;
   bool _uploadedAny = false;
   late List<ExplorerItem> _sharedFiles;
+  final List<_WifiReceivedItem> _receivedFiles = [];
   final List<String> _logs = [];
 
   @override
@@ -11245,8 +12872,210 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
     setState(() {
       _logs.insert(0, '$t • $msg');
-      if (_logs.length > 30) _logs.removeLast();
+      if (_logs.length > 35) _logs.removeLast();
     });
+  }
+
+  String _cleanRoot() {
+    final r = widget.storageRootPath.trim();
+    if (r.isEmpty) return '/storage/emulated/0';
+    return r.endsWith('/') && r.length > 1 ? r.substring(0, r.length - 1) : r;
+  }
+
+  List<_WifiTargetFolder> _collectTargetFolders() {
+    final root = _cleanRoot();
+    final dlPath = widget.downloadDirPath.isNotEmpty
+        ? widget.downloadDirPath
+        : '$root/Download';
+
+    final list = <_WifiTargetFolder>[
+      _WifiTargetFolder(
+        relPath: 'Download',
+        label: 'Загрузки (Download)',
+        fullPath: dlPath,
+        isQuick: true,
+      ),
+      _WifiTargetFolder(
+        relPath: 'Documents',
+        label: 'Документы (Documents)',
+        fullPath: '$root/Documents',
+        isQuick: true,
+      ),
+      _WifiTargetFolder(
+        relPath: 'Pictures',
+        label: 'Изображения (Pictures)',
+        fullPath: '$root/Pictures',
+        isQuick: true,
+      ),
+      _WifiTargetFolder(
+        relPath: 'Movies',
+        label: 'Видео (Movies)',
+        fullPath: '$root/Movies',
+        isQuick: true,
+      ),
+      _WifiTargetFolder(
+        relPath: 'Music',
+        label: 'Музыка (Music)',
+        fullPath: '$root/Music',
+        isQuick: true,
+      ),
+      _WifiTargetFolder(
+        relPath: 'DCIM',
+        label: 'Камера (DCIM)',
+        fullPath: '$root/DCIM',
+        isQuick: false,
+      ),
+    ];
+
+    final seen = list.map((e) => e.relPath.toLowerCase()).toSet();
+
+    // Подпапки внутри Download (1 уровень)
+    try {
+      final dlDir = Directory(dlPath);
+      if (dlDir.existsSync()) {
+        final subs = dlDir.listSync(followLinks: false).whereType<Directory>().toList()
+          ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+        int added = 0;
+        for (final sub in subs) {
+          final name = sub.path.split('/').last;
+          if (name.isEmpty || name.startsWith('.')) continue;
+          final rel = 'Download/$name';
+          if (seen.add(rel.toLowerCase())) {
+            list.add(_WifiTargetFolder(
+              relPath: rel,
+              label: 'Загрузки / $name',
+              fullPath: sub.path,
+            ));
+            added++;
+            if (added >= 15) break;
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Остальные пользовательские папки в корне накопителя
+    try {
+      final rootDir = Directory(root);
+      if (rootDir.existsSync()) {
+        final dirs = rootDir.listSync(followLinks: false).whereType<Directory>().toList()
+          ..sort((a, b) => a.path.toLowerCase().compareTo(b.path.toLowerCase()));
+        int added = 0;
+        for (final d in dirs) {
+          final name = d.path.split('/').last;
+          if (name.isEmpty ||
+              name.startsWith('.') ||
+              name == 'Android' ||
+              name == 'LOST.DIR') {
+            continue;
+          }
+          if (seen.add(name.toLowerCase())) {
+            list.add(_WifiTargetFolder(
+              relPath: name,
+              label: name,
+              fullPath: d.path,
+            ));
+            added++;
+            if (added >= 20) break;
+          }
+        }
+      }
+    } catch (_) {}
+
+    return list;
+  }
+
+  _WifiTargetFolder _resolveTargetFolder(String? rawRel) {
+    final folders = _collectTargetFolders();
+    final trimmed = (rawRel ?? '').trim().replaceAll('\\', '/');
+    if (trimmed.isEmpty || trimmed.toLowerCase() == 'download') {
+      return folders.first;
+    }
+    for (final f in folders) {
+      if (f.relPath.toLowerCase() == trimmed.toLowerCase()) {
+        return f;
+      }
+    }
+    // Безопасная проверка сегментов, чтобы нельзя было выйти за пределы накопителя
+    final segments = trimmed
+        .split('/')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty && s != '.' && s != '..')
+        .toList();
+    if (segments.isEmpty) return folders.first;
+    final cleanRel = segments.join('/');
+    final root = _cleanRoot();
+    return _WifiTargetFolder(
+      relPath: cleanRel,
+      label: cleanRel,
+      fullPath: '$root/$cleanRel',
+    );
+  }
+
+  ContentType _contentTypeForFile(String name) {
+    final dot = name.lastIndexOf('.');
+    final ext = dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+    switch (ext) {
+      case 'jpg':
+      case 'jpeg':
+        return ContentType('image', 'jpeg');
+      case 'png':
+        return ContentType('image', 'png');
+      case 'webp':
+        return ContentType('image', 'webp');
+      case 'gif':
+        return ContentType('image', 'gif');
+      case 'mp4':
+      case 'm4v':
+        return ContentType('video', 'mp4');
+      case 'mkv':
+        return ContentType('video', 'x-matroska');
+      case 'webm':
+        return ContentType('video', 'webm');
+      case 'mov':
+        return ContentType('video', 'quicktime');
+      case 'mp3':
+        return ContentType('audio', 'mpeg');
+      case 'wav':
+        return ContentType('audio', 'wav');
+      case 'ogg':
+        return ContentType('audio', 'ogg');
+      case 'flac':
+        return ContentType('audio', 'flac');
+      case 'm4a':
+        return ContentType('audio', 'mp4');
+      case 'pdf':
+        return ContentType('application', 'pdf');
+      case 'zip':
+        return ContentType('application', 'zip');
+      case 'txt':
+      case 'md':
+      case 'log':
+      case 'csv':
+        return ContentType('text', 'plain', charset: 'utf-8');
+      case 'json':
+        return ContentType('application', 'json', charset: 'utf-8');
+      case 'doc':
+        return ContentType('application', 'msword');
+      case 'docx':
+        return ContentType(
+          'application',
+          'vnd.openxmlformats-officedocument.wordprocessingml.document',
+        );
+      case 'xls':
+        return ContentType('application', 'vnd.ms-excel');
+      case 'xlsx':
+        return ContentType(
+          'application',
+          'vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+      default:
+        return ContentType.binary;
+    }
+  }
+
+  String _asciiFallbackName(String name) {
+    final replaced = name.replaceAll(RegExp(r'[^\x20-\x7E]'), '_').replaceAll('"', '_');
+    return replaced.isEmpty ? 'file.bin' : replaced;
   }
 
   Future<String?> _findLocalIpv4() async {
@@ -11325,13 +13154,32 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
+    req.response.headers.set('Cache-Control', 'no-store');
+    req.response.headers.set('X-Content-Type-Options', 'nosniff');
+
     try {
       final path = req.uri.path;
+
+      if (req.method == 'OPTIONS') {
+        req.response.statusCode = HttpStatus.noContent;
+        await req.response.close();
+        return;
+      }
+
       if (req.method == 'GET' && path == '/') {
         final html = _buildWebPageHtml();
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.html;
         req.response.write(html);
+        await req.response.close();
+        return;
+      }
+
+      if (req.method == 'GET' && path == '/folders') {
+        final folders = _collectTargetFolders().map((f) => f.toJson()).toList();
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'ok': true, 'folders': folders}));
         await req.response.close();
         return;
       }
@@ -11354,12 +13202,13 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
         }
         final len = await file.length();
         final encodedName = Uri.encodeComponent(item.name);
+        final asciiName = _asciiFallbackName(item.name);
         req.response.statusCode = HttpStatus.ok;
-        req.response.headers.contentType = ContentType.binary;
+        req.response.headers.contentType = _contentTypeForFile(item.name);
         req.response.headers.contentLength = len;
         req.response.headers.set(
           'Content-Disposition',
-          "attachment; filename*=UTF-8''$encodedName",
+          'attachment; filename="$asciiName"; filename*=UTF-8\'\'$encodedName',
         );
         _addLog('Отправка на ПК: ${item.name}');
         await req.response.addStream(file.openRead());
@@ -11369,39 +13218,99 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
 
       if (req.method == 'POST' && path == '/upload') {
         final rawName = req.uri.queryParameters['name'] ?? 'upload.bin';
+        final rawDir = req.uri.queryParameters['dir'] ?? 'Download';
         final safeName = _sanitizeUploadName(rawName);
-        final dlDir = Directory(widget.downloadDirPath);
-        if (!await dlDir.exists()) {
-          await dlDir.create(recursive: true);
+        final target = _resolveTargetFolder(rawDir);
+
+        final targetDir = Directory(target.fullPath);
+        if (!await targetDir.exists()) {
+          await targetDir.create(recursive: true);
         }
-        final destPath = _uniquePath(widget.downloadDirPath, safeName);
+
+        final destPath = _uniquePath(target.fullPath, safeName);
         final outFile = File(destPath);
-        final sink = outFile.openWrite();
+        IOSink? sink;
         int written = 0;
-        await for (final chunk in req) {
-          sink.add(chunk);
-          written += chunk.length;
+        try {
+          sink = outFile.openWrite();
+          await for (final chunk in req) {
+            sink.add(chunk);
+            written += chunk.length;
+          }
+          await sink.flush();
+          await sink.close();
+          sink = null;
+        } catch (e) {
+          try {
+            await sink?.close();
+          } catch (_) {}
+          try {
+            if (await outFile.exists()) await outFile.delete();
+          } catch (_) {}
+          _addLog('Ошибка записи $safeName: $e');
+          req.response.statusCode = HttpStatus.internalServerError;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({
+            'ok': false,
+            'error': 'Не удалось записать файл на телефон: $e',
+          }));
+          await req.response.close();
+          return;
         }
-        await sink.flush();
-        await sink.close();
+
+        if (!await outFile.exists()) {
+          req.response.statusCode = HttpStatus.internalServerError;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({
+            'ok': false,
+            'error': 'Файл не найден на диске после сохранения',
+          }));
+          await req.response.close();
+          return;
+        }
 
         await NativeBridge.notifyMediaScanner([destPath]);
         _uploadedAny = true;
         final savedName = destPath.split('/').last;
-        _addLog('Получен в Загрузки: $savedName (${formatBytes(written)})');
+        final now = DateTime.now();
+        final timeStr =
+            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}:${now.second.toString().padLeft(2, '0')}';
+        if (mounted) {
+          setState(() {
+            _receivedFiles.insert(
+              0,
+              _WifiReceivedItem(
+                name: savedName,
+                folderLabel: target.label,
+                bytes: written,
+                timeStr: timeStr,
+              ),
+            );
+          });
+        }
+        _addLog('Получен → ${target.relPath}: $savedName (${formatBytes(written)})');
 
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.json;
-        req.response.write(jsonEncode({'ok': true, 'name': savedName, 'bytes': written}));
+        req.response.write(jsonEncode({
+          'ok': true,
+          'name': savedName,
+          'folder': target.label,
+          'relPath': target.relPath,
+          'bytes': written,
+        }));
         await req.response.close();
         return;
       }
 
       req.response.statusCode = HttpStatus.notFound;
       await req.response.close();
-    } catch (_) {
+    } catch (e) {
+      _addLog('Ошибка запроса: $e');
       try {
         req.response.statusCode = HttpStatus.internalServerError;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(jsonEncode({'ok': false, 'error': e.toString()}));
         await req.response.close();
       } catch (_) {}
     }
@@ -11429,6 +13338,29 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
     return '$dir/$base ($i)$ext';
   }
 
+  String _categoryTagFor(FileCategory cat) {
+    switch (cat) {
+      case FileCategory.image:
+        return 'Фото';
+      case FileCategory.video:
+        return 'Видео';
+      case FileCategory.audio:
+        return 'Аудио';
+      case FileCategory.doc:
+        return 'Документ';
+      case FileCategory.archive:
+        return 'Архив';
+      case FileCategory.apk:
+        return 'APK';
+      case FileCategory.folder:
+        return 'Папка';
+      case FileCategory.junk:
+        return 'Файл';
+      case FileCategory.other:
+        return 'Файл';
+    }
+  }
+
   String _buildWebPageHtml() {
     final filesJson = jsonEncode([
       for (int i = 0; i < _sharedFiles.length; i++)
@@ -11436,8 +13368,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
           'idx': i,
           'name': _sharedFiles[i].name,
           'size': formatBytes(_sharedFiles[i].sizeBytes),
+          'bytes': _sharedFiles[i].sizeBytes,
+          'cat': _categoryTagFor(_sharedFiles[i].category),
         },
     ]);
+    final foldersJson =
+        jsonEncode(_collectTargetFolders().map((f) => f.toJson()).toList());
 
     const template = r'''<!doctype html>
 <html lang="ru">
@@ -11446,109 +13382,584 @@ class _WifiTransferScreenState extends State<WifiTransferScreen> {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Проводник • Wi-Fi Передатчик</title>
 <style>
+  :root {
+    --bg: #0B1120;
+    --surface: #141C2F;
+    --surface-2: #0F172A;
+    --border: rgba(148, 163, 184, 0.16);
+    --text: #F1F5F9;
+    --muted: #94A3B8;
+    --accent: #6366F1;
+    --accent-2: #0EA5E9;
+    --ok: #10B981;
+    --err: #F43F5E;
+    --shadow: 0 18px 40px rgba(2, 6, 23, 0.45);
+  }
+  body.light {
+    --bg: #F3F6FC;
+    --surface: #FFFFFF;
+    --surface-2: #F8FAFC;
+    --border: rgba(15, 23, 42, 0.08);
+    --text: #0F172A;
+    --muted: #64748B;
+    --shadow: 0 14px 32px rgba(15, 23, 42, 0.08);
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #0B1120; color: #F1F5F9; min-height: 100vh; padding: 24px 16px 48px; }
-  .wrap { max-width: 720px; margin: 0 auto; }
-  .hero { background: linear-gradient(135deg, #0284C7, #6366F1); border-radius: 22px; padding: 22px 24px; margin-bottom: 18px; }
-  .hero h1 { margin: 0 0 6px; font-size: 22px; }
-  .hero p { margin: 0; opacity: .9; font-size: 14px; }
-  .card { background: #161E31; border: 1px solid #243049; border-radius: 20px; padding: 18px; margin-bottom: 16px; }
-  .card h2 { margin: 0 0 12px; font-size: 16px; }
-  .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; background: #0F172A; border-radius: 14px; margin-bottom: 8px; }
-  .meta { min-width: 0; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 24px 16px 56px;
+    transition: background .2s, color .2s;
+  }
+  .wrap { max-width: 780px; margin: 0 auto; }
+  .hero {
+    background: linear-gradient(135deg, #4F46E5 0%, #6366F1 48%, #0EA5E9 100%);
+    border-radius: 26px;
+    padding: 24px 26px;
+    margin-bottom: 20px;
+    color: #fff;
+    box-shadow: 0 18px 42px rgba(79, 70, 229, 0.28);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo {
+    width: 48px; height: 48px; border-radius: 16px;
+    background: rgba(255,255,255,0.18);
+    backdrop-filter: blur(8px);
+    display: grid; place-items: center;
+    font-size: 24px; font-weight: 900;
+  }
+  .hero h1 { margin: 0 0 4px; font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+  .hero p { margin: 0; opacity: .9; font-size: 13.5px; }
+  .theme-btn {
+    border: 1px solid rgba(255,255,255,0.32);
+    background: rgba(255,255,255,0.15);
+    color: #fff;
+    border-radius: 12px;
+    padding: 8px 13px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .theme-btn:hover { background: rgba(255,255,255,0.24); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 24px;
+    padding: 20px 22px;
+    margin-bottom: 18px;
+    box-shadow: var(--shadow);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .card h2 { margin: 0; font-size: 17px; font-weight: 800; letter-spacing: -0.01em; }
+  .pill {
+    font-size: 12px; font-weight: 700;
+    padding: 4px 10px; border-radius: 999px;
+    background: rgba(99, 102, 241, 0.16);
+    color: #818CF8;
+  }
+  body.light .pill { color: #4F46E5; }
+  .item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 13px 15px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    margin-bottom: 10px;
+  }
+  .item-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .meta { min-width: 0; flex: 1; }
   .name { font-weight: 700; font-size: 14px; word-break: break-word; }
-  .size { font-size: 12px; color: #94A3B8; margin-top: 2px; }
-  .btn { display: inline-block; background: #0EA5E9; color: #fff; text-decoration: none; font-weight: 700; font-size: 13px; padding: 9px 14px; border-radius: 11px; border: 0; cursor: pointer; white-space: nowrap; }
-  .btn:hover { background: #0284C7; }
-  .drop { border: 2px dashed #38BDF8; border-radius: 16px; padding: 28px 16px; text-align: center; cursor: pointer; background: rgba(14,165,233,.08); }
-  .drop.over { background: rgba(14,165,233,.22); }
-  .prog { height: 8px; background: #0F172A; border-radius: 8px; overflow: hidden; margin-top: 12px; display: none; }
-  .bar { height: 100%; width: 0%; background: #10B981; transition: width .15s; }
-  .status { font-size: 13px; color: #94A3B8; margin-top: 10px; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .cat-tag {
+    padding: 2px 7px; border-radius: 7px; font-size: 11px; font-weight: 700;
+    background: rgba(14, 165, 233, 0.15); color: #38BDF8;
+  }
+  body.light .cat-tag { color: #0284C7; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: linear-gradient(135deg, #6366F1, #0EA5E9);
+    color: #fff; text-decoration: none; font-weight: 700; font-size: 13px;
+    padding: 9px 15px; border-radius: 12px; border: 0; cursor: pointer;
+    white-space: nowrap; transition: transform .1s, opacity .15s;
+  }
+  .btn:hover { opacity: .92; }
+  .btn:active { transform: scale(0.98); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn-ghost {
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); padding: 7px 12px;
+    border-radius: 11px; font-size: 12.5px; font-weight: 700; cursor: pointer;
+  }
+  .folder-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 13px 14px;
+    margin-bottom: 14px;
+  }
+  .folder-label { font-size: 12.5px; font-weight: 700; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
+  .chip {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .chip.active {
+    background: linear-gradient(135deg, #4F46E5, #0EA5E9);
+    color: #fff;
+    border-color: transparent;
+  }
+  .folder-row { display: flex; gap: 8px; align-items: center; }
+  select.folder-select {
+    flex: 1;
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 9px 12px;
+    font-size: 13px;
+    font-weight: 600;
+    outline: none;
+  }
+  .drop {
+    border: 2px dashed rgba(56, 189, 248, 0.55);
+    border-radius: 20px;
+    padding: 28px 18px;
+    text-align: center;
+    cursor: pointer;
+    background: rgba(14, 165, 233, 0.06);
+    transition: all .18s;
+  }
+  .drop:hover, .drop.over {
+    background: rgba(99, 102, 241, 0.14);
+    border-color: #6366F1;
+  }
+  .drop-title { font-size: 15.5px; font-weight: 800; margin-bottom: 5px; }
+  .drop-sub { font-size: 12.5px; color: var(--muted); margin-bottom: 14px; }
+  .queue { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .q-card {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 12px 14px;
+  }
+  .q-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+  .q-name { font-weight: 700; font-size: 13.5px; word-break: break-word; }
+  .q-state { font-size: 12px; font-weight: 800; white-space: nowrap; }
+  .q-state.sending { color: #38BDF8; }
+  .q-state.done { color: var(--ok); }
+  .q-state.err { color: var(--err); }
+  .q-meta { font-size: 11.5px; color: var(--muted); margin-bottom: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .bar-bg { height: 7px; background: rgba(148,163,184,0.18); border-radius: 99px; overflow: hidden; }
+  .bar-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #6366F1, #0EA5E9);
+    border-radius: 99px;
+    transition: width .12s linear;
+  }
+  .bar-fill.done { background: linear-gradient(90deg, #10B981, #14B8A6); }
+  .bar-fill.err { background: #F43F5E; }
+  .empty { font-size: 13px; color: var(--muted); padding: 8px 0; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="hero">
-    <h1>Проводник • Wi-Fi Передатчик</h1>
-    <p>Прямой обмен файлами без сжатия по локальной Wi-Fi сети</p>
+    <div class="brand">
+      <div class="logo">П</div>
+      <div>
+        <h1>Проводник • Wi-Fi Передатчик</h1>
+        <p>Быстрый обмен файлами с телефоном без сжатия по локальной сети</p>
+      </div>
+    </div>
+    <button type="button" id="themeBtn" class="theme-btn">Светлая тема</button>
   </div>
+
   <div class="card">
-    <h2>Файлы с телефона</h2>
+    <div class="card-head">
+      <h2>Отправить файлы на телефон</h2>
+      <span id="uploadSummary" class="pill">Готов к отправке</span>
+    </div>
+
+    <div class="folder-box">
+      <div class="folder-label">
+        <span>Папка назначения на телефоне</span>
+        <button type="button" id="refreshFolders" class="btn-ghost">Обновить папки</button>
+      </div>
+      <div id="folderChips" class="chips"></div>
+      <div class="folder-row">
+        <select id="folderSelect" class="folder-select" aria-label="Папка назначения"></select>
+      </div>
+    </div>
+
+    <input id="picker" type="file" multiple style="display:none">
+    <div id="drop" class="drop">
+      <div class="drop-title">Перетащите файлы сюда или нажмите кнопку</div>
+      <div id="dropHint" class="drop-sub">Файлы сохранятся напрямую в выбранную папку на телефоне</div>
+      <button type="button" id="pickBtn" class="btn">Выбрать файлы с ПК</button>
+    </div>
+
+    <div id="queue" class="queue"></div>
+  </div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>Файлы с телефона</h2>
+      <span id="sharedCount" class="pill"></span>
+    </div>
     <div id="files"></div>
   </div>
-  <div class="card">
-    <h2>Отправить файлы на телефон (в Загрузки)</h2>
-    <div id="drop" class="drop">
-      <strong>Нажмите или перетащите файлы сюда</strong><br>
-      <span style="font-size:12px;color:#94A3B8">Сохранятся напрямую в папку Download на телефоне</span>
-      <input id="picker" type="file" multiple style="display:none">
-    </div>
-    <div id="prog" class="prog"><div id="bar" class="bar"></div></div>
-    <div id="status" class="status"></div>
-  </div>
 </div>
+
 <script>
 const shared = __FILES_JSON__;
+let folders = __FOLDERS_JSON__;
+let selectedRelPath = folders.length ? folders[0].relPath : 'Download';
+let totalUploaded = 0;
+let uploadSeq = 0;
+
+// Тема
+const themeBtn = document.getElementById('themeBtn');
+if (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) {
+  document.body.classList.add('light');
+  themeBtn.textContent = 'Тёмная тема';
+}
+themeBtn.addEventListener('click', () => {
+  const isLight = document.body.classList.toggle('light');
+  themeBtn.textContent = isLight ? 'Тёмная тема' : 'Светлая тема';
+});
+
+function fmtBytes(bytes) {
+  if (!bytes || bytes < 1024) return (bytes || 0) + ' Б';
+  const u = ['КБ', 'МБ', 'ГБ'];
+  let v = bytes / 1024, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return (v >= 10 ? v.toFixed(1) : v.toFixed(2)) + ' ' + u[i];
+}
+
+// Папки назначения
+const folderChips = document.getElementById('folderChips');
+const folderSelect = document.getElementById('folderSelect');
+const dropHint = document.getElementById('dropHint');
+
+function currentFolderLabel() {
+  const found = folders.find(f => f.relPath === selectedRelPath);
+  return found ? found.label : selectedRelPath;
+}
+
+function renderFolders() {
+  folderChips.innerHTML = '';
+  folderSelect.innerHTML = '';
+  folders.forEach(f => {
+    const opt = document.createElement('option');
+    opt.value = f.relPath;
+    opt.textContent = f.label;
+    if (f.relPath === selectedRelPath) opt.selected = true;
+    folderSelect.appendChild(opt);
+
+    if (f.isQuick) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chip' + (f.relPath === selectedRelPath ? ' active' : '');
+      chip.textContent = f.label.split(' (')[0];
+      chip.addEventListener('click', () => {
+        selectedRelPath = f.relPath;
+        renderFolders();
+      });
+      folderChips.appendChild(chip);
+    }
+  });
+  dropHint.textContent = 'Сохранится напрямую в: ' + currentFolderLabel();
+}
+
+folderSelect.addEventListener('change', () => {
+  selectedRelPath = folderSelect.value;
+  renderFolders();
+});
+
+document.getElementById('refreshFolders').addEventListener('click', async () => {
+  try {
+    const r = await fetch('/folders', { cache: 'no-store' });
+    const data = await r.json();
+    if (data && data.ok && Array.isArray(data.folders) && data.folders.length) {
+      folders = data.folders;
+      if (!folders.some(f => f.relPath === selectedRelPath)) {
+        selectedRelPath = folders[0].relPath;
+      }
+      renderFolders();
+    }
+  } catch (_) {}
+});
+
+renderFolders();
+
+// Файлы с телефона (Chrome-friendly Blob streaming download + fallback for >250MB)
 const filesEl = document.getElementById('files');
+document.getElementById('sharedCount').textContent = shared.length ? (shared.length + ' шт.') : 'Нет выбранных';
+
 if (!shared.length) {
-  filesEl.innerHTML = '<div class="status">Файлы для скачивания не выбраны — вы можете загружать файлы с ПК на телефон ниже.</div>';
+  filesEl.innerHTML = '<div class="empty">Файлы для скачивания не выбраны — используйте блок выше, чтобы отправить файлы с ПК на телефон.</div>';
 } else {
   shared.forEach(f => {
     const row = document.createElement('div');
     row.className = 'item';
+
+    const top = document.createElement('div');
+    top.className = 'item-top';
+
     const meta = document.createElement('div');
     meta.className = 'meta';
     const n = document.createElement('div'); n.className = 'name'; n.textContent = f.name;
-    const s = document.createElement('div'); s.className = 'size'; s.textContent = f.size;
-    meta.appendChild(n); meta.appendChild(s);
-    const a = document.createElement('a');
-    a.className = 'btn';
-    a.href = '/download/' + f.idx;
-    a.textContent = 'Скачать';
-    row.appendChild(meta); row.appendChild(a);
+    const sub = document.createElement('div'); sub.className = 'sub';
+    const tag = document.createElement('span'); tag.className = 'cat-tag'; tag.textContent = f.cat;
+    const sz = document.createElement('span'); sz.textContent = f.size;
+    sub.appendChild(tag); sub.appendChild(sz);
+    meta.appendChild(n); meta.appendChild(sub);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn';
+    btn.textContent = 'Скачать';
+
+    const dlBarWrap = document.createElement('div');
+    dlBarWrap.className = 'bar-bg';
+    dlBarWrap.style.display = 'none';
+    const dlBar = document.createElement('div');
+    dlBar.className = 'bar-fill';
+    dlBarWrap.appendChild(dlBar);
+
+    btn.addEventListener('click', async () => {
+      // Для очень больших файлов (>250 МБ) отдаём потоком напрямую, чтобы не переполнять RAM вкладки
+      if (f.bytes && f.bytes > 250 * 1024 * 1024) {
+        const a = document.createElement('a');
+        a.href = '/download/' + f.idx;
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+      btn.disabled = true;
+      btn.textContent = 'Загрузка 0%';
+      dlBarWrap.style.display = 'block';
+      dlBar.className = 'bar-fill';
+      dlBar.style.width = '4%';
+      try {
+        const res = await fetch('/download/' + f.idx, { cache: 'no-store' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const total = Number(res.headers.get('Content-Length') || f.bytes || 0);
+        const mime = res.headers.get('Content-Type') || 'application/octet-stream';
+        let blob;
+        if (res.body && res.body.getReader) {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let received = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            if (total > 0) {
+              const pct = Math.min(100, Math.round((received / total) * 100));
+              dlBar.style.width = pct + '%';
+              btn.textContent = 'Загрузка ' + pct + '%';
+            }
+          }
+          blob = new Blob(chunks, { type: mime });
+        } else {
+          blob = await res.blob();
+        }
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = f.name;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        dlBar.style.width = '100%';
+        dlBar.classList.add('done');
+        btn.textContent = 'Скачано ✓';
+        setTimeout(() => { btn.disabled = false; btn.textContent = 'Скачать'; }, 2200);
+      } catch (err) {
+        dlBar.classList.add('err');
+        btn.disabled = false;
+        btn.textContent = 'Повторить';
+      }
+    });
+
+    top.appendChild(meta);
+    top.appendChild(btn);
+    row.appendChild(top);
+    row.appendChild(dlBarWrap);
     filesEl.appendChild(row);
   });
 }
 
+// Загрузка файлов ПК -> телефон (пофайловая очередь с индивидуальным прогрессом)
 const drop = document.getElementById('drop');
 const picker = document.getElementById('picker');
-const prog = document.getElementById('prog');
-const bar = document.getElementById('bar');
-const statusEl = document.getElementById('status');
+const pickBtn = document.getElementById('pickBtn');
+const queueEl = document.getElementById('queue');
+const uploadSummary = document.getElementById('uploadSummary');
 
-drop.onclick = () => picker.click();
-drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
-drop.ondragleave = () => drop.classList.remove('over');
-drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); uploadFiles(e.dataTransfer.files); };
-picker.onchange = () => uploadFiles(picker.files);
-
-async function uploadFiles(list) {
-  if (!list || !list.length) return;
-  prog.style.display = 'block';
-  let done = 0;
-  for (const file of list) {
-    statusEl.textContent = 'Отправка: ' + file.name + ' (' + (done + 1) + '/' + list.length + ')';
-    await new Promise((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open('POST', '/upload?name=' + encodeURIComponent(file.name));
-      xhr.upload.onprogress = e => {
-        if (e.lengthComputable) bar.style.width = Math.round((e.loaded / e.total) * 100) + '%';
-      };
-      xhr.onload = () => xhr.status === 200 ? resolve() : reject(new Error('HTTP ' + xhr.status));
-      xhr.onerror = () => reject(new Error('Ошибка сети'));
-      xhr.send(file);
-    }).catch(err => { statusEl.textContent = 'Ошибка: ' + err.message; });
-    done++;
+pickBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  picker.click();
+});
+drop.addEventListener('click', () => picker.click());
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', e => {
+  e.preventDefault();
+  drop.classList.remove('over');
+  if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+    enqueueFiles(e.dataTransfer.files);
   }
-  bar.style.width = '100%';
-  statusEl.textContent = 'Готово! Отправлено файлов: ' + done + ' (сохранены в Download).';
-  picker.value = '';
+});
+picker.addEventListener('change', () => {
+  if (picker.files && picker.files.length) {
+    enqueueFiles(picker.files);
+    picker.value = '';
+  }
+});
+
+const pendingJobs = [];
+let uploadingNow = false;
+
+function enqueueFiles(fileList) {
+  const targetDir = selectedRelPath;
+  const targetLabel = currentFolderLabel();
+  Array.from(fileList).forEach(file => {
+    uploadSeq++;
+    const card = document.createElement('div');
+    card.className = 'q-card';
+
+    const top = document.createElement('div');
+    top.className = 'q-top';
+    const nameEl = document.createElement('div');
+    nameEl.className = 'q-name';
+    nameEl.textContent = '#' + uploadSeq + ' • ' + file.name;
+    const stateEl = document.createElement('div');
+    stateEl.className = 'q-state sending';
+    stateEl.textContent = 'В очереди...';
+    top.appendChild(nameEl);
+    top.appendChild(stateEl);
+
+    const metaEl = document.createElement('div');
+    metaEl.className = 'q-meta';
+    metaEl.textContent = fmtBytes(file.size) + ' • → ' + targetLabel;
+
+    const barBg = document.createElement('div');
+    barBg.className = 'bar-bg';
+    const barFill = document.createElement('div');
+    barFill.className = 'bar-fill';
+    barBg.appendChild(barFill);
+
+    card.appendChild(top);
+    card.appendChild(metaEl);
+    card.appendChild(barBg);
+
+    queueEl.prepend(card);
+    pendingJobs.push({ file, targetDir, targetLabel, stateEl, barFill, nameEl });
+  });
+  processQueue();
+}
+
+async function processQueue() {
+  if (uploadingNow) return;
+  uploadingNow = true;
+  while (pendingJobs.length > 0) {
+    const job = pendingJobs.shift();
+    uploadSummary.textContent = 'Отправка: ' + job.file.name;
+    job.stateEl.textContent = 'Отправка 0%';
+    job.stateEl.className = 'q-state sending';
+
+    try {
+      const result = await uploadSingleFile(job.file, job.targetDir, (pct) => {
+        job.barFill.style.width = pct + '%';
+        job.stateEl.textContent = pct >= 100 ? 'Сохранение...' : ('Отправка ' + pct + '%');
+      });
+      totalUploaded++;
+      job.barFill.style.width = '100%';
+      job.barFill.classList.add('done');
+      job.stateEl.className = 'q-state done';
+      job.stateEl.textContent = 'Сохранено ✓';
+      if (result && result.name && result.name !== job.file.name) {
+        job.nameEl.textContent += ' → ' + result.name;
+      }
+    } catch (err) {
+      job.barFill.style.width = '100%';
+      job.barFill.classList.add('err');
+      job.stateEl.className = 'q-state err';
+      job.stateEl.textContent = 'Ошибка: ' + (err && err.message ? err.message : 'Сбой сети');
+    }
+  }
+  uploadingNow = false;
+  uploadSummary.textContent = totalUploaded > 0
+    ? ('Отправлено файлов: ' + totalUploaded)
+    : 'Готов к отправке';
+}
+
+function uploadSingleFile(file, targetDir, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const url = '/upload?name=' + encodeURIComponent(file.name) + '&dir=' + encodeURIComponent(targetDir);
+    xhr.open('POST', url, true);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && e.total > 0) {
+        onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) {}
+      if (xhr.status === 200 && data && data.ok === true) {
+        resolve(data);
+      } else {
+        reject(new Error((data && data.error) ? data.error : ('HTTP ' + xhr.status)));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Нет связи с телефоном'));
+    xhr.onabort = () => reject(new Error('Отменено'));
+    xhr.send(file);
+  });
 }
 </script>
 </body>
 </html>''';
-    return template.replaceFirst('__FILES_JSON__', filesJson);
+    return template
+        .replaceFirst('__FILES_JSON__', filesJson)
+        .replaceFirst('__FOLDERS_JSON__', foldersJson);
   }
 
   @override
@@ -11588,7 +13999,7 @@ async function uploadFiles(list) {
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [Color(0xFF0284C7), Color(0xFF6366F1)],
+                  colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
                 ),
                 borderRadius: BorderRadius.circular(26),
               ),
@@ -11673,7 +14084,7 @@ async function uploadFiles(list) {
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      'Оба устройства должны быть в одной сети Wi-Fi.\nБез сжатия и кабелей • Можно также кидать файлы с ПК в Загрузки.',
+                      'Оба устройства должны быть в одной сети Wi-Fi.\nНа странице ПК можно выбрать любую папку на телефоне и следить за прогрессом.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.white.withAlpha(220),
@@ -11684,6 +14095,61 @@ async function uploadFiles(list) {
                 ],
               ),
             ),
+            if (_receivedFiles.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: cardColor,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: const Color(0xFF10B981).withAlpha(90),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.check_circle_rounded,
+                          color: Color(0xFF10B981),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          'Получено с ПК (${_receivedFiles.length})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    ..._receivedFiles.map(
+                      (r) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        leading: const Icon(
+                          Icons.file_download_done_rounded,
+                          color: Color(0xFF10B981),
+                        ),
+                        title: Text(
+                          r.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Text(
+                          '${r.folderLabel} • ${formatBytes(r.bytes)} • ${r.timeStr}',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(16),
@@ -11706,7 +14172,7 @@ async function uploadFiles(list) {
                   const SizedBox(height: 6),
                   if (_sharedFiles.isEmpty)
                     Text(
-                      'Файлы, загруженные через браузер ПК, сразу появятся в папке Загрузки.',
+                      'Откройте ссылку выше в браузере на ПК, выберите папку назначения и перетащите нужные файлы.',
                       style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                     )
                   else
@@ -11788,7 +14254,7 @@ async function uploadFiles(list) {
 }
 
 /* =========================================================================
-   14. «ВРЕМЕННАЯ ШКАЛА» (ПОИСК ФАЙЛОВ ПО ДНЮ, А НЕ ПО ИМЕНИ)
+   14. «ВРЕМЕННАЯ ШКАЛА» (ДИЗАЙНЕРСКИЙ КАЛЕНДАРЬ + МУЛЬТИВЫБОР И WI-FI)
    ========================================================================= */
 
 class TimelineScreen extends StatefulWidget {
@@ -11798,6 +14264,9 @@ class TimelineScreen extends StatefulWidget {
   final Future<void> Function(ExplorerItem item, List<ExplorerItem> contextItems)
       onTapItem;
   final Future<void> Function(ExplorerItem item) onMenuItem;
+  final Future<void> Function(List<ExplorerItem> items)? onSendWifi;
+  final Future<void> Function(List<ExplorerItem> items)? onShareMultiple;
+  final Future<bool> Function(List<ExplorerItem> items)? onDeleteMultiple;
 
   const TimelineScreen({
     super.key,
@@ -11806,6 +14275,9 @@ class TimelineScreen extends StatefulWidget {
     required this.formatReadablePath,
     required this.onTapItem,
     required this.onMenuItem,
+    this.onSendWifi,
+    this.onShareMultiple,
+    this.onDeleteMultiple,
   });
 
   @override
@@ -11815,8 +14287,12 @@ class TimelineScreen extends StatefulWidget {
 class _TimelineScreenState extends State<TimelineScreen> {
   String _filter = 'all';
   DateTime? _pickedDay;
+  late List<ExplorerItem> _allFiles;
+  final Set<String> _selectedPaths = {};
 
-  static const _monthsRu = [
+  bool get _isSelecting => _selectedPaths.isNotEmpty;
+
+  static const _monthsGenitiveRu = [
     'января',
     'февраля',
     'марта',
@@ -11831,6 +14307,21 @@ class _TimelineScreenState extends State<TimelineScreen> {
     'декабря',
   ];
 
+  static const _monthsNominativeRu = [
+    'Январь',
+    'Февраль',
+    'Март',
+    'Апрель',
+    'Май',
+    'Июнь',
+    'Июль',
+    'Август',
+    'Сентябрь',
+    'Октябрь',
+    'Ноябрь',
+    'Декабрь',
+  ];
+
   static const _weekdaysRu = [
     'Пн',
     'Вт',
@@ -11841,64 +14332,413 @@ class _TimelineScreenState extends State<TimelineScreen> {
     'Вс',
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    _allFiles = List<ExplorerItem>.from(widget.files);
+  }
+
   DateTime _dayOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
 
   String _formatDayHeading(DateTime day) {
     final now = _dayOnly(DateTime.now());
     final diff = now.difference(day).inDays;
     final wd = _weekdaysRu[(day.weekday - 1).clamp(0, 6)];
-    final base = '${day.day} ${_monthsRu[day.month - 1]} ${day.year} • $wd';
+    final base = '${day.day} ${_monthsGenitiveRu[day.month - 1]} ${day.year} • $wd';
     if (diff == 0) return 'Сегодня • $base';
     if (diff == 1) return 'Вчера • $base';
     return base;
   }
 
+  bool _matchesCategoryFilter(ExplorerItem f) {
+    switch (_filter) {
+      case 'image':
+        return f.category == FileCategory.image;
+      case 'video':
+        return f.category == FileCategory.video;
+      case 'doc':
+        return f.category == FileCategory.doc;
+      case 'audio':
+        return f.category == FileCategory.audio;
+      case 'downloads':
+        return f.path.toLowerCase().contains('/download/');
+      default:
+        return true;
+    }
+  }
+
   List<ExplorerItem> get _filteredFiles {
-    final list = widget.files.where((f) {
+    final list = _allFiles.where((f) {
       if (_pickedDay != null && _dayOnly(f.modified) != _pickedDay) {
         return false;
       }
-      switch (_filter) {
-        case 'image':
-          return f.category == FileCategory.image;
-        case 'video':
-          return f.category == FileCategory.video;
-        case 'doc':
-          return f.category == FileCategory.doc;
-        case 'audio':
-          return f.category == FileCategory.audio;
-        case 'downloads':
-          return f.path.toLowerCase().contains('/download/');
-        default:
-          return true;
-      }
+      return _matchesCategoryFilter(f);
     }).toList();
     list.sort((a, b) => b.modified.compareTo(a.modified));
     return list;
   }
 
-  Future<void> _pickCalendarDate() async {
-    final now = DateTime.now();
-    DateTime first = DateTime(now.year - 5, 1, 1);
-    if (widget.files.isNotEmpty) {
-      DateTime minDt = widget.files.first.modified;
-      for (final f in widget.files) {
-        if (f.modified.isBefore(minDt)) minDt = f.modified;
+  List<ExplorerItem> _selectedItems() {
+    return _allFiles.where((f) => _selectedPaths.contains(f.path)).toList();
+  }
+
+  void _toggleSelect(ExplorerItem item) {
+    setState(() {
+      if (_selectedPaths.contains(item.path)) {
+        _selectedPaths.remove(item.path);
+      } else {
+        _selectedPaths.add(item.path);
       }
-      if (minDt.isBefore(first)) first = minDt;
+    });
+  }
+
+  void _clearSelection() {
+    setState(() => _selectedPaths.clear());
+  }
+
+  Color _dotColorForCategory(FileCategory cat) {
+    switch (cat) {
+      case FileCategory.image:
+        return const Color(0xFFF43F5E);
+      case FileCategory.video:
+        return const Color(0xFF8B5CF6);
+      case FileCategory.doc:
+        return const Color(0xFF3B82F6);
+      case FileCategory.audio:
+        return const Color(0xFF10B981);
+      case FileCategory.archive:
+      case FileCategory.apk:
+      case FileCategory.folder:
+      case FileCategory.junk:
+      case FileCategory.other:
+        return const Color(0xFFF59E0B);
     }
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _pickedDay ?? now,
-      firstDate: first,
-      lastDate: now.add(const Duration(days: 1)),
-      helpText: 'Выберите день',
-      cancelText: 'Отмена',
-      confirmText: 'Показать день',
+  }
+
+  Future<void> _showDesignerCalendar() async {
+    final now = _dayOnly(DateTime.now());
+    DateTime displayedMonth = DateTime(
+      (_pickedDay ?? now).year,
+      (_pickedDay ?? now).month,
+      1,
     );
-    if (picked != null && mounted) {
-      setState(() => _pickedDay = _dayOnly(picked));
+
+    // Карта цветов категорий файлов по дням (с учётом активного фильтра)
+    final dotsByDay = <DateTime, List<Color>>{};
+    final countByDay = <DateTime, int>{};
+    for (final f in _allFiles) {
+      if (!_matchesCategoryFilter(f)) continue;
+      final d = _dayOnly(f.modified);
+      countByDay[d] = (countByDay[d] ?? 0) + 1;
+      final list = dotsByDay.putIfAbsent(d, () => <Color>[]);
+      final c = _dotColorForCategory(f.category);
+      if (!list.contains(c) && list.length < 4) {
+        list.add(c);
+      }
     }
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final daysInMonth =
+                DateTime(displayedMonth.year, displayedMonth.month + 1, 0).day;
+            final firstWeekday = displayedMonth.weekday; // 1 = Пн .. 7 = Вс
+            final leadingBlanks = firstWeekday - 1;
+            final totalCells = leadingBlanks + daysInMonth;
+            final rows = (totalCells / 7).ceil();
+
+            void shiftMonth(int delta) {
+              setSheetState(() {
+                displayedMonth = DateTime(
+                  displayedMonth.year,
+                  displayedMonth.month + delta,
+                  1,
+                );
+              });
+            }
+
+            return SafeArea(
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                decoration: BoxDecoration(
+                  color: isDark ? const Color(0xFF151B28) : Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withAlpha(65),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Яркий дизайнерский градиентный заголовок
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [Color(0xFF4F46E5), Color(0xFF0EA5E9)],
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            width: 38,
+                            height: 4,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(120),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              IconButton(
+                                onPressed: () => shiftMonth(-1),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.white.withAlpha(32),
+                                ),
+                                icon: const Icon(
+                                  Icons.chevron_left_rounded,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      '${_monthsNominativeRu[displayedMonth.month - 1]} ${displayedMonth.year}',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Выберите день с файлами',
+                                      style: TextStyle(
+                                        color: Colors.white.withAlpha(215),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: () => shiftMonth(1),
+                                style: IconButton.styleFrom(
+                                  backgroundColor: Colors.white.withAlpha(32),
+                                ),
+                                icon: const Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Дни недели
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+                      child: Row(
+                        children: List.generate(7, (idx) {
+                          final isWeekend = idx >= 5;
+                          return Expanded(
+                            child: Center(
+                              child: Text(
+                                _weekdaysRu[idx],
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: isWeekend
+                                      ? const Color(0xFFF43F5E)
+                                      : Colors.grey.shade500,
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ),
+
+                    // Сетка чисел с цветными точками категорий
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 2, 12, 12),
+                      child: GridView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: rows * 7,
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 7,
+                          mainAxisSpacing: 6,
+                          crossAxisSpacing: 4,
+                          childAspectRatio: 0.94,
+                        ),
+                        itemBuilder: (_, cellIndex) {
+                          final dayNum = cellIndex - leadingBlanks + 1;
+                          if (dayNum < 1 || dayNum > daysInMonth) {
+                            return const SizedBox.shrink();
+                          }
+                          final cellDate = DateTime(
+                            displayedMonth.year,
+                            displayedMonth.month,
+                            dayNum,
+                          );
+                          final isSelected = _pickedDay != null &&
+                              _dayOnly(_pickedDay!) == cellDate;
+                          final isToday = cellDate == now;
+                          final dots = dotsByDay[cellDate] ?? const <Color>[];
+                          final hasFiles = (countByDay[cellDate] ?? 0) > 0;
+                          final isWeekend = cellDate.weekday >= 6;
+
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () {
+                              setState(() => _pickedDay = cellDate);
+                              Navigator.pop(ctx);
+                            },
+                            child: Container(
+                              decoration: BoxDecoration(
+                                gradient: isSelected
+                                    ? const LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: [
+                                          Color(0xFF4F46E5),
+                                          Color(0xFF0EA5E9),
+                                        ],
+                                      )
+                                    : null,
+                                color: isSelected
+                                    ? null
+                                    : hasFiles
+                                        ? const Color(0xFF6366F1)
+                                            .withAlpha(isDark ? 24 : 14)
+                                        : Colors.transparent,
+                                borderRadius: BorderRadius.circular(14),
+                                border: isToday && !isSelected
+                                    ? Border.all(
+                                        color: const Color(0xFF6366F1),
+                                        width: 1.6,
+                                      )
+                                    : null,
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    '$dayNum',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: isSelected || isToday || hasFiles
+                                          ? FontWeight.w800
+                                          : FontWeight.w500,
+                                      color: isSelected
+                                          ? Colors.white
+                                          : isWeekend && !hasFiles
+                                              ? const Color(0xFFF43F5E)
+                                                  .withAlpha(185)
+                                              : hasFiles
+                                                  ? null
+                                                  : Colors.grey.shade500,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  SizedBox(
+                                    height: 5,
+                                    child: dots.isEmpty
+                                        ? null
+                                        : Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.center,
+                                            children: dots
+                                                .map(
+                                                  (c) => Container(
+                                                    width: 5,
+                                                    height: 5,
+                                                    margin: const EdgeInsets
+                                                        .symmetric(horizontal: 1),
+                                                    decoration: BoxDecoration(
+                                                      color: isSelected
+                                                          ? Colors.white
+                                                          : c,
+                                                      shape: BoxShape.circle,
+                                                    ),
+                                                  ),
+                                                )
+                                                .toList(),
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+
+                    // Нижняя строка действий: Сегодня + Сбросить
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                      child: Row(
+                        children: [
+                          TextButton.icon(
+                            onPressed: () {
+                              setSheetState(() {
+                                displayedMonth = DateTime(now.year, now.month, 1);
+                              });
+                              setState(() => _pickedDay = now);
+                              Navigator.pop(ctx);
+                            },
+                            icon: const Icon(Icons.today_rounded, size: 17),
+                            label: const Text(
+                              'Сегодня',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const Spacer(),
+                          if (_pickedDay != null)
+                            TextButton(
+                              onPressed: () {
+                                setState(() => _pickedDay = null);
+                                Navigator.pop(ctx);
+                              },
+                              child: const Text(
+                                'Все дни',
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('Закрыть'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   @override
@@ -11922,276 +14762,473 @@ class _TimelineScreenState extends State<TimelineScreen> {
       ('audio', 'Аудио'),
     ];
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Временная шкала',
-          style: TextStyle(fontWeight: FontWeight.w900),
-        ),
-        actions: [
-          if (_pickedDay != null)
-            IconButton(
-              onPressed: () => setState(() => _pickedDay = null),
-              icon: const Icon(Icons.event_busy_rounded),
-              tooltip: 'Сбросить дату',
-            ),
-          IconButton(
-            onPressed: _pickCalendarDate,
-            icon: const Icon(Icons.calendar_month_rounded),
-            tooltip: 'Выбрать день в календаре',
+    final allVisibleSelected =
+        items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
+
+    return PopScope(
+      canPop: !_isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelecting) {
+          _clearSelection();
+        }
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          leading: _isSelecting
+              ? IconButton(
+                  onPressed: _clearSelection,
+                  icon: const Icon(Icons.close_rounded),
+                )
+              : null,
+          title: Text(
+            _isSelecting
+                ? 'Выбрано: ${_selectedPaths.length}'
+                : 'Временная шкала',
+            style: const TextStyle(fontWeight: FontWeight.w900),
           ),
-        ],
-      ),
-      body: Column(
-        children: [
-          SizedBox(
-            height: 46,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              itemCount: chips.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final (key, label) = chips[i];
-                final selected = _filter == key;
-                return ChoiceChip(
-                  label: Text(
-                    label,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12.5,
-                      color: selected ? Colors.white : null,
-                    ),
-                  ),
-                  selected: selected,
-                  selectedColor: const Color(0xFF6366F1),
-                  onSelected: (_) => setState(() => _filter = key),
-                );
-              },
-            ),
-          ),
-          if (_pickedDay != null)
-            Container(
-              margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6366F1).withAlpha(24),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: const Color(0xFF6366F1).withAlpha(90),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.event_rounded,
-                    color: Color(0xFF6366F1),
-                    size: 18,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      _formatDayHeading(_pickedDay!),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
+          actions: _isSelecting
+              ? [
                   TextButton(
-                    onPressed: () => setState(() => _pickedDay = null),
-                    child: const Text('Показать все дни'),
+                    onPressed: () {
+                      setState(() {
+                        if (allVisibleSelected) {
+                          for (final e in items) {
+                            _selectedPaths.remove(e.path);
+                          }
+                        } else {
+                          for (final e in items) {
+                            _selectedPaths.add(e.path);
+                          }
+                        }
+                      });
+                    },
+                    child: Text(
+                      allVisibleSelected ? 'Снять всё' : 'Выбрать всё',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ]
+              : [
+                  if (_pickedDay != null)
+                    IconButton(
+                      onPressed: () => setState(() => _pickedDay = null),
+                      icon: const Icon(Icons.event_busy_rounded),
+                      tooltip: 'Сбросить дату',
+                    ),
+                  IconButton(
+                    onPressed: _showDesignerCalendar,
+                    icon: const Icon(Icons.calendar_month_rounded),
+                    tooltip: 'Открыть календарь',
                   ),
                 ],
-              ),
-            ),
-          Expanded(
-            child: days.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.calendar_today_rounded,
-                            size: 52,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _pickedDay != null
-                                ? 'За выбранный день файлов не найдено'
-                                : 'Файлы для отображения не найдены',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.grey.shade500,
-                            ),
-                          ),
-                          if (_pickedDay != null) ...[
-                            const SizedBox(height: 12),
-                            FilledButton.tonal(
-                              onPressed: () => setState(() => _pickedDay = null),
-                              child: const Text('Показать все дни'),
-                            ),
-                          ],
-                        ],
+        ),
+        body: Column(
+          children: [
+            SizedBox(
+              height: 46,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                itemCount: chips.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final (key, label) = chips[i];
+                  final selected = _filter == key;
+                  return ChoiceChip(
+                    label: Text(
+                      label,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.5,
+                        color: selected ? Colors.white : null,
                       ),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 28),
-                    itemCount: days.length,
-                    itemBuilder: (_, idx) {
-                      final day = days[idx];
-                      final dayItems = grouped[day]!;
-                      final dayBytes = dayItems.fold<int>(
-                        0,
-                        (sum, e) => sum + e.sizeBytes,
-                      );
+                    selected: selected,
+                    selectedColor: const Color(0xFF6366F1),
+                    onSelected: (_) => setState(() => _filter = key),
+                  );
+                },
+              ),
+            ),
+            if (_pickedDay != null)
+              Container(
+                margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6366F1).withAlpha(24),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0xFF6366F1).withAlpha(90),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.event_rounded,
+                      color: Color(0xFF6366F1),
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _formatDayHeading(_pickedDay!),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => setState(() => _pickedDay = null),
+                      child: const Text('Все дни'),
+                    ),
+                  ],
+                ),
+              ),
+            Expanded(
+              child: days.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.calendar_today_rounded,
+                              size: 52,
+                              color: Colors.grey.shade400,
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _pickedDay != null
+                                  ? 'За выбранный день файлов не найдено'
+                                  : 'Файлы для отображения не найдены',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                            if (_pickedDay != null) ...[
+                              const SizedBox(height: 12),
+                              FilledButton.tonal(
+                                onPressed: () => setState(() => _pickedDay = null),
+                                child: const Text('Показать все дни'),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: EdgeInsets.fromLTRB(
+                        14,
+                        6,
+                        14,
+                        _isSelecting ? 96 : 28,
+                      ),
+                      itemCount: days.length,
+                      itemBuilder: (_, idx) {
+                        final day = days[idx];
+                        final dayItems = grouped[day]!;
+                        final dayBytes = dayItems.fold<int>(
+                          0,
+                          (sum, e) => sum + e.sizeBytes,
+                        );
 
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.fromLTRB(2, 14, 2, 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _formatDayHeading(day),
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  '${pluralize(dayItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(dayBytes)}',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: Colors.grey.shade500,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          GridView.builder(
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              crossAxisSpacing: 8,
-                              mainAxisSpacing: 8,
-                              childAspectRatio: 0.88,
-                            ),
-                            itemCount: dayItems.length,
-                            itemBuilder: (_, i) {
-                              final item = dayItems[i];
-                              final pal = widget.colorForItem(item);
-                              return GestureDetector(
-                                onTap: () => widget.onTapItem(item, dayItems),
-                                onLongPress: () => widget.onMenuItem(item),
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: isDark
-                                        ? const Color(0xFF161B26)
-                                        : Colors.white,
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color: Colors.grey.withAlpha(35),
-                                    ),
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      FileThumbnailWidget(
-                                        item: item,
-                                        palette: pal,
-                                        size: 130,
-                                        borderRadius: 0,
-                                        fill: true,
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(2, 14, 2, 8),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _formatDayHeading(day),
+                                      style: const TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w900,
                                       ),
-                                      if (item.category == FileCategory.video)
-                                        Center(
-                                          child: Container(
-                                            width: 34,
-                                            height: 34,
-                                            decoration: BoxDecoration(
-                                              color: Colors.black.withAlpha(140),
-                                              shape: BoxShape.circle,
-                                            ),
-                                            child: const Icon(
-                                              Icons.play_arrow_rounded,
-                                              color: Colors.white,
-                                              size: 22,
-                                            ),
-                                          ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${pluralize(dayItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(dayBytes)}',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.grey.shade500,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            GridView.builder(
+                              shrinkWrap: true,
+                              physics: const NeverScrollableScrollPhysics(),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 3,
+                                crossAxisSpacing: 8,
+                                mainAxisSpacing: 8,
+                                childAspectRatio: 0.88,
+                              ),
+                              itemCount: dayItems.length,
+                              itemBuilder: (_, i) {
+                                final item = dayItems[i];
+                                final pal = widget.colorForItem(item);
+                                final isSelected =
+                                    _selectedPaths.contains(item.path);
+                                return GestureDetector(
+                                  onTap: () {
+                                    if (_isSelecting) {
+                                      _toggleSelect(item);
+                                    } else {
+                                      widget.onTapItem(item, dayItems);
+                                    }
+                                  },
+                                  onLongPress: () => _toggleSelect(item),
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 140),
+                                    decoration: BoxDecoration(
+                                      color: isDark
+                                          ? const Color(0xFF161B26)
+                                          : Colors.white,
+                                      borderRadius: BorderRadius.circular(16),
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFF6366F1)
+                                            : Colors.grey.withAlpha(35),
+                                        width: isSelected ? 2.6 : 1,
+                                      ),
+                                    ),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: Stack(
+                                      fit: StackFit.expand,
+                                      children: [
+                                        FileThumbnailWidget(
+                                          item: item,
+                                          palette: pal,
+                                          size: 130,
+                                          borderRadius: 0,
+                                          fill: true,
                                         ),
-                                      Positioned(
-                                        left: 0,
-                                        right: 0,
-                                        bottom: 0,
-                                        child: Container(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            6,
-                                            14,
-                                            6,
-                                            5,
+                                        if (isSelected)
+                                          Container(
+                                            color: const Color(0xFF6366F1)
+                                                .withAlpha(55),
                                           ),
-                                          decoration: BoxDecoration(
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topCenter,
-                                              end: Alignment.bottomCenter,
-                                              colors: [
-                                                Colors.transparent,
-                                                Colors.black.withAlpha(195),
+                                        if (item.category == FileCategory.video)
+                                          Center(
+                                            child: Container(
+                                              width: 34,
+                                              height: 34,
+                                              decoration: BoxDecoration(
+                                                color: Colors.black.withAlpha(140),
+                                                shape: BoxShape.circle,
+                                              ),
+                                              child: const Icon(
+                                                Icons.play_arrow_rounded,
+                                                color: Colors.white,
+                                                size: 22,
+                                              ),
+                                            ),
+                                          ),
+                                        if (_isSelecting)
+                                          Positioned(
+                                            top: 6,
+                                            right: 6,
+                                            child: Container(
+                                              width: 24,
+                                              height: 24,
+                                              decoration: BoxDecoration(
+                                                color: isSelected
+                                                    ? const Color(0xFF6366F1)
+                                                    : Colors.black.withAlpha(120),
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: Colors.white,
+                                                  width: 1.8,
+                                                ),
+                                              ),
+                                              child: isSelected
+                                                  ? const Icon(
+                                                      Icons.check_rounded,
+                                                      color: Colors.white,
+                                                      size: 15,
+                                                    )
+                                                  : null,
+                                            ),
+                                          ),
+                                        Positioned(
+                                          left: 0,
+                                          right: 0,
+                                          bottom: 0,
+                                          child: Container(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              6,
+                                              14,
+                                              6,
+                                              5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  Colors.transparent,
+                                                  Colors.black.withAlpha(195),
+                                                ],
+                                              ),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  item.name,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  formatBytes(item.sizeBytes),
+                                                  style: const TextStyle(
+                                                    color: Colors.white70,
+                                                    fontSize: 9.5,
+                                                  ),
+                                                ),
                                               ],
                                             ),
                                           ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Text(
-                                                item.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w800,
-                                                ),
-                                              ),
-                                              Text(
-                                                formatBytes(item.sizeBytes),
-                                                style: const TextStyle(
-                                                  color: Colors.white70,
-                                                  fontSize: 9.5,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                      );
-                    },
+                                );
+                              },
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: _isSelecting
+            ? SafeArea(
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1B2333) : Colors.white,
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: const Color(0xFF6366F1).withAlpha(110),
+                      width: 1.4,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF6366F1).withAlpha(40),
+                        blurRadius: 16,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
                   ),
-          ),
-        ],
+                  child: Row(
+                    children: [
+                      if (widget.onSendWifi != null)
+                        Expanded(
+                          flex: 2,
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onSendWifi!(selected);
+                              if (mounted) _clearSelection();
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0EA5E9),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(Icons.wifi_tethering_rounded, size: 19),
+                            label: const Text(
+                              'По Wi-Fi',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      if (widget.onShareMultiple != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onShareMultiple!(selected);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.share_rounded,
+                              color: Color(0xFF10B981),
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (widget.onDeleteMultiple != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              final deletedPaths =
+                                  selected.map((e) => e.path).toSet();
+                              await widget.onDeleteMultiple!(selected);
+                              if (!mounted) return;
+                              setState(() {
+                                _allFiles.removeWhere(
+                                  (f) =>
+                                      deletedPaths.contains(f.path) &&
+                                      !File(f.path).existsSync(),
+                                );
+                                _selectedPaths.clear();
+                              });
+                            },
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.delete_outline_rounded,
+                              color: Color(0xFFE11D48),
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              )
+            : null,
       ),
     );
   }
