@@ -2180,7 +2180,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final daysFile = File('$dir/provodnik_trash_days.txt');
       if (await daysFile.exists()) {
         final parsed = int.tryParse((await daysFile.readAsString()).trim());
-        if (parsed == 7 || parsed == 14 || parsed == 30) {
+        if (parsed != null && (parsed == 7 || parsed == 14 || parsed == 30)) {
           _trashRetentionDays = parsed;
         }
       }
