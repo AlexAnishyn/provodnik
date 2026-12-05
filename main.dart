@@ -3112,7 +3112,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         } else if (item.extension == 'zip') {
           await _showZipInspectorSheet(item);
         } else if (item.category == FileCategory.image) {
-          await _openImageGallery(item, [item]);
+          await _openPhotoGallery(item, [item]);
         } else if (item.category == FileCategory.audio) {
           await _playAudioItem(item, playlist: [item]);
         } else {
@@ -3424,7 +3424,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           _customFolderColors,
         );
         _indexedFiles.removeWhere((e) => isRemoved(e.path));
-        _downloadItems.removeWhere((e) => isRemoved(e.path));
+        _recentDownloads.removeWhere((e) => isRemoved(e.path));
         _cleanupCandidates.removeWhere((e) => isRemoved(e.path));
         _selectedPaths.removeWhere(isRemoved);
         _selectedCleanupPaths.removeWhere(isRemoved);
@@ -4476,8 +4476,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final p = await NativeBridge.getExtractProgress();
       if (!dialogOpen || dialogSetState == null) return;
       final newPct = (p['percent'] as num?)?.toInt() ?? pct;
-      final newDone = (p['done'] as num?)?.toInt() ?? doneCount;
-      final newTotal = (p['total'] as num?)?.toInt() ?? totalCount;
+      final newDone = ((p['done'] ?? p['extractedCount']) as num?)?.toInt() ?? doneCount;
+      final newTotal = ((p['total'] ?? p['totalCount']) as num?)?.toInt() ?? totalCount;
       final newFile = (p['currentFile'] as String?) ?? '';
       dialogSetState!(() {
         pct = newPct;
