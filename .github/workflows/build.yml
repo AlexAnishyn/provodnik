@@ -90,6 +90,9 @@ jobs:
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <uses-permission android:name="android.permission.USE_BIOMETRIC" />
               <uses-permission android:name="android.permission.USE_FINGERPRINT" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
           """)
           manifest = manifest.replace("<application", permissions + "\n    <application", 1)
           manifest = re.sub(
@@ -197,14 +200,18 @@ jobs:
               import android.Manifest
               import android.content.ClipData
               import android.content.ComponentName
+              import android.content.Context
               import android.content.Intent
               import android.content.pm.PackageManager
               import android.graphics.Bitmap
               import android.graphics.Canvas
               import android.graphics.Color
+              import android.graphics.Matrix
+              import android.graphics.SurfaceTexture
               import android.graphics.pdf.PdfRenderer
               import android.hardware.biometrics.BiometricManager
               import android.hardware.biometrics.BiometricPrompt
+              import android.media.AudioAttributes
               import android.media.MediaMetadataRetriever
               import android.media.MediaPlayer
               import android.media.MediaScannerConnection
@@ -215,13 +222,22 @@ jobs:
               import android.os.ParcelFileDescriptor
               import android.os.StatFs
               import android.provider.Settings
+              import android.view.Gravity
+              import android.view.Surface
+              import android.view.TextureView
+              import android.view.View
               import android.webkit.MimeTypeMap
+              import android.widget.FrameLayout
               import androidx.core.app.ActivityCompat
               import androidx.core.content.ContextCompat
               import androidx.core.content.FileProvider
               import io.flutter.embedding.android.FlutterActivity
               import io.flutter.embedding.engine.FlutterEngine
+              import io.flutter.plugin.common.BinaryMessenger
               import io.flutter.plugin.common.MethodChannel
+              import io.flutter.plugin.common.StandardMessageCodec
+              import io.flutter.plugin.platform.PlatformView
+              import io.flutter.plugin.platform.PlatformViewFactory
               import java.io.BufferedInputStream
               import java.io.BufferedOutputStream
               import java.io.ByteArrayOutputStream
@@ -240,17 +256,25 @@ jobs:
 
               class MainActivity : FlutterActivity() {
                   private val CHANNEL = "com.provodnik.app/native"
+                  private val VIDEO_VIEW_TYPE = "com.provodnik.app/video_player"
                   private val thumbExecutor = Executors.newFixedThreadPool(3)
                   private val hashExecutor = Executors.newFixedThreadPool(2)
                   private val ioExecutor = Executors.newFixedThreadPool(2)
+                  private val audioExecutor = Executors.newSingleThreadExecutor()
 
-                  private val audioLock = Any()
                   private var mediaPlayer: MediaPlayer? = null
-                  private var currentAudioPath: String? = null
-                  private var audioCompleted: Boolean = false
+                  @Volatile private var currentAudioPath: String? = null
+                  @Volatile private var audioPrepared: Boolean = false
+                  @Volatile private var audioCompleted: Boolean = false
+                  @Volatile private var audioDurationMs: Int = 0
+                  @Volatile private var audioGeneration: Long = 0L
 
                   override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
                       super.configureFlutterEngine(flutterEngine)
+                      flutterEngine.platformViewsController.registry.registerViewFactory(
+                          VIDEO_VIEW_TYPE,
+                          VideoPlayerViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+                      )
                       MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
                           when (call.method) {
                               "hasStoragePermission" -> {
@@ -464,25 +488,26 @@ jobs:
                                       result.success(mapOf("ok" to false))
                                       return@setMethodCallHandler
                                   }
-                                  result.success(playAudioInternal(path))
+                                  playAudioAsync(path, result)
                               }
 
                               "audioPause" -> {
-                                  synchronized(audioLock) {
+                                  audioExecutor.execute {
                                       try {
-                                          if (mediaPlayer?.isPlaying == true) {
-                                              mediaPlayer?.pause()
+                                          val mp = mediaPlayer
+                                          if (mp != null && audioPrepared && mp.isPlaying) {
+                                              mp.pause()
                                           }
                                       } catch (_: Exception) {}
+                                      runOnUiThread { result.success(true) }
                                   }
-                                  result.success(true)
                               }
 
                               "audioResume" -> {
-                                  synchronized(audioLock) {
+                                  audioExecutor.execute {
                                       try {
                                           val mp = mediaPlayer
-                                          if (mp != null && !mp.isPlaying) {
+                                          if (mp != null && audioPrepared && !mp.isPlaying) {
                                               if (audioCompleted) {
                                                   mp.seekTo(0)
                                                   audioCompleted = false
@@ -490,30 +515,36 @@ jobs:
                                               mp.start()
                                           }
                                       } catch (_: Exception) {}
+                                      runOnUiThread { result.success(true) }
                                   }
-                                  result.success(true)
                               }
 
                               "audioSeek" -> {
                                   val pos = call.argument<Int>("positionMs") ?: 0
-                                  synchronized(audioLock) {
+                                  audioExecutor.execute {
                                       try {
-                                          mediaPlayer?.seekTo(pos.coerceAtLeast(0))
-                                          audioCompleted = false
+                                          val mp = mediaPlayer
+                                          if (mp != null && audioPrepared) {
+                                              mp.seekTo(pos.coerceAtLeast(0))
+                                              audioCompleted = false
+                                          }
                                       } catch (_: Exception) {}
+                                      runOnUiThread { result.success(true) }
                                   }
-                                  result.success(true)
                               }
 
                               "audioStop" -> {
-                                  stopAudioInternal()
-                                  result.success(true)
+                                  audioGeneration++
+                                  audioExecutor.execute {
+                                      releaseAudioOnExecutor()
+                                      runOnUiThread { result.success(true) }
+                                  }
                               }
 
                               "audioStatus" -> {
-                                  val status = synchronized(audioLock) {
+                                  audioExecutor.execute {
                                       val mp = mediaPlayer
-                                      if (mp == null) {
+                                      val status = if (mp == null) {
                                           mapOf(
                                               "active" to false,
                                               "isPlaying" to false,
@@ -521,8 +552,16 @@ jobs:
                                               "durationMs" to 0,
                                               "path" to ""
                                           )
+                                      } else if (!audioPrepared) {
+                                          mapOf(
+                                              "active" to true,
+                                              "isPlaying" to false,
+                                              "positionMs" to 0,
+                                              "durationMs" to audioDurationMs,
+                                              "path" to (currentAudioPath ?: "")
+                                          )
                                       } else {
-                                          val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                                          val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { audioDurationMs }
                                           val pos = try {
                                               if (audioCompleted) dur else mp.currentPosition.coerceAtLeast(0)
                                           } catch (_: Exception) { 0 }
@@ -535,8 +574,8 @@ jobs:
                                               "path" to (currentAudioPath ?: "")
                                           )
                                       }
+                                      runOnUiThread { result.success(status) }
                                   }
-                                  result.success(status)
                               }
 
                               "getThumbnail" -> {
@@ -823,55 +862,115 @@ jobs:
                       }
                   }
 
-                  private fun playAudioInternal(path: String): Map<String, Any> {
-                      return synchronized(audioLock) {
+                  private fun playAudioAsync(path: String, result: MethodChannel.Result) {
+                      val gen = ++audioGeneration
+                      val replied = AtomicBoolean(false)
+                      fun replyOnce(payload: Map<String, Any>) {
+                          if (replied.compareAndSet(false, true)) {
+                              runOnUiThread { result.success(payload) }
+                          }
+                      }
+
+                      audioExecutor.execute {
                           try {
                               val file = File(path)
                               if (!file.exists() || !file.isFile) {
-                                  mapOf("ok" to false)
-                              } else {
-                                  stopAudioLocked()
-                                  val mp = MediaPlayer()
+                                  replyOnce(mapOf("ok" to false))
+                                  return@execute
+                              }
+                              releaseAudioOnExecutor()
+                              if (gen != audioGeneration) {
+                                  replyOnce(mapOf("ok" to false))
+                                  return@execute
+                              }
+
+                              val mp = MediaPlayer()
+                              mp.setAudioAttributes(
+                                  AudioAttributes.Builder()
+                                      .setUsage(AudioAttributes.USAGE_MEDIA)
+                                      .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                                      .build()
+                              )
+                              try {
+                                  FileInputStream(file).use { fis ->
+                                      mp.setDataSource(fis.fd)
+                                  }
+                              } catch (_: Exception) {
+                                  mp.reset()
                                   mp.setDataSource(path)
-                                  mp.prepare()
-                                  mp.setOnCompletionListener {
-                                      synchronized(audioLock) {
-                                          audioCompleted = true
+                              }
+
+                              mp.setOnPreparedListener { player ->
+                                  audioExecutor.execute {
+                                      if (gen != audioGeneration || mediaPlayer !== player) {
+                                          try { player.release() } catch (_: Exception) {}
+                                          replyOnce(mapOf("ok" to false))
+                                          return@execute
+                                      }
+                                      try {
+                                          audioPrepared = true
+                                          audioCompleted = false
+                                          audioDurationMs = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                                          player.start()
+                                          replyOnce(
+                                              mapOf(
+                                                  "ok" to true,
+                                                  "durationMs" to audioDurationMs,
+                                                  "path" to path
+                                              )
+                                          )
+                                      } catch (_: Exception) {
+                                          releaseAudioOnExecutor()
+                                          replyOnce(mapOf("ok" to false))
                                       }
                                   }
-                                  mp.start()
-                                  mediaPlayer = mp
-                                  currentAudioPath = path
-                                  audioCompleted = false
-                                  mapOf(
-                                      "ok" to true,
-                                      "durationMs" to mp.duration.coerceAtLeast(0),
-                                      "path" to path
-                                  )
                               }
+
+                              mp.setOnCompletionListener {
+                                  if (gen == audioGeneration) {
+                                      audioCompleted = true
+                                  }
+                              }
+
+                              mp.setOnErrorListener { player, _, _ ->
+                                  audioExecutor.execute {
+                                      if (mediaPlayer === player) {
+                                          releaseAudioOnExecutor()
+                                      } else {
+                                          try { player.release() } catch (_: Exception) {}
+                                      }
+                                      replyOnce(mapOf("ok" to false))
+                                  }
+                                  true
+                              }
+
+                              mediaPlayer = mp
+                              currentAudioPath = path
+                              audioPrepared = false
+                              audioCompleted = false
+                              audioDurationMs = 0
+                              mp.prepareAsync()
                           } catch (_: Exception) {
-                              stopAudioLocked()
-                              mapOf("ok" to false)
+                              releaseAudioOnExecutor()
+                              replyOnce(mapOf("ok" to false))
                           }
                       }
                   }
 
-                  private fun stopAudioInternal() {
-                      synchronized(audioLock) {
-                          stopAudioLocked()
-                      }
-                  }
-
-                  private fun stopAudioLocked() {
-                      try {
-                          mediaPlayer?.stop()
-                      } catch (_: Exception) {}
-                      try {
-                          mediaPlayer?.release()
-                      } catch (_: Exception) {}
+                  private fun releaseAudioOnExecutor() {
+                      val mp = mediaPlayer
                       mediaPlayer = null
                       currentAudioPath = null
+                      audioPrepared = false
                       audioCompleted = false
+                      audioDurationMs = 0
+                      if (mp != null) {
+                          try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+                          try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+                          try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+                          try { mp.stop() } catch (_: Exception) {}
+                          try { mp.release() } catch (_: Exception) {}
+                      }
                   }
 
                   private fun computeSha256Hex(path: String): String? {
@@ -987,11 +1086,315 @@ jobs:
                   }
 
                   override fun onDestroy() {
-                      stopAudioInternal()
+                      audioGeneration++
+                      try {
+                          audioExecutor.execute { releaseAudioOnExecutor() }
+                      } catch (_: Exception) {}
+                      audioExecutor.shutdown()
                       thumbExecutor.shutdownNow()
                       hashExecutor.shutdownNow()
                       ioExecutor.shutdownNow()
                       super.onDestroy()
+                  }
+              }
+
+              class VideoPlayerViewFactory(
+                  private val messenger: BinaryMessenger
+              ) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                  override fun create(context: Context, viewId: Int, args: Any?): PlatformView {
+                      val map = args as? Map<*, *>
+                      val path = map?.get("path") as? String ?: ""
+                      val autoPlay = map?.get("autoPlay") as? Boolean ?: true
+                      return InlineVideoPlatformView(context, messenger, viewId, path, autoPlay)
+                  }
+              }
+
+              class InlineVideoPlatformView(
+                  context: Context,
+                  messenger: BinaryMessenger,
+                  viewId: Int,
+                  private val videoPath: String,
+                  private val autoPlay: Boolean
+              ) : PlatformView, TextureView.SurfaceTextureListener {
+
+                  private val container: FrameLayout = FrameLayout(context).apply {
+                      setBackgroundColor(Color.BLACK)
+                  }
+                  private val textureView: TextureView = TextureView(context).apply {
+                      layoutParams = FrameLayout.LayoutParams(
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          FrameLayout.LayoutParams.MATCH_PARENT,
+                          Gravity.CENTER
+                      )
+                  }
+                  private val channel = MethodChannel(messenger, "com.provodnik.app/video_player_$viewId")
+                  private val videoExecutor = Executors.newSingleThreadExecutor()
+
+                  private var player: MediaPlayer? = null
+                  private var surface: Surface? = null
+                  @Volatile private var prepared: Boolean = false
+                  @Volatile private var completed: Boolean = false
+                  @Volatile private var muted: Boolean = false
+                  @Volatile private var hasError: Boolean = false
+                  @Volatile private var disposed: Boolean = false
+                  @Volatile private var durationMs: Int = 0
+                  @Volatile private var videoW: Int = 0
+                  @Volatile private var videoH: Int = 0
+
+                  init {
+                      container.addView(textureView)
+                      textureView.surfaceTextureListener = this
+                      channel.setMethodCallHandler { call, result ->
+                          when (call.method) {
+                              "play" -> {
+                                  videoExecutor.execute {
+                                      try {
+                                          val mp = player
+                                          if (mp != null && prepared && !disposed) {
+                                              if (completed) {
+                                                  mp.seekTo(0)
+                                                  completed = false
+                                              }
+                                              if (!mp.isPlaying) mp.start()
+                                          }
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "pause" -> {
+                                  videoExecutor.execute {
+                                      try {
+                                          val mp = player
+                                          if (mp != null && prepared && !disposed && mp.isPlaying) {
+                                              mp.pause()
+                                          }
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "seekTo" -> {
+                                  val pos = call.argument<Int>("positionMs") ?: 0
+                                  videoExecutor.execute {
+                                      try {
+                                          val mp = player
+                                          if (mp != null && prepared && !disposed) {
+                                              mp.seekTo(pos.coerceAtLeast(0))
+                                              completed = false
+                                          }
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "setMuted" -> {
+                                  val mute = call.argument<Boolean>("muted") ?: false
+                                  muted = mute
+                                  videoExecutor.execute {
+                                      try {
+                                          val vol = if (mute) 0f else 1f
+                                          player?.setVolume(vol, vol)
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "status" -> {
+                                  videoExecutor.execute {
+                                      val mp = player
+                                      val payload = if (mp == null || disposed) {
+                                          mapOf(
+                                              "prepared" to false,
+                                              "isPlaying" to false,
+                                              "positionMs" to 0,
+                                              "durationMs" to durationMs,
+                                              "muted" to muted,
+                                              "error" to hasError
+                                          )
+                                      } else if (!prepared) {
+                                          mapOf(
+                                              "prepared" to false,
+                                              "isPlaying" to false,
+                                              "positionMs" to 0,
+                                              "durationMs" to 0,
+                                              "muted" to muted,
+                                              "error" to hasError
+                                          )
+                                      } else {
+                                          val dur = try { mp.duration.coerceAtLeast(0) } catch (_: Exception) { durationMs }
+                                          val pos = try {
+                                              if (completed) dur else mp.currentPosition.coerceAtLeast(0)
+                                          } catch (_: Exception) { 0 }
+                                          val playing = try { mp.isPlaying } catch (_: Exception) { false }
+                                          mapOf(
+                                              "prepared" to true,
+                                              "isPlaying" to playing,
+                                              "positionMs" to pos,
+                                              "durationMs" to dur,
+                                              "muted" to muted,
+                                              "error" to hasError
+                                          )
+                                      }
+                                      container.post { result.success(payload) }
+                                  }
+                              }
+                              else -> result.notImplemented()
+                          }
+                      }
+                  }
+
+                  override fun getView(): View = container
+
+                  override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                      if (disposed) return
+                      val s = Surface(surfaceTexture)
+                      videoExecutor.execute {
+                          preparePlayerOnExecutor(s)
+                      }
+                  }
+
+                  override fun onSurfaceTextureSizeChanged(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
+                      applyAspectRatioTransform()
+                  }
+
+                  override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
+                      videoExecutor.execute {
+                          releasePlayerOnExecutor()
+                      }
+                      return true
+                  }
+
+                  override fun onSurfaceTextureUpdated(surfaceTexture: SurfaceTexture) {}
+
+                  private fun preparePlayerOnExecutor(targetSurface: Surface) {
+                      if (disposed) {
+                          try { targetSurface.release() } catch (_: Exception) {}
+                          return
+                      }
+                      try {
+                          val file = File(videoPath)
+                          if (!file.exists() || !file.isFile) {
+                              hasError = true
+                              try { targetSurface.release() } catch (_: Exception) {}
+                              return
+                          }
+                          releasePlayerOnExecutor()
+                          if (disposed) {
+                              try { targetSurface.release() } catch (_: Exception) {}
+                              return
+                          }
+                          surface = targetSurface
+
+                          val mp = MediaPlayer()
+                          mp.setAudioAttributes(
+                              AudioAttributes.Builder()
+                                  .setUsage(AudioAttributes.USAGE_MEDIA)
+                                  .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                                  .build()
+                          )
+                          try {
+                              FileInputStream(file).use { fis ->
+                                  mp.setDataSource(fis.fd)
+                              }
+                          } catch (_: Exception) {
+                              mp.reset()
+                              mp.setDataSource(videoPath)
+                          }
+                          mp.setSurface(targetSurface)
+                          mp.setOnVideoSizeChangedListener { _, w, h ->
+                              if (w > 0 && h > 0) {
+                                  videoW = w
+                                  videoH = h
+                                  container.post { applyAspectRatioTransform() }
+                              }
+                          }
+                          mp.setOnPreparedListener { readyPlayer ->
+                              videoExecutor.execute {
+                                  if (disposed || player !== readyPlayer) {
+                                      try { readyPlayer.release() } catch (_: Exception) {}
+                                      return@execute
+                                  }
+                                  try {
+                                      prepared = true
+                                      completed = false
+                                      durationMs = try { readyPlayer.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                                      videoW = try { readyPlayer.videoWidth } catch (_: Exception) { videoW }
+                                      videoH = try { readyPlayer.videoHeight } catch (_: Exception) { videoH }
+                                      val vol = if (muted) 0f else 1f
+                                      readyPlayer.setVolume(vol, vol)
+                                      container.post { applyAspectRatioTransform() }
+                                      if (autoPlay) {
+                                          readyPlayer.start()
+                                      }
+                                  } catch (_: Exception) {
+                                      hasError = true
+                                  }
+                              }
+                          }
+                          mp.setOnCompletionListener {
+                              completed = true
+                          }
+                          mp.setOnErrorListener { _, _, _ ->
+                              hasError = true
+                              videoExecutor.execute { releasePlayerOnExecutor() }
+                              true
+                          }
+                          player = mp
+                          prepared = false
+                          completed = false
+                          hasError = false
+                          mp.prepareAsync()
+                      } catch (_: Exception) {
+                          hasError = true
+                          releasePlayerOnExecutor()
+                      }
+                  }
+
+                  private fun applyAspectRatioTransform() {
+                      val vw = textureView.width
+                      val vh = textureView.height
+                      val mw = videoW
+                      val mh = videoH
+                      if (vw <= 0 || vh <= 0 || mw <= 0 || mh <= 0) return
+                      val viewRatio = vw.toFloat() / vh.toFloat()
+                      val videoRatio = mw.toFloat() / mh.toFloat()
+                      var sx = 1f
+                      var sy = 1f
+                      if (videoRatio > viewRatio) {
+                          sy = viewRatio / videoRatio
+                      } else {
+                          sx = videoRatio / viewRatio
+                      }
+                      val matrix = Matrix()
+                      matrix.setScale(sx, sy, vw / 2f, vh / 2f)
+                      textureView.setTransform(matrix)
+                  }
+
+                  private fun releasePlayerOnExecutor() {
+                      val mp = player
+                      player = null
+                      prepared = false
+                      completed = false
+                      if (mp != null) {
+                          try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+                          try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+                          try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+                          try { mp.setOnVideoSizeChangedListener(null) } catch (_: Exception) {}
+                          try { mp.stop() } catch (_: Exception) {}
+                          try { mp.release() } catch (_: Exception) {}
+                      }
+                      val s = surface
+                      surface = null
+                      if (s != null) {
+                          try { s.release() } catch (_: Exception) {}
+                      }
+                  }
+
+                  override fun dispose() {
+                      disposed = true
+                      channel.setMethodCallHandler(null)
+                      textureView.surfaceTextureListener = null
+                      try {
+                          videoExecutor.execute { releasePlayerOnExecutor() }
+                      } catch (_: Exception) {}
+                      videoExecutor.shutdown()
                   }
               }
           """)
@@ -1017,9 +1420,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.2.${{ github.run_number }}"
-          TITLE="Проводник v1.2.${{ github.run_number }}"
-          NOTES="Готовый установочный файл **Provodnik.apk**: живые превью в тепловой карте и крупный предпросмотр на весь фрейм, мультивыбор и ZIP-архивы на лету, личный Сейф (PIN + отпечаток пальца), цветные теги и Избранное, встроенный аудио-миниплеер, свайп-галерея фото и редактор .txt заметок."
+          TAG="v1.3.${{ github.run_number }}"
+          TITLE="Проводник v1.3.${{ github.run_number }}"
+          NOTES="Готовый установочный файл **Provodnik.apk**: исправлен аудио-миниплеер (без зависаний), встроенный видео-миниплеер прямо в окне предпросмотра, открытие внутренней памяти и SD-карты тапом по карточке, умный разбор Загрузок в 1 клик с отменой, Wi-Fi Передатчик с QR-кодом и Временная шкала файлов по дням."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Provodnik.apk --clobber
           else
