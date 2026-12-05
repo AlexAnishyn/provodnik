@@ -34,6 +34,7 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import shutil
           import textwrap
 
           # 1. Находим main.dart (в корне репозитория или в lib/main.dart) и очищаем маркеры блока кода
@@ -57,6 +58,9 @@ jobs:
                   "ОШИБКА: в main.dart обнаружен неполный фрагмент (existing code). Скопируйте файл полностью!"
               )
           Path("app/lib/main.dart").write_text(clean_main, encoding="utf-8")
+
+          # Удаляем шаблонный app/test/widget_test.dart, который ссылается на MyApp вместо ProvodnikApp
+          shutil.rmtree("app/test", ignore_errors=True)
 
           # 2. Создаём file_paths.xml для FileProvider (внутренняя память, SD-карта, кэш)
           xml_dir = Path("app/android/app/src/main/res/xml")
@@ -122,11 +126,11 @@ jobs:
                   if "dependencies {" in g:
                       g = g.replace(
                           "dependencies {",
-                          'dependencies {\n    implementation("androidx.core:core-ktx:1.15.0")',
+                          'dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")',
                           1,
                       )
                   else:
-                      g += '\ndependencies {\n    implementation("androidx.core:core-ktx:1.15.0")\n}\n'
+                      g += '\ndependencies {\n    implementation("androidx.core:core-ktx:1.13.1")\n}\n'
               gradle_kts.write_text(g, encoding="utf-8")
           elif gradle_groovy.exists():
               g = gradle_groovy.read_text(encoding="utf-8")
@@ -134,11 +138,11 @@ jobs:
                   if "dependencies {" in g:
                       g = g.replace(
                           "dependencies {",
-                          "dependencies {\n    implementation 'androidx.core:core-ktx:1.15.0'",
+                          "dependencies {\n    implementation 'androidx.core:core-ktx:1.13.1'",
                           1,
                       )
                   else:
-                      g += "\ndependencies {\n    implementation 'androidx.core:core-ktx:1.15.0'\n}\n"
+                      g += "\ndependencies {\n    implementation 'androidx.core:core-ktx:1.13.1'\n}\n"
               gradle_groovy.write_text(g, encoding="utf-8")
 
           Path("app/android/app/proguard-rules.pro").write_text(
@@ -544,7 +548,7 @@ jobs:
         working-directory: app
         run: |
           flutter pub get
-          flutter analyze --no-fatal-infos --no-fatal-warnings
+          flutter analyze lib --no-fatal-infos --no-fatal-warnings
           flutter build apk --release
           cp build/app/outputs/flutter-apk/app-release.apk ../Provodnik.apk
 
