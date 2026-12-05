@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -113,6 +114,19 @@ class NativeBridge {
     } catch (_) {
       return null;
     }
+  }
+
+  static Future<String?> computeFileSha256(String path) async {
+    try {
+      final nativeHash = await _channel.invokeMethod<String>(
+        'computeFileSha256',
+        {'path': path},
+      );
+      if (nativeHash != null && nativeHash.length == 64) {
+        return nativeHash;
+      }
+    } catch (_) {}
+    return PureDartSha256.hashFile(path);
   }
 }
 
@@ -267,6 +281,335 @@ class ExplorerItem {
   }
 }
 
+class TrashItem {
+  final String id;
+  final String trashPath;
+  final String originalPath;
+  final String originalParent;
+  final String name;
+  final bool isDirectory;
+  final int sizeBytes;
+  final DateTime deletedAt;
+  final FileCategory category;
+
+  TrashItem({
+    required this.id,
+    required this.trashPath,
+    required this.originalPath,
+    required this.originalParent,
+    required this.name,
+    required this.isDirectory,
+    required this.sizeBytes,
+    required this.deletedAt,
+    required this.category,
+  });
+
+  int daysRemaining(int retentionDays) {
+    final elapsed = DateTime.now().difference(deletedAt).inDays;
+    final rem = retentionDays - (elapsed < 0 ? 0 : elapsed);
+    return rem < 0 ? 0 : rem;
+  }
+
+  bool isExpired(int retentionDays) {
+    return DateTime.now().difference(deletedAt).inHours >= retentionDays * 24;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'trashPath': trashPath,
+        'originalPath': originalPath,
+        'originalParent': originalParent,
+        'name': name,
+        'isDirectory': isDirectory,
+        'sizeBytes': sizeBytes,
+        'deletedAt': deletedAt.toIso8601String(),
+        'category': category.name,
+      };
+
+  static TrashItem? fromJson(Map<String, dynamic> m) {
+    try {
+      final catName = (m['category'] as String?) ?? 'other';
+      final cat = FileCategory.values.firstWhere(
+        (c) => c.name == catName,
+        orElse: () => FileCategory.other,
+      );
+      return TrashItem(
+        id: m['id'] as String,
+        trashPath: m['trashPath'] as String,
+        originalPath: m['originalPath'] as String,
+        originalParent: m['originalParent'] as String,
+        name: m['name'] as String,
+        isDirectory: (m['isDirectory'] as bool?) ?? false,
+        sizeBytes: (m['sizeBytes'] as num?)?.toInt() ?? 0,
+        deletedAt: DateTime.tryParse((m['deletedAt'] as String?) ?? '') ?? DateTime.now(),
+        category: cat,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+class DuplicateGroup {
+  final String sha256;
+  final int sizeBytes;
+  final List<ExplorerItem> items;
+
+  DuplicateGroup({
+    required this.sha256,
+    required this.sizeBytes,
+    required this.items,
+  });
+
+  String get originalPath => items.first.path;
+  int get reclaimableBytes => items.length > 1 ? sizeBytes * (items.length - 1) : 0;
+}
+
+class TreemapNode {
+  final String path;
+  final String name;
+  final int sizeBytes;
+  final bool isDirectory;
+  final FileCategory category;
+  final FolderColorPalette palette;
+  final int fileCount;
+
+  TreemapNode({
+    required this.path,
+    required this.name,
+    required this.sizeBytes,
+    required this.isDirectory,
+    required this.category,
+    required this.palette,
+    this.fileCount = 0,
+  });
+}
+
+class TreemapRectItem {
+  final TreemapNode node;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final double percent;
+
+  TreemapRectItem({
+    required this.node,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.percent,
+  });
+}
+
+List<TreemapRectItem> computeSquarifiedTreemap(
+  List<TreemapNode> rawNodes,
+  double width,
+  double height,
+) {
+  final positive = rawNodes.where((n) => n.sizeBytes > 0).toList()
+    ..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+  if (positive.isEmpty || width <= 0 || height <= 0) return [];
+
+  final totalSize = positive.fold<int>(0, (s, n) => s + n.sizeBytes);
+  if (totalSize <= 0) return [];
+
+  final totalArea = width * height;
+  final scaled = positive
+      .map((n) => (
+            node: n,
+            area: (n.sizeBytes / totalSize) * totalArea,
+            percent: (n.sizeBytes / totalSize) * 100.0,
+          ))
+      .toList();
+
+  double worstRatio(List<double> areas, double shortSide) {
+    if (areas.isEmpty || shortSide <= 0) return double.infinity;
+    final sum = areas.fold<double>(0.0, (a, b) => a + b);
+    if (sum <= 0) return double.infinity;
+    double maxA = areas.first;
+    double minA = areas.first;
+    for (final a in areas) {
+      if (a > maxA) maxA = a;
+      if (a < minA) minA = a;
+    }
+    final sideSq = shortSide * shortSide;
+    final sumSq = sum * sum;
+    return math.max((sideSq * maxA) / sumSq, sumSq / (sideSq * minA));
+  }
+
+  final rects = <TreemapRectItem>[];
+  double rx = 0;
+  double ry = 0;
+  double rw = width;
+  double rh = height;
+
+  int i = 0;
+  while (i < scaled.length) {
+    final shortSide = math.min(rw, rh);
+    final row = [scaled[i]];
+    final rowAreas = [scaled[i].area];
+    i++;
+
+    while (i < scaled.length) {
+      final nextArea = scaled[i].area;
+      final curWorst = worstRatio(rowAreas, shortSide);
+      final nextWorst = worstRatio([...rowAreas, nextArea], shortSide);
+      if (nextWorst <= curWorst) {
+        row.add(scaled[i]);
+        rowAreas.add(nextArea);
+        i++;
+      } else {
+        break;
+      }
+    }
+
+    final rowSum = rowAreas.fold<double>(0.0, (a, b) => a + b);
+    if (rw >= rh) {
+      final stripW = rh > 0 ? rowSum / rh : 0.0;
+      double yCursor = ry;
+      for (final entry in row) {
+        final cellH = stripW > 0 ? entry.area / stripW : 0.0;
+        rects.add(TreemapRectItem(
+          node: entry.node,
+          x: rx,
+          y: yCursor,
+          w: stripW,
+          h: cellH,
+          percent: entry.percent,
+        ));
+        yCursor += cellH;
+      }
+      rx += stripW;
+      rw = math.max(0.0, rw - stripW);
+    } else {
+      final stripH = rw > 0 ? rowSum / rw : 0.0;
+      double xCursor = rx;
+      for (final entry in row) {
+        final cellW = stripH > 0 ? entry.area / stripH : 0.0;
+        rects.add(TreemapRectItem(
+          node: entry.node,
+          x: xCursor,
+          y: ry,
+          w: cellW,
+          h: stripH,
+          percent: entry.percent,
+        ));
+        xCursor += cellW;
+      }
+      ry += stripH;
+      rh = math.max(0.0, rh - stripH);
+    }
+  }
+
+  return rects;
+}
+
+/// Чистый Dart SHA-256 (резервный вариант, если нативный канал недоступен)
+class PureDartSha256 {
+  static const List<int> _k = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+  ];
+
+  static int _rotr(int x, int n) => ((x >>> n) | (x << (32 - n))) & 0xffffffff;
+
+  static Future<String?> hashFile(String path) async {
+    try {
+      final f = File(path);
+      if (!await f.exists()) return null;
+      final h = <int>[
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
+        0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+      ];
+      final w = Uint32List(64);
+      final block = Uint8List(64);
+      int blockLen = 0;
+      int totalBytes = 0;
+
+      void compress(Uint8List b) {
+        for (int i = 0; i < 16; i++) {
+          final j = i * 4;
+          w[i] = ((b[j] << 24) | (b[j + 1] << 16) | (b[j + 2] << 8) | b[j + 3]) & 0xffffffff;
+        }
+        for (int i = 16; i < 64; i++) {
+          final s0 = _rotr(w[i - 15], 7) ^ _rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+          final s1 = _rotr(w[i - 2], 17) ^ _rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+          w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & 0xffffffff;
+        }
+        int a = h[0], b0 = h[1], c = h[2], d = h[3], e = h[4], f0 = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; i++) {
+          final s1 = _rotr(e, 6) ^ _rotr(e, 11) ^ _rotr(e, 25);
+          final ch = (e & f0) ^ ((~e & 0xffffffff) & g);
+          final t1 = (hh + s1 + ch + _k[i] + w[i]) & 0xffffffff;
+          final s0 = _rotr(a, 2) ^ _rotr(a, 13) ^ _rotr(a, 22);
+          final maj = (a & b0) ^ (a & c) ^ (b0 & c);
+          final t2 = (s0 + maj) & 0xffffffff;
+          hh = g;
+          g = f0;
+          f0 = e;
+          e = (d + t1) & 0xffffffff;
+          d = c;
+          c = b0;
+          b0 = a;
+          a = (t1 + t2) & 0xffffffff;
+        }
+        h[0] = (h[0] + a) & 0xffffffff;
+        h[1] = (h[1] + b0) & 0xffffffff;
+        h[2] = (h[2] + c) & 0xffffffff;
+        h[3] = (h[3] + d) & 0xffffffff;
+        h[4] = (h[4] + e) & 0xffffffff;
+        h[5] = (h[5] + f0) & 0xffffffff;
+        h[6] = (h[6] + g) & 0xffffffff;
+        h[7] = (h[7] + hh) & 0xffffffff;
+      }
+
+      await for (final chunk in f.openRead()) {
+        int offset = 0;
+        totalBytes += chunk.length;
+        while (offset < chunk.length) {
+          final take = math.min(64 - blockLen, chunk.length - offset);
+          block.setRange(blockLen, blockLen + take, chunk, offset);
+          blockLen += take;
+          offset += take;
+          if (blockLen == 64) {
+            compress(block);
+            blockLen = 0;
+          }
+        }
+      }
+
+      block[blockLen++] = 0x80;
+      if (blockLen > 56) {
+        block.fillRange(blockLen, 64, 0);
+        compress(block);
+        blockLen = 0;
+      }
+      block.fillRange(blockLen, 56, 0);
+      final bitLen = totalBytes * 8;
+      for (int i = 0; i < 8; i++) {
+        block[56 + i] = (bitLen >>> (56 - i * 8)) & 0xff;
+      }
+      compress(block);
+
+      final sb = StringBuffer();
+      for (final v in h) {
+        sb.write(v.toRadixString(16).padLeft(8, '0'));
+      }
+      return sb.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
 /* =========================================================================
    3. ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ ФОРМАТИРОВАНИЯ И КЛАССИФИКАЦИИ
    ========================================================================= */
@@ -287,6 +630,11 @@ String formatBytes(int bytes) {
     return '${(bytes / kb).round()} КБ';
   }
   return '$bytes Б';
+}
+
+String formatGb(int bytes) {
+  final gb = bytes <= 0 ? 0.0 : bytes / (1024 * 1024 * 1024);
+  return '${gb.toStringAsFixed(1).replaceAll('.', ',')} ГБ';
 }
 
 String pluralize(int count, String one, String few, String many) {
@@ -1049,15 +1397,32 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Map<String, String> _customFolderColors = {};
 
-  int _tabIndex = 0; // 0 Обзор, 1 Файлы, 2 Загрузки, 3 Очистка
+  int _tabIndex = 0; // 0 Обзор, 1 Файлы, 2 Загрузки, 3 Очистка, 4 Корзина
   FileCategory? _activeCategoryFilter;
   bool _isGridView = true;
   String _sortBy = 'name'; // 'name' | 'date' | 'size'
   String _searchQuery = '';
   String _searchTypeFilter = 'all';
+  String _cleanupSubTab = 'smart'; // 'smart' | 'duplicates' | 'treemap'
   String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
   final Set<String> _selectedCleanupPaths = {};
   int _totalFreedBytesSession = 0;
+  int _scannedEntriesCount = 0;
+
+  // Безопасная корзина с таймером (.ProvodnikTrash)
+  List<TrashItem> _trashItems = [];
+  int _trashRetentionDays = 14; // 7 | 14 | 30
+
+  // Поиск 100% дубликатов SHA-256
+  bool _isScanningDuplicates = false;
+  String _duplicateScanProgress = '';
+  List<DuplicateGroup> _duplicateGroups = [];
+  final Set<String> _selectedDuplicatePaths = {};
+
+  // Визуальная тепловая карта памяти (Treemap)
+  String _treemapPath = '/storage/emulated/0';
+  bool _isLoadingTreemap = false;
+  List<TreemapNode> _treemapNodes = [];
 
   // Режим перемещения файла или папки
   ExplorerItem? _pendingMoveItem;
@@ -1096,6 +1461,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _initExplorer() async {
     setState(() => _isLoading = true);
     await _loadCustomColors();
+    await _loadTrashConfigAndIndex();
     final granted = await NativeBridge.hasStoragePermission();
     if (!mounted) return;
     if (!granted) {
@@ -1106,6 +1472,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
     setState(() => _hasPermission = true);
+    await _purgeExpiredTrash(silent: true);
     await _loadAllData();
   }
 
@@ -1144,15 +1511,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ? _currentPath
         : activeVol.path;
 
+    final treemapTarget = Directory(_treemapPath).existsSync()
+        ? _treemapPath
+        : activeVol.path;
+
     setState(() {
       _volumes = volumes;
       _activeVolume = activeVol;
       _currentPath = targetPath;
+      _treemapPath = treemapTarget;
       _isLoading = false;
     });
 
     await _loadDirectory(targetPath);
-    await _scanAllVolumes();
+    await _scanAllVolumes(showFeedback: false);
+    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+      await _loadTreemapDirectory(_treemapPath);
+    }
   }
 
   Future<void> _loadDirectory(String dirPath) async {
@@ -1188,37 +1563,60 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
   }
 
-  Future<void> _scanAllVolumes() async {
+  Future<void> _scanAllVolumes({bool showFeedback = false}) async {
     if (_isScanning) return;
-    setState(() => _isScanning = true);
+    setState(() {
+      _isScanning = true;
+      _scannedEntriesCount = 0;
+    });
+    // Даём интерфейсу отрисовать индикатор сканирования до обхода файлов
+    await Future<void>.delayed(const Duration(milliseconds: 24));
+
+    final freshVolumes = await NativeBridge.getStorageVolumes();
+    if (!mounted) return;
+    if (freshVolumes.isNotEmpty) {
+      setState(() => _volumes = freshVolumes);
+    }
+
+    await _purgeExpiredTrash(silent: true);
 
     final indexed = <ExplorerItem>[];
     final downloads = <ExplorerItem>[];
     final candidates = <ExplorerItem>[];
     final now = DateTime.now();
+    int visited = 0;
 
     Future<void> walk(Directory dir, int depth, bool insideDownload) async {
-      if (depth > 5 || indexed.length >= 4500) return;
+      if (depth > 5 || indexed.length >= 6000) return;
       List<FileSystemEntity> entries;
       try {
-        entries = dir.listSync(followLinks: false);
+        entries = await dir.list(followLinks: false).toList();
       } catch (_) {
         return;
       }
 
       for (final entity in entries) {
+        visited++;
+        if (visited % 60 == 0) {
+          if (mounted) {
+            setState(() => _scannedEntriesCount = visited);
+          }
+          await Future<void>.delayed(Duration.zero);
+        }
+
         final name = entity.path.split('/').last;
         if (name.isEmpty || name.startsWith('.')) continue;
 
         final lowPath = entity.path.toLowerCase();
         if (lowPath.contains('/android/data') ||
             lowPath.contains('/android/obb') ||
-            lowPath.contains('/android/media')) {
+            lowPath.contains('/android/media') ||
+            lowPath.contains('/.provodniktrash')) {
           continue;
         }
 
         try {
-          final stat = entity.statSync();
+          final stat = await entity.stat();
           final isDir = stat.type == FileSystemEntityType.directory;
           final parent = entity.parent.path;
           final cat = detectCategory(name, isDir);
@@ -1292,8 +1690,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _indexedFiles = indexed;
       _recentDownloads = downloads;
       _cleanupCandidates = candidates;
+      _scannedEntriesCount = visited;
       _isScanning = false;
     });
+
+    if (showFeedback) {
+      final totalCandBytes = candidates.fold<int>(0, (s, f) => s + f.sizeBytes);
+      if (candidates.isNotEmpty) {
+        _showSnack(
+          'Сканирование завершено • Найдено ${pluralize(candidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
+          isSuccess: true,
+        );
+      } else {
+        _showSnack('Сканирование завершено • Ненужных файлов не найдено', isSuccess: true);
+      }
+    }
   }
 
   FolderColorPalette _colorForItem(ExplorerItem item) {
@@ -1747,13 +2158,211 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Future<void> _confirmDeleteSingle(ExplorerItem item) async {
+  /* =========================================================================
+     БЕЗОПАСНАЯ КОРЗИНА С ТАЙМЕРОМ (.ProvodnikTrash + .nomedia)
+     ========================================================================= */
+
+  String _volumeRootForPath(String path) {
+    final sorted = List<StorageVolume>.from(_volumes)
+      ..sort((a, b) => b.path.length.compareTo(a.path.length));
+    for (final v in sorted) {
+      if (path == v.path || path.startsWith('${v.path}/')) {
+        return v.path;
+      }
+    }
+    return _volumes.isNotEmpty ? _volumes.first.path : '/storage/emulated/0';
+  }
+
+  Future<void> _loadTrashConfigAndIndex() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      final daysFile = File('$dir/provodnik_trash_days.txt');
+      if (await daysFile.exists()) {
+        final parsed = int.tryParse((await daysFile.readAsString()).trim());
+        if (parsed == 7 || parsed == 14 || parsed == 30) {
+          _trashRetentionDays = parsed;
+        }
+      }
+      final idxFile = File('$dir/provodnik_trash_index.json');
+      if (await idxFile.exists()) {
+        final decoded = jsonDecode(await idxFile.readAsString());
+        if (decoded is List) {
+          final loaded = <TrashItem>[];
+          for (final raw in decoded) {
+            if (raw is Map) {
+              final item = TrashItem.fromJson(Map<String, dynamic>.from(raw));
+              if (item != null &&
+                  FileSystemEntity.typeSync(item.trashPath) != FileSystemEntityType.notFound) {
+                loaded.add(item);
+              }
+            }
+          }
+          _trashItems = loaded;
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveTrashIndex() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null) return;
+      await File('$dir/provodnik_trash_index.json').writeAsString(
+        jsonEncode(_trashItems.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _setTrashRetentionDays(int days) async {
+    if (days != 7 && days != 14 && days != 30) return;
+    setState(() => _trashRetentionDays = days);
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null) {
+        await File('$dir/provodnik_trash_days.txt').writeAsString('$days');
+      }
+    } catch (_) {}
+    await _purgeExpiredTrash(silent: false);
+  }
+
+  Future<int> _computeEntitySize(String entityPath, bool isDir) async {
+    if (!isDir) {
+      try {
+        return await File(entityPath).length();
+      } catch (_) {
+        return 0;
+      }
+    }
+    int total = 0;
+    try {
+      await for (final entity in Directory(entityPath).list(recursive: true, followLinks: false)) {
+        if (entity is File) {
+          try {
+            total += await entity.length();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
+  Future<bool> _moveItemToTrash(ExplorerItem item) async {
+    try {
+      final volRoot = _volumeRootForPath(item.path);
+      final trashDir = Directory('$volRoot/.ProvodnikTrash');
+      if (!await trashDir.exists()) {
+        await trashDir.create(recursive: true);
+      }
+      // Создаём .nomedia, чтобы Галерея Android не видела удалённые фото и видео
+      final nomedia = File('${trashDir.path}/.nomedia');
+      if (!await nomedia.exists()) {
+        await nomedia.writeAsString('');
+      }
+
+      final id = '${DateTime.now().microsecondsSinceEpoch}_${item.name.hashCode.abs()}';
+      final destPath = '${trashDir.path}/${id}_${item.name}';
+      final totalBytes = item.isDirectory
+          ? await _computeEntitySize(item.path, true)
+          : item.sizeBytes;
+
+      if (item.isDirectory) {
+        try {
+          await Directory(item.path).rename(destPath);
+        } catch (_) {
+          await _copyDirectoryRecursive(Directory(item.path), Directory(destPath));
+          await Directory(item.path).delete(recursive: true);
+        }
+      } else {
+        try {
+          await File(item.path).rename(destPath);
+        } catch (_) {
+          await File(item.path).copy(destPath);
+          await File(item.path).delete();
+        }
+      }
+
+      _trashItems.insert(
+        0,
+        TrashItem(
+          id: id,
+          trashPath: destPath,
+          originalPath: item.path,
+          originalParent: item.parentPath,
+          name: item.name,
+          isDirectory: item.isDirectory,
+          sizeBytes: totalBytes,
+          deletedAt: DateTime.now(),
+          category: item.category,
+        ),
+      );
+      await _saveTrashIndex();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _restoreTrashItem(TrashItem item) async {
+    try {
+      final parentDir = Directory(item.originalParent);
+      if (!await parentDir.exists()) {
+        await parentDir.create(recursive: true);
+      }
+      final targetPath = _resolveUniquePath(item.originalParent, item.name, item.isDirectory);
+      if (item.isDirectory) {
+        try {
+          await Directory(item.trashPath).rename(targetPath);
+        } catch (_) {
+          await _copyDirectoryRecursive(Directory(item.trashPath), Directory(targetPath));
+          await Directory(item.trashPath).delete(recursive: true);
+        }
+      } else {
+        try {
+          await File(item.trashPath).rename(targetPath);
+        } catch (_) {
+          await File(item.trashPath).copy(targetPath);
+          await File(item.trashPath).delete();
+        }
+      }
+      _trashItems.removeWhere((t) => t.id == item.id);
+      await _saveTrashIndex();
+      ThumbnailCache.clear();
+      await _loadAllData();
+      _showSnack('Восстановлено в ${_formatReadablePath(item.originalParent)}', isSuccess: true);
+    } catch (_) {
+      _showSnack('Не удалось восстановить файл', isError: true);
+    }
+  }
+
+  Future<void> _deleteTrashItemPermanently(TrashItem item) async {
+    try {
+      if (item.isDirectory) {
+        final d = Directory(item.trashPath);
+        if (await d.exists()) await d.delete(recursive: true);
+      } else {
+        final f = File(item.trashPath);
+        if (await f.exists()) await f.delete();
+      }
+      _trashItems.removeWhere((t) => t.id == item.id);
+      await _saveTrashIndex();
+      _totalFreedBytesSession += item.sizeBytes;
+      await _loadAllData();
+      _showSnack('Удалено навсегда: ${item.name}', isSuccess: true);
+    } catch (_) {
+      _showSnack('Не удалось удалить окончательно', isError: true);
+    }
+  }
+
+  Future<void> _emptyTrash() async {
+    if (_trashItems.isEmpty) return;
+    final totalBytes = _trashItems.fold<int>(0, (s, e) => s + e.sizeBytes);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Удалить ${item.isDirectory ? 'папку' : 'файл'}?'),
+        title: const Text('Очистить корзину?'),
         content: Text(
-          '«${item.name}» будет удалён с устройства без возможности восстановления.',
+          '${pluralize(_trashItems.length, 'объект', 'объекта', 'объектов')} (${formatBytes(totalBytes)}) будут удалены безвозвратно.',
         ),
         actions: [
           TextButton(
@@ -1763,12 +2372,339 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить'),
+            child: const Text('Очистить навсегда'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
+
+    int removed = 0;
+    for (final item in List<TrashItem>.from(_trashItems)) {
+      try {
+        if (item.isDirectory) {
+          final d = Directory(item.trashPath);
+          if (await d.exists()) await d.delete(recursive: true);
+        } else {
+          final f = File(item.trashPath);
+          if (await f.exists()) await f.delete();
+        }
+        removed++;
+      } catch (_) {}
+    }
+    _trashItems.clear();
+    await _saveTrashIndex();
+    _totalFreedBytesSession += totalBytes;
+    await _loadAllData();
+    _showSnack('Корзина очищена • Удалено $removed • Освобождено ${formatBytes(totalBytes)}', isSuccess: true);
+  }
+
+  Future<void> _purgeExpiredTrash({bool silent = true}) async {
+    final expired = _trashItems.where((t) => t.isExpired(_trashRetentionDays)).toList();
+    if (expired.isEmpty) return;
+    int freed = 0;
+    for (final item in expired) {
+      try {
+        if (item.isDirectory) {
+          final d = Directory(item.trashPath);
+          if (await d.exists()) await d.delete(recursive: true);
+        } else {
+          final f = File(item.trashPath);
+          if (await f.exists()) await f.delete();
+        }
+        freed += item.sizeBytes;
+      } catch (_) {}
+      _trashItems.removeWhere((t) => t.id == item.id);
+    }
+    await _saveTrashIndex();
+    if (mounted) setState(() {});
+    if (!silent) {
+      _showSnack('Автоочистка корзины: удалено ${expired.length} (${formatBytes(freed)})', isSuccess: true);
+    }
+  }
+
+  /* =========================================================================
+     ПОИСК 100% ДУБЛИКАТОВ ПО СОДЕРЖИМОМУ (SHA-256)
+     ========================================================================= */
+
+  Future<void> _scanDuplicates({bool showFeedback = true}) async {
+    if (_isScanningDuplicates) return;
+    setState(() {
+      _isScanningDuplicates = true;
+      _duplicateScanProgress = 'Группировка файлов по размеру...';
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 24));
+
+    if (_indexedFiles.isEmpty) {
+      await _scanAllVolumes(showFeedback: false);
+    }
+
+    // Фаза 1: группируем по точному размеру файла (> 0 Б)
+    final bySize = <int, List<ExplorerItem>>{};
+    for (final f in _indexedFiles) {
+      if (f.isDirectory || f.sizeBytes <= 0) continue;
+      bySize.putIfAbsent(f.sizeBytes, () => []).add(f);
+    }
+
+    final candidates = <ExplorerItem>[];
+    for (final list in bySize.values) {
+      if (list.length >= 2) {
+        candidates.addAll(list);
+      }
+    }
+
+    // Фаза 2: вычисляем SHA-256 для всех кандидатов одинакового размера
+    final byHash = <String, List<ExplorerItem>>{};
+    int done = 0;
+    for (final file in candidates) {
+      if (!mounted) return;
+      done++;
+      if (done == 1 || done % 4 == 0 || done == candidates.length) {
+        setState(() {
+          _duplicateScanProgress = 'SHA-256: $done из ${candidates.length} файлов...';
+        });
+      }
+      final hash = await NativeBridge.computeFileSha256(file.path);
+      if (hash != null && hash.isNotEmpty) {
+        byHash.putIfAbsent(hash, () => []).add(file);
+      }
+    }
+
+    final groups = <DuplicateGroup>[];
+    final preselected = <String>{};
+    for (final entry in byHash.entries) {
+      if (entry.value.length < 2) continue;
+      final sorted = List<ExplorerItem>.from(entry.value)
+        ..sort((a, b) {
+          final cmp = a.modified.compareTo(b.modified);
+          return cmp != 0 ? cmp : a.path.length.compareTo(b.path.length);
+        });
+      groups.add(DuplicateGroup(
+        sha256: entry.key,
+        sizeBytes: sorted.first.sizeBytes,
+        items: sorted,
+      ));
+      // Выделяем все лишние копии, оставляя самый ранний оригинал
+      for (int i = 1; i < sorted.length; i++) {
+        preselected.add(sorted[i].path);
+      }
+    }
+
+    groups.sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
+
+    if (!mounted) return;
+    setState(() {
+      _duplicateGroups = groups;
+      _selectedDuplicatePaths
+        ..clear()
+        ..addAll(preselected);
+      _duplicateScanProgress = '';
+      _isScanningDuplicates = false;
+    });
+
+    if (showFeedback) {
+      final totalReclaim = groups.fold<int>(0, (s, g) => s + g.reclaimableBytes);
+      if (groups.isNotEmpty) {
+        _showSnack(
+          'Найдено ${pluralize(groups.length, 'группа', 'группы', 'групп')} дубликатов • Можно освободить ${formatBytes(totalReclaim)}',
+          isSuccess: true,
+        );
+      } else {
+        _showSnack('Полных дубликатов по SHA-256 не найдено', isSuccess: true);
+      }
+    }
+  }
+
+  Future<void> _deleteDuplicates({bool keepOneOriginal = false}) async {
+    if (keepOneOriginal) {
+      _selectedDuplicatePaths.clear();
+      for (final g in _duplicateGroups) {
+        for (int i = 1; i < g.items.length; i++) {
+          _selectedDuplicatePaths.add(g.items[i].path);
+        }
+      }
+    }
+    final allDupItems = _duplicateGroups.expand((g) => g.items).toList();
+    final targets = allDupItems.where((e) => _selectedDuplicatePaths.contains(e.path)).toList();
+    if (targets.isEmpty) return;
+
+    final totalBytes = targets.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Переместить копии в корзину?'),
+        content: Text(
+          '${pluralize(targets.length, 'дубликат', 'дубликата', 'дубликатов')} (${formatBytes(totalBytes)}) будут перенесены в безопасную корзину .ProvodnikTrash. Оригиналы останутся нетронутыми.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('В корзину'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    int moved = 0;
+    for (final item in targets) {
+      final ok = await _moveItemToTrash(item);
+      if (ok) moved++;
+    }
+    _selectedDuplicatePaths.clear();
+    ThumbnailCache.clear();
+    await _loadAllData();
+    await _scanDuplicates(showFeedback: false);
+    _showSnack(
+      'В корзину перенесено ${pluralize(moved, 'копия', 'копии', 'копий')} (${formatBytes(totalBytes)})',
+      isSuccess: true,
+    );
+  }
+
+  /* =========================================================================
+     ВИЗУАЛЬНАЯ ТЕПЛОВАЯ КАРТА ПАМЯТИ (TREEMAP)
+     ========================================================================= */
+
+  Future<void> _loadTreemapDirectory(String dirPath) async {
+    setState(() {
+      _treemapPath = dirPath;
+      _isLoadingTreemap = true;
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 16));
+
+    final nodes = <TreemapNode>[];
+    final colorOrder = ['indigo', 'rose', 'emerald', 'amber', 'cyan', 'violet', 'orange', 'blue'];
+    int colorIdx = 0;
+
+    try {
+      final dir = Directory(dirPath);
+      if (await dir.exists()) {
+        final entries = await dir.list(followLinks: false).toList();
+        for (final entity in entries) {
+          final name = entity.path.split('/').last;
+          if (name.isEmpty || name.startsWith('.')) continue;
+          final lowPath = entity.path.toLowerCase();
+          if (lowPath.contains('/android/data') ||
+              lowPath.contains('/android/obb') ||
+              lowPath.contains('/.provodniktrash')) {
+            continue;
+          }
+          try {
+            final stat = await entity.stat();
+            final isDir = stat.type == FileSystemEntityType.directory;
+            if (isDir) {
+              int folderBytes = 0;
+              int count = 0;
+              int steps = 0;
+              Future<void> calcDir(Directory sub, int depth) async {
+                if (depth > 6) return;
+                List<FileSystemEntity> children;
+                try {
+                  children = await sub.list(followLinks: false).toList();
+                } catch (_) {
+                  return;
+                }
+                for (final child in children) {
+                  steps++;
+                  if (steps % 90 == 0) await Future<void>.delayed(Duration.zero);
+                  final cname = child.path.split('/').last;
+                  if (cname.startsWith('.')) continue;
+                  try {
+                    final cs = await child.stat();
+                    if (cs.type == FileSystemEntityType.directory) {
+                      await calcDir(Directory(child.path), depth + 1);
+                    } else {
+                      folderBytes += cs.size;
+                      count++;
+                    }
+                  } catch (_) {}
+                }
+              }
+
+              await calcDir(Directory(entity.path), 0);
+              if (folderBytes > 0) {
+                final customKey = _customFolderColors[entity.path] ??
+                    colorOrder[colorIdx % colorOrder.length];
+                colorIdx++;
+                nodes.add(TreemapNode(
+                  path: entity.path,
+                  name: name,
+                  sizeBytes: folderBytes,
+                  isDirectory: true,
+                  category: FileCategory.folder,
+                  palette: kPalette[customKey] ?? kPalette['indigo']!,
+                  fileCount: count,
+                ));
+              }
+            } else if (stat.size > 0) {
+              final cat = detectCategory(name, false);
+              final palKey = defaultColorKeyForCategory(cat, name);
+              nodes.add(TreemapNode(
+                path: entity.path,
+                name: name,
+                sizeBytes: stat.size,
+                isDirectory: false,
+                category: cat,
+                palette: kPalette[palKey] ?? kPalette['blue']!,
+              ));
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
+    nodes.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    if (!mounted) return;
+    setState(() {
+      _treemapNodes = nodes;
+      _isLoadingTreemap = false;
+    });
+  }
+
+  Future<void> _confirmDeleteSingle(ExplorerItem item) async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Удалить ${item.isDirectory ? 'папку' : 'файл'}?'),
+        content: Text(
+          '«${item.name}» будет перенесён в безопасную корзину (.ProvodnikTrash) с автоочисткой через $_trashRetentionDays дн. Вы сможете вернуть его в исходную папку одним нажатием.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'cancel'),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'permanent'),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFE11D48)),
+            child: const Text('Навсегда'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
+            onPressed: () => Navigator.pop(ctx, 'trash'),
+            child: const Text('В корзину'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || choice == 'cancel') return;
+
+    if (choice == 'trash') {
+      final ok = await _moveItemToTrash(item);
+      if (ok) {
+        _selectedCleanupPaths.remove(item.path);
+        await _loadAllData();
+        _showSnack('В корзине: ${item.name}', isSuccess: true);
+      } else {
+        _showSnack('Не удалось перенести в корзину', isError: true);
+      }
+      return;
+    }
 
     try {
       if (item.isDirectory) {
@@ -1778,7 +2714,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
       _selectedCleanupPaths.remove(item.path);
       await _loadAllData();
-      _showSnack('Удалено: ${item.name}', isSuccess: true);
+      _showSnack('Удалено навсегда: ${item.name}', isSuccess: true);
     } catch (_) {
       _showSnack('Не удалось удалить объект', isError: true);
     }
@@ -1788,122 +2724,169 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final pal = _colorForItem(item);
     await showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withAlpha(90),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                Row(
-                  children: [
-                    FileThumbnailWidget(item: item, palette: pal, size: 46, borderRadius: 13),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
-                            style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                          ),
-                        ],
-                      ),
+        final maxH = MediaQuery.of(ctx).size.height * 0.88;
+        Widget actionTile({
+          required IconData icon,
+          required Color color,
+          required String title,
+          required VoidCallback onTap,
+          bool isDestructive = false,
+        }) {
+          return ListTile(
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -2),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            leading: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: color.withAlpha(26),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 19),
+            ),
+            title: Text(
+              title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: isDestructive ? FontWeight.w800 : FontWeight.w600,
+                color: isDestructive ? color : null,
+              ),
+            ),
+            onTap: onTap,
+          );
+        }
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
                     ),
-                  ],
-                ),
-                const Divider(height: 22),
-                if (!item.isDirectory)
-                  ListTile(
-                    leading: const Icon(Icons.visibility_rounded, color: Color(0xFF6366F1)),
-                    title: const Text('Предпросмотр'),
+                  ),
+                  Row(
+                    children: [
+                      FileThumbnailWidget(item: item, palette: pal, size: 42, borderRadius: 12),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 16),
+                  if (!item.isDirectory)
+                    actionTile(
+                      icon: Icons.visibility_rounded,
+                      color: const Color(0xFF6366F1),
+                      title: 'Предпросмотр',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showPreviewSheet(item);
+                      },
+                    ),
+                  actionTile(
+                    icon: Icons.open_in_new_rounded,
+                    color: const Color(0xFF8B5CF6),
+                    title: item.isDirectory ? 'Открыть папку' : 'Открыть',
                     onTap: () {
                       Navigator.pop(ctx);
-                      _showPreviewSheet(item);
+                      _openItem(item);
                     },
                   ),
-                ListTile(
-                  leading: const Icon(Icons.open_in_new_rounded, color: Color(0xFF8B5CF6)),
-                  title: Text(item.isDirectory ? 'Открыть папку' : 'Открыть'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _openItem(item);
-                  },
-                ),
-                if (item.isDirectory)
-                  ListTile(
-                    leading: const Icon(Icons.palette_rounded, color: Color(0xFF9333EA)),
-                    title: const Text('Сменить цвет папки'),
+                  if (item.isDirectory)
+                    actionTile(
+                      icon: Icons.palette_rounded,
+                      color: const Color(0xFF9333EA),
+                      title: 'Сменить цвет папки',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showChangeColorSheet(item);
+                      },
+                    )
+                  else
+                    actionTile(
+                      icon: Icons.folder_open_rounded,
+                      color: const Color(0xFF06B6D4),
+                      title: 'Показать в папке',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _jumpToFolder(item.parentPath);
+                      },
+                    ),
+                  if (!item.isDirectory)
+                    actionTile(
+                      icon: Icons.share_rounded,
+                      color: const Color(0xFF10B981),
+                      title: 'Поделиться',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _shareItem(item);
+                      },
+                    ),
+                  actionTile(
+                    icon: Icons.drive_file_move_rounded,
+                    color: const Color(0xFF3B82F6),
+                    title: 'Переместить',
                     onTap: () {
                       Navigator.pop(ctx);
-                      _showChangeColorSheet(item);
+                      _startMoveItem(item);
                     },
-                  )
-                else
-                  ListTile(
-                    leading: const Icon(Icons.folder_open_rounded, color: Color(0xFF06B6D4)),
-                    title: const Text('Показать в папке'),
+                  ),
+                  actionTile(
+                    icon: Icons.drive_file_rename_outline_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: 'Переименовать',
                     onTap: () {
                       Navigator.pop(ctx);
-                      _jumpToFolder(item.parentPath);
+                      _showRenameDialog(item);
                     },
                   ),
-                if (!item.isDirectory)
-                  ListTile(
-                    leading: const Icon(Icons.share_rounded, color: Color(0xFF10B981)),
-                    title: const Text('Поделиться'),
+                  const Divider(height: 10),
+                  actionTile(
+                    icon: Icons.delete_outline_rounded,
+                    color: const Color(0xFFE11D48),
+                    title: 'Удалить в корзину',
+                    isDestructive: true,
                     onTap: () {
                       Navigator.pop(ctx);
-                      _shareItem(item);
+                      _confirmDeleteSingle(item);
                     },
                   ),
-                ListTile(
-                  leading: const Icon(Icons.drive_file_move_rounded, color: Color(0xFF3B82F6)),
-                  title: const Text('Переместить'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _startMoveItem(item);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFFF59E0B)),
-                  title: const Text('Переименовать'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showRenameDialog(item);
-                  },
-                ),
-                ListTile(
-                  leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                  title: const Text(
-                    'Удалить',
-                    style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w700),
-                  ),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _confirmDeleteSingle(item);
-                  },
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         );
@@ -2366,17 +3349,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (confirmed != true) return;
 
-    int deletedCount = 0;
+    int movedCount = 0;
     int freedBytes = 0;
     for (final item in selectedItems) {
-      try {
-        final f = File(item.path);
-        if (await f.exists()) {
-          await f.delete();
-          deletedCount++;
-          freedBytes += item.sizeBytes;
-        }
-      } catch (_) {}
+      final ok = await _moveItemToTrash(item);
+      if (ok) {
+        movedCount++;
+        freedBytes += item.sizeBytes;
+      }
     }
 
     _selectedCleanupPaths.clear();
@@ -2385,7 +3365,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     await _loadAllData();
 
     _showSnack(
-      'Удалено ${pluralize(deletedCount, 'файл', 'файла', 'файлов')} • Освобождено ${formatBytes(freedBytes)}',
+      'В корзине ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)} (автоочистка $_trashRetentionDays дн.)',
       isSuccess: true,
     );
   }
@@ -2395,9 +3375,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      ========================================================================= */
 
   Widget _buildHeader(bool isDark) {
-    final activeVol = _activeVolume;
-    final subtitle = activeVol != null && activeVol.totalBytes > 0
-        ? 'Свободно ${formatBytes(activeVol.freeBytes)} из ${formatBytes(activeVol.totalBytes)}'
+    final totalFreeBytes = _volumes.fold<int>(0, (s, v) => s + v.freeBytes);
+    final totalCapacityBytes = _volumes.fold<int>(0, (s, v) => s + v.totalBytes);
+    final hasSd = _volumes.any((v) => v.isRemovable);
+    final subtitle = totalCapacityBytes > 0
+        ? hasSd
+            ? 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)} (Память + SD)'
+            : 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)}'
         : 'Умный файловый менеджер';
 
     return Container(
@@ -2722,6 +3706,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         return _buildDownloadsTab(isDark);
       case 3:
         return _buildCleanupTab(isDark);
+      case 4:
+        return _buildTrashTab(isDark);
       default:
         return _buildOverviewTab(isDark);
     }
@@ -2929,6 +3915,111 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ],
               ),
             ),
+          ),
+
+          // Быстрый доступ: Тепловая карта памяти и Дубликаты SHA-256
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _tabIndex = 3;
+                      _cleanupSubTab = 'treemap';
+                    });
+                    _loadTreemapDirectory(_treemapPath);
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 18),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF6366F1).withAlpha(60)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6366F1).withAlpha(30),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: const Icon(
+                            Icons.grid_view_rounded,
+                            color: Color(0xFF6366F1),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Тепловая карта',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Treemap папок',
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      _tabIndex = 3;
+                      _cleanupSubTab = 'duplicates';
+                    });
+                    if (_duplicateGroups.isEmpty && !_isScanningDuplicates) {
+                      _scanDuplicates(showFeedback: false);
+                    }
+                  },
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 18),
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: cardColor,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: const Color(0xFF0EA5E9).withAlpha(60)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0EA5E9).withAlpha(30),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: const Icon(
+                            Icons.copy_all_rounded,
+                            color: Color(0xFF0284C7),
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Дубликаты',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '100% по SHA-256',
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
 
           // Разноцветные категории
@@ -3593,6 +4684,73 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Widget _buildCleanupTab(bool isDark) {
+    return Column(
+      children: [
+        // Переключатель инструментов: Умная очистка | Дубликаты SHA-256 | Карта памяти
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF161B26) : const Color(0xFFE8ECF4),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: Row(
+              children: [
+                ('smart', 'Очистка'),
+                ('duplicates', 'Дубликаты'),
+                ('treemap', 'Карта'),
+              ].map((seg) {
+                final active = _cleanupSubTab == seg.$1;
+                return Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      setState(() => _cleanupSubTab = seg.$1);
+                      if (seg.$1 == 'duplicates' && _duplicateGroups.isEmpty && !_isScanningDuplicates) {
+                        _scanDuplicates(showFeedback: false);
+                      } else if (seg.$1 == 'treemap' && _treemapNodes.isEmpty && !_isLoadingTreemap) {
+                        _loadTreemapDirectory(_treemapPath);
+                      }
+                    },
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(vertical: 9),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? (isDark ? const Color(0xFF252D3F) : Colors.white)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        seg.$2,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                          color: active
+                              ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                              : Colors.grey.shade500,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        ),
+        Expanded(
+          child: _cleanupSubTab == 'duplicates'
+              ? _buildDuplicatesSubTab(isDark)
+              : _cleanupSubTab == 'treemap'
+                  ? _buildTreemapSubTab(isDark)
+                  : _buildSmartCleanupSubTab(isDark),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSmartCleanupSubTab(bool isDark) {
     final filtered = _cleanupCandidates.where((f) {
       if (_cleanupFilter == 'all') return true;
       return f.cleanupReason == _cleanupFilter;
@@ -3611,11 +4769,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       children: [
         Expanded(
           child: RefreshIndicator(
-            onRefresh: _scanAllVolumes,
+            onRefresh: () => _scanAllVolumes(showFeedback: true),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
               children: [
-                // Главная карточка очистки
+                // Главная карточка очистки с работающей кнопкой «Сканировать»
                 Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
@@ -3645,12 +4803,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  _cleanupCandidates.isNotEmpty
-                                      ? formatBytes(totalAvailable)
-                                      : 'Память чиста!',
+                                  _isScanning
+                                      ? 'Сканируем...'
+                                      : _cleanupCandidates.isNotEmpty
+                                          ? formatBytes(totalAvailable)
+                                          : 'Память чиста!',
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 26,
+                                    fontSize: 25,
                                     fontWeight: FontWeight.w900,
                                   ),
                                 ),
@@ -3658,23 +4818,38 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ),
                           ),
                           FilledButton.tonalIcon(
-                            onPressed: _isScanning ? null : _scanAllVolumes,
+                            onPressed: _isScanning
+                                ? null
+                                : () => _scanAllVolumes(showFeedback: true),
                             style: FilledButton.styleFrom(
                               backgroundColor: Colors.white.withAlpha(55),
+                              disabledBackgroundColor: Colors.white.withAlpha(35),
                               foregroundColor: Colors.white,
+                              disabledForegroundColor: Colors.white70,
                             ),
-                            icon: const Icon(Icons.refresh_rounded, size: 18),
-                            label: const Text('Сканировать'),
+                            icon: _isScanning
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(_isScanning ? 'Поиск...' : 'Сканировать'),
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        _cleanupCandidates.isNotEmpty
-                            ? 'Каждый файл показан с миниатюрой. Ничего не удаляется без вашего подтверждения.'
-                            : _totalFreedBytesSession > 0
-                                ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
-                                : 'Давно неиспользуемых и временных файлов не найдено.',
+                        _isScanning
+                            ? 'Проверено объектов: $_scannedEntriesCount...'
+                            : _cleanupCandidates.isNotEmpty
+                                ? 'Файлы безопасно переносятся в корзину .ProvodnikTrash с возможностью возврата.'
+                                : _totalFreedBytesSession > 0
+                                    ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
+                                    : 'Давно неиспользуемых и временных файлов не найдено.',
                         style: TextStyle(
                           color: Colors.white.withAlpha(235),
                           fontSize: 12,
@@ -3782,17 +4957,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               });
                             },
                           ),
-                          // Крупная живая миниатюра файла (68x68)
                           GestureDetector(
                             onTap: () => _showPreviewSheet(item, fromCleanup: true),
                             child: FileThumbnailWidget(
                               item: item,
                               palette: pal,
-                              size: 68,
-                              borderRadius: 16,
+                              size: 64,
+                              borderRadius: 15,
                             ),
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: GestureDetector(
                               onTap: () {
@@ -3879,7 +5053,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
 
-        // Нижняя кнопка перехода к подтверждению очистки
         if (_cleanupCandidates.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
@@ -3900,7 +5073,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     Text(
                       selectedItems.isEmpty
                           ? 'Выберите файлы для очистки'
-                          : 'Перейти к очистке (${selectedItems.length})',
+                          : 'В корзину (${selectedItems.length})',
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 14,
@@ -3918,6 +5091,708 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ),
           ),
+      ],
+    );
+  }
+
+  Widget _buildDuplicatesSubTab(bool isDark) {
+    final totalReclaim = _duplicateGroups.fold<int>(0, (s, g) => s + g.reclaimableBytes);
+    final selectedItems = _duplicateGroups
+        .expand((g) => g.items)
+        .where((e) => _selectedDuplicatePaths.contains(e.path))
+        .toList();
+    final selectedBytes = selectedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
+
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF0284C7), Color(0xFF4F46E5)],
+                  ),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                '100% дубликаты (SHA-256)',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _isScanningDuplicates
+                                    ? 'Считаем хэши...'
+                                    : _duplicateGroups.isNotEmpty
+                                        ? formatBytes(totalReclaim)
+                                        : 'Дубликатов нет',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 24,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _isScanningDuplicates
+                              ? null
+                              : () => _scanDuplicates(showFeedback: true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: Colors.white.withAlpha(55),
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: _isScanningDuplicates
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.fingerprint_rounded, size: 18),
+                          label: Text(_isScanningDuplicates ? 'Идёт...' : 'Искать'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      _isScanningDuplicates
+                          ? _duplicateScanProgress
+                          : 'Сравнение по содержимому (контрольной сумме SHA-256), даже если имена файлов разные.',
+                      style: TextStyle(color: Colors.white.withAlpha(235), fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              if (_duplicateGroups.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: () => _deleteDuplicates(keepOneOriginal: true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF4F46E5),
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
+                  label: Text(
+                    'Оставить по 1 оригиналу (убрать ${formatBytes(totalReclaim)})',
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                ..._duplicateGroups.map((group) {
+                  final shortHash =
+                      '${group.sha256.substring(0, 8)}…${group.sha256.substring(group.sha256.length - 4)}';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF161B26) : Colors.white,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.grey.withAlpha(35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${group.items.length} копии • ${formatBytes(group.sizeBytes)} каждая',
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                            ),
+                            Text(
+                              'SHA-256: $shortHash',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 10.5,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Divider(height: 16),
+                        ...group.items.map((item) {
+                          final isOrig = item.path == group.originalPath;
+                          final checked = _selectedDuplicatePaths.contains(item.path);
+                          final pal = _colorForItem(item);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                Checkbox(
+                                  value: checked,
+                                  activeColor: const Color(0xFFE11D48),
+                                  onChanged: (_) {
+                                    setState(() {
+                                      if (checked) {
+                                        _selectedDuplicatePaths.remove(item.path);
+                                      } else {
+                                        _selectedDuplicatePaths.add(item.path);
+                                      }
+                                    });
+                                  },
+                                ),
+                                GestureDetector(
+                                  onTap: () => _showPreviewSheet(item),
+                                  child: FileThumbnailWidget(
+                                    item: item,
+                                    palette: pal,
+                                    size: 48,
+                                    borderRadius: 12,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              item.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 13,
+                                              ),
+                                            ),
+                                          ),
+                                          if (isOrig)
+                                            Container(
+                                              margin: const EdgeInsets.only(left: 6),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFF10B981).withAlpha(30),
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: const Text(
+                                                'Оригинал',
+                                                style: TextStyle(
+                                                  color: Color(0xFF059669),
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      Text(
+                                        _formatReadablePath(item.parentPath),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey.shade500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        ),
+        if (selectedItems.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => _deleteDuplicates(keepOneOriginal: false),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFE11D48),
+                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Удалить выбранные копии (${selectedItems.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    Text(
+                      formatBytes(selectedBytes),
+                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTreemapSubTab(bool isDark) {
+    final totalDirBytes = _treemapNodes.fold<int>(0, (s, n) => s + n.sizeBytes);
+    final isVolRoot = _volumes.any((v) => v.path == _treemapPath);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 24),
+      children: [
+        if (_volumes.length > 1)
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: _volumes.map((v) {
+                final active = _treemapPath.startsWith(v.path);
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    selected: active,
+                    avatar: Icon(
+                      v.isRemovable ? Icons.sd_storage_rounded : Icons.smartphone_rounded,
+                      size: 16,
+                    ),
+                    label: Text(v.label, style: const TextStyle(fontSize: 12)),
+                    onSelected: (_) => _loadTreemapDirectory(v.path),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            if (!isVolRoot)
+              IconButton.filledTonal(
+                onPressed: () => _loadTreemapDirectory(Directory(_treemapPath).parent.path),
+                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                tooltip: 'На уровень выше',
+              ),
+            if (!isVolRoot) const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _formatReadablePath(_treemapPath),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                  ),
+                  Text(
+                    'Занято в папке: ${formatBytes(totalDirBytes)} • Нажмите на блок, чтобы открыть',
+                    style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: _isLoadingTreemap ? null : () => _loadTreemapDirectory(_treemapPath),
+              icon: const Icon(Icons.refresh_rounded, size: 20),
+              tooltip: 'Пересчитать карту',
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_isLoadingTreemap)
+          Container(
+            height: 290,
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF161B26) : Colors.white,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 12),
+                  Text('Расчёт весов папок...', style: TextStyle(fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          )
+        else if (_treemapNodes.isEmpty)
+          Container(
+            height: 200,
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF161B26) : Colors.white,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Center(
+              child: Text(
+                'В этой папке нет файлов для карты',
+                style: TextStyle(color: Colors.grey.shade500),
+              ),
+            ),
+          )
+        else
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: SizedBox(
+              height: 300,
+              child: LayoutBuilder(
+                builder: (ctx, constraints) {
+                  final rects = computeSquarifiedTreemap(
+                    _treemapNodes.take(14).toList(),
+                    constraints.maxWidth,
+                    constraints.maxHeight,
+                  );
+                  return Stack(
+                    children: rects.map((r) {
+                      final showName = r.w >= 58 && r.h >= 34;
+                      final showMeta = r.w >= 68 && r.h >= 54;
+                      return Positioned(
+                        left: r.x + 1.5,
+                        top: r.y + 1.5,
+                        width: math.max(0.0, r.w - 3.0),
+                        height: math.max(0.0, r.h - 3.0),
+                        child: GestureDetector(
+                          onTap: () {
+                            if (r.node.isDirectory) {
+                              _loadTreemapDirectory(r.node.path);
+                            } else {
+                              final f = File(r.node.path);
+                              _showPreviewSheet(ExplorerItem(
+                                path: r.node.path,
+                                name: r.node.name,
+                                parentPath: f.parent.path,
+                                isDirectory: false,
+                                sizeBytes: r.node.sizeBytes,
+                                modified: DateTime.now(),
+                                category: r.node.category,
+                              ));
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              gradient: r.node.palette.gradient,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: showName
+                                ? Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    children: [
+                                      Text(
+                                        r.node.name,
+                                        maxLines: r.h >= 84 ? 2 : 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                      if (showMeta)
+                                        Text(
+                                          '${formatBytes(r.node.sizeBytes)} • ${r.percent.round()}%',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: Colors.white.withAlpha(235),
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 10.5,
+                                          ),
+                                        ),
+                                    ],
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ),
+          ),
+        const SizedBox(height: 14),
+        const Text(
+          'Крупнейшие элементы в папке',
+          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
+        ),
+        const SizedBox(height: 8),
+        ..._treemapNodes.take(12).map((node) {
+          final pct = totalDirBytes > 0 ? (node.sizeBytes / totalDirBytes) * 100.0 : 0.0;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF161B26) : Colors.white,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            child: ListTile(
+              dense: true,
+              onTap: () {
+                if (node.isDirectory) {
+                  _loadTreemapDirectory(node.path);
+                } else {
+                  _jumpToFolder(File(node.path).parent.path);
+                }
+              },
+              leading: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  gradient: node.palette.gradient,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  node.isDirectory ? Icons.folder_rounded : iconForCategory(node.category),
+                  color: Colors.white,
+                  size: 19,
+                ),
+              ),
+              title: Text(
+                node.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+              subtitle: Text(
+                '${pct.toStringAsFixed(1)}%${node.isDirectory ? ' • ${pluralize(node.fileCount, 'файл', 'файла', 'файлов')}' : ''}',
+                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+              ),
+              trailing: Text(
+                formatBytes(node.sizeBytes),
+                style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12.5),
+              ),
+            ),
+          );
+        }),
+      ],
+    );
+  }
+
+  /* =========================================================================
+     ВКЛАДКА 4: БЕЗОПАСНАЯ КОРЗИНА С ТАЙМЕРОМ (.ProvodnikTrash)
+     ========================================================================= */
+
+  Widget _buildTrashTab(bool isDark) {
+    final totalBytes = _trashItems.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF475569), Color(0xFF1E293B)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Корзина (.ProvodnikTrash)',
+                          style: TextStyle(
+                            color: Colors.white70,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _trashItems.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 24,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_trashItems.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: _emptyTrash,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFE11D48),
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.delete_forever_rounded, size: 18),
+                      label: const Text('Очистить'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Файлы скрыты от Галереи (.nomedia) и хранятся $_trashRetentionDays дн. перед автоудалением.',
+                style: TextStyle(color: Colors.white.withAlpha(220), fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Text(
+              'Автоочистка:',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+            ),
+            const SizedBox(width: 8),
+            ...[7, 14, 30].map((days) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ChoiceChip(
+                  selected: _trashRetentionDays == days,
+                  label: Text('$days дн.', style: const TextStyle(fontSize: 12)),
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => _setTrashRetentionDays(days),
+                ),
+              );
+            }),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_trashItems.isEmpty)
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
+            decoration: BoxDecoration(
+              color: cardColor,
+              borderRadius: BorderRadius.circular(22),
+            ),
+            child: Column(
+              children: [
+                Icon(Icons.restore_from_trash_rounded, size: 52, color: Colors.grey.shade400),
+                const SizedBox(height: 10),
+                const Text(
+                  'Удалённых файлов нет',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'При удалении файлы сначала попадут сюда — вы всегда сможете вернуть их ровно в исходную папку.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                ),
+              ],
+            ),
+          )
+        else
+          ..._trashItems.map((item) {
+            final daysLeft = item.daysRemaining(_trashRetentionDays);
+            final fakeExplorer = ExplorerItem(
+              path: item.trashPath,
+              name: item.name,
+              parentPath: item.originalParent,
+              isDirectory: item.isDirectory,
+              sizeBytes: item.sizeBytes,
+              modified: item.deletedAt,
+              category: item.category,
+            );
+            final pal = _colorForItem(fakeExplorer);
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: cardColor,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      FileThumbnailWidget(
+                        item: fakeExplorer,
+                        palette: pal,
+                        size: 48,
+                        borderRadius: 13,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${formatBytes(item.sizeBytes)} • Осталось $daysLeft дн.',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFD97706),
+                              ),
+                            ),
+                            Text(
+                              'Из: ${_formatReadablePath(item.originalParent)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => _restoreTrashItem(item),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.restore_rounded, size: 17),
+                          label: const Text('Восстановить', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.outlined(
+                        onPressed: () => _deleteTrashItemPermanently(item),
+                        icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFE11D48), size: 20),
+                        tooltip: 'Удалить навсегда',
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }
@@ -3996,6 +5871,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final isRoot = _volumes.any((v) => v.path == _currentPath);
       if (!isRoot) return false;
     }
+    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+      final isRoot = _volumes.any((v) => v.path == _treemapPath);
+      if (!isRoot) return false;
+    }
     if (_tabIndex != 0) return false;
     return true;
   }
@@ -4015,6 +5894,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (!isRoot) {
         final parent = Directory(_currentPath).parent.path;
         _loadDirectory(parent);
+        return;
+      }
+    }
+    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+      final isRoot = _volumes.any((v) => v.path == _treemapPath);
+      if (!isRoot) {
+        _loadTreemapDirectory(Directory(_treemapPath).parent.path);
         return;
       }
     }
@@ -4070,6 +5956,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         bottomNavigationBar: _hasPermission
             ? NavigationBar(
                 selectedIndex: _tabIndex,
+                labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
                 onDestinationSelected: (idx) {
                   setState(() {
                     _tabIndex = idx;
@@ -4108,6 +5995,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       child: const Icon(Icons.cleaning_services_rounded),
                     ),
                     label: 'Очистка',
+                  ),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: _trashItems.isNotEmpty,
+                      label: Text('${_trashItems.length}'),
+                      child: const Icon(Icons.delete_outline_rounded),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: _trashItems.isNotEmpty,
+                      label: Text('${_trashItems.length}'),
+                      child: const Icon(Icons.delete_rounded),
+                    ),
+                    label: 'Корзина',
                   ),
                 ],
               )
