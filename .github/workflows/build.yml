@@ -196,7 +196,7 @@ jobs:
               "package com.provodnik.app.provodnik_app",
           )
 
-          kotlin_body = textwrap.dedent("""\
+          kotlin_body = textwrap.dedent(r"""
               import android.Manifest
               import android.content.ClipData
               import android.content.ComponentName
@@ -204,6 +204,7 @@ jobs:
               import android.content.Intent
               import android.content.pm.PackageManager
               import android.graphics.Bitmap
+              import android.graphics.BitmapFactory
               import android.graphics.Canvas
               import android.graphics.Color
               import android.graphics.Matrix
@@ -244,6 +245,7 @@ jobs:
               import java.io.File
               import java.io.FileInputStream
               import java.io.FileOutputStream
+              import java.nio.charset.Charset
               import java.security.MessageDigest
               import java.util.ArrayList
               import java.util.Locale
@@ -253,6 +255,8 @@ jobs:
               import java.util.zip.ZipFile
               import java.util.zip.ZipInputStream
               import java.util.zip.ZipOutputStream
+              import org.xmlpull.v1.XmlPullParser
+              import org.xmlpull.v1.XmlPullParserFactory
 
               class MainActivity : FlutterActivity() {
                   private val CHANNEL = "com.provodnik.app/native"
@@ -261,6 +265,12 @@ jobs:
                   private val hashExecutor = Executors.newFixedThreadPool(2)
                   private val ioExecutor = Executors.newFixedThreadPool(2)
                   private val audioExecutor = Executors.newSingleThreadExecutor()
+                  private val pdfExecutor = Executors.newSingleThreadExecutor()
+
+                  private var cachedPdfPath: String? = null
+                  private var cachedPdfLastMod: Long = -1L
+                  private var cachedPdfPfd: ParcelFileDescriptor? = null
+                  private var cachedPdfRenderer: PdfRenderer? = null
 
                   private var mediaPlayer: MediaPlayer? = null
                   @Volatile private var currentAudioPath: String? = null
@@ -478,8 +488,9 @@ jobs:
 
                               "authenticateBiometric" -> {
                                   val title = call.argument<String>("title") ?: "Личный Сейф"
-                                  val subtitle = call.argument<String>("subtitle") ?: "Подтвердите отпечаток пальца"
-                                  authenticateBiometricInternal(title, subtitle, result)
+                                  val subtitle = call.argument<String>("subtitle") ?: "Приложите палец для входа"
+                                  val negativeText = call.argument<String>("negativeText") ?: "Отмена"
+                                  authenticateBiometricInternal(title, subtitle, negativeText, result)
                               }
 
                               "audioPlay" -> {
@@ -598,23 +609,70 @@ jobs:
                                       result.success(0)
                                       return@setMethodCallHandler
                                   }
-                                  thumbExecutor.execute {
+                                  pdfExecutor.execute {
                                       val count = getPdfPageCountInternal(path)
                                       runOnUiThread { result.success(count) }
+                                  }
+                              }
+
+                              "getPdfInfo" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(null)
+                                      return@setMethodCallHandler
+                                  }
+                                  pdfExecutor.execute {
+                                      val info = getPdfInfoInternal(path)
+                                      runOnUiThread { result.success(info) }
                                   }
                               }
 
                               "renderPdfPage" -> {
                                   val path = call.argument<String>("path")
                                   val pageIndex = call.argument<Int>("pageIndex") ?: 0
-                                  val widthPx = (call.argument<Int>("widthPx") ?: 1200).coerceIn(320, 1600)
+                                  val rawWidth = call.argument<Int>("widthPx") ?: call.argument<Int>("maxWidth") ?: 1200
+                                  val widthPx = rawWidth.coerceIn(320, 1800)
                                   if (path == null) {
                                       result.success(null)
                                       return@setMethodCallHandler
                                   }
-                                  thumbExecutor.execute {
+                                  pdfExecutor.execute {
                                       val bytes = renderPdfPageInternal(path, pageIndex, widthPx)
                                       runOnUiThread { result.success(bytes) }
+                                  }
+                              }
+
+                              "renderPdfPageToFile" -> {
+                                  val path = call.argument<String>("path")
+                                  val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                                  val rawWidth = call.argument<Int>("widthPx") ?: call.argument<Int>("maxWidth") ?: 1280
+                                  val widthPx = rawWidth.coerceIn(360, 2200)
+                                  if (path == null) {
+                                      result.success(null)
+                                      return@setMethodCallHandler
+                                  }
+                                  pdfExecutor.execute {
+                                      val outPath = renderPdfPageToFileInternal(path, pageIndex, widthPx)
+                                      runOnUiThread { result.success(outPath) }
+                                  }
+                              }
+
+                              "closePdfDocument" -> {
+                                  pdfExecutor.execute {
+                                      closeCachedPdfOnExecutor()
+                                      runOnUiThread { result.success(true) }
+                                  }
+                              }
+
+                              "extractDocumentText" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(null)
+                                      return@setMethodCallHandler
+                                  }
+                                  ioExecutor.execute {
+                                      val doc = extractDocumentTextInternal(path)
+                                      runOnUiThread { result.success(doc) }
                                   }
                               }
 
@@ -852,6 +910,7 @@ jobs:
                   private fun authenticateBiometricInternal(
                       title: String,
                       subtitle: String,
+                      negativeText: String,
                       result: MethodChannel.Result
                   ) {
                       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P || !isBiometricAvailable()) {
@@ -864,7 +923,7 @@ jobs:
                           val prompt = BiometricPrompt.Builder(this)
                               .setTitle(title)
                               .setSubtitle(subtitle)
-                              .setNegativeButton("Ввести PIN", executor) { _, _ ->
+                              .setNegativeButton(negativeText, executor) { _, _ ->
                                   if (replied.compareAndSet(false, true)) {
                                       result.success(false)
                                   }
@@ -1112,6 +1171,29 @@ jobs:
                                   out.toByteArray()
                               }
 
+                              "audio" -> {
+                                  val retriever = MediaMetadataRetriever()
+                                  try {
+                                      try {
+                                          FileInputStream(file).use { fis ->
+                                              retriever.setDataSource(fis.fd)
+                                          }
+                                      } catch (_: Exception) {
+                                          retriever.setDataSource(path)
+                                      }
+                                      val artBytes = retriever.embeddedPicture ?: return null
+                                      val bmp = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size) ?: return null
+                                      val scaled = scaleBitmap(bmp, maxSize)
+                                      val out = ByteArrayOutputStream()
+                                      scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                      if (scaled != bmp) scaled.recycle()
+                                      bmp.recycle()
+                                      out.toByteArray()
+                                  } finally {
+                                      try { retriever.release() } catch (_: Exception) {}
+                                  }
+                              }
+
                               else -> null
                           }
                       } catch (_: Exception) {
@@ -1119,52 +1201,408 @@ jobs:
                       }
                   }
 
-                  private fun getPdfPageCountInternal(path: String): Int {
+                  private fun closeCachedPdfOnExecutor() {
+                      try { cachedPdfRenderer?.close() } catch (_: Exception) {}
+                      try { cachedPdfPfd?.close() } catch (_: Exception) {}
+                      cachedPdfRenderer = null
+                      cachedPdfPfd = null
+                      cachedPdfPath = null
+                      cachedPdfLastMod = -1L
+                  }
+
+                  private fun openCachedPdfOnExecutor(path: String): PdfRenderer? {
+                      val file = File(path)
+                      if (!file.exists() || !file.isFile) {
+                          closeCachedPdfOnExecutor()
+                          return null
+                      }
+                      val lastMod = file.lastModified()
+                      if (cachedPdfPath == path && cachedPdfLastMod == lastMod && cachedPdfRenderer != null) {
+                          return cachedPdfRenderer
+                      }
+                      closeCachedPdfOnExecutor()
                       return try {
-                          val file = File(path)
-                          if (!file.exists() || !file.isFile) return 0
                           val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
                           val renderer = PdfRenderer(pfd)
-                          try {
-                              renderer.pageCount
-                          } finally {
-                              renderer.close()
-                              pfd.close()
-                          }
+                          cachedPdfPfd = pfd
+                          cachedPdfRenderer = renderer
+                          cachedPdfPath = path
+                          cachedPdfLastMod = lastMod
+                          renderer
+                      } catch (_: Exception) {
+                          closeCachedPdfOnExecutor()
+                          null
+                      }
+                  }
+
+                  private fun getPdfPageCountInternal(path: String): Int {
+                      return try {
+                          val renderer = openCachedPdfOnExecutor(path) ?: return 0
+                          renderer.pageCount
                       } catch (_: Exception) {
                           0
                       }
                   }
 
+                  private fun getPdfInfoInternal(path: String): Map<String, Any>? {
+                      return try {
+                          val renderer = openCachedPdfOnExecutor(path) ?: return null
+                          val count = renderer.pageCount
+                          val ratios = ArrayList<Double>(count)
+                          val limit = minOf(count, 400)
+                          var fallbackRatio = 1.414
+                          for (i in 0 until limit) {
+                              var r = fallbackRatio
+                              try {
+                                  val page = renderer.openPage(i)
+                                  try {
+                                      val pw = page.width.coerceAtLeast(1)
+                                      val ph = page.height.coerceAtLeast(1)
+                                      r = (ph.toDouble() / pw.toDouble()).coerceIn(0.45, 2.6)
+                                      fallbackRatio = r
+                                  } finally {
+                                      page.close()
+                                  }
+                              } catch (_: Exception) {}
+                              ratios.add(r)
+                          }
+                          while (ratios.size < count) {
+                              ratios.add(fallbackRatio)
+                          }
+                          mapOf(
+                              "pageCount" to count,
+                              "ratios" to ratios
+                          )
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+
                   private fun renderPdfPageInternal(path: String, pageIndex: Int, widthPx: Int): ByteArray? {
+                      return try {
+                          val renderer = openCachedPdfOnExecutor(path) ?: return null
+                          if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+                          val page = renderer.openPage(pageIndex)
+                          try {
+                              val pw = page.width.coerceAtLeast(1)
+                              val ph = page.height.coerceAtLeast(1)
+                              val ratio = widthPx.toFloat() / pw.toFloat()
+                              val w = (pw * ratio).toInt().coerceIn(1, 1800)
+                              val h = (ph * ratio).toInt().coerceIn(1, 3000)
+                              val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                              bmp.eraseColor(Color.WHITE)
+                              page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                              val out = ByteArrayOutputStream()
+                              bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                              bmp.recycle()
+                              out.toByteArray()
+                          } finally {
+                              page.close()
+                          }
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+
+                  private fun renderPdfPageToFileInternal(path: String, pageIndex: Int, widthPx: Int): String? {
                       return try {
                           val file = File(path)
                           if (!file.exists() || !file.isFile) return null
-                          val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                          val renderer = PdfRenderer(pfd)
+                          val cacheRoot = File(cacheDir, "pdf_pages")
+                          if (!cacheRoot.exists()) cacheRoot.mkdirs()
+
+                          val keyHash = shortHash("$path|${file.lastModified()}|${file.length()}")
+                          val bucketW = ((widthPx + 63) / 64) * 64
+                          val outFile = File(cacheRoot, "${keyHash}_p${pageIndex}_w${bucketW}.jpg")
+                          if (outFile.exists() && outFile.length() > 128L) {
+                              return outFile.absolutePath
+                          }
+
+                          val renderer = openCachedPdfOnExecutor(path) ?: return null
+                          if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+                          val page = renderer.openPage(pageIndex)
                           try {
-                              if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
-                              val page = renderer.openPage(pageIndex)
+                              val pw = page.width.coerceAtLeast(1)
+                              val ph = page.height.coerceAtLeast(1)
+                              val ratio = bucketW.toFloat() / pw.toFloat()
+                              val w = (pw * ratio).toInt().coerceIn(1, 2200)
+                              val h = (ph * ratio).toInt().coerceIn(1, 3600)
+                              val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                               try {
-                                  val pw = page.width.coerceAtLeast(1)
-                                  val ph = page.height.coerceAtLeast(1)
-                                  val ratio = widthPx.toFloat() / pw.toFloat()
-                                  val w = (pw * ratio).toInt().coerceIn(1, 1600)
-                                  val h = (ph * ratio).toInt().coerceIn(1, 2600)
-                                  val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                                   bmp.eraseColor(Color.WHITE)
                                   page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                  val out = ByteArrayOutputStream()
-                                  bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
-                                  bmp.recycle()
-                                  out.toByteArray()
+                                  val tmp = File(cacheRoot, "${outFile.name}.tmp")
+                                  FileOutputStream(tmp).use { fos ->
+                                      bmp.compress(Bitmap.CompressFormat.JPEG, 90, fos)
+                                  }
+                                  if (tmp.exists() && tmp.length() > 0L) {
+                                      if (outFile.exists()) outFile.delete()
+                                      tmp.renameTo(outFile)
+                                  }
                               } finally {
-                                  page.close()
+                                  bmp.recycle()
                               }
                           } finally {
-                              renderer.close()
-                              pfd.close()
+                              page.close()
                           }
+
+                          // Поддерживаем компактный дисковый кеш (макс. 140 страниц)
+                          try {
+                              val existing = cacheRoot.listFiles()
+                              if (existing != null && existing.size > 140) {
+                                  existing.sortBy { it.lastModified() }
+                                  for (i in 0 until (existing.size - 100)) {
+                                      existing[i].delete()
+                                  }
+                              }
+                          } catch (_: Exception) {}
+
+                          if (outFile.exists() && outFile.length() > 0L) outFile.absolutePath else null
+                      } catch (_: Exception) {
+                          null
+                      }
+                  }
+
+                  private fun shortHash(input: String): String {
+                      return try {
+                          val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+                          val sb = StringBuilder(16)
+                          for (i in 0 until 8) {
+                              sb.append(String.format(Locale.ROOT, "%02x", digest[i]))
+                          }
+                          sb.toString()
+                      } catch (_: Exception) {
+                          input.hashCode().toUInt().toString(16)
+                      }
+                  }
+
+                  private fun extractDocumentTextInternal(path: String): Map<String, Any>? {
+                      return try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return null
+                          val ext = file.extension.lowercase(Locale.ROOT)
+                          val paragraphs = ArrayList<Map<String, Any>>()
+
+                          when (ext) {
+                              "docx" -> {
+                                  ZipFile(file).use { zip ->
+                                      val entry = zip.getEntry("word/document.xml") ?: return null
+                                      zip.getInputStream(entry).use { input ->
+                                          val factory = XmlPullParserFactory.newInstance()
+                                          factory.isNamespaceAware = true
+                                          val parser = factory.newPullParser()
+                                          parser.setInput(input, "UTF-8")
+
+                                          var inParagraph = false
+                                          var isHeading = false
+                                          var headingLevel = 0
+                                          val paraBuf = StringBuilder()
+
+                                          var eventType = parser.eventType
+                                          while (eventType != XmlPullParser.END_DOCUMENT) {
+                                              when (eventType) {
+                                                  XmlPullParser.START_TAG -> {
+                                                      when (parser.name) {
+                                                          "p" -> {
+                                                              inParagraph = true
+                                                              isHeading = false
+                                                              headingLevel = 0
+                                                              paraBuf.setLength(0)
+                                                          }
+                                                          "pStyle" -> {
+                                                              val styleVal = (0 until parser.attributeCount)
+                                                                  .firstOrNull { parser.getAttributeName(it) == "val" }
+                                                                  ?.let { parser.getAttributeValue(it) } ?: ""
+                                                              val low = styleVal.lowercase(Locale.ROOT)
+                                                              if (low.contains("heading") || low.contains("title") || low.contains("заголовок")) {
+                                                                  isHeading = true
+                                                                  headingLevel = low.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 3) ?: 1
+                                                              }
+                                                          }
+                                                          "t" -> {
+                                                              if (inParagraph) {
+                                                                  val txt = parser.nextText()
+                                                                  if (txt != null) paraBuf.append(txt)
+                                                              }
+                                                          }
+                                                          "tab" -> if (inParagraph) paraBuf.append("    ")
+                                                          "br", "cr" -> if (inParagraph) paraBuf.append("\n")
+                                                      }
+                                                  }
+                                                  XmlPullParser.END_TAG -> {
+                                                      if (parser.name == "p" && inParagraph) {
+                                                          val text = paraBuf.toString().trimEnd()
+                                                          if (text.isNotBlank()) {
+                                                              paragraphs.add(mapOf(
+                                                                  "text" to text,
+                                                                  "isHeading" to isHeading,
+                                                                  "level" to headingLevel
+                                                              ))
+                                                          }
+                                                          inParagraph = false
+                                                      }
+                                                  }
+                                              }
+                                              eventType = parser.next()
+                                          }
+                                      }
+                                  }
+                              }
+
+                              "doc" -> {
+                                  val maxRead = minOf(file.length(), 4L * 1024L * 1024L).toInt()
+                                  val bytes = ByteArray(maxRead)
+                                  FileInputStream(file).use { fis ->
+                                      var offset = 0
+                                      while (offset < maxRead) {
+                                          val read = fis.read(bytes, offset, maxRead - offset)
+                                          if (read <= 0) break
+                                          offset += read
+                                      }
+                                  }
+                                  // Извлечение UTF-16LE фрагментов (основная кодировка текста в Word 97-2003 .doc)
+                                  val utf16Runs = ArrayList<String>()
+                                  val cur = StringBuilder()
+                                  var i = 0
+                                  while (i + 1 < bytes.size) {
+                                      val ch = ((bytes[i + 1].toInt() and 0xFF) shl 8) or (bytes[i].toInt() and 0xFF)
+                                      val valid = (ch in 0x0020..0x007E) ||
+                                          (ch in 0x0400..0x04FF) ||
+                                          ch == 0x000D || ch == 0x000A || ch == 0x0009 ||
+                                          ch == 0x00AB || ch == 0x00BB || ch == 0x2013 || ch == 0x2014 || ch == 0x2116
+                                      if (valid) {
+                                          if (ch == 0x000D) cur.append('\n') else cur.append(ch.toChar())
+                                      } else {
+                                          if (cur.length >= 16) {
+                                              val s = cur.toString().trim()
+                                              if (s.any { it.isLetter() } && !s.startsWith("Root Entry") && !s.startsWith("WordDocument") && !s.contains("Microsoft Word")) {
+                                                  utf16Runs.add(s)
+                                              }
+                                          }
+                                          cur.setLength(0)
+                                      }
+                                      i += 2
+                                  }
+                                  if (cur.length >= 16) {
+                                      val s = cur.toString().trim()
+                                      if (s.any { it.isLetter() }) utf16Runs.add(s)
+                                  }
+                                  val combined = utf16Runs.joinToString("\n")
+                                  for (line in combined.split('\n')) {
+                                      val clean = line.replace(Regex("\\s{3,}"), "  ").trim()
+                                      if (clean.length >= 2 && clean.any { it.isLetterOrDigit() }) {
+                                          paragraphs.add(mapOf("text" to clean, "isHeading" to false, "level" to 0))
+                                      }
+                                  }
+                              }
+
+                              "rtf" -> {
+                                  val rawBytes = file.readBytes().let { if (it.size > 2 * 1024 * 1024) it.copyOf(2 * 1024 * 1024) else it }
+                                  val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
+                                  val raw = String(rawBytes, Charsets.ISO_8859_1)
+                                  val sb = StringBuilder()
+                                  var skipGroupDepth = 0
+                                  var depth = 0
+                                  var idx = 0
+                                  while (idx < raw.length) {
+                                      val c = raw[idx]
+                                      if (c == '{') {
+                                          depth++
+                                          val ahead = raw.substring(idx + 1, minOf(raw.length, idx + 22))
+                                          if (skipGroupDepth == 0 && (ahead.startsWith("\\fonttbl") || ahead.startsWith("\\colortbl") || ahead.startsWith("\\stylesheet") || ahead.startsWith("\\info") || ahead.startsWith("\\*\\"))) {
+                                              skipGroupDepth = depth
+                                          }
+                                          idx++
+                                      } else if (c == '}') {
+                                          if (skipGroupDepth == depth) skipGroupDepth = 0
+                                          depth = (depth - 1).coerceAtLeast(0)
+                                          idx++
+                                      } else if (skipGroupDepth > 0) {
+                                          idx++
+                                      } else if (c == '\\') {
+                                          idx++
+                                          if (idx >= raw.length) break
+                                          val next = raw[idx]
+                                          if (next == '\'' && idx + 2 < raw.length) {
+                                              val hex = raw.substring(idx + 1, idx + 3)
+                                              val bVal = hex.toIntOrNull(16)
+                                              if (bVal != null) {
+                                                  sb.append(String(byteArrayOf(bVal.toByte()), cp1251))
+                                              }
+                                              idx += 3
+                                          } else if (next == '\\' || next == '{' || next == '}') {
+                                              sb.append(next)
+                                              idx++
+                                          } else if (next == '\n' || next == '\r') {
+                                              sb.append('\n')
+                                              idx++
+                                          } else {
+                                              val cmdStart = idx
+                                              while (idx < raw.length && raw[idx].isLetter()) idx++
+                                              val cmd = raw.substring(cmdStart, idx)
+                                              val numStart = idx
+                                              if (idx < raw.length && (raw[idx] == '-' || raw[idx].isDigit())) {
+                                                  idx++
+                                                  while (idx < raw.length && raw[idx].isDigit()) idx++
+                                              }
+                                              val numStr = raw.substring(numStart, idx)
+                                              if (idx < raw.length && raw[idx] == ' ') idx++
+                                              when (cmd) {
+                                                  "par", "line" -> sb.append('\n')
+                                                  "tab" -> sb.append("    ")
+                                                  "u" -> {
+                                                      val code = numStr.toIntOrNull()
+                                                      if (code != null) {
+                                                          val u = if (code < 0) code + 65536 else code
+                                                          sb.append(u.toChar())
+                                                          if (idx < raw.length && raw[idx] == '?') idx++
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                      } else if (c != '\r' && c != '\n') {
+                                          sb.append(c)
+                                          idx++
+                                      } else {
+                                          idx++
+                                      }
+                                  }
+                                  for (line in sb.toString().split('\n')) {
+                                      val clean = line.trim()
+                                      if (clean.isNotEmpty()) {
+                                          paragraphs.add(mapOf("text" to clean, "isHeading" to false, "level" to 0))
+                                      }
+                                  }
+                              }
+
+                              else -> {
+                                  val rawBytes = file.readBytes().let { if (it.size > 2 * 1024 * 1024) it.copyOf(2 * 1024 * 1024) else it }
+                                  val text = try {
+                                      val utf = String(rawBytes, Charsets.UTF_8)
+                                      if (utf.contains('\uFFFD')) {
+                                          String(rawBytes, Charset.forName("windows-1251"))
+                                      } else utf
+                                  } catch (_: Exception) {
+                                      String(rawBytes, Charsets.UTF_8)
+                                  }
+                                  for (line in text.split('\n')) {
+                                      val trimmed = line.trimEnd()
+                                      if (trimmed.isNotEmpty()) {
+                                          val isMdHead = ext == "md" && trimmed.startsWith("#")
+                                          paragraphs.add(mapOf(
+                                              "text" to if (isMdHead) trimmed.trimStart('#', ' ') else trimmed,
+                                              "isHeading" to isMdHead,
+                                              "level" to if (isMdHead) trimmed.takeWhile { it == '#' }.length.coerceIn(1, 3) else 0
+                                          ))
+                                      }
+                                  }
+                              }
+                          }
+
+                          mapOf(
+                              "format" to ext,
+                              "paragraphs" to paragraphs
+                          )
                       } catch (_: Exception) {
                           null
                       }
@@ -1172,6 +1610,9 @@ jobs:
 
                   private fun extractAudioMetadataBatch(paths: List<String>): Map<String, Map<String, Any>> {
                       val out = HashMap<String, Map<String, Any>>()
+                      val artDir = File(cacheDir, "audio_art")
+                      if (!artDir.exists()) artDir.mkdirs()
+
                       for (path in paths) {
                           val file = File(path)
                           if (!file.exists() || !file.isFile) continue
@@ -1191,11 +1632,38 @@ jobs:
                               val albumRaw = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM) ?: ""
                               val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                                   ?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+
+                              var artPath = ""
+                              try {
+                                  val artHash = shortHash("$path|${file.lastModified()}|${file.length()}")
+                                  val artFile = File(artDir, "$artHash.jpg")
+                                  if (artFile.exists() && artFile.length() > 64L) {
+                                      artPath = artFile.absolutePath
+                                  } else {
+                                      val embedded = retriever.embeddedPicture
+                                      if (embedded != null && embedded.isNotEmpty()) {
+                                          val bmp = BitmapFactory.decodeByteArray(embedded, 0, embedded.size)
+                                          if (bmp != null) {
+                                              val scaled = scaleBitmap(bmp, 280)
+                                              FileOutputStream(artFile).use { fos ->
+                                                  scaled.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                                              }
+                                              if (scaled != bmp) scaled.recycle()
+                                              bmp.recycle()
+                                              if (artFile.exists() && artFile.length() > 0L) {
+                                                  artPath = artFile.absolutePath
+                                              }
+                                          }
+                                      }
+                                  }
+                              } catch (_: Exception) {}
+
                               out[path] = mapOf(
                                   "artist" to artistRaw.trim(),
                                   "title" to titleRaw.trim(),
                                   "album" to albumRaw.trim(),
-                                  "durationMs" to durMs
+                                  "durationMs" to durMs,
+                                  "artPath" to artPath
                               )
                           } catch (_: Exception) {
                           } finally {
@@ -1210,7 +1678,11 @@ jobs:
                       try {
                           audioExecutor.execute { releaseAudioOnExecutor() }
                       } catch (_: Exception) {}
+                      try {
+                          pdfExecutor.execute { closeCachedPdfOnExecutor() }
+                      } catch (_: Exception) {}
                       audioExecutor.shutdown()
+                      pdfExecutor.shutdown()
                       thumbExecutor.shutdownNow()
                       hashExecutor.shutdownNow()
                       ioExecutor.shutdownNow()
@@ -1522,7 +1994,7 @@ jobs:
                       videoExecutor.shutdown()
                   }
               }
-          """)
+          """).lstrip("\n")
           main_act.write_text(pkg_line + "\n\n" + kotlin_body, encoding="utf-8")
           PY
 
@@ -1545,9 +2017,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.4.${{ github.run_number }}"
-          TITLE="Проводник v1.4.${{ github.run_number }}"
-          NOTES="Готовый установочный файл **Provodnik.apk**: встроенный PDF-ридер, полноэкранный видео-плеер с поворотом, плейлисты и сортировка аудио по исполнителям, исправленный Wi-Fi Передатчик (выбор папки на телефоне, полоса загрузки для каждого файла, мягкое скачивание без блокировки Chrome, обновлённый дизайн), дизайнерский цветной календарь и мультивыбор во Временной шкале с отправкой по Wi-Fi, обновлённое компактное меню файлов и спокойный дизайн Обзора."
+          TAG="v1.6.${{ github.run_number }}"
+          TITLE="Проводник v1.6.${{ github.run_number }}"
+          NOTES="Готовый установочный файл **Provodnik.apk** v1.6: при множественном удалении доступны «В корзину» и «Навсегда»; в Wi-Fi Передатчике закреплена кнопка выхода снизу, скролл и двустороннее подтверждение передачи (по одному и «Подтвердить все»); полноразмерные уникальные значки и неповторяющиеся цвета папок (Android, WhatsApp, Telegram, Документы, Загрузки, Музыка и др.); вход в Сейф строго либо по отпечатку (без PIN), либо только по PIN; адаптивные центрированные подписи в тепловой карте очистки и фирменные значки крупнейших папок."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Provodnik.apk --clobber
           else
