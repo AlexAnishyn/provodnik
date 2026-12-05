@@ -117,42 +117,48 @@ jobs:
           manifest = manifest.replace("</application>", provider, 1)
           manifest_path.write_text(manifest, encoding="utf-8")
 
-          # 4. Явно подключаем androidx.core:core-ktx и ProGuard-правила для FileProvider
+          # 4. Отключаем R8-минификацию в release, чтобы :app:minifyReleaseWithR8 не обрывал сборку
+          # (androidx.core уже входит в Flutter embedding — вручную core-ktx не добавляем)
           gradle_kts = Path("app/android/app/build.gradle.kts")
           gradle_groovy = Path("app/android/app/build.gradle")
           if gradle_kts.exists():
               g = gradle_kts.read_text(encoding="utf-8")
-              if "androidx.core:core-ktx" not in g:
-                  if "dependencies {" in g:
-                      g = g.replace(
-                          "dependencies {",
-                          'dependencies {\n    implementation("androidx.core:core-ktx:1.13.1")',
-                          1,
-                      )
-                  else:
-                      g += '\ndependencies {\n    implementation("androidx.core:core-ktx:1.13.1")\n}\n'
+              g = re.sub(r'isMinifyEnabled\s*=\s*true', 'isMinifyEnabled = false', g)
+              g = re.sub(r'isShrinkResources\s*=\s*true', 'isShrinkResources = false', g)
+              if "isMinifyEnabled" not in g:
+                  g, _ = re.subn(
+                      r'(buildTypes\s*\{[\s\S]*?(?:release|getByName\("release"\))\s*\{)',
+                      r'\1\n            isMinifyEnabled = false\n            isShrinkResources = false',
+                      g,
+                      count=1,
+                  )
+              elif "isShrinkResources" not in g:
+                  g = re.sub(
+                      r'(isMinifyEnabled\s*=\s*false)',
+                      r'\1\n            isShrinkResources = false',
+                      g,
+                      count=1,
+                  )
               gradle_kts.write_text(g, encoding="utf-8")
           elif gradle_groovy.exists():
               g = gradle_groovy.read_text(encoding="utf-8")
-              if "androidx.core:core-ktx" not in g:
-                  if "dependencies {" in g:
-                      g = g.replace(
-                          "dependencies {",
-                          "dependencies {\n    implementation 'androidx.core:core-ktx:1.13.1'",
-                          1,
-                      )
-                  else:
-                      g += "\ndependencies {\n    implementation 'androidx.core:core-ktx:1.13.1'\n}\n"
+              g = re.sub(r'minifyEnabled\s+true', 'minifyEnabled false', g)
+              g = re.sub(r'shrinkResources\s+true', 'shrinkResources false', g)
+              if "minifyEnabled" not in g:
+                  g, _ = re.subn(
+                      r'(buildTypes\s*\{[\s\S]*?release\s*\{)',
+                      r'\1\n            minifyEnabled false\n            shrinkResources false',
+                      g,
+                      count=1,
+                  )
+              elif "shrinkResources" not in g:
+                  g = re.sub(
+                      r'(minifyEnabled\s+false)',
+                      r'\1\n            shrinkResources false',
+                      g,
+                      count=1,
+                  )
               gradle_groovy.write_text(g, encoding="utf-8")
-
-          Path("app/android/app/proguard-rules.pro").write_text(
-              textwrap.dedent("""\
-                  -keep class io.flutter.** { *; }
-                  -keep class androidx.core.content.FileProvider { *; }
-                  -keep public class * extends androidx.core.content.FileProvider { *; }
-              """),
-              encoding="utf-8",
-          )
 
           # 5. Защищаем Gradle от OOM (OutOfMemory) на раннерах GitHub Actions (7 ГБ RAM)
           gradle_props = Path("app/android/gradle.properties")
