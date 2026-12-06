@@ -4208,7 +4208,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       } else if (idx == 2) {
         await _refreshDownloadsFast();
       } else if (idx == 3) {
-        if (_cleanupSubTab == 3) {
+        if (_cleanupSubTab == 'treemap') {
           unawaited(_loadTreemapDirectory(_treemapPath));
         }
         unawaited(_refreshStorageVolumesFast());
@@ -4296,10 +4296,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       case 2:
         return _recentDownloads;
       case 3:
-        if (_cleanupSubTab == 1) {
+        if (_cleanupSubTab == 'categories') {
           return _indexedFiles.where((e) => !e.isDirectory).toList();
         }
-        if (_cleanupSubTab == 2) {
+        if (_cleanupSubTab == 'duplicates') {
           return _duplicateGroups.expand((g) => g.items).toList();
         }
         return _cleanupCandidates;
@@ -4316,7 +4316,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (_activeCategoryFilter != null) {
           return 'Категория';
         }
-        final folderName = _currentPath.split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'Файлы';
+        final segs = _currentPath.split('/').where((s) => s.isNotEmpty).toList();
+        final folderName = segs.isEmpty ? 'Файлы' : segs.last;
         return 'Файлы ($folderName)';
       case 2:
         return 'Загрузки';
@@ -4335,7 +4336,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       case 0:
         return 'Поиск по всей системе (имя или описание)...';
       case 1:
-        final folderName = _currentPath.split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'Файлы';
+        final segs = _currentPath.split('/').where((s) => s.isNotEmpty).toList();
+        final folderName = segs.isEmpty ? 'Файлы' : segs.last;
         return 'Поиск в «$folderName»...';
       case 2:
         return 'Поиск в Загрузках...';
@@ -19383,28 +19385,17 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
 
 class _CellStyle {
   bool bold;
-  bool italic;
-  bool underline;
-  String align; // 'left' | 'center' | 'right'
+  bool italic = false;
+  bool underline = false;
+  String align = 'left'; // 'left' | 'center' | 'right'
   Color? bgColor;
   Color? textColor;
-  bool borderTop;
-  bool borderBottom;
-  bool borderLeft;
-  bool borderRight;
+  bool borderTop = false;
+  bool borderBottom = false;
+  bool borderLeft = false;
+  bool borderRight = false;
 
-  _CellStyle({
-    this.bold = false,
-    this.italic = false,
-    this.underline = false,
-    this.align = 'left',
-    this.bgColor,
-    this.textColor,
-    this.borderTop = false,
-    this.borderBottom = false,
-    this.borderLeft = false,
-    this.borderRight = false,
-  });
+  _CellStyle({this.bold = false});
 
   bool get hasAnyBorder => borderTop || borderBottom || borderLeft || borderRight;
 }
@@ -24032,7 +24023,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                 isDirectory: isDir,
                 sizeBytes: isDir ? 0 : st.size,
                 modified: st.modified,
-                category: isDir ? FileCategory.other : classifyFile(name),
+                category: detectCategory(name, isDir),
               ),
             );
           } catch (_) {}
