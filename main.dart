@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 void main() {
@@ -5819,6 +5818,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             final uniquePath = _resolveUniquePath(destDir, item.name, item.isDirectory);
             final uniqueName = uniquePath.split('/').last;
             setState(() => _isMoving = false);
+            if (!mounted) return;
             final proceed = await showDialog<bool>(
               context: context,
               builder: (ctx) => AlertDialog(
@@ -15670,7 +15670,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
   void initState() {
     super.initState();
     _photos = List<ExplorerItem>.from(widget.photos);
-    _index = widget.initialIndex.clamp(0, math.max(0, _photos.length - 1));
+    _index = widget.initialIndex.clamp(0, math.max(0, _photos.length - 1)).toInt();
     _pageController = PageController(initialPage: _index);
   }
 
@@ -18173,7 +18173,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final offset = _fullDocCtrl.selection.baseOffset.clamp(0, text.length);
     final before = text.substring(0, offset);
     final idx = '\n'.allMatches(before).length;
-    return idx.clamp(0, math.max(0, _paragraphs.length - 1));
+    return idx.clamp(0, math.max(0, _paragraphs.length - 1)).toInt();
   }
 
   (int, int) _lineBounds(int lineIdx) {
@@ -18290,7 +18290,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
 
   void _restoreSnapshot(_DocSnapshot snap) {
     _paragraphs = snap.paragraphs.map((p) => p.copy()).toList();
-    _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
+    _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1)).toInt();
     _syncHeadingLevels();
     _fullDocCtrl.resetWithText(snap.text, snap.runs);
     _dirty = true;
@@ -18682,8 +18682,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   }
 
   void _toggleLinePrefix(String prefix) {
-    final idx = _paragraphIndexAtCursor().clamp(0, math.max(0, _paragraphs.length - 1));
     if (_paragraphs.isEmpty) return;
+    final int idx = _paragraphIndexAtCursor().clamp(0, _paragraphs.length - 1).toInt();
     _pushUndo();
     final (start, _) = _lineBounds(idx);
     final lineText = _paragraphs[idx].text;
@@ -18699,7 +18699,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     _fullDocCtrl.handleTextEdited(nextText);
     _fullDocCtrl.value = TextEditingValue(
       text: nextText,
-      selection: TextSelection.collapsed(offset: nextCursor.clamp(0, nextText.length)),
+      selection: TextSelection.collapsed(offset: nextCursor.clamp(0, nextText.length).toInt()),
     );
     _fullDocCtrl.syncPrevText();
     setState(() {
