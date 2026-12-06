@@ -185,6 +185,8 @@ class NativeBridge {
 
   static Future<void> Function(Map<String, dynamic> payload)? _externalIntentCb;
   static VoidCallback? _hotspotStoppedCb;
+  static void Function(String text, bool isFinal)? _voiceResultCb;
+  static void Function(bool listening, String? error)? _voiceStateCb;
   static bool _channelHandlerBound = false;
 
   static void _ensureMethodCallHandler() {
@@ -199,6 +201,16 @@ class NativeBridge {
         }
       } else if (call.method == 'onHotspotStopped') {
         _hotspotStoppedCb?.call();
+      } else if (call.method == 'onVoiceResult' && call.arguments is Map) {
+        final m = Map<String, dynamic>.from(call.arguments as Map);
+        final text = (m['text'] ?? '').toString();
+        final isFinal = m['isFinal'] == true;
+        _voiceResultCb?.call(text, isFinal);
+      } else if (call.method == 'onVoiceState' && call.arguments is Map) {
+        final m = Map<String, dynamic>.from(call.arguments as Map);
+        final listening = m['listening'] == true;
+        final err = m['error']?.toString();
+        _voiceStateCb?.call(listening, err);
       }
       return null;
     });
@@ -214,6 +226,233 @@ class NativeBridge {
   static void setHotspotStoppedHandler(VoidCallback? onStopped) {
     _hotspotStoppedCb = onStopped;
     _ensureMethodCallHandler();
+  }
+
+  static void setVoiceHandlers({
+    void Function(String text, bool isFinal)? onResult,
+    void Function(bool listening, String? error)? onState,
+  }) {
+    _voiceResultCb = onResult;
+    _voiceStateCb = onState;
+    _ensureMethodCallHandler();
+  }
+
+  static Future<Map<String, dynamic>> startVoiceInput({
+    String initialText = '',
+    String locale = 'ru-RU',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'startVoiceInput',
+        {'initialText': initialText, 'locale': locale},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'message': 'Ошибка запуска микрофона: $e'};
+    }
+    return {'ok': false, 'message': 'Не удалось запустить голосовой ввод'};
+  }
+
+  static Future<void> stopVoiceInput() async {
+    try {
+      await _channel.invokeMethod('stopVoiceInput');
+    } catch (_) {}
+  }
+
+  static Future<void> updateVoiceBaseText(String text) async {
+    try {
+      await _channel.invokeMethod('updateVoiceBaseText', {'text': text});
+    } catch (_) {}
+  }
+
+  static Future<Map<String, Map<String, dynamic>>> analyzeImagesBatch(
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'analyzeImagesBatch',
+        {'paths': paths},
+      );
+      if (raw == null) return {};
+      final out = <String, Map<String, dynamic>>{};
+      raw.forEach((k, v) {
+        if (k is String && v is Map) {
+          out[k] = Map<String, dynamic>.from(v);
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<Map<String, Map<String, dynamic>>> analyzeVideosBatch(
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'analyzeVideosBatch',
+        {'paths': paths},
+      );
+      if (raw == null) return {};
+      final out = <String, Map<String, dynamic>>{};
+      raw.forEach((k, v) {
+        if (k is String && v is Map) {
+          out[k] = Map<String, dynamic>.from(v);
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<Map<String, String>> extractDocumentSnippetsBatch(
+    List<String> paths,
+  ) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'extractDocumentSnippetsBatch',
+        {'paths': paths},
+      );
+      if (raw == null) return {};
+      final out = <String, String>{};
+      raw.forEach((k, v) {
+        if (k is String && v is String) out[k] = v;
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> audioSetSpeed(double speed) async {
+    try {
+      await _channel.invokeMethod('audioSetSpeed', {'speed': speed});
+    } catch (_) {}
+  }
+
+  static Future<void> audioSetLooping(bool loop) async {
+    try {
+      await _channel.invokeMethod('audioSetLooping', {'loop': loop});
+    } catch (_) {}
+  }
+
+  static Future<bool> saveDocxFile(
+    String path,
+    List<Map<String, dynamic>> paragraphs,
+  ) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'saveDocxFile',
+        {'path': path, 'paragraphs': paragraphs},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> readSpreadsheetSheets(
+    String path,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'readSpreadsheetSheets',
+        {'path': path},
+      );
+      final list = raw?['sheets'];
+      if (list is List) {
+        return list
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<bool> saveXlsxFile(
+    String path,
+    List<Map<String, dynamic>> sheets,
+  ) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'saveXlsxFile',
+        {'path': path, 'sheets': sheets},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> readPresentationSlides(
+    String path,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'readPresentationSlides',
+        {'path': path},
+      );
+      final list = raw?['slides'];
+      if (list is List) {
+        return list
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  static Future<bool> savePptxFile(
+    String path,
+    List<Map<String, dynamic>> slides,
+  ) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'savePptxFile',
+        {'path': path, 'slides': slides},
+      );
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<String> getFilesystemSignature(List<String> roots) async {
+    try {
+      final sig = await _channel.invokeMethod<String>(
+        'getFilesystemSignature',
+        {'roots': roots},
+      );
+      return sig ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> computeFolderWeightsNative(
+    String dirPath,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'computeFolderWeightsNative',
+        {'dirPath': dirPath},
+      );
+      final list = raw?['entries'];
+      if (list is List) {
+        return list
+            .whereType<Map>()
+            .map((m) => Map<String, dynamic>.from(m))
+            .toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
   static Future<Map<String, dynamic>> startLocalHotspot() async {
@@ -1365,8 +1604,18 @@ bool isTextPreviewable(String ext) {
   return exts.contains(ext.toLowerCase());
 }
 
+bool isSpreadsheetExt(String ext) {
+  const exts = {'xlsx', 'xls', 'csv', 'tsv'};
+  return exts.contains(ext.toLowerCase());
+}
+
+bool isPresentationExt(String ext) {
+  const exts = {'pptx', 'ppt'};
+  return exts.contains(ext.toLowerCase());
+}
+
 bool isDocumentReadable(String ext) {
-  const exts = {'doc', 'docx', 'rtf', 'odt'};
+  const exts = {'doc', 'docx', 'rtf', 'odt', 'xlsx', 'xls', 'csv', 'tsv', 'pptx', 'ppt'};
   return exts.contains(ext.toLowerCase());
 }
 
@@ -2927,10 +3176,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   List<ExplorerItem> _pendingMoveItems = [];
   bool _isMoving = false;
 
-  // Множественный выбор (мультивыбор) + ZIP «на лету»
+  // Множественный выбор (мультивыбор) + ZIP «на лету» + наглядная панель распаковки
   final Set<String> _selectedPaths = {};
   bool get _isSelectionMode => _selectedPaths.isNotEmpty;
   bool _isWorkingZip = false;
+  bool _extractPanelVisible = false;
+  bool _extractPanelDone = false;
+  bool _extractPanelError = false;
+  String _extractArchiveName = '';
+  String _extractDestDir = '';
+  String _extractDestName = '';
+  String _extractCurrentFile = '';
+  String _extractStatusText = '';
+  int _extractPercent = 0;
+  int _extractDoneCount = 0;
+  int _extractTotalCount = 0;
+  int _extractBytesDone = 0;
+  int _extractBytesTotal = 0;
+  Timer? _extractAutoHideTimer;
 
   // Цветные теги и «Избранное»
   List<FileTag> _tags = List<FileTag>.from(kDefaultTags);
@@ -2951,6 +3214,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _audioPlaying = false;
   int _audioPositionMs = 0;
   int _audioDurationMs = 0;
+  double _audioSpeed = 1.0;
+  String _audioRepeatMode = 'off'; // 'off' | 'all' | 'one'
+  bool _audioShuffle = false;
+  bool _audioHandlingComplete = false;
   Timer? _audioTimer;
   bool _audioPolling = false;
 
@@ -2965,6 +3232,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _autoRefreshTicks = 0;
   bool _handlingExternalIntent = false;
 
+  // Непрерывный голосовой ввод (включается и выключается только пользователем)
+  bool _voiceListening = false;
+
+  // Офлайн-индекс визуального содержимого фото и видео (лица + объекты ML Kit) и текста документов
+  final Map<String, Map<String, dynamic>> _visualIndex = {};
+  final Map<String, String> _docSnippetIndex = {};
+  bool _visualIndexLoaded = false;
+  bool _docIndexLoaded = false;
+  bool _visualIndexing = false;
+  bool _docIndexing = false;
+  int _visualIndexedCount = 0;
+  int _visualTotalToIndex = 0;
+
+  // Мгновенный запуск по кэшу + пересканирование ТОЛЬКО при реальных изменениях ФС
+  String _lastFsSignature = '';
+  final Map<String, List<TreemapNode>> _treemapCache = {};
+  String _treemapCacheSig = '';
+
+  // Умная очистка с защитой семейных фото/видео + группировка по категориям
+  int _protectedMediaCount = 0;
+  String _cleanerCatType = 'video'; // 'video' | 'audio' | 'doc' | 'apk'
+  String _cleanerCatSort = 'size'; // 'size' | 'date' | 'name'
+  String? _cleanerActiveGroupKey;
+
+  // История недавно открытых файлов (сохраняется на устройстве для блока на главном экране)
+  List<ExplorerItem> _recentOpenedFiles = [];
+
   final TextEditingController _searchController = TextEditingController();
 
   @override
@@ -2972,18 +3266,930 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     NativeBridge.setExternalIntentHandler(_handleExternalIntent);
+    NativeBridge.setVoiceHandlers(
+      onResult: _onVoiceSearchResult,
+      onState: _onVoiceSearchState,
+    );
     _initExplorer();
+    _loadVisualIndexCache();
+    _loadRecentOpenedFiles();
     _startAutoRefresh();
   }
 
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
+    _extractAutoHideTimer?.cancel();
     _audioTimer?.cancel();
+    if (_voiceListening) {
+      NativeBridge.stopVoiceInput();
+    }
+    NativeBridge.setVoiceHandlers(onResult: null, onState: null);
     NativeBridge.audioStop();
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onVoiceSearchResult(String text, bool isFinal) {
+    if (!mounted) return;
+    final clean = text.trim();
+    _searchController.value = TextEditingValue(
+      text: clean,
+      selection: TextSelection.collapsed(offset: clean.length),
+    );
+    _onSearchQueryUpdated(clean);
+  }
+
+  void _onVoiceSearchState(bool listening, String? error) {
+    if (!mounted) return;
+    setState(() => _voiceListening = listening);
+    if (error != null && error.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
+    }
+  }
+
+  Future<void> _toggleVoiceSearch() async {
+    if (_voiceListening) {
+      setState(() => _voiceListening = false);
+      await NativeBridge.stopVoiceInput();
+      return;
+    }
+    final res = await NativeBridge.startVoiceInput(
+      initialText: _searchController.text,
+      locale: 'ru-RU',
+    );
+    if (!mounted) return;
+    if (res['ok'] == true) {
+      setState(() => _voiceListening = true);
+    } else {
+      final msg = (res['message'] ?? 'Не удалось включить голосовой ввод').toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    }
+  }
+
+  void _onSearchQueryUpdated(String raw) {
+    final trimmed = raw.trim();
+    setState(() => _searchQuery = trimmed);
+    if (trimmed.isNotEmpty) {
+      final audioList = _indexedFiles
+          .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+          .toList();
+      if (audioList.isNotEmpty) {
+        unawaited(_prefetchAudioMetaFor(audioList));
+      }
+      final intent = _parseSmartSearchIntent(trimmed);
+      if (intent.needsVisualScan) {
+        unawaited(_ensureVisualIndexForSearch());
+      }
+      if (trimmed.length >= 3) {
+        unawaited(_ensureDocSnippetIndex());
+      }
+    }
+  }
+
+  String _visualCacheKey(ExplorerItem item) =>
+      '${item.path}::${item.sizeBytes}::${item.modified.millisecondsSinceEpoch}';
+
+  bool _isProtectedPersonalMedia(ExplorerItem item) {
+    if (item.category != FileCategory.image && item.category != FileCategory.video) {
+      return false;
+    }
+    final info = _visualIndex[_visualCacheKey(item)];
+    if (info == null) return false;
+    final faces = (info['faces'] as num?)?.toInt() ?? 0;
+    if (faces >= 1) return true;
+    final rawLabels = info['labels'];
+    if (rawLabels is List) {
+      for (final r in rawLabels) {
+        final l = r.toString().toLowerCase();
+        if (l.contains('family') ||
+            l.contains('smile') ||
+            l.contains('baby') ||
+            l.contains('child') ||
+            l.contains('toddler') ||
+            l.contains('wedding') ||
+            l.contains('event') ||
+            l.contains('fun') ||
+            l.contains('person') ||
+            l.contains('people') ||
+            l.contains('crowd') ||
+            l.contains('team')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  Future<void> _loadDocSnippetCache() async {
+    if (_docIndexLoaded) return;
+    _docIndexLoaded = true;
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_doc_index.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (k is String && v is String) _docSnippetIndex[k] = v;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveDocSnippetCache() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      await File('$dir/provodnik_doc_index.json').writeAsString(
+        jsonEncode(_docSnippetIndex),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _ensureDocSnippetIndex() async {
+    if (_docIndexing) return;
+    await _loadDocSnippetCache();
+    final docs = _indexedFiles
+        .where((e) => !e.isDirectory && e.category == FileCategory.doc)
+        .toList()
+      ..sort((a, b) => b.modified.compareTo(a.modified));
+    final pending = docs
+        .where((d) => !_docSnippetIndex.containsKey(_visualCacheKey(d)))
+        .take(120)
+        .toList();
+    if (pending.isEmpty) return;
+    _docIndexing = true;
+    try {
+      const batchSize = 10;
+      for (int i = 0; i < pending.length; i += batchSize) {
+        if (!mounted) break;
+        final chunk = pending.sublist(i, math.min(i + batchSize, pending.length));
+        final res = await NativeBridge.extractDocumentSnippetsBatch(
+          chunk.map((e) => e.path).toList(),
+        );
+        for (final doc in chunk) {
+          _docSnippetIndex[_visualCacheKey(doc)] = (res[doc.path] ?? '').toLowerCase();
+        }
+        if (mounted && _searchQuery.isNotEmpty) setState(() {});
+      }
+      await _saveDocSnippetCache();
+    } finally {
+      _docIndexing = false;
+    }
+  }
+
+  Future<void> _loadVisualIndexCache() async {
+    if (_visualIndexLoaded) return;
+    _visualIndexLoaded = true;
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_visual_index.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (k is String && v is Map) {
+            _visualIndex[k] = Map<String, dynamic>.from(v);
+          }
+        });
+        if (mounted && _searchQuery.isNotEmpty) {
+          setState(() {});
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadRecentOpenedFiles() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_recent_opened.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is! List) return;
+      final loaded = <ExplorerItem>[];
+      final seen = <String>{};
+      for (final entry in raw) {
+        if (entry is! Map) continue;
+        final path = (entry['path'] as String?) ?? '';
+        if (path.isEmpty || !seen.add(path)) continue;
+        final diskFile = File(path);
+        if (!await diskFile.exists()) continue;
+        final name = path.split('/').last;
+        final parentPath = diskFile.parent.path;
+        int sizeBytes = (entry['sizeBytes'] as num?)?.toInt() ?? 0;
+        DateTime modified = DateTime.fromMillisecondsSinceEpoch(
+          (entry['modifiedMs'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,
+        );
+        try {
+          final st = await diskFile.stat();
+          sizeBytes = st.size;
+          modified = st.modified;
+        } catch (_) {}
+        loaded.add(
+          ExplorerItem(
+            path: path,
+            name: name,
+            parentPath: parentPath,
+            isDirectory: false,
+            sizeBytes: sizeBytes,
+            modified: modified,
+            category: detectCategory(name, false),
+          ),
+        );
+        if (loaded.length >= 20) break;
+      }
+      if (mounted) {
+        setState(() => _recentOpenedFiles = loaded);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveRecentOpenedFiles() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_recent_opened.json');
+      final payload = _recentOpenedFiles
+          .take(20)
+          .map(
+            (e) => {
+              'path': e.path,
+              'sizeBytes': e.sizeBytes,
+              'modifiedMs': e.modified.millisecondsSinceEpoch,
+            },
+          )
+          .toList();
+      await f.writeAsString(jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  void _recordRecentOpenedFile(ExplorerItem item) {
+    if (item.isDirectory || item.path.isEmpty) return;
+    final updated = <ExplorerItem>[
+      item,
+      ..._recentOpenedFiles.where((e) => e.path != item.path),
+    ];
+    if (updated.length > 20) {
+      updated.removeRange(20, updated.length);
+    }
+    if (mounted) {
+      setState(() => _recentOpenedFiles = updated);
+    } else {
+      _recentOpenedFiles = updated;
+    }
+    unawaited(_saveRecentOpenedFiles());
+  }
+
+  Future<void> _clearRecentOpenedFiles() async {
+    if (mounted) {
+      setState(() => _recentOpenedFiles = []);
+    } else {
+      _recentOpenedFiles = [];
+    }
+    await _saveRecentOpenedFiles();
+  }
+
+  Future<void> _showAllRecentOpenedSheet(bool isDark) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.72,
+          minChildSize: 0.4,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) {
+            return StatefulBuilder(
+              builder: (ctx, setSheetState) {
+                return Column(
+                  children: [
+                    const SizedBox(height: 10),
+                    Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade400,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Недавно открытые',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          if (_recentOpenedFiles.isNotEmpty)
+                            TextButton.icon(
+                              onPressed: () async {
+                                await _clearRecentOpenedFiles();
+                                setSheetState(() {});
+                              },
+                              icon: const Icon(Icons.delete_sweep_rounded, size: 18),
+                              label: const Text('Очистить'),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: _recentOpenedFiles.isEmpty
+                          ? Center(
+                              child: Text(
+                                'История открытых файлов пуста',
+                                style: TextStyle(color: Colors.grey.shade500),
+                              ),
+                            )
+                          : ListView.builder(
+                              controller: scrollCtrl,
+                              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                              itemCount: _recentOpenedFiles.length,
+                              itemBuilder: (_, idx) {
+                                final f = _recentOpenedFiles[idx];
+                                return _buildFileListTile(
+                                  f,
+                                  isDark,
+                                  showPath: true,
+                                  contextItems: _recentOpenedFiles,
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _saveVisualIndexCache() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      await File('$dir/provodnik_visual_index.json').writeAsString(
+        jsonEncode(_visualIndex),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _ensureVisualIndexForSearch({bool force = false}) async {
+    if (_visualIndexing) return;
+    await _loadVisualIndexCache();
+    final images = _indexedFiles
+        .where((e) => !e.isDirectory && e.category == FileCategory.image)
+        .toList()
+      ..sort((a, b) => b.modified.compareTo(a.modified));
+    final videos = _indexedFiles
+        .where((e) => !e.isDirectory && e.category == FileCategory.video)
+        .toList()
+      ..sort((a, b) => b.modified.compareTo(a.modified));
+    final allMediaCount = images.length + videos.length;
+    if (allMediaCount == 0) return;
+
+    final pendingImages = force
+        ? images
+        : images.where((img) => !_visualIndex.containsKey(_visualCacheKey(img))).toList();
+    final pendingVideos = force
+        ? videos.take(80).toList()
+        : videos
+            .where((vid) => !_visualIndex.containsKey(_visualCacheKey(vid)))
+            .take(80)
+            .toList();
+    final totalPending = pendingImages.length + pendingVideos.length;
+    if (totalPending == 0) return;
+
+    if (mounted) {
+      setState(() {
+        _visualIndexing = true;
+        _visualIndexedCount = math.max(0, allMediaCount - totalPending);
+        _visualTotalToIndex = allMediaCount;
+      });
+    }
+
+    int doneNow = 0;
+    int sinceLastSave = 0;
+    try {
+      const imgBatch = 8;
+      for (int i = 0; i < pendingImages.length; i += imgBatch) {
+        if (!mounted) break;
+        final chunk = pendingImages.sublist(i, math.min(i + imgBatch, pendingImages.length));
+        final batchRes = await NativeBridge.analyzeImagesBatch(
+          chunk.map((e) => e.path).toList(),
+        );
+        for (final img in chunk) {
+          final info = batchRes[img.path];
+          final faces = (info?['faces'] as num?)?.toInt() ?? 0;
+          final rawLabels = info?['labels'];
+          final labels = rawLabels is List
+              ? rawLabels.map((x) => x.toString()).toList()
+              : <String>[];
+          _visualIndex[_visualCacheKey(img)] = {
+            'faces': faces,
+            'labels': labels,
+          };
+        }
+        doneNow += chunk.length;
+        sinceLastSave += chunk.length;
+        if (mounted) {
+          setState(() {
+            _visualIndexedCount =
+                math.min(allMediaCount, (allMediaCount - totalPending) + doneNow);
+          });
+        }
+        if (sinceLastSave >= 24) {
+          sinceLastSave = 0;
+          await _saveVisualIndexCache();
+        }
+      }
+
+      const vidBatch = 3;
+      for (int i = 0; i < pendingVideos.length; i += vidBatch) {
+        if (!mounted) break;
+        final chunk = pendingVideos.sublist(i, math.min(i + vidBatch, pendingVideos.length));
+        final batchRes = await NativeBridge.analyzeVideosBatch(
+          chunk.map((e) => e.path).toList(),
+        );
+        for (final vid in chunk) {
+          final info = batchRes[vid.path];
+          final faces = (info?['faces'] as num?)?.toInt() ?? 0;
+          final rawLabels = info?['labels'];
+          final labels = rawLabels is List
+              ? rawLabels.map((x) => x.toString()).toList()
+              : <String>[];
+          _visualIndex[_visualCacheKey(vid)] = {
+            'faces': faces,
+            'labels': labels,
+          };
+        }
+        doneNow += chunk.length;
+        sinceLastSave += chunk.length;
+        if (mounted) {
+          setState(() {
+            _visualIndexedCount =
+                math.min(allMediaCount, (allMediaCount - totalPending) + doneNow);
+          });
+        }
+        if (sinceLastSave >= 9) {
+          sinceLastSave = 0;
+          await _saveVisualIndexCache();
+        }
+      }
+      await _saveVisualIndexCache();
+      _reapplySmartCleanupProtection();
+    } finally {
+      if (mounted) {
+        setState(() => _visualIndexing = false);
+      }
+    }
+  }
+
+  void _reapplySmartCleanupProtection() {
+    int protectedCnt = 0;
+    final filtered = <ExplorerItem>[];
+    for (final c in _cleanupCandidates) {
+      if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
+          _isProtectedPersonalMedia(c)) {
+        protectedCnt++;
+      } else {
+        filtered.add(c);
+      }
+    }
+    if (mounted) {
+      setState(() {
+        _protectedMediaCount = protectedCnt;
+        _cleanupCandidates = filtered;
+        final valid = filtered.map((e) => e.path).toSet();
+        _selectedCleanupPaths.removeWhere((p) => !valid.contains(p));
+      });
+    }
+  }
+
+  static const Map<String, int> _ruNumberWords = {
+    'ноль': 0, 'нуль': 0, 'без': 0,
+    'один': 1, 'одного': 1, 'одна': 1, 'одну': 1, 'одним': 1, 'одно': 1,
+    'два': 2, 'две': 2, 'двух': 2, 'двое': 2, 'вдвоем': 2, 'вдвоём': 2, 'пара': 2,
+    'три': 3, 'трех': 3, 'трёх': 3, 'трое': 3, 'втроем': 3, 'втроём': 3,
+    'четыре': 4, 'четырех': 4, 'четырёх': 4, 'четверо': 4,
+    'пять': 5, 'пяти': 5, 'пятеро': 5,
+    'шесть': 6, 'шести': 6,
+    'семь': 7, 'семи': 7,
+    'восемь': 8, 'восьми': 8,
+    'девять': 9, 'девяти': 9,
+    'десять': 10, 'десяти': 10,
+  };
+
+  static const Map<String, List<String>> _ruToMlLabels = {
+    'собак': ['dog', 'puppy', 'canine', 'pet'],
+    'пес': ['dog', 'puppy'],
+    'пёс': ['dog', 'puppy'],
+    'щен': ['dog', 'puppy'],
+    'кот': ['cat', 'kitten', 'feline', 'pet'],
+    'кош': ['cat', 'kitten', 'feline', 'pet'],
+    'животн': ['animal', 'pet', 'mammal', 'dog', 'cat', 'bird'],
+    'питом': ['pet', 'animal', 'dog', 'cat'],
+    'птиц': ['bird'],
+    'лошад': ['horse'],
+    'рыб': ['fish'],
+    'природ': ['plant', 'tree', 'forest', 'nature', 'sky', 'mountain', 'water', 'flower', 'grass', 'landscape'],
+    'лес': ['forest', 'tree', 'jungle', 'woodland', 'plant'],
+    'дерев': ['tree', 'plant', 'forest'],
+    'цвет': ['flower', 'petal', 'plant', 'bouquet'],
+    'букет': ['flower', 'petal', 'bouquet'],
+    'неб': ['sky', 'cloud'],
+    'облак': ['cloud', 'sky'],
+    'закат': ['sunset', 'sky', 'sun', 'sunrise'],
+    'мор': ['sea', 'ocean', 'beach', 'water', 'coast'],
+    'пляж': ['beach', 'sand', 'sea', 'water', 'coast'],
+    'вод': ['water', 'sea', 'river', 'lake', 'pool', 'beach'],
+    'рек': ['river', 'water'],
+    'озер': ['lake', 'water'],
+    'гор': ['mountain', 'hill', 'highland'],
+    'снег': ['snow', 'ice', 'winter'],
+    'зим': ['snow', 'winter', 'ice'],
+    'машин': ['car', 'vehicle', 'automobile', 'wheel', 'tire'],
+    'авто': ['car', 'vehicle', 'automobile'],
+    'транспорт': ['vehicle', 'car', 'bus', 'train', 'motorcycle', 'bicycle'],
+    'мотоцикл': ['motorcycle', 'vehicle'],
+    'велосипед': ['bicycle'],
+    'самолет': ['airplane', 'aircraft'],
+    'самолёт': ['airplane', 'aircraft'],
+    'поезд': ['train'],
+    'автобус': ['bus'],
+    'лодк': ['boat', 'ship', 'watercraft'],
+    'ед': ['food', 'dish', 'meal', 'cuisine', 'snack'],
+    'блюд': ['food', 'dish', 'meal', 'cuisine'],
+    'ужин': ['food', 'meal', 'dish'],
+    'обед': ['food', 'meal', 'dish'],
+    'завтрак': ['food', 'meal', 'breakfast'],
+    'торт': ['cake', 'dessert', 'baked goods', 'food'],
+    'десерт': ['dessert', 'cake', 'food'],
+    'пицц': ['pizza', 'food'],
+    'коф': ['coffee', 'drink', 'cup', 'beverage'],
+    'ча': ['tea', 'drink', 'cup', 'beverage'],
+    'напит': ['drink', 'beverage', 'bottle', 'cup'],
+    'фрукт': ['fruit', 'food'],
+    'овощ': ['vegetable', 'food'],
+    'текст': ['text', 'font', 'paper', 'document', 'handwriting', 'screenshot', 'poster'],
+    'чек': ['paper', 'text', 'document', 'receipt', 'font'],
+    'квитанц': ['paper', 'text', 'document', 'receipt'],
+    'бумаг': ['paper', 'document', 'text'],
+    'паспорт': ['document', 'paper', 'text', 'card'],
+    'справк': ['document', 'paper', 'text'],
+    'таблиц': ['text', 'screenshot', 'document', 'computer', 'paper'],
+    'скрин': ['screenshot', 'screen', 'text', 'web page', 'mobile phone', 'monitor'],
+    'экран': ['screen', 'monitor', 'computer', 'mobile phone', 'screenshot'],
+    'компьютер': ['computer', 'laptop', 'monitor', 'keyboard', 'desk'],
+    'ноутбук': ['laptop', 'computer'],
+    'телефон': ['mobile phone', 'phone', 'smartphone', 'gadget'],
+    'дом': ['house', 'building', 'home', 'architecture', 'room'],
+    'здани': ['building', 'architecture', 'skyscraper', 'city'],
+    'город': ['city', 'street', 'building', 'road', 'urban'],
+    'улиц': ['street', 'road', 'city', 'outdoor'],
+    'комнат': ['room', 'furniture', 'interior', 'couch', 'bed', 'table'],
+    'мебел': ['furniture', 'table', 'chair', 'couch', 'desk'],
+    'стол': ['table', 'desk', 'furniture'],
+    'улыб': ['smile', 'happy', 'fun', 'selfie'],
+    'одежд': ['clothing', 'dress', 'shirt', 'jacket', 'fashion'],
+    'обув': ['shoe', 'footwear'],
+    'очк': ['glasses', 'sunglasses', 'eyewear'],
+    'спорт': ['sport', 'ball', 'team sport', 'stadium', 'fitness'],
+    'футбол': ['soccer', 'football', 'ball', 'sport'],
+    'ноч': ['night', 'darkness', 'light', 'fireworks'],
+    'огон': ['fire', 'flame', 'candle'],
+    'музык': ['musical instrument', 'guitar', 'piano', 'concert', 'stage'],
+    'концерт': ['concert', 'stage', 'crowd', 'event'],
+    'ребен': ['baby', 'child', 'toddler', 'kid'],
+    'ребён': ['baby', 'child', 'toddler', 'kid'],
+    'дет': ['child', 'baby', 'kid', 'toy'],
+    'игруш': ['toy', 'plush'],
+    'коллектив': ['crowd', 'team', 'community', 'event', 'group', 'party'],
+    'команд': ['team', 'crowd', 'community', 'sport', 'group'],
+    'компан': ['crowd', 'team', 'party', 'event', 'fun', 'community'],
+    'толп': ['crowd', 'audience', 'event', 'concert'],
+    'семь': ['family', 'smile', 'fun', 'group'],
+    'вечерин': ['party', 'event', 'fun', 'crowd'],
+    'праздник': ['event', 'party', 'celebration', 'cake'],
+    'офис': ['office', 'desk', 'computer', 'room', 'building'],
+    'рисун': ['art', 'drawing', 'painting', 'illustration', 'cartoon'],
+    'картин': ['art', 'painting', 'drawing'],
+  };
+
+  static const Map<String, String> _mlLabelToRu = {
+    'person': 'Человек',
+    'crowd': 'Коллектив',
+    'team': 'Команда',
+    'smile': 'Улыбка',
+    'selfie': 'Селфи',
+    'dog': 'Собака',
+    'cat': 'Кот',
+    'animal': 'Животное',
+    'pet': 'Питомец',
+    'bird': 'Птица',
+    'car': 'Машина',
+    'vehicle': 'Транспорт',
+    'food': 'Еда',
+    'drink': 'Напиток',
+    'cake': 'Торт',
+    'coffee': 'Кофе',
+    'plant': 'Природа',
+    'tree': 'Дерево',
+    'forest': 'Лес',
+    'flower': 'Цветы',
+    'sky': 'Небо',
+    'cloud': 'Облака',
+    'water': 'Вода',
+    'beach': 'Пляж',
+    'sea': 'Море',
+    'mountain': 'Горы',
+    'snow': 'Снег',
+    'building': 'Здание',
+    'city': 'Город',
+    'room': 'Комната',
+    'furniture': 'Мебель',
+    'text': 'Текст',
+    'paper': 'Документ',
+    'document': 'Документ',
+    'screenshot': 'Скриншот',
+    'computer': 'Компьютер',
+    'laptop': 'Ноутбук',
+    'mobile phone': 'Телефон',
+    'night': 'Ночь',
+    'sport': 'Спорт',
+    'clothing': 'Одежда',
+    'baby': 'Ребёнок',
+    'child': 'Дети',
+    'art': 'Рисунок',
+    'event': 'Событие',
+    'fun': 'Компания',
+  };
+
+  ({
+    bool isSemantic,
+    bool needsVisualScan,
+    FileCategory? targetCategory,
+    int? minFaces,
+    int? maxFaces,
+    Set<String> wantedLabels,
+    List<String> extraKeywords,
+    bool wantsScreenshot,
+    String summary,
+  }) _parseSmartSearchIntent(String query) {
+    final normalized = query
+        .toLowerCase()
+        .replaceAll('ё', 'е')
+        .replaceAll(RegExp(r'[,.;:!?()"«»]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (normalized.isEmpty) {
+      return (
+        isSemantic: false,
+        needsVisualScan: false,
+        targetCategory: null,
+        minFaces: null,
+        maxFaces: null,
+        wantedLabels: <String>{},
+        extraKeywords: const [],
+        wantsScreenshot: false,
+        summary: '',
+      );
+    }
+
+    final words = normalized.split(' ');
+    FileCategory? targetCat;
+    int? minFaces;
+    int? maxFaces;
+    final wantedLabels = <String>{};
+    bool wantsScreenshot = false;
+    final matchedWordIndexes = <int>{};
+
+    // 1. Определяем запрашиваемый тип файла
+    for (int i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w.startsWith('изображен') ||
+          w.startsWith('фото') ||
+          w.startsWith('фотк') ||
+          w.startsWith('картинк') ||
+          w.startsWith('сним')) {
+        targetCat ??= FileCategory.image;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('скрин')) {
+        targetCat ??= FileCategory.image;
+        wantsScreenshot = true;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('видео') || w.startsWith('ролик') || w.startsWith('фильм')) {
+        targetCat ??= FileCategory.video;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('аудио') ||
+          w.startsWith('музык') ||
+          w.startsWith('песн') ||
+          w.startsWith('трек')) {
+        targetCat ??= FileCategory.audio;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('документ') ||
+          w == 'пдф' ||
+          w == 'pdf' ||
+          w == 'ворд' ||
+          w == 'эксель') {
+        targetCat ??= FileCategory.doc;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('архив') || w == 'зип' || w == 'zip') {
+        targetCat ??= FileCategory.archive;
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('приложен') || w == 'апк' || w == 'apk') {
+        targetCat ??= FileCategory.apk;
+        matchedWordIndexes.add(i);
+      }
+    }
+
+    // 2. Разбираем количество людей / лиц (цифры и русские числительные)
+    final hasPeopleWord = words.any(
+      (w) =>
+          w.startsWith('люд') ||
+          w.startsWith('человек') ||
+          w.startsWith('лиц') ||
+          w.startsWith('персон') ||
+          w.startsWith('друз') ||
+          w.startsWith('коллег') ||
+          w.startsWith('родствен'),
+    );
+
+    if (normalized.contains('без людей') || normalized.contains('без лиц')) {
+      maxFaces = 0;
+      targetCat ??= FileCategory.image;
+    } else if (normalized.contains('селфи') || normalized.contains('портрет')) {
+      minFaces = 1;
+      maxFaces = 1;
+      targetCat ??= FileCategory.image;
+    } else if (words.any((w) => w == 'вдвоем' || w == 'пара')) {
+      minFaces = 2;
+      maxFaces = 2;
+      targetCat ??= FileCategory.image;
+    } else if (words.any((w) => w == 'втроем')) {
+      minFaces = 3;
+      maxFaces = 3;
+      targetCat ??= FileCategory.image;
+    } else {
+      int? parsedNum;
+      int numIdx = -1;
+      for (int i = 0; i < words.length; i++) {
+        final w = words[i];
+        final d = int.tryParse(w);
+        if (d != null && d >= 0 && d <= 50) {
+          parsedNum = d;
+          numIdx = i;
+          break;
+        }
+        if (_ruNumberWords.containsKey(w)) {
+          parsedNum = _ruNumberWords[w];
+          numIdx = i;
+          break;
+        }
+      }
+
+      if (parsedNum != null &&
+          (hasPeopleWord ||
+              targetCat == FileCategory.image ||
+              targetCat == FileCategory.video)) {
+        matchedWordIndexes.add(numIdx);
+        final prev = numIdx > 0 ? words[numIdx - 1] : '';
+        final prev2 = numIdx > 1 ? words[numIdx - 2] : '';
+        if (prev == 'больше' ||
+            prev == 'более' ||
+            prev == 'свыше' ||
+            prev == '>' ||
+            prev2 == 'больше' ||
+            prev2 == 'более') {
+          minFaces = parsedNum + 1;
+        } else if (prev == 'от' ||
+            prev == 'минимум' ||
+            prev == '>=' ||
+            (prev2 == 'не' && (prev == 'меньше' || prev == 'менее'))) {
+          minFaces = parsedNum;
+        } else if (prev == 'меньше' || prev == 'менее' || prev == 'до' || prev == '<') {
+          minFaces = 1;
+          maxFaces = math.max(1, parsedNum - 1);
+        } else if (parsedNum == 0) {
+          maxFaces = 0;
+        } else {
+          minFaces = parsedNum;
+          maxFaces = parsedNum;
+        }
+      } else if (words.any((w) =>
+          w.startsWith('коллектив') ||
+          w.startsWith('компан') ||
+          w.startsWith('команд') ||
+          w.startsWith('групп') ||
+          w.startsWith('толп') ||
+          w.startsWith('корпоратив') ||
+          w.startsWith('семь'))) {
+        minFaces = 3;
+      } else if (normalized.contains('много людей') || normalized.contains('много человек')) {
+        minFaces = 4;
+      } else if (hasPeopleWord) {
+        minFaces = 1;
+      }
+    }
+
+    // 3. Сопоставляем смысловые визуальные теги (ML Kit 400+ категорий)
+    for (int i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w.length < 2) continue;
+      for (final entry in _ruToMlLabels.entries) {
+        if (w.startsWith(entry.key)) {
+          wantedLabels.addAll(entry.value);
+          matchedWordIndexes.add(i);
+        }
+      }
+    }
+
+    // 4. Собираем оставшиеся значимые слова (игнорируем предлоги/связки)
+    const stopWords = {
+      'где', 'есть', 'или', 'это', 'все', 'всё', 'файл', 'файлы', 'файлов',
+      'найти', 'найди', 'покажи', 'показать', 'ищу', 'искать', 'нужно',
+      'больше', 'более', 'меньше', 'менее', 'свыше', 'от', 'до', 'не', 'на',
+      'в', 'во', 'с', 'со', 'и', 'а', 'к', 'по', 'для', 'из', 'у', 'о', 'об',
+      'там', 'было', 'нарисовано', 'изображено', 'люди', 'людей', 'людьми',
+      'человек', 'человека', 'лиц', 'лица', 'лицо', 'много', 'ровно', 'минимум',
+      'вдвоем', 'втроем', 'селфи', 'портрет', 'без', 'пара', 'друзья', 'коллеги',
+    };
+    final extraKeywords = <String>[];
+    for (int i = 0; i < words.length; i++) {
+      final w = words[i];
+      if (w.length < 2) continue;
+      if (matchedWordIndexes.contains(i) || stopWords.contains(w)) continue;
+      extraKeywords.add(w);
+    }
+
+    final needsVisualScan =
+        minFaces != null || maxFaces != null || wantedLabels.isNotEmpty || wantsScreenshot;
+    final isSemantic = needsVisualScan || targetCat != null;
+
+    final parts = <String>[];
+    if (minFaces != null && maxFaces != null && minFaces == maxFaces) {
+      parts.add('$minFaces ${pluralize(minFaces, 'человек', 'человека', 'человек')}');
+    } else if (minFaces != null && maxFaces == null) {
+      parts.add('от $minFaces ${pluralize(minFaces, 'лица', 'лиц', 'лиц')}');
+    } else if (maxFaces == 0) {
+      parts.add('без людей');
+    } else if (maxFaces != null) {
+      parts.add('до $maxFaces лиц');
+    }
+    if (wantsScreenshot) parts.add('скриншоты');
+    if (wantedLabels.isNotEmpty && parts.isEmpty) {
+      parts.add('по содержимому фото');
+    }
+
+    return (
+      isSemantic: isSemantic,
+      needsVisualScan: needsVisualScan,
+      targetCategory: targetCat,
+      minFaces: minFaces,
+      maxFaces: maxFaces,
+      wantedLabels: wantedLabels,
+      extraKeywords: extraKeywords,
+      wantsScreenshot: wantsScreenshot,
+      summary: parts.join(' • '),
+    );
+  }
+
+  String? _visualMatchSummary(ExplorerItem item) {
+    final info = _visualIndex[_visualCacheKey(item)];
+    if (info == null) return null;
+    final faces = (info['faces'] as num?)?.toInt() ?? 0;
+    final rawLabels = info['labels'];
+    final labels = rawLabels is List
+        ? rawLabels.map((e) => e.toString()).toList()
+        : <String>[];
+    final tags = <String>[];
+    if (faces > 0) {
+      tags.add('$faces ${pluralize(faces, 'лицо', 'лица', 'лиц')}');
+    }
+    for (final l in labels) {
+      final ru = _mlLabelToRu[l.toLowerCase()];
+      if (ru != null && !tags.contains(ru)) {
+        tags.add(ru);
+        if (tags.length >= 3) break;
+      }
+    }
+    return tags.isEmpty ? null : tags.join(' • ');
   }
 
   @override
@@ -3012,10 +4218,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (_isSelectionMode || _isMoving || _isWorkingZip || _isSortingDownloads) return;
     _silentRefreshing = true;
     try {
-      final freshVolumes = await NativeBridge.getStorageVolumes();
+      final roots = _volumes.map((v) => v.path).toList();
+      final sig = roots.isNotEmpty
+          ? await NativeBridge.getFilesystemSignature(roots)
+          : '';
       if (!mounted) return;
-      if (freshVolumes.isNotEmpty) {
-        setState(() => _volumes = freshVolumes);
+      final fsChanged = sig.isEmpty || sig != _lastFsSignature;
+
+      if (fsChanged) {
+        final freshVolumes = await NativeBridge.getStorageVolumes();
+        if (!mounted) return;
+        if (freshVolumes.isNotEmpty) {
+          setState(() => _volumes = freshVolumes);
+        }
       }
 
       if (Directory(_currentPath).existsSync()) {
@@ -3056,7 +4271,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       }
 
-      if (includeScan && !_isScanning) {
+      // Запускаем фоновый скан ТОЛЬКО если реально зафиксированы изменения в ФС
+      if (includeScan && fsChanged && !_isScanning) {
         await _scanAllVolumes(showFeedback: false, silent: true);
       }
     } catch (_) {
@@ -3348,7 +4564,86 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {}
   }
 
-  Future<void> _loadAllData() async {
+  Future<bool> _loadFsIndexCache() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return false;
+      final file = File('$dir/provodnik_fs_index_cache.json');
+      if (!await file.exists()) return false;
+      final raw = jsonDecode(await file.readAsString());
+      if (raw is! Map) return false;
+      final sig = (raw['signature'] as String?) ?? '';
+      final rawItems = raw['items'];
+      if (rawItems is! List || rawItems.isEmpty) return false;
+
+      final indexed = <ExplorerItem>[];
+      final downloads = <ExplorerItem>[];
+      final candidates = <ExplorerItem>[];
+      for (final entry in rawItems) {
+        if (entry is! Map) continue;
+        final catIdx = (entry['c'] as num?)?.toInt() ?? FileCategory.other.index;
+        final cat = FileCategory.values[catIdx.clamp(0, FileCategory.values.length - 1)];
+        final item = ExplorerItem(
+          path: (entry['p'] as String?) ?? '',
+          name: (entry['n'] as String?) ?? '',
+          parentPath: (entry['pr'] as String?) ?? '',
+          isDirectory: entry['d'] == true,
+          sizeBytes: (entry['s'] as num?)?.toInt() ?? 0,
+          modified: DateTime.fromMillisecondsSinceEpoch(
+            (entry['m'] as num?)?.toInt() ?? 0,
+          ),
+          category: cat,
+          cleanupReason: entry['cr'] as String?,
+          reasonLabel: entry['rl'] as String?,
+          isDownload: entry['dl'] == true,
+        );
+        if (item.path.isEmpty) continue;
+        indexed.add(item);
+        if (item.isDownload) downloads.add(item);
+        if (item.cleanupReason != null) candidates.add(item);
+      }
+      if (indexed.isEmpty || !mounted) return false;
+      downloads.sort((a, b) => b.modified.compareTo(a.modified));
+      candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+      setState(() {
+        _indexedFiles = indexed;
+        _recentDownloads = downloads;
+        _cleanupCandidates = candidates;
+        _lastFsSignature = sig;
+        _hasCompletedInitialScan = true;
+      });
+      _reapplySmartCleanupProtection();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> _saveFsIndexCache(String sig) async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final itemsJson = _indexedFiles
+          .map((e) => {
+                'p': e.path,
+                'n': e.name,
+                'pr': e.parentPath,
+                'd': e.isDirectory,
+                's': e.sizeBytes,
+                'm': e.modified.millisecondsSinceEpoch,
+                'c': e.category.index,
+                if (e.cleanupReason != null) 'cr': e.cleanupReason,
+                if (e.reasonLabel != null) 'rl': e.reasonLabel,
+                if (e.isDownload) 'dl': true,
+              })
+          .toList();
+      await File('$dir/provodnik_fs_index_cache.json').writeAsString(
+        jsonEncode({'signature': sig, 'items': itemsJson}),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _loadAllData({bool forceScan = false}) async {
     final volumes = await NativeBridge.getStorageVolumes();
     if (!mounted) return;
     final activeVol = _activeVolume != null &&
@@ -3373,7 +4668,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
 
     await _loadDirectory(targetPath);
-    await _scanAllVolumes(showFeedback: false);
+
+    // Мгновенный запуск из кэша без лишнего сканирования, если файлы на телефоне не менялись
+    bool loadedCache = _indexedFiles.isNotEmpty;
+    if (!loadedCache) {
+      loadedCache = await _loadFsIndexCache();
+    }
+    final roots = volumes.map((v) => v.path).toList();
+    final currentSig = await NativeBridge.getFilesystemSignature(roots);
+    if (!mounted) return;
+    final unchanged = !forceScan &&
+        loadedCache &&
+        currentSig.isNotEmpty &&
+        currentSig == _lastFsSignature;
+
+    if (!unchanged) {
+      await _scanAllVolumes(showFeedback: false);
+    }
     if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
       await _loadTreemapDirectory(_treemapPath);
     }
@@ -3425,6 +4736,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
         _indexedFiles.removeWhere((e) => isRemoved(e.path));
         _recentDownloads.removeWhere((e) => isRemoved(e.path));
+        final prevRecentLen = _recentOpenedFiles.length;
+        _recentOpenedFiles.removeWhere((e) => isRemoved(e.path));
+        if (_recentOpenedFiles.length != prevRecentLen) {
+          unawaited(_saveRecentOpenedFiles());
+        }
         _cleanupCandidates.removeWhere((e) => isRemoved(e.path));
         _selectedPaths.removeWhere(isRemoved);
         _selectedCleanupPaths.removeWhere(isRemoved);
@@ -3618,18 +4934,41 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     downloads.sort((a, b) => b.modified.compareTo(a.modified));
     candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
 
+    // Интеллектуальная защита семейных / личных фото и видео (по кэшу ML Kit)
+    int protectedCnt = 0;
+    final smartCandidates = <ExplorerItem>[];
+    for (final c in candidates) {
+      if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
+          _isProtectedPersonalMedia(c)) {
+        protectedCnt++;
+      } else {
+        smartCandidates.add(c);
+      }
+    }
+
+    final freshSig = await NativeBridge.getFilesystemSignature(
+      _volumes.map((v) => v.path).toList(),
+    );
     if (!mounted) return;
-    final validPaths = candidates.map((e) => e.path).toSet();
+    final validPaths = smartCandidates.map((e) => e.path).toSet();
     _selectedCleanupPaths.removeWhere((p) => !validPaths.contains(p));
 
     setState(() {
       _indexedFiles = indexed;
       _recentDownloads = downloads;
-      _cleanupCandidates = candidates;
+      _cleanupCandidates = smartCandidates;
+      _protectedMediaCount = protectedCnt;
       _scannedEntriesCount = visited;
       _isScanning = false;
       _hasCompletedInitialScan = true;
+      if (freshSig.isNotEmpty) {
+        if (_treemapCacheSig != freshSig) _treemapCache.clear();
+        _lastFsSignature = freshSig;
+      }
     });
+    if (freshSig.isNotEmpty) {
+      unawaited(_saveFsIndexCache(freshSig));
+    }
 
     // Подгружаем ID3-метаданные аудио в фоне для мгновенного поиска по исполнителю и названию
     final indexedAudio = indexed
@@ -3640,10 +4979,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     if (showFeedback) {
-      final totalCandBytes = candidates.fold<int>(0, (s, f) => s + f.sizeBytes);
-      if (candidates.isNotEmpty) {
+      final totalCandBytes = smartCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
+      if (smartCandidates.isNotEmpty) {
         _showSnack(
-          'Сканирование завершено • Найдено ${pluralize(candidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
+          'Сканирование завершено • Найдено ${pluralize(smartCandidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
           isSuccess: true,
         );
       } else {
@@ -3724,6 +5063,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _loadDirectory(item.path);
       return;
     }
+    _recordRecentOpenedFile(item);
     final ok = await NativeBridge.openFile(item.path);
     if (!ok) {
       _showSnack('Нет подходящего приложения для открытия этого файла', isError: true);
@@ -4353,6 +5693,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _extractZipWithProgressDialog(ExplorerItem zipItem) async {
     if (_isWorkingZip || !mounted) return;
     _isWorkingZip = true;
+    _extractAutoHideTimer?.cancel();
 
     final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
         ? zipItem.name.substring(0, zipItem.name.length - 4)
@@ -4360,123 +5701,46 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final destDir = _resolveUniquePath(zipItem.parentPath, folderBase, true);
     final destFolderName = destDir.split('/').last;
 
-    int pct = 0;
-    int doneCount = 0;
-    int totalCount = 0;
-    String currentFile = 'Подготовка архива...';
-    StateSetter? dialogSetState;
-    bool dialogOpen = true;
+    // Показываем закреплённую панель распаковки сразу на главном экране (не скрывается за шторкой)
+    setState(() {
+      _extractPanelVisible = true;
+      _extractPanelDone = false;
+      _extractPanelError = false;
+      _extractArchiveName = zipItem.name;
+      _extractDestDir = destDir;
+      _extractDestName = destFolderName;
+      _extractCurrentFile = 'Подготовка архива...';
+      _extractStatusText = 'Распаковка архива...';
+      _extractPercent = 0;
+      _extractDoneCount = 0;
+      _extractTotalCount = 0;
+      _extractBytesDone = 0;
+      _extractBytesTotal = 0;
+    });
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogCtx) => PopScope(
-        canPop: false,
-        child: StatefulBuilder(
-          builder: (dialogCtx, setDlgState) {
-            dialogSetState = setDlgState;
-            return AlertDialog(
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-              title: Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      gradient: kPalette['amber']!.gradient,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: const Icon(Icons.unarchive_rounded, color: Colors.white, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(
-                      'Распаковка архива',
-                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
-                    ),
-                  ),
-                  Text(
-                    '$pct%',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w900,
-                      fontSize: 16,
-                      color: Color(0xFFD97706),
-                    ),
-                  ),
-                ],
-              ),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    zipItem.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Папка: $destFolderName',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                  ),
-                  const SizedBox(height: 14),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: LinearProgressIndicator(
-                      value: totalCount > 0 ? (pct / 100.0).clamp(0.0, 1.0) : null,
-                      minHeight: 8,
-                      color: const Color(0xFFD97706),
-                      backgroundColor: const Color(0xFFD97706).withAlpha(35),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          currentFile,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-                        ),
-                      ),
-                      if (totalCount > 0) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          '$doneCount из $totalCount',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFFD97706),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
-    ).whenComplete(() => dialogOpen = false);
+    // Даём UI гарантированно отрисовать панель до старта нативной распаковки
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (!mounted) {
+      _isWorkingZip = false;
+      return;
+    }
 
-    final pollTimer = Timer.periodic(const Duration(milliseconds: 110), (_) async {
+    final pollTimer = Timer.periodic(const Duration(milliseconds: 80), (_) async {
       final p = await NativeBridge.getExtractProgress();
-      if (!dialogOpen || dialogSetState == null) return;
-      final newPct = (p['percent'] as num?)?.toInt() ?? pct;
-      final newDone = ((p['done'] ?? p['extractedCount']) as num?)?.toInt() ?? doneCount;
-      final newTotal = ((p['total'] ?? p['totalCount']) as num?)?.toInt() ?? totalCount;
+      if (!mounted || !_isWorkingZip) return;
+      final newPct = (p['percent'] as num?)?.toInt() ?? _extractPercent;
+      final newDone = ((p['done'] ?? p['extractedCount']) as num?)?.toInt() ?? _extractDoneCount;
+      final newTotal = ((p['total'] ?? p['totalCount']) as num?)?.toInt() ?? _extractTotalCount;
+      final newBytesDone = (p['bytesDone'] as num?)?.toInt() ?? _extractBytesDone;
+      final newBytesTotal = (p['bytesTotal'] as num?)?.toInt() ?? _extractBytesTotal;
       final newFile = (p['currentFile'] as String?) ?? '';
-      dialogSetState!(() {
-        pct = newPct;
-        doneCount = newDone;
-        totalCount = newTotal;
-        if (newFile.isNotEmpty) currentFile = newFile;
+      setState(() {
+        _extractPercent = newPct.clamp(0, 100);
+        _extractDoneCount = newDone;
+        _extractTotalCount = newTotal;
+        _extractBytesDone = newBytesDone;
+        _extractBytesTotal = newBytesTotal;
+        if (newFile.isNotEmpty) _extractCurrentFile = newFile;
       });
     });
 
@@ -4486,26 +5750,227 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } finally {
       pollTimer.cancel();
       _isWorkingZip = false;
-      if (dialogOpen && mounted) {
-        Navigator.of(context, rootNavigator: true).pop();
-      }
     }
 
     if (!mounted) return;
     if (res['ok'] == true) {
-      final count = (res['count'] as num?)?.toInt() ?? 0;
-      await _loadAllData();
+      final count = (res['count'] as num?)?.toInt() ?? _extractDoneCount;
+      setState(() {
+        _extractPanelVisible = true;
+        _extractPanelDone = true;
+        _extractPanelError = false;
+        _extractPercent = 100;
+        _extractDoneCount = count;
+        if (_extractTotalCount < count) _extractTotalCount = count;
+        if (_extractBytesTotal > 0) _extractBytesDone = _extractBytesTotal;
+        _extractCurrentFile = 'Папка «$destFolderName» готова';
+        _extractStatusText =
+            'Готово · ${pluralize(count, 'файл', 'файла', 'файлов')}';
+      });
       _jumpToFolder(destDir);
-      _showSnack(
-        'Распаковано ${pluralize(count, 'файл', 'файла', 'файлов')} в «$destFolderName»',
-        isSuccess: true,
-      );
+      unawaited(_refreshStorageVolumesFast());
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+      _extractAutoHideTimer?.cancel();
+      _extractAutoHideTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted && _extractPanelDone) {
+          setState(() => _extractPanelVisible = false);
+        }
+      });
     } else {
-      _showSnack(
-        (res['error'] as String?) ?? 'Ошибка распаковки',
-        isError: true,
-      );
+      final errMsg = (res['error'] as String?) ?? 'Ошибка распаковки';
+      setState(() {
+        _extractPanelVisible = true;
+        _extractPanelDone = true;
+        _extractPanelError = true;
+        _extractStatusText = 'Ошибка распаковки';
+        _extractCurrentFile = errMsg;
+      });
+      _showSnack(errMsg, isError: true);
     }
+  }
+
+  Widget _buildExtractProgressPanel(bool isDark) {
+    final accent = _extractPanelError
+        ? const Color(0xFFF43F5E)
+        : (_extractPanelDone ? const Color(0xFF10B981) : const Color(0xFFD97706));
+    final cardBg = isDark ? const Color(0xFF161D2C) : Colors.white;
+    final hasBytes = _extractBytesTotal > 0;
+    final detailParts = <String>[];
+    if (_extractTotalCount > 0) {
+      detailParts.add('$_extractDoneCount из $_extractTotalCount');
+    } else if (_extractDoneCount > 0) {
+      detailParts.add('$_extractDoneCount шт.');
+    }
+    if (hasBytes) {
+      detailParts.add('${formatBytes(_extractBytesDone)} / ${formatBytes(_extractBytesTotal)}');
+    }
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      margin: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+      padding: const EdgeInsets.fromLTRB(13, 11, 10, 11),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: accent.withAlpha(isDark ? 155 : 135), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: accent.withAlpha(isDark ? 42 : 28),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accent.withAlpha(32),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: _extractPanelDone
+                    ? Icon(
+                        _extractPanelError
+                            ? Icons.error_outline_rounded
+                            : Icons.check_circle_rounded,
+                        color: accent,
+                        size: 20,
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.all(7),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.4,
+                          color: accent,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _extractPanelDone
+                          ? _extractStatusText
+                          : 'Распаковка: $_extractArchiveName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _extractCurrentFile.isNotEmpty
+                          ? _extractCurrentFile
+                          : 'Папка: $_extractDestName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accent.withAlpha(28),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _extractPanelError ? 'Сбой' : '$_extractPercent%',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12.5,
+                    color: accent,
+                  ),
+                ),
+              ),
+              if (_extractPanelDone) ...[
+                if (!_extractPanelError && _extractDestDir.isNotEmpty)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: accent,
+                    ),
+                    onPressed: () {
+                      _extractAutoHideTimer?.cancel();
+                      setState(() => _extractPanelVisible = false);
+                      _jumpToFolder(_extractDestDir);
+                    },
+                    child: const Text(
+                      'Открыть',
+                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                    ),
+                  ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  onPressed: () {
+                    _extractAutoHideTimer?.cancel();
+                    setState(() => _extractPanelVisible = false);
+                  },
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 9),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: LinearProgressIndicator(
+              value: _extractPanelDone
+                  ? 1.0
+                  : (_extractPercent > 0 ? (_extractPercent / 100.0).clamp(0.02, 1.0) : null),
+              minHeight: 7,
+              color: accent,
+              backgroundColor: accent.withAlpha(32),
+            ),
+          ),
+          if (detailParts.isNotEmpty || _extractDestName.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '→ $_extractDestName',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.2,
+                      color: isDark ? Colors.grey.shade400 : Colors.grey.shade600,
+                    ),
+                  ),
+                ),
+                if (detailParts.isNotEmpty)
+                  Text(
+                    detailParts.join(' • '),
+                    style: TextStyle(
+                      fontSize: 11.2,
+                      fontWeight: FontWeight.w800,
+                      color: accent,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   /* =========================================================================
@@ -5417,8 +6882,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       tracks.insert(0, item);
     }
     final dur = (res['durationMs'] as num?)?.toInt() ?? 0;
+    _audioHandlingComplete = false;
+    unawaited(NativeBridge.audioSetSpeed(_audioSpeed));
+    unawaited(NativeBridge.audioSetLooping(_audioRepeatMode == 'one'));
     _audioTimer?.cancel();
-    _audioTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
+    _audioTimer = Timer.periodic(const Duration(milliseconds: 450), (_) async {
       if (_audioPolling || !mounted) return;
       _audioPolling = true;
       try {
@@ -5431,12 +6899,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           });
           return;
         }
+        final completed = st['completed'] == true;
         setState(() {
           _audioPlaying = st['isPlaying'] == true;
           _audioPositionMs = (st['positionMs'] as num?)?.toInt() ?? 0;
           _audioDurationMs =
               (st['durationMs'] as num?)?.toInt() ?? _audioDurationMs;
         });
+        if (completed && !_audioHandlingComplete && _audioRepeatMode != 'one') {
+          _audioHandlingComplete = true;
+          if (_audioShuffle && _audioPlaylist.length > 1) {
+            unawaited(_playNextPrevAudio(1));
+          } else if (_audioRepeatMode == 'all' && _audioPlaylist.isNotEmpty) {
+            unawaited(_playNextPrevAudio(1));
+          } else if (_audioPlaylist.length > 1 && _audioItem != null) {
+            final idx = _audioPlaylist.indexWhere((e) => e.path == _audioItem!.path);
+            if (idx >= 0 && idx + 1 < _audioPlaylist.length) {
+              unawaited(_playNextPrevAudio(1));
+            }
+          }
+        }
       } finally {
         _audioPolling = false;
       }
@@ -5451,12 +6933,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
   }
 
+  Future<void> _cycleAudioSpeed() async {
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    final curIdx = speeds.indexWhere((s) => (s - _audioSpeed).abs() < 0.05);
+    final nextSpeed = speeds[(curIdx + 1) % speeds.length];
+    setState(() => _audioSpeed = nextSpeed);
+    await NativeBridge.audioSetSpeed(nextSpeed);
+  }
+
+  Future<void> _cycleAudioRepeatMode() async {
+    final nextMode = _audioRepeatMode == 'off'
+        ? 'all'
+        : (_audioRepeatMode == 'all' ? 'one' : 'off');
+    setState(() => _audioRepeatMode = nextMode);
+    await NativeBridge.audioSetLooping(nextMode == 'one');
+  }
+
+  void _toggleAudioShuffle() {
+    setState(() => _audioShuffle = !_audioShuffle);
+  }
+
   Future<void> _toggleAudioPlayPause() async {
     if (_audioItem == null) return;
     if (_audioPlaying) {
       await NativeBridge.audioPause();
       if (mounted) setState(() => _audioPlaying = false);
     } else {
+      _audioHandlingComplete = false;
       await NativeBridge.audioResume();
       if (mounted) setState(() => _audioPlaying = true);
     }
@@ -5464,6 +6967,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _seekAudio(int ms) async {
     final clamped = ms.clamp(0, _audioDurationMs > 0 ? _audioDurationMs : 0);
+    _audioHandlingComplete = false;
     await NativeBridge.audioSeek(clamped);
     if (mounted) setState(() => _audioPositionMs = clamped);
   }
@@ -5471,6 +6975,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _stopAudio() async {
     _audioTimer?.cancel();
     _audioPolling = false;
+    _audioHandlingComplete = false;
     await NativeBridge.audioStop();
     if (mounted) {
       setState(() {
@@ -5483,10 +6988,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _playNextPrevAudio(int delta) async {
-    if (_audioItem == null || _audioPlaylist.length < 2) return;
+    if (_audioItem == null || _audioPlaylist.isEmpty) return;
+    if (_audioPlaylist.length == 1) {
+      await _playAudioItem(_audioPlaylist.first, playlist: _audioPlaylist);
+      return;
+    }
     final idx = _audioPlaylist.indexWhere((e) => e.path == _audioItem!.path);
     if (idx < 0) return;
-    final nextIdx = (idx + delta + _audioPlaylist.length) % _audioPlaylist.length;
+    int nextIdx;
+    if (_audioShuffle && delta > 0) {
+      final rnd = math.Random();
+      nextIdx = rnd.nextInt(_audioPlaylist.length);
+      if (nextIdx == idx) {
+        nextIdx = (idx + 1) % _audioPlaylist.length;
+      }
+    } else {
+      nextIdx = (idx + delta + _audioPlaylist.length) % _audioPlaylist.length;
+    }
     await _playAudioItem(_audioPlaylist[nextIdx], playlist: _audioPlaylist);
   }
 
@@ -5617,6 +7135,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _openItem(item);
       return;
     }
+    _recordRecentOpenedFile(item);
     if (item.category == FileCategory.image) {
       await _openPhotoGallery(item, contextItems);
       return;
@@ -6346,88 +7865,94 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      ВИЗУАЛЬНАЯ ТЕПЛОВАЯ КАРТА ПАМЯТИ (TREEMAP)
      ========================================================================= */
 
-  Future<void> _loadTreemapDirectory(String dirPath) async {
+  Future<void> _loadTreemapDirectory(String dirPath, {bool force = false}) async {
+    if (!force &&
+        _treemapCacheSig.isNotEmpty &&
+        _treemapCacheSig == _lastFsSignature &&
+        _treemapCache.containsKey(dirPath)) {
+      setState(() {
+        _treemapPath = dirPath;
+        _treemapNodes = _treemapCache[dirPath]!;
+        _isLoadingTreemap = false;
+      });
+      return;
+    }
+
     setState(() {
       _treemapPath = dirPath;
       _isLoadingTreemap = true;
     });
-    await Future<void>.delayed(const Duration(milliseconds: 16));
+    await Future<void>.delayed(const Duration(milliseconds: 12));
 
     final nodes = <TreemapNode>[];
     final rawDirs = <Map<String, dynamic>>[];
 
-    try {
-      final dir = Directory(dirPath);
-      if (await dir.exists()) {
-        final entries = await dir.list(followLinks: false).toList();
-        for (final entity in entries) {
-          final name = entity.path.split('/').last;
-          if (name.isEmpty || name.startsWith('.')) continue;
-          final lowPath = entity.path.toLowerCase();
-          if (lowPath.contains('/android/data') ||
-              lowPath.contains('/android/obb') ||
-              lowPath.contains('/.provodniktrash') ||
-              lowPath.contains('/.provodnikvault')) {
-            continue;
-          }
-          try {
-            final stat = await entity.stat();
-            final isDir = stat.type == FileSystemEntityType.directory;
-            if (isDir) {
-              int folderBytes = 0;
-              int count = 0;
-              int steps = 0;
-              Future<void> calcDir(Directory sub, int depth) async {
-                if (depth > 6) return;
-                List<FileSystemEntity> children;
-                try {
-                  children = await sub.list(followLinks: false).toList();
-                } catch (_) {
-                  return;
-                }
-                for (final child in children) {
-                  steps++;
-                  if (steps % 90 == 0) await Future<void>.delayed(Duration.zero);
-                  final cname = child.path.split('/').last;
-                  if (cname.startsWith('.')) continue;
-                  try {
-                    final cs = await child.stat();
-                    if (cs.type == FileSystemEntityType.directory) {
-                      await calcDir(Directory(child.path), depth + 1);
-                    } else {
-                      folderBytes += cs.size;
-                      count++;
-                    }
-                  } catch (_) {}
-                }
-              }
-
-              await calcDir(Directory(entity.path), 0);
-              if (folderBytes > 0) {
-                rawDirs.add({
-                  'path': entity.path,
-                  'name': name,
-                  'bytes': folderBytes,
-                  'count': count,
-                  'modified': stat.modified,
-                });
-              }
-            } else if (stat.size > 0) {
-              final cat = detectCategory(name, false);
-              final palKey = defaultColorKeyForCategory(cat, name);
-              nodes.add(TreemapNode(
-                path: entity.path,
-                name: name,
-                sizeBytes: stat.size,
-                isDirectory: false,
-                category: cat,
-                palette: kPalette[palKey] ?? kPalette['blue']!,
-              ));
-            }
-          } catch (_) {}
+    // Быстрый многопоточный нативный расчёт весов папок (в 10-25× быстрее Dart без потери точности)
+    final nativeEntries = await NativeBridge.computeFolderWeightsNative(dirPath);
+    if (nativeEntries.isNotEmpty) {
+      for (final e in nativeEntries) {
+        final path = (e['path'] as String?) ?? '';
+        final name = (e['name'] as String?) ?? '';
+        final isDir = e['isDirectory'] == true;
+        final bytes = (e['bytes'] as num?)?.toInt() ?? 0;
+        final count = (e['count'] as num?)?.toInt() ?? 0;
+        final modMs = (e['modifiedMs'] as num?)?.toInt() ?? 0;
+        if (path.isEmpty || bytes <= 0) continue;
+        if (isDir) {
+          rawDirs.add({
+            'path': path,
+            'name': name,
+            'bytes': bytes,
+            'count': count,
+            'modified': DateTime.fromMillisecondsSinceEpoch(modMs),
+          });
+        } else {
+          final cat = detectCategory(name, false);
+          final palKey = defaultColorKeyForCategory(cat, name);
+          nodes.add(TreemapNode(
+            path: path,
+            name: name,
+            sizeBytes: bytes,
+            isDirectory: false,
+            category: cat,
+            palette: kPalette[palKey] ?? kPalette['blue']!,
+          ));
         }
       }
-    } catch (_) {}
+    } else {
+      try {
+        final dir = Directory(dirPath);
+        if (await dir.exists()) {
+          final entries = await dir.list(followLinks: false).toList();
+          for (final entity in entries) {
+            final name = entity.path.split('/').last;
+            if (name.isEmpty || name.startsWith('.')) continue;
+            final lowPath = entity.path.toLowerCase();
+            if (lowPath.contains('/android/data') ||
+                lowPath.contains('/android/obb') ||
+                lowPath.contains('/.provodniktrash') ||
+                lowPath.contains('/.provodnikvault')) {
+              continue;
+            }
+            try {
+              final stat = await entity.stat();
+              if (stat.type != FileSystemEntityType.directory && stat.size > 0) {
+                final cat = detectCategory(name, false);
+                final palKey = defaultColorKeyForCategory(cat, name);
+                nodes.add(TreemapNode(
+                  path: entity.path,
+                  name: name,
+                  sizeBytes: stat.size,
+                  isDirectory: false,
+                  category: cat,
+                  palette: kPalette[palKey] ?? kPalette['blue']!,
+                ));
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
 
     if (rawDirs.isNotEmpty) {
       final dirExplorerItems = rawDirs
@@ -6460,8 +7985,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ));
       }
     }
-
     nodes.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    _treemapCache[dirPath] = nodes;
+    _treemapCacheSig = _lastFsSignature;
     if (!mounted) return;
     setState(() {
       _treemapNodes = nodes;
@@ -6883,12 +8409,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               );
             } else if (item.category == FileCategory.video) {
               if (playingVideoInline) {
+                final videoPlaylist = _indexedFiles
+                    .where((e) => !e.isDirectory && e.category == FileCategory.video)
+                    .toList();
                 previewBox = ClipRRect(
                   borderRadius: BorderRadius.circular(20),
                   child: InlineVideoPlayerWidget(
                     path: item.path,
                     title: item.name,
                     height: 230,
+                    playlist: videoPlaylist.isNotEmpty ? videoPlaylist : [item],
                   ),
                 );
               } else {
@@ -7749,41 +9279,128 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             TextField(
               controller: _searchController,
               onChanged: (v) {
-                final trimmed = v.trim();
-                setState(() => _searchQuery = trimmed);
-                if (trimmed.isNotEmpty) {
-                  final audioList = _indexedFiles
-                      .where((e) => !e.isDirectory && e.category == FileCategory.audio)
-                      .toList();
-                  if (audioList.isNotEmpty) {
-                    unawaited(_prefetchAudioMetaFor(audioList));
-                  }
+                if (_voiceListening) {
+                  NativeBridge.updateVoiceBaseText(v);
                 }
+                _onSearchQueryUpdated(v);
               },
               decoration: InputDecoration(
-                hintText: 'Поиск файлов, папок, аудио и видео...',
+                hintText: _voiceListening
+                    ? 'Диктуйте запрос... (микрофон активен)'
+                    : 'Поиск по имени или описанию (напр. > 3 людей)...',
                 prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.close_rounded),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_searchQuery.isNotEmpty)
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                        tooltip: 'Очистить поиск',
                         onPressed: () {
                           _searchController.clear();
+                          if (_voiceListening) {
+                            NativeBridge.updateVoiceBaseText('');
+                          }
                           setState(() {
                             _searchQuery = '';
                             _searchTypeFilter = 'all';
                           });
                         },
-                      )
-                    : null,
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: Material(
+                        color: _voiceListening
+                            ? const Color(0xFFEF4444)
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(14),
+                        child: IconButton(
+                          onPressed: _toggleVoiceSearch,
+                          tooltip: _voiceListening
+                              ? 'Остановить голосовой ввод'
+                              : 'Голосовой ввод (нажмите чтобы включить)',
+                          icon: Icon(
+                            _voiceListening
+                                ? Icons.stop_rounded
+                                : Icons.mic_none_rounded,
+                            color: _voiceListening
+                                ? Colors.white
+                                : (isDark ? Colors.grey.shade300 : Colors.grey.shade700),
+                            size: 21,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 filled: true,
                 fillColor: isDark ? const Color(0xFF161B26) : Colors.white,
                 contentPadding: const EdgeInsets.symmetric(vertical: 12),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(18),
-                  borderSide: BorderSide.none,
+                  borderSide: _voiceListening
+                      ? const BorderSide(color: Color(0xFFEF4444), width: 1.5)
+                      : BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: _voiceListening
+                      ? const BorderSide(color: Color(0xFFEF4444), width: 1.5)
+                      : BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  borderSide: BorderSide(
+                    color: _voiceListening
+                        ? const Color(0xFFEF4444)
+                        : const Color(0xFF6366F1),
+                    width: 1.5,
+                  ),
                 ),
               ),
             ),
+            if (_voiceListening) ...[
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEF4444).withAlpha(isDark ? 36 : 24),
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: const Color(0xFFEF4444).withAlpha(110)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.mic_rounded, color: Color(0xFFEF4444), size: 17),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Микрофон включён — говорите, запись не выключится сама',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _toggleVoiceSearch,
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFFEF4444),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Стоп',
+                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -8046,7 +9663,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ];
 
     return RefreshIndicator(
-      onRefresh: _loadAllData,
+      onRefresh: () => _loadAllData(forceScan: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
@@ -8166,15 +9783,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               final scanningNow = _isScanning || !_hasCompletedInitialScan;
               final hasJunk = !scanningNow && _cleanupCandidates.isNotEmpty;
               final bannerColors = scanningNow
-                  ? const [Color(0xFF3E506B), Color(0xFF53698A)]
+                  ? const [Color(0xFF15595A), Color(0xFF1D6969), Color(0xFF267C7D)]
                   : hasJunk
-                      ? const [Color(0xFF58538E), Color(0xFF7B6298)]
-                      : const [Color(0xFF347673), Color(0xFF4B8E85)];
-              final shadowColor = scanningNow
-                  ? const Color(0xFF3E506B)
-                  : hasJunk
-                      ? const Color(0xFF58538E)
-                      : const Color(0xFF347673);
+                      ? const [Color(0xFF15595A), Color(0xFF1E6B6B), Color(0xFF2A8887)]
+                      : const [Color(0xFF15595A), Color(0xFF1E6B6B), Color(0xFF2A8887)];
+              final shadowColor = const Color(0xFF15595A);
 
               return GestureDetector(
                 onTap: () => setState(() => _tabIndex = 3),
@@ -8185,14 +9798,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
                       colors: bannerColors,
                     ),
                     borderRadius: BorderRadius.circular(24),
                     boxShadow: [
                       BoxShadow(
-                        color: shadowColor.withAlpha(48),
+                        color: shadowColor.withAlpha(56),
                         blurRadius: 16,
                         offset: const Offset(0, 6),
                       ),
@@ -8207,7 +9820,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             width: 48,
                             height: 48,
                             decoration: BoxDecoration(
-                              color: Colors.white.withAlpha(44),
+                              color: Colors.white.withAlpha(64),
                               borderRadius: BorderRadius.circular(16),
                             ),
                             child: scanningNow
@@ -8708,22 +10321,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }).toList(),
           ),
 
-          // Последние загрузки на главном экране
+          // Недавно открытые файлы на главном экране
           const SizedBox(height: 18),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'Последние загрузки',
+                'Недавно открытые',
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
               ),
-              TextButton(
-                onPressed: () => setState(() => _tabIndex = 2),
-                child: const Text('Все →'),
-              ),
+              if (_recentOpenedFiles.length > 5)
+                TextButton(
+                  onPressed: () => _showAllRecentOpenedSheet(isDark),
+                  child: Text('Все (${_recentOpenedFiles.length}) →'),
+                )
+              else if (_recentOpenedFiles.isNotEmpty)
+                TextButton(
+                  onPressed: _clearRecentOpenedFiles,
+                  child: const Text('Очистить'),
+                ),
             ],
           ),
-          if (_recentDownloads.isEmpty)
+          if (_recentOpenedFiles.isEmpty)
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -8731,17 +10350,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
-                'В папке Download пока нет файлов',
+                'Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey.shade500),
               ),
             )
           else
-            ..._recentDownloads.take(4).map(
+            ..._recentOpenedFiles.take(5).map(
                   (f) => _buildFileListTile(
                     f,
                     isDark,
-                    contextItems: _recentDownloads,
+                    showPath: true,
+                    contextItems: _recentOpenedFiles,
                   ),
                 ),
         ],
@@ -9536,7 +11156,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     return RefreshIndicator(
-      onRefresh: _loadAllData,
+      onRefresh: () => _loadAllData(forceScan: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
@@ -10193,6 +11813,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _openPdfViewer(ExplorerItem item) async {
+    _recordRecentOpenedFile(item);
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => PdfViewerScreen(
@@ -10206,6 +11827,36 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _openDocumentViewer(ExplorerItem item) async {
+    _recordRecentOpenedFile(item);
+    final ext = item.extension.toLowerCase();
+    if (isSpreadsheetExt(ext)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OfficeSpreadsheetEditorScreen(
+            item: item,
+            onShare: () => _shareItem(item),
+            onSendWifi: () => _openWifiTransfer([item]),
+            onOpenExternal: () => _openItem(item),
+            onSaved: () => _loadDirectory(_currentPath),
+          ),
+        ),
+      );
+      return;
+    }
+    if (isPresentationExt(ext)) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => OfficePresentationEditorScreen(
+            item: item,
+            onShare: () => _shareItem(item),
+            onSendWifi: () => _openWifiTransfer([item]),
+            onOpenExternal: () => _openItem(item),
+            onSaved: () => _loadDirectory(_currentPath),
+          ),
+        ),
+      );
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => DocumentViewerScreen(
@@ -10216,6 +11867,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           onEdit: isTextPreviewable(item.extension)
               ? () => _openTextEditor(item)
               : null,
+          onSaved: () => _loadDirectory(_currentPath),
         ),
       ),
     );
@@ -10246,7 +11898,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Widget _buildCleanupTab(bool isDark) {
     return Column(
       children: [
-        // Переключатель инструментов: Умная очистка | Дубликаты SHA-256 | Карта памяти
+        // Переключатель инструментов: Умная очистка | Категории | Дубликаты | Карта
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
           child: Container(
@@ -10258,6 +11910,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: Row(
               children: [
                 ('smart', 'Очистка'),
+                ('categories', 'Категории'),
                 ('duplicates', 'Дубликаты'),
                 ('treemap', 'Карта'),
               ].map((seg) {
@@ -10265,7 +11918,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 return Expanded(
                   child: GestureDetector(
                     onTap: () {
-                      setState(() => _cleanupSubTab = seg.$1);
+                      setState(() {
+                        _cleanupSubTab = seg.$1;
+                        _cleanerActiveGroupKey = null;
+                      });
                       if (seg.$1 == 'duplicates' && _duplicateGroups.isEmpty && !_isScanningDuplicates) {
                         _scanDuplicates(showFeedback: false);
                       } else if (seg.$1 == 'treemap' && _treemapNodes.isEmpty && !_isLoadingTreemap) {
@@ -10285,7 +11941,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         seg.$2,
                         textAlign: TextAlign.center,
                         style: TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 11.8,
                           fontWeight: active ? FontWeight.w800 : FontWeight.w600,
                           color: active
                               ? (isDark ? Colors.white : const Color(0xFF0F172A))
@@ -10304,7 +11960,272 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ? _buildDuplicatesSubTab(isDark)
               : _cleanupSubTab == 'treemap'
                   ? _buildTreemapSubTab(isDark)
-                  : _buildSmartCleanupSubTab(isDark),
+                  : _cleanupSubTab == 'categories'
+                      ? _buildCategorizedCleanupSubTab(isDark)
+                      : _buildSmartCleanupSubTab(isDark),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCategorizedCleanupSubTab(bool isDark) {
+    final targetCat = _cleanerCatType == 'video'
+        ? FileCategory.video
+        : (_cleanerCatType == 'audio'
+            ? FileCategory.audio
+            : (_cleanerCatType == 'doc' ? FileCategory.doc : FileCategory.apk));
+
+    final allItems = _indexedFiles
+        .where((f) => !f.isDirectory && f.category == targetCat)
+        .toList();
+
+    int compareItems(ExplorerItem a, ExplorerItem b) {
+      if (_cleanerCatSort == 'date') return b.modified.compareTo(a.modified);
+      if (_cleanerCatSort == 'name') {
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      }
+      return b.sizeBytes.compareTo(a.sizeBytes);
+    }
+
+    // Группировка: видео по папкам/источникам, аудио и документы по формату, APK по папке
+    final groups = <String, List<ExplorerItem>>{};
+    for (final it in allItems) {
+      String key;
+      if (_cleanerCatType == 'audio' || _cleanerCatType == 'doc') {
+        key = it.extension.isEmpty ? 'ДРУГОЕ' : it.extension.toUpperCase();
+      } else {
+        final parts = it.parentPath.split('/').where((s) => s.isNotEmpty).toList();
+        key = parts.isEmpty ? 'Корень' : parts.last;
+      }
+      groups.putIfAbsent(key, () => []).add(it);
+    }
+
+    final sortedGroupKeys = groups.keys.toList()
+      ..sort((a, b) {
+        final sa = groups[a]!.fold<int>(0, (s, f) => s + f.sizeBytes);
+        final sb = groups[b]!.fold<int>(0, (s, f) => s + f.sizeBytes);
+        return sb.compareTo(sa);
+      });
+
+    final totalBytes = allItems.fold<int>(0, (s, f) => s + f.sizeBytes);
+
+    return Column(
+      children: [
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            children: [
+              ('video', 'Видео', Icons.movie_rounded),
+              ('audio', 'Аудио', Icons.music_note_rounded),
+              ('doc', 'Документы', Icons.description_rounded),
+              ('apk', 'Приложения (APK)', Icons.android_rounded),
+            ].map((c) {
+              final active = _cleanerCatType == c.$1;
+              return Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  selected: active,
+                  avatar: Icon(c.$3, size: 16),
+                  label: Text(c.$2, style: const TextStyle(fontSize: 12)),
+                  onSelected: (_) => setState(() {
+                    _cleanerCatType = c.$1;
+                    _cleanerActiveGroupKey = null;
+                  }),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          child: Row(
+            children: [
+              if (_cleanerActiveGroupKey != null)
+                TextButton.icon(
+                  onPressed: () => setState(() => _cleanerActiveGroupKey = null),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: Text(
+                    _cleanerActiveGroupKey!,
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                )
+              else
+                Expanded(
+                  child: Text(
+                    'Всего: ${allItems.length} • ${formatBytes(totalBytes)}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.grey.shade500,
+                    ),
+                  ),
+                ),
+              if (_cleanerActiveGroupKey != null) const Spacer(),
+              SegmentedButton<String>(
+                showSelectedIcon: false,
+                style: ButtonStyle(
+                  visualDensity: VisualDensity.compact,
+                  textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 11)),
+                ),
+                segments: const [
+                  ButtonSegment(value: 'size', label: Text('Размер')),
+                  ButtonSegment(value: 'date', label: Text('Дата')),
+                  ButtonSegment(value: 'name', label: Text('Имя')),
+                ],
+                selected: {_cleanerCatSort},
+                onSelectionChanged: (s) => setState(() => _cleanerCatSort = s.first),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: allItems.isEmpty
+              ? Center(
+                  child: Text(
+                    'В этой категории файлов нет',
+                    style: TextStyle(color: Colors.grey.shade500),
+                  ),
+                )
+              : _cleanerActiveGroupKey == null
+                  ? ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                      itemCount: sortedGroupKeys.length,
+                      itemBuilder: (_, i) {
+                        final gk = sortedGroupKeys[i];
+                        final list = groups[gk]!;
+                        final gBytes = list.fold<int>(0, (s, f) => s + f.sizeBytes);
+                        final share = totalBytes > 0 ? (gBytes / totalBytes) : 0.0;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF161B26) : Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: Colors.grey.withAlpha(35)),
+                          ),
+                          child: ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            onTap: () => setState(() => _cleanerActiveGroupKey = gk),
+                            leading: Container(
+                              width: 44,
+                              height: 44,
+                              decoration: BoxDecoration(
+                                gradient: (_cleanerCatType == 'video'
+                                        ? kPalette['violet']!
+                                        : (_cleanerCatType == 'audio'
+                                            ? kPalette['emerald']!
+                                            : (_cleanerCatType == 'doc'
+                                                ? kPalette['blue']!
+                                                : kPalette['amber']!)))
+                                    .gradient,
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(
+                                _cleanerCatType == 'video'
+                                    ? Icons.video_library_rounded
+                                    : (_cleanerCatType == 'audio'
+                                        ? Icons.audiotrack_rounded
+                                        : (_cleanerCatType == 'doc'
+                                            ? Icons.description_rounded
+                                            : Icons.android_rounded)),
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                            title: Text(
+                              gk,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${pluralize(list.length, 'файл', 'файла', 'файлов')} • ${formatBytes(gBytes)}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(4),
+                                  child: LinearProgressIndicator(
+                                    value: share.clamp(0.02, 1.0),
+                                    minHeight: 4,
+                                    backgroundColor: Colors.grey.withAlpha(35),
+                                    color: const Color(0xFF0D9488),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        );
+                      },
+                    )
+                  : Builder(
+                      builder: (_) {
+                        final list = List<ExplorerItem>.from(
+                          groups[_cleanerActiveGroupKey] ?? const [],
+                        )..sort(compareItems);
+                        return ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                          itemCount: list.length,
+                          itemBuilder: (_, i) {
+                            final item = list[i];
+                            final pal = _colorForItem(item);
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF161B26) : Colors.white,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: Colors.grey.withAlpha(30)),
+                              ),
+                              child: ListTile(
+                                onTap: () => _showPreviewSheet(item, fromCleanup: true),
+                                leading: FileThumbnailWidget(
+                                  item: item,
+                                  palette: pal,
+                                  size: 46,
+                                  borderRadius: 12,
+                                ),
+                                title: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Удалить в корзину',
+                                  icon: const Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: Color(0xFFE11D48),
+                                  ),
+                                  onPressed: () => _confirmDeleteSingle(item),
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
         ),
       ],
     );
@@ -10339,8 +12260,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       colors: _cleanupCandidates.isNotEmpty
-                          ? const [Color(0xFFE11D48), Color(0xFFF97316)]
-                          : const [Color(0xFF10B981), Color(0xFF0D9488)],
+                          ? const [Color(0xFF0D9488), Color(0xFF10B981)]
+                          : const [Color(0xFF059669), Color(0xFF14B8A6)],
                     ),
                     borderRadius: BorderRadius.circular(24),
                   ),
@@ -10354,7 +12275,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 const Text(
-                                  'Умная очистка',
+                                  'Интеллектуальная очистка',
                                   style: TextStyle(
                                     color: Colors.white70,
                                     fontSize: 12,
@@ -10406,7 +12327,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _isScanning
                             ? 'Проверено объектов: $_scannedEntriesCount...'
                             : _cleanupCandidates.isNotEmpty
-                                ? 'Файлы безопасно переносятся в корзину с возможностью возврата.'
+                                ? 'Семейные фото и видео с людьми защищены от удаления. Файлы переносятся в корзину.'
                                 : _totalFreedBytesSession > 0
                                     ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
                                     : 'Давно неиспользуемых и временных файлов не найдено.',
@@ -10414,6 +12335,48 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           color: Colors.white.withAlpha(235),
                           fontSize: 12,
                         ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.shield_rounded,
+                            color: Colors.white.withAlpha(230),
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _visualIndexing
+                                  ? 'ИИ-анализ фото и видео: $_visualIndexedCount / $_visualTotalToIndex...'
+                                  : _protectedMediaCount > 0
+                                      ? 'Защищено личных фото/видео с людьми: $_protectedMediaCount'
+                                      : 'Защита семейных фото и видео активна',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (!_visualIndexing)
+                            TextButton(
+                              onPressed: () => _ensureVisualIndexForSearch(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 26),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'ИИ-проверка',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -10973,7 +12936,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ),
             IconButton(
-              onPressed: _isLoadingTreemap ? null : () => _loadTreemapDirectory(_treemapPath),
+              onPressed: _isLoadingTreemap ? null : () => _loadTreemapDirectory(_treemapPath, force: true),
               icon: const Icon(Icons.refresh_rounded, size: 20),
               tooltip: 'Пересчитать карту',
             ),
@@ -11360,32 +13323,125 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Widget _buildSearchView(bool isDark) {
     final q = _searchQuery.toLowerCase();
+    final intent = _parseSmartSearchIntent(_searchQuery);
+
     final results = _indexedFiles.where((f) {
-      bool matches = f.name.toLowerCase().contains(q);
-      if (!matches && !f.isDirectory && f.category == FileCategory.audio) {
+      if (_searchTypeFilter == 'folder' && !f.isDirectory) return false;
+      if (_searchTypeFilter == 'image' && f.category != FileCategory.image) return false;
+      if (_searchTypeFilter == 'video' && f.category != FileCategory.video) return false;
+      if (_searchTypeFilter == 'doc' && f.category != FileCategory.doc) return false;
+      if (_searchTypeFilter == 'audio' && f.category != FileCategory.audio) return false;
+      if (_searchTypeFilter == 'archive' &&
+          f.category != FileCategory.archive &&
+          f.category != FileCategory.apk) {
+        return false;
+      }
+
+      // 1. Обычное точное совпадение по имени или тегам аудио
+      final lowerName = f.name.toLowerCase();
+      final lowerPath = f.path.toLowerCase();
+      bool literalMatch = lowerName.contains(q);
+      if (!literalMatch && !f.isDirectory && f.category == FileCategory.audio) {
         final meta = _audioMetaCache[f.path];
         final artist = _artistNameForAudio(f).toLowerCase();
         if (artist.contains(q) ||
             (meta != null && meta.title.toLowerCase().contains(q)) ||
             (meta != null && meta.album.toLowerCase().contains(q))) {
-          matches = true;
+          literalMatch = true;
         }
       }
-      if (!matches) return false;
-      if (_searchTypeFilter == 'all') return true;
-      if (_searchTypeFilter == 'folder') return f.isDirectory;
-      if (_searchTypeFilter == 'image') return f.category == FileCategory.image;
-      if (_searchTypeFilter == 'video') return f.category == FileCategory.video;
-      if (_searchTypeFilter == 'doc') return f.category == FileCategory.doc;
-      if (_searchTypeFilter == 'audio') return f.category == FileCategory.audio;
-      if (_searchTypeFilter == 'archive') {
-        return f.category == FileCategory.archive || f.category == FileCategory.apk;
+      if (!literalMatch && !f.isDirectory && f.category == FileCategory.doc) {
+        final snippet = _docSnippetIndex[_visualCacheKey(f)];
+        if (snippet != null && snippet.contains(q)) {
+          literalMatch = true;
+        }
       }
-      return true;
+      if (literalMatch) return true;
+
+      // 2. Умный поиск по смыслу / описанию / содержимому фото, видео и документов (ML Kit)
+      if (!intent.isSemantic) return false;
+      if (f.isDirectory) return false;
+      if (intent.targetCategory != null && f.category != intent.targetCategory) {
+        return false;
+      }
+
+      if (intent.needsVisualScan) {
+        if (f.category != FileCategory.image && f.category != FileCategory.video) {
+          return false;
+        }
+        final info = _visualIndex[_visualCacheKey(f)];
+        if (info == null) {
+          // Скриншоты можем определить по имени/папке даже до завершения анализа
+          if (intent.wantsScreenshot &&
+              (lowerName.contains('screenshot') ||
+                  lowerName.contains('screen') ||
+                  lowerPath.contains('screenshots'))) {
+            return true;
+          }
+          return false;
+        }
+        final faces = (info['faces'] as num?)?.toInt() ?? 0;
+        final rawLabels = info['labels'];
+        final labels = rawLabels is List
+            ? rawLabels.map((e) => e.toString().toLowerCase()).toList()
+            : <String>[];
+
+        bool ok = true;
+        if (intent.minFaces != null) {
+          final hasCrowdHint = intent.minFaces! >= 3 &&
+              labels.any((l) => l == 'crowd' || l == 'team' || l == 'community');
+          if (faces < intent.minFaces! && !hasCrowdHint) {
+            ok = false;
+          }
+        }
+        if (ok && intent.maxFaces != null && faces > intent.maxFaces!) {
+          ok = false;
+        }
+        if (ok && intent.wantsScreenshot) {
+          final isScreenName = lowerName.contains('screenshot') ||
+              lowerName.contains('screen') ||
+              lowerPath.contains('screenshots');
+          final isScreenLabel =
+              labels.any((l) => l.contains('screenshot') || l.contains('screen') || l.contains('web page'));
+          if (!isScreenName && !isScreenLabel) ok = false;
+        }
+        if (ok && intent.wantedLabels.isNotEmpty) {
+          final hasLabel = labels.any(
+            (l) => intent.wantedLabels.any((w) => l == w || l.contains(w)),
+          );
+          final faceAlreadySatisfied =
+              intent.minFaces != null && faces >= intent.minFaces!;
+          if (!hasLabel && !faceAlreadySatisfied) ok = false;
+        }
+        if (ok && intent.extraKeywords.isNotEmpty) {
+          final hasKw = intent.extraKeywords.every(
+            (kw) => lowerName.contains(kw) || lowerPath.contains(kw),
+          );
+          if (!hasKw) ok = false;
+        }
+        return ok;
+      }
+
+      // Семантический запрос по типу файла + ключевым словам (ищем и внутри текста документов!)
+      if (intent.extraKeywords.isEmpty) return true;
+      final docSnippet = f.category == FileCategory.doc
+          ? (_docSnippetIndex[_visualCacheKey(f)] ?? '')
+          : '';
+      return intent.extraKeywords.every(
+        (kw) =>
+            lowerName.contains(kw) ||
+            lowerPath.contains(kw) ||
+            (docSnippet.isNotEmpty && docSnippet.contains(kw)),
+      );
     }).toList();
 
     final searchAudioPalettes = buildAudioPalettesForList(results);
     final searchFolderVisuals = buildSiblingFolderVisuals(results, _customFolderColors);
+    final totalImages = _indexedFiles
+        .where((e) =>
+            !e.isDirectory &&
+            (e.category == FileCategory.image || e.category == FileCategory.video))
+        .length;
 
     return Column(
       children: [
@@ -11414,13 +13470,99 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }).toList(),
           ),
         ),
+        if (intent.needsVisualScan || _visualIndexing) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFF6366F1).withAlpha(isDark ? 34 : 20),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: const Color(0xFF6366F1).withAlpha(90),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.auto_awesome_rounded,
+                        size: 16,
+                        color: Color(0xFF6366F1),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          _visualIndexing
+                              ? 'Умный анализ фото на устройстве: $_visualIndexedCount из $_visualTotalToIndex...'
+                              : 'Умный поиск по содержимому${intent.summary.isNotEmpty ? ' · ${intent.summary}' : ''} (проверено $totalImages фото)',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      if (!_visualIndexing && totalImages > 0)
+                        TextButton(
+                          onPressed: () => _ensureVisualIndexForSearch(force: true),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            minimumSize: const Size(0, 26),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Перескан',
+                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (_visualIndexing && _visualTotalToIndex > 0) ...[
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: (_visualIndexedCount / _visualTotalToIndex).clamp(0.0, 1.0),
+                        minHeight: 5,
+                        color: const Color(0xFF6366F1),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 6),
         Expanded(
           child: results.isEmpty
               ? Center(
-                  child: Text(
-                    'По запросу «$_searchQuery» ничего не найдено',
-                    style: TextStyle(color: Colors.grey.shade500),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _visualIndexing
+                              ? 'Идёт анализ изображений — подходящие фото появятся автоматически...'
+                              : 'По запросу «$_searchQuery» ничего не найдено',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.grey.shade500),
+                        ),
+                        if (!intent.needsVisualScan && totalImages > 0 && !_visualIndexing) ...[
+                          const SizedBox(height: 10),
+                          OutlinedButton.icon(
+                            onPressed: () => _ensureVisualIndexForSearch(),
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                            label: const Text('Проиндексировать фото для умного поиска'),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 )
               : ListView.builder(
@@ -11434,6 +13576,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       final meta = _audioMetaCache[item.path];
                       final titleHint = (meta != null && meta.title.isNotEmpty) ? '${meta.title} • ' : '';
                       sub = '$artist • $titleHint${formatBytes(item.sizeBytes)}';
+                    } else if (!item.isDirectory &&
+                        (item.category == FileCategory.image ||
+                            item.category == FileCategory.video) &&
+                        intent.needsVisualScan) {
+                      final vis = _visualMatchSummary(item);
+                      if (vis != null) {
+                        sub = '$vis • ${formatBytes(item.sizeBytes)}';
+                      }
                     }
                     return _buildFileListTile(
                       item,
@@ -11572,6 +13722,111 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               activeColor: const Color(0xFF14B8A6),
               onChanged: (v) => _seekAudio(v.round()),
             ),
+          ),
+          Row(
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _cycleAudioSpeed,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _audioSpeed != 1.0
+                        ? const Color(0xFF14B8A6).withAlpha(45)
+                        : Colors.grey.withAlpha(30),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${_audioSpeed == _audioSpeed.roundToDouble() ? _audioSpeed.toStringAsFixed(0) : _audioSpeed.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '')}x',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      color: _audioSpeed != 1.0
+                          ? const Color(0xFF0D9488)
+                          : (isDark ? Colors.white70 : const Color(0xFF334155)),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _cycleAudioRepeatMode,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _audioRepeatMode != 'off'
+                        ? const Color(0xFF6366F1).withAlpha(42)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _audioRepeatMode == 'one'
+                            ? Icons.repeat_one_rounded
+                            : Icons.repeat_rounded,
+                        size: 16,
+                        color: _audioRepeatMode != 'off'
+                            ? const Color(0xFF6366F1)
+                            : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _audioRepeatMode == 'one'
+                            ? 'Повтор 1'
+                            : (_audioRepeatMode == 'all' ? 'Повтор всех' : 'Повтор'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _audioRepeatMode != 'off'
+                              ? const Color(0xFF6366F1)
+                              : Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: _toggleAudioShuffle,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _audioShuffle
+                        ? const Color(0xFF10B981).withAlpha(42)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.shuffle_rounded,
+                        size: 16,
+                        color: _audioShuffle
+                            ? const Color(0xFF10B981)
+                            : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Вперемешку',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: _audioShuffle
+                              ? const Color(0xFF10B981)
+                              : Colors.grey.shade500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -11737,11 +13992,150 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   _showCreateNoteSheet();
                 },
               ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: kPalette['blue']!.gradient,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.description_rounded, color: Colors.white),
+                ),
+                title: const Text('Документ Word (.docx)', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Форматирование, заголовки, списки и сохранение'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showCreateOfficeFileDialog('docx');
+                },
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: kPalette['emerald']!.gradient,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.table_chart_rounded, color: Colors.white),
+                ),
+                title: const Text('Таблица Excel (.xlsx)', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Ячейки, формулы SUM / AVERAGE и листы'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showCreateOfficeFileDialog('xlsx');
+                },
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                leading: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    gradient: kPalette['amber']!.gradient,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: const Icon(Icons.slideshow_rounded, color: Colors.white),
+                ),
+                title: const Text('Презентация (.pptx)', style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: const Text('Слайды 16:9, редактор и полноэкранный показ'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showCreateOfficeFileDialog('pptx');
+                },
+              ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Future<void> _showCreateOfficeFileDialog(String ext) async {
+    final labels = {
+      'docx': ('Новый документ Word', 'Документ'),
+      'xlsx': ('Новая таблица Excel', 'Таблица'),
+      'pptx': ('Новая презентация', 'Презентация'),
+    };
+    final info = labels[ext] ?? ('Новый файл', 'Файл');
+    final ctrl = TextEditingController(text: info.$2);
+    final chosenName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(info.$1),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Имя файла',
+            suffixText: '.$ext',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Создать'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (chosenName == null || chosenName.isEmpty || !mounted) return;
+    final clean = chosenName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final fileName = clean.toLowerCase().endsWith('.$ext') ? clean : '$clean.$ext';
+    final fullPath = '$_currentPath/$fileName';
+    bool ok = false;
+    if (ext == 'docx') {
+      ok = await NativeBridge.saveDocxFile(fullPath, [
+        {'text': clean, 'isHeading': true, 'level': 1, 'bold': true},
+        {'text': 'Начните вводить текст документа здесь...', 'isHeading': false, 'level': 0},
+      ]);
+    } else if (ext == 'xlsx') {
+      ok = await NativeBridge.saveXlsxFile(fullPath, [
+        {
+          'name': 'Лист 1',
+          'rows': [
+            ['Статья', 'Количество', 'Цена', 'Сумма'],
+            ['Позиция 1', '1', '100', '=B2*C2'],
+            ['Итого', '', '', '=SUM(D2:D2)'],
+          ],
+        }
+      ]);
+    } else if (ext == 'pptx') {
+      ok = await NativeBridge.savePptxFile(fullPath, [
+        {'title': clean, 'body': 'Подзаголовок презентации\nСоздано в «Проводник»'},
+        {'title': 'Слайд 2', 'body': '• Пункт 1\n• Пункт 2\n• Пункт 3'},
+      ]);
+    }
+    if (!mounted) return;
+    if (!ok) {
+      _showSnack('Не удалось создать файл', isError: true);
+      return;
+    }
+    await _loadDirectory(_currentPath);
+    final stat = await File(fullPath).stat();
+    final created = ExplorerItem(
+      path: fullPath,
+      name: fileName,
+      parentPath: _currentPath,
+      isDirectory: false,
+      sizeBytes: stat.size,
+      modified: stat.modified,
+      category: FileCategory.doc,
+    );
+    if (mounted) {
+      await _openDocumentViewer(created);
+    }
   }
 
   /* =========================================================================
@@ -11823,6 +14217,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           child: Column(
             children: [
               _buildHeader(isDark),
+              if (_extractPanelVisible) _buildExtractProgressPanel(isDark),
               Expanded(
                 child: _isLoading
                     ? const Center(child: CircularProgressIndicator())
@@ -12703,6 +15098,7 @@ class InlineVideoPlayerWidget extends StatefulWidget {
   final double height;
   final int initialPositionMs;
   final bool isFullscreen;
+  final List<ExplorerItem> playlist;
   final ValueChanged<int>? onCloseFullscreen;
 
   const InlineVideoPlayerWidget({
@@ -12712,6 +15108,7 @@ class InlineVideoPlayerWidget extends StatefulWidget {
     this.height = 230,
     this.initialPositionMs = 0,
     this.isFullscreen = false,
+    this.playlist = const [],
     this.onCloseFullscreen,
   });
 
@@ -12723,6 +15120,8 @@ class InlineVideoPlayerWidget extends StatefulWidget {
 class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   MethodChannel? _channel;
   Timer? _pollTimer;
+  Timer? _hudTimer;
+  Timer? _seekBadgeTimer;
   bool _polling = false;
   bool _prepared = false;
   bool _isPlaying = false;
@@ -12730,23 +15129,61 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   bool _hasError = false;
   bool _showControls = true;
   bool _landscape = false;
+  bool _locked = false;
+  double _speed = 1.0;
+  String _repeatMode = 'off'; // 'off' | 'one' | 'all'
+  bool _shuffle = false;
+  String _aspectMode = 'fit'; // 'fit' | 'fill' | '16:9'
+  bool _handledComplete = false;
+  String? _seekBadgeText;
   int _positionMs = 0;
   int _durationMs = 0;
+
+  late String _activePath;
+  late String _activeTitle;
+  int _activeInitialPos = 0;
 
   @override
   void initState() {
     super.initState();
+    _activePath = widget.path;
+    _activeTitle = widget.title ?? widget.path.split('/').last;
+    _activeInitialPos = widget.initialPositionMs;
     _positionMs = widget.initialPositionMs;
+    _scheduleHudAutoHide();
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _hudTimer?.cancel();
+    _seekBadgeTimer?.cancel();
     super.dispose();
+  }
+
+  void _scheduleHudAutoHide() {
+    _hudTimer?.cancel();
+    if (!_showControls) return;
+    _hudTimer = Timer(const Duration(milliseconds: 3600), () {
+      if (mounted && _isPlaying && _showControls) {
+        setState(() => _showControls = false);
+      }
+    });
+  }
+
+  void _revealHud() {
+    if (!_showControls) {
+      setState(() => _showControls = true);
+    }
+    _scheduleHudAutoHide();
   }
 
   void _onPlatformViewCreated(int viewId) {
     _channel = MethodChannel('com.provodnik.app/video_player_$viewId');
+    _handledComplete = false;
+    _channel?.invokeMethod('setSpeed', {'speed': _speed});
+    _channel?.invokeMethod('setLooping', {'loop': _repeatMode == 'one'});
+    _channel?.invokeMethod('setAspectMode', {'mode': _aspectMode});
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
       if (_polling || !mounted || _channel == null) return;
@@ -12754,6 +15191,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
       try {
         final raw = await _channel!.invokeMethod<Map<dynamic, dynamic>>('status');
         if (!mounted || raw == null) return;
+        final completed = raw['completed'] == true;
         setState(() {
           _prepared = raw['prepared'] == true;
           _isPlaying = raw['isPlaying'] == true;
@@ -12762,11 +15200,48 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
           _positionMs = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
           _durationMs = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
         });
+        if (completed && !_handledComplete && _repeatMode != 'one') {
+          _handledComplete = true;
+          if (_shuffle && widget.playlist.length > 1) {
+            _switchPlaylistVideo(1);
+          } else if (_repeatMode == 'all' && widget.playlist.isNotEmpty) {
+            _switchPlaylistVideo(1);
+          }
+        }
       } catch (_) {
       } finally {
         _polling = false;
       }
     });
+  }
+
+  void _switchPlaylistVideo(int delta) {
+    if (widget.playlist.length < 2) return;
+    final idx = widget.playlist.indexWhere((e) => e.path == _activePath);
+    if (idx < 0) return;
+    int nextIdx;
+    if (_shuffle && delta > 0) {
+      final rnd = math.Random();
+      nextIdx = rnd.nextInt(widget.playlist.length);
+      if (nextIdx == idx) nextIdx = (idx + 1) % widget.playlist.length;
+    } else {
+      nextIdx = (idx + delta + widget.playlist.length) % widget.playlist.length;
+    }
+    final nextItem = widget.playlist[nextIdx];
+    _pollTimer?.cancel();
+    _channel = null;
+    setState(() {
+      _activePath = nextItem.path;
+      _activeTitle = nextItem.name;
+      _activeInitialPos = 0;
+      _positionMs = 0;
+      _durationMs = 0;
+      _prepared = false;
+      _hasError = false;
+      _handledComplete = false;
+      _showControls = true;
+    });
+    _scheduleHudAutoHide();
   }
 
   Future<void> _togglePlayPause() async {
@@ -12775,9 +15250,12 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     if (_isPlaying) {
       await ch.invokeMethod('pause');
       if (mounted) setState(() => _isPlaying = false);
+      _hudTimer?.cancel();
     } else {
+      _handledComplete = false;
       await ch.invokeMethod('play');
       if (mounted) setState(() => _isPlaying = true);
+      _scheduleHudAutoHide();
     }
   }
 
@@ -12787,14 +15265,54 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     final next = !_muted;
     await ch.invokeMethod('setMuted', {'muted': next});
     if (mounted) setState(() => _muted = next);
+    _scheduleHudAutoHide();
   }
 
-  Future<void> _seekTo(int ms) async {
+  Future<void> _cycleSpeed() async {
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    final cur = speeds.indexWhere((s) => (s - _speed).abs() < 0.05);
+    final next = speeds[(cur + 1) % speeds.length];
+    setState(() => _speed = next);
+    await _channel?.invokeMethod('setSpeed', {'speed': next});
+    _scheduleHudAutoHide();
+  }
+
+  Future<void> _cycleRepeat() async {
+    final next = _repeatMode == 'off'
+        ? 'one'
+        : (_repeatMode == 'one' ? 'all' : 'off');
+    setState(() => _repeatMode = next);
+    await _channel?.invokeMethod('setLooping', {'loop': next == 'one'});
+    _scheduleHudAutoHide();
+  }
+
+  Future<void> _cycleAspect() async {
+    const modes = ['fit', 'fill', '16:9'];
+    final next = modes[(modes.indexOf(_aspectMode) + 1) % modes.length];
+    setState(() => _aspectMode = next);
+    await _channel?.invokeMethod('setAspectMode', {'mode': next});
+    _scheduleHudAutoHide();
+  }
+
+  Future<void> _seekTo(int ms, {String? badge}) async {
     final ch = _channel;
     if (ch == null || !_prepared) return;
     final clamped = ms.clamp(0, _durationMs > 0 ? _durationMs : 0);
+    _handledComplete = false;
     await ch.invokeMethod('seekTo', {'positionMs': clamped});
-    if (mounted) setState(() => _positionMs = clamped);
+    if (mounted) {
+      setState(() {
+        _positionMs = clamped;
+        if (badge != null) _seekBadgeText = badge;
+      });
+    }
+    if (badge != null) {
+      _seekBadgeTimer?.cancel();
+      _seekBadgeTimer = Timer(const Duration(milliseconds: 700), () {
+        if (mounted) setState(() => _seekBadgeText = null);
+      });
+    }
+    _scheduleHudAutoHide();
   }
 
   Future<void> _openFullscreen() async {
@@ -12810,9 +15328,10 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     final returnedPos = await Navigator.of(context).push<int>(
       MaterialPageRoute(
         builder: (_) => FullScreenVideoScreen(
-          path: widget.path,
-          title: widget.title ?? widget.path.split('/').last,
+          path: _activePath,
+          title: _activeTitle,
           initialPositionMs: currentPos,
+          playlist: widget.playlist,
         ),
       ),
     );
@@ -12835,19 +15354,29 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
         DeviceOrientation.portraitUp,
       ]);
     }
+    _scheduleHudAutoHide();
   }
 
   String _fmtMs(int ms) {
     final totalSec = (ms / 1000).floor().clamp(0, 359999);
-    final m = totalSec ~/ 60;
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
     final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
     return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
+  String _speedLabel(double sp) {
+    return '${sp == sp.roundToDouble() ? sp.toStringAsFixed(0) : sp.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '')}x';
   }
 
   @override
   Widget build(BuildContext context) {
     final maxMs = _durationMs > 0 ? _durationMs.toDouble() : 1.0;
     final curMs = _positionMs.toDouble().clamp(0.0, maxMs);
+    final hasPlaylist = widget.playlist.length > 1;
 
     return Container(
       width: double.infinity,
@@ -12857,23 +15386,94 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
         fit: StackFit.expand,
         children: [
           AndroidView(
+            key: ValueKey(_activePath),
             viewType: 'com.provodnik.app/video_player',
             creationParams: <String, dynamic>{
-              'path': widget.path,
+              'path': _activePath,
               'autoPlay': true,
-              'initialPositionMs': widget.initialPositionMs,
+              'initialPositionMs': _activeInitialPos,
             },
             creationParamsCodec: const StandardMessageCodec(),
             onPlatformViewCreated: _onPlatformViewCreated,
           ),
+          // Жесты: одиночный тап — HUD; двойной тап слева/справа — перемотка ±10 сек
           Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => setState(() => _showControls = !_showControls),
-              child: const SizedBox.expand(),
+            child: Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () {
+                      if (_locked) {
+                        _revealHud();
+                        return;
+                      }
+                      setState(() => _showControls = !_showControls);
+                      if (_showControls) _scheduleHudAutoHide();
+                    },
+                    onDoubleTap: _locked
+                        ? null
+                        : () => _seekTo(_positionMs - 10000, badge: '-10 сек'),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () {
+                      if (_locked) {
+                        _revealHud();
+                        return;
+                      }
+                      setState(() => _showControls = !_showControls);
+                      if (_showControls) _scheduleHudAutoHide();
+                    },
+                    onDoubleTap: _locked
+                        ? null
+                        : () => _seekTo(_positionMs + 10000, badge: '+10 сек'),
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ],
             ),
           ),
-          if (widget.isFullscreen && (_showControls || !_isPlaying))
+          if (_seekBadgeText != null)
+            Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(185),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Text(
+                  _seekBadgeText!,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ),
+          // Блокировка экрана при просмотре фильма
+          if (_locked && _showControls)
+            Positioned(
+              left: 16,
+              top: MediaQuery.of(context).padding.top + 16,
+              child: FilledButton.tonalIcon(
+                onPressed: () {
+                  setState(() => _locked = false);
+                  _scheduleHudAutoHide();
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.black.withAlpha(175),
+                  foregroundColor: Colors.white,
+                ),
+                icon: const Icon(Icons.lock_open_rounded, size: 18),
+                label: const Text('Разблокировать'),
+              ),
+            ),
+          if (!_locked && widget.isFullscreen && (_showControls || !_isPlaying))
             Positioned(
               left: 0,
               right: 0,
@@ -12890,7 +15490,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      Colors.black.withAlpha(205),
+                      Colors.black.withAlpha(215),
                       Colors.transparent,
                     ],
                   ),
@@ -12907,7 +15507,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     ),
                     Expanded(
                       child: Text(
-                        widget.title ?? widget.path.split('/').last,
+                        _activeTitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -12916,6 +15516,48 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
+                    ),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: _cycleSpeed,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: _speed != 1.0
+                              ? const Color(0xFF06B6D4).withAlpha(180)
+                              : Colors.white.withAlpha(35),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          _speedLabel(_speed),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _cycleAspect,
+                      tooltip: 'Соотношение сторон ($_aspectMode)',
+                      icon: Icon(
+                        _aspectMode == 'fill'
+                            ? Icons.crop_free_rounded
+                            : (_aspectMode == '16:9'
+                                ? Icons.crop_16_9_rounded
+                                : Icons.fit_screen_rounded),
+                        color: Colors.white,
+                        size: 21,
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () {
+                        setState(() => _locked = true);
+                        _scheduleHudAutoHide();
+                      },
+                      tooltip: 'Заблокировать экран',
+                      icon: const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 21),
                     ),
                     IconButton(
                       onPressed: _toggleOrientation,
@@ -12958,25 +15600,33 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                 ),
               ),
             ),
-          if (_prepared && !_hasError && (_showControls || !_isPlaying))
+          if (!_locked && _prepared && !_hasError && (_showControls || !_isPlaying))
             Center(
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (widget.isFullscreen) ...[
+                  if (hasPlaylist && widget.isFullscreen)
                     IconButton(
-                      onPressed: () => _seekTo(_positionMs - 10000),
+                      onPressed: () => _switchPlaylistVideo(-1),
+                      iconSize: 32,
+                      color: Colors.white,
+                      icon: const Icon(Icons.skip_previous_rounded),
+                    ),
+                  if (widget.isFullscreen) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      onPressed: () => _seekTo(_positionMs - 10000, badge: '-10 сек'),
                       iconSize: 36,
                       color: Colors.white,
                       icon: const Icon(Icons.replay_10_rounded),
                     ),
-                    const SizedBox(width: 24),
+                    const SizedBox(width: 20),
                   ],
                   GestureDetector(
                     onTap: _togglePlayPause,
                     child: Container(
-                      width: widget.isFullscreen ? 68 : 58,
-                      height: widget.isFullscreen ? 68 : 58,
+                      width: widget.isFullscreen ? 68 : 56,
+                      height: widget.isFullscreen ? 68 : 56,
                       decoration: BoxDecoration(
                         color: Colors.black.withAlpha(145),
                         shape: BoxShape.circle,
@@ -12988,23 +15638,32 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                       child: Icon(
                         _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                         color: Colors.white,
-                        size: widget.isFullscreen ? 42 : 36,
+                        size: widget.isFullscreen ? 42 : 34,
                       ),
                     ),
                   ),
                   if (widget.isFullscreen) ...[
-                    const SizedBox(width: 24),
+                    const SizedBox(width: 20),
                     IconButton(
-                      onPressed: () => _seekTo(_positionMs + 10000),
+                      onPressed: () => _seekTo(_positionMs + 10000, badge: '+10 сек'),
                       iconSize: 36,
                       color: Colors.white,
                       icon: const Icon(Icons.forward_10_rounded),
                     ),
+                    if (hasPlaylist) ...[
+                      const SizedBox(width: 8),
+                      IconButton(
+                        onPressed: () => _switchPlaylistVideo(1),
+                        iconSize: 32,
+                        color: Colors.white,
+                        icon: const Icon(Icons.skip_next_rounded),
+                      ),
+                    ],
                   ],
                 ],
               ),
             ),
-          if (_prepared && !_hasError && (_showControls || !_isPlaying))
+          if (!_locked && _prepared && !_hasError && (_showControls || !_isPlaying))
             Positioned(
               left: 0,
               right: 0,
@@ -13012,10 +15671,10 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
               child: Container(
                 padding: EdgeInsets.fromLTRB(
                   8,
-                  12,
+                  10,
                   8,
                   widget.isFullscreen
-                      ? MediaQuery.of(context).padding.bottom + 10
+                      ? MediaQuery.of(context).padding.bottom + 8
                       : 4,
                 ),
                 decoration: BoxDecoration(
@@ -13024,86 +15683,201 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     end: Alignment.bottomCenter,
                     colors: [
                       Colors.transparent,
-                      Colors.black.withAlpha(210),
+                      Colors.black.withAlpha(220),
                     ],
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _togglePlayPause,
-                      icon: Icon(
-                        _isPlaying
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
-                        color: Colors.white,
-                        size: 22,
-                      ),
-                    ),
-                    Text(
-                      _fmtMs(_positionMs),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(
-                          trackHeight: 3,
-                          thumbShape: const RoundSliderThumbShape(
-                            enabledThumbRadius: 6,
+                    Row(
+                      children: [
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _togglePlayPause,
+                          icon: Icon(
+                            _isPlaying
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            color: Colors.white,
+                            size: 22,
                           ),
-                          overlayShape: const RoundSliderOverlayShape(
-                            overlayRadius: 12,
+                        ),
+                        Text(
+                          _fmtMs(_positionMs),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
                           ),
-                          activeTrackColor: const Color(0xFF8B5CF6),
-                          inactiveTrackColor: Colors.white38,
-                          thumbColor: Colors.white,
                         ),
-                        child: Slider(
-                          value: curMs,
-                          min: 0,
-                          max: maxMs,
-                          onChanged: (v) => _seekTo(v.round()),
+                        Expanded(
+                          child: SliderTheme(
+                            data: SliderTheme.of(context).copyWith(
+                              trackHeight: 3,
+                              thumbShape: const RoundSliderThumbShape(
+                                enabledThumbRadius: 6,
+                              ),
+                              overlayShape: const RoundSliderOverlayShape(
+                                overlayRadius: 12,
+                              ),
+                              activeTrackColor: const Color(0xFF06B6D4),
+                              inactiveTrackColor: Colors.white38,
+                              thumbColor: Colors.white,
+                            ),
+                            child: Slider(
+                              value: curMs,
+                              min: 0,
+                              max: maxMs,
+                              onChanged: (v) => _seekTo(v.round()),
+                            ),
+                          ),
                         ),
-                      ),
+                        Text(
+                          _fmtMs(_durationMs),
+                          style: const TextStyle(
+                            color: Colors.white70,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _toggleMute,
+                          icon: Icon(
+                            _muted
+                                ? Icons.volume_off_rounded
+                                : Icons.volume_up_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          tooltip: widget.isFullscreen
+                              ? 'Выйти из полноэкранного режима'
+                              : 'На весь экран',
+                          onPressed: widget.isFullscreen
+                              ? () => widget.onCloseFullscreen?.call(_positionMs)
+                              : _openFullscreen,
+                          icon: Icon(
+                            widget.isFullscreen
+                                ? Icons.fullscreen_exit_rounded
+                                : Icons.fullscreen_rounded,
+                            color: Colors.white,
+                            size: 22,
+                          ),
+                        ),
+                      ],
                     ),
-                    Text(
-                      _fmtMs(_durationMs),
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _toggleMute,
-                      icon: Icon(
-                        _muted
-                            ? Icons.volume_off_rounded
-                            : Icons.volume_up_rounded,
-                        color: Colors.white,
-                        size: 20,
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      tooltip: widget.isFullscreen
-                          ? 'Выйти из полноэкранного режима'
-                          : 'На весь экран',
-                      onPressed: widget.isFullscreen
-                          ? () => widget.onCloseFullscreen?.call(_positionMs)
-                          : _openFullscreen,
-                      icon: Icon(
-                        widget.isFullscreen
-                            ? Icons.fullscreen_exit_rounded
-                            : Icons.fullscreen_rounded,
-                        color: Colors.white,
-                        size: 22,
+                    // Доп. строка кинотеатра: скорость, повтор/цикл, вперемешку
+                    Padding(
+                      padding: const EdgeInsets.only(left: 8, right: 8, bottom: 2),
+                      child: Row(
+                        children: [
+                          if (!widget.isFullscreen)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _cycleSpeed,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _speed != 1.0
+                                      ? const Color(0xFF06B6D4).withAlpha(170)
+                                      : Colors.white.withAlpha(30),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  _speedLabel(_speed),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (!widget.isFullscreen) const SizedBox(width: 8),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: _cycleRepeat,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: _repeatMode != 'off'
+                                    ? const Color(0xFF6366F1).withAlpha(170)
+                                    : Colors.white.withAlpha(24),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    _repeatMode == 'one'
+                                        ? Icons.repeat_one_rounded
+                                        : Icons.repeat_rounded,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _repeatMode == 'one'
+                                        ? 'Зациклено'
+                                        : (_repeatMode == 'all' ? 'Повтор всех' : 'Повтор'),
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          if (hasPlaylist) ...[
+                            const SizedBox(width: 8),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                setState(() => _shuffle = !_shuffle);
+                                _scheduleHudAutoHide();
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: _shuffle
+                                      ? const Color(0xFF10B981).withAlpha(175)
+                                      : Colors.white.withAlpha(24),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.shuffle_rounded, color: Colors.white, size: 14),
+                                    SizedBox(width: 4),
+                                    Text(
+                                      'Вперемешку',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                          const Spacer(),
+                          if (widget.isFullscreen)
+                            Text(
+                              '2× тап по краям: ±10 сек',
+                              style: TextStyle(
+                                color: Colors.white.withAlpha(155),
+                                fontSize: 10.5,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],
@@ -13120,12 +15894,14 @@ class FullScreenVideoScreen extends StatefulWidget {
   final String path;
   final String title;
   final int initialPositionMs;
+  final List<ExplorerItem> playlist;
 
   const FullScreenVideoScreen({
     super.key,
     required this.path,
     required this.title,
     this.initialPositionMs = 0,
+    this.playlist = const [],
   });
 
   @override
@@ -13155,6 +15931,7 @@ class _FullScreenVideoScreenState extends State<FullScreenVideoScreen> {
         title: widget.title,
         initialPositionMs: widget.initialPositionMs,
         isFullscreen: true,
+        playlist: widget.playlist,
         onCloseFullscreen: (posMs) {
           Navigator.of(context).pop(posMs);
         },
@@ -13760,8 +16537,6 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                               },
                               child: ListView.builder(
                                 controller: _scrollController,
-                                // ignore: deprecated_member_use
-                                cacheExtent: 1200,
                                 padding: const EdgeInsets.symmetric(vertical: 8),
                                 itemCount: _pageCount,
                                 itemBuilder: (_, i) {
@@ -13919,15 +16694,44 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
    ========================================================================= */
 
 class _DocParagraph {
-  final String text;
-  final bool isHeading;
-  final int level;
+  String text;
+  bool isHeading;
+  int level;
+  bool bold;
+  bool italic;
+  bool underline;
+  String align; // 'left' | 'center' | 'right'
 
-  const _DocParagraph({
+  _DocParagraph({
     required this.text,
     this.isHeading = false,
     this.level = 0,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.align = 'left',
   });
+
+  _DocParagraph copy() => _DocParagraph(
+        text: text,
+        isHeading: isHeading,
+        level: level,
+        bold: bold,
+        italic: italic,
+        underline: underline,
+        align: align,
+      );
+
+  Map<String, dynamic> toJson(double fontSize) => {
+        'text': text,
+        'isHeading': isHeading,
+        'level': level,
+        'bold': bold,
+        'italic': italic,
+        'underline': underline,
+        'align': align,
+        'fontSize': fontSize,
+      };
 }
 
 class DocumentViewerScreen extends StatefulWidget {
@@ -13936,6 +16740,7 @@ class DocumentViewerScreen extends StatefulWidget {
   final VoidCallback onSendWifi;
   final VoidCallback? onOpenExternal;
   final VoidCallback? onEdit;
+  final VoidCallback? onSaved;
 
   const DocumentViewerScreen({
     super.key,
@@ -13944,6 +16749,7 @@ class DocumentViewerScreen extends StatefulWidget {
     required this.onSendWifi,
     this.onOpenExternal,
     this.onEdit,
+    this.onSaved,
   });
 
   @override
@@ -13952,14 +16758,21 @@ class DocumentViewerScreen extends StatefulWidget {
 
 class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   bool _loading = true;
+  bool _editMode = false;
+  bool _saving = false;
+  bool _dirty = false;
   String? _error;
-  List<_DocParagraph> _paragraphs = const [];
+  List<_DocParagraph> _paragraphs = [];
+  int _selectedIdx = 0;
+  final List<List<_DocParagraph>> _undoStack = [];
+  final List<List<_DocParagraph>> _redoStack = [];
   double _fontSize = 16.5;
   double _basePinchFont = 16.5;
   String _readerTheme = 'auto'; // auto | light | sepia | dark
   bool _searchVisible = false;
   String _query = '';
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _paraEditCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -13970,7 +16783,50 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   @override
   void dispose() {
     _searchCtrl.dispose();
+    _paraEditCtrl.dispose();
     super.dispose();
+  }
+
+  void _pushUndo() {
+    _undoStack.add(_paragraphs.map((p) => p.copy()).toList());
+    if (_undoStack.length > 25) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    _redoStack.add(_paragraphs.map((p) => p.copy()).toList());
+    setState(() {
+      _paragraphs = _undoStack.removeLast();
+      _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
+      _syncParaCtrl();
+      _dirty = true;
+    });
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add(_paragraphs.map((p) => p.copy()).toList());
+    setState(() {
+      _paragraphs = _redoStack.removeLast();
+      _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
+      _syncParaCtrl();
+      _dirty = true;
+    });
+  }
+
+  void _syncParaCtrl() {
+    if (_paragraphs.isEmpty) {
+      _paraEditCtrl.text = '';
+      return;
+    }
+    final idx = _selectedIdx.clamp(0, _paragraphs.length - 1);
+    if (_paraEditCtrl.text != _paragraphs[idx].text) {
+      _paraEditCtrl.text = _paragraphs[idx].text;
+      _paraEditCtrl.selection = TextSelection.collapsed(
+        offset: _paraEditCtrl.text.length,
+      );
+    }
   }
 
   Future<void> _loadDoc() async {
@@ -13991,12 +16847,12 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             text: txt,
             isHeading: entry['isHeading'] == true,
             level: (entry['level'] as num?)?.toInt() ?? 0,
+            bold: entry['isHeading'] == true,
           ));
         }
       }
     }
 
-    // Резервное чтение на чистом Dart для текстовых/RTF/HTML-файлов, если нативный парсер вернул пусто
     if (parsed.isEmpty) {
       try {
         final f = File(widget.item.path);
@@ -14019,11 +16875,66 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     setState(() {
       _paragraphs = parsed;
       _loading = false;
+      _selectedIdx = 0;
+      _syncParaCtrl();
       if (parsed.isEmpty) {
         _error =
-            'Не удалось прочитать документ во встроенной читалке (возможно, файл защищён паролем или использует редкий формат).';
+            'Не удалось прочитать документ (возможно, файл защищён паролем). Вы можете создать новый текст в режиме редактора.';
       }
     });
+  }
+
+  Future<void> _saveDocument() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    bool ok = false;
+    String savedPath = widget.item.path;
+    try {
+      final ext = widget.item.extension.toLowerCase();
+      if (ext == 'docx') {
+        ok = await NativeBridge.saveDocxFile(
+          savedPath,
+          _paragraphs.map((p) => p.toJson(_fontSize)).toList(),
+        );
+      } else if (isTextPreviewable(ext)) {
+        final txt = _paragraphs.map((p) => p.text).join('\n\n');
+        await File(savedPath).writeAsString(txt);
+        ok = true;
+      } else {
+        // Для .doc/.rtf/.odt сохраняем как современный .docx рядом с оригиналом
+        final base = savedPath.contains('.')
+            ? savedPath.substring(0, savedPath.lastIndexOf('.'))
+            : savedPath;
+        savedPath = '$base.docx';
+        ok = await NativeBridge.saveDocxFile(
+          savedPath,
+          _paragraphs.map((p) => p.toJson(_fontSize)).toList(),
+        );
+      }
+    } catch (_) {
+      ok = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (ok) _dirty = false;
+    });
+    if (ok) {
+      widget.onSaved?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Сохранено: ${savedPath.split('/').last}'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось сохранить документ'),
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+    }
   }
 
   void _cycleTheme() {
@@ -14032,10 +16943,55 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     setState(() => _readerTheme = next);
   }
 
+  int get _wordCount {
+    int count = 0;
+    for (final p in _paragraphs) {
+      final w = p.text.trim();
+      if (w.isEmpty) continue;
+      count += w.split(RegExp(r'\s+')).length;
+    }
+    return count;
+  }
+
+  void _mutateSelected(void Function(_DocParagraph p) fn) {
+    if (_paragraphs.isEmpty) return;
+    _pushUndo();
+    setState(() {
+      final idx = _selectedIdx.clamp(0, _paragraphs.length - 1);
+      fn(_paragraphs[idx]);
+      _dirty = true;
+    });
+  }
+
+  void _addParagraphAfter() {
+    _pushUndo();
+    setState(() {
+      final insertAt = _paragraphs.isEmpty
+          ? 0
+          : (_selectedIdx + 1).clamp(0, _paragraphs.length);
+      _paragraphs.insert(insertAt, _DocParagraph(text: ''));
+      _selectedIdx = insertAt;
+      _syncParaCtrl();
+      _dirty = true;
+    });
+  }
+
+  void _deleteSelectedParagraph() {
+    if (_paragraphs.length <= 1) return;
+    _pushUndo();
+    setState(() {
+      _paragraphs.removeAt(_selectedIdx.clamp(0, _paragraphs.length - 1));
+      _selectedIdx = _selectedIdx.clamp(0, _paragraphs.length - 1);
+      _syncParaCtrl();
+      _dirty = true;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final sysDark = Theme.of(context).brightness == Brightness.dark;
-    final effectiveTheme = _readerTheme == 'auto' ? (sysDark ? 'dark' : 'light') : _readerTheme;
+    final effectiveTheme =
+        _readerTheme == 'auto' ? (sysDark ? 'dark' : 'light') : _readerTheme;
     final bgColor = effectiveTheme == 'sepia'
         ? const Color(0xFFF5ECD8)
         : effectiveTheme == 'dark'
@@ -14056,6 +17012,11 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final visible = q.isEmpty
         ? _paragraphs
         : _paragraphs.where((p) => p.text.toLowerCase().contains(q)).toList();
+    final activePara = (_paragraphs.isNotEmpty &&
+            _selectedIdx >= 0 &&
+            _selectedIdx < _paragraphs.length)
+        ? _paragraphs[_selectedIdx]
+        : null;
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -14070,12 +17031,41 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
             Text(
-              '${widget.item.extension.toUpperCase()} • ${formatBytes(widget.item.sizeBytes)} • ${((_fontSize / 16.5) * 100).round()}%',
+              '${widget.item.extension.toUpperCase()} • $_wordCount слов${_dirty ? ' • Изменено' : ''}',
               style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
             ),
           ],
         ),
         actions: [
+          if (_editMode)
+            IconButton(
+              onPressed: _saving ? null : _saveDocument,
+              tooltip: 'Сохранить документ',
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_rounded, color: Color(0xFF10B981)),
+            ),
+          IconButton(
+            onPressed: () {
+              setState(() {
+                _editMode = !_editMode;
+                if (_editMode && _paragraphs.isEmpty) {
+                  _paragraphs = [_DocParagraph(text: '')];
+                  _error = null;
+                }
+                _syncParaCtrl();
+              });
+            },
+            tooltip: _editMode ? 'Режим чтения' : 'Редактировать документ',
+            icon: Icon(
+              _editMode ? Icons.menu_book_rounded : Icons.edit_rounded,
+              color: _editMode ? const Color(0xFF3B82F6) : null,
+            ),
+          ),
           IconButton(
             onPressed: () {
               setState(() {
@@ -14087,11 +17077,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               });
             },
             tooltip: 'Поиск по тексту',
-            icon: Icon(_searchVisible ? Icons.search_off_rounded : Icons.search_rounded),
+            icon: Icon(
+              _searchVisible ? Icons.search_off_rounded : Icons.search_rounded,
+            ),
           ),
           IconButton(
             onPressed: _cycleTheme,
-            tooltip: 'Тема чтения (Светлая / Сепия / Ночная)',
+            tooltip: 'Тема чтения',
             icon: Icon(
               effectiveTheme == 'sepia'
                   ? Icons.auto_stories_rounded
@@ -14100,18 +17092,6 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                       : Icons.light_mode_rounded,
             ),
           ),
-          if (widget.onOpenExternal != null)
-            IconButton(
-              onPressed: widget.onOpenExternal,
-              tooltip: 'Открыть в другом приложении',
-              icon: const Icon(Icons.open_in_new_rounded),
-            ),
-          if (widget.onEdit != null)
-            IconButton(
-              onPressed: widget.onEdit,
-              tooltip: 'Редактировать',
-              icon: const Icon(Icons.edit_note_rounded),
-            ),
           IconButton(
             onPressed: widget.onSendWifi,
             tooltip: 'Отправить по Wi-Fi',
@@ -14135,7 +17115,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 ],
               ),
             )
-          : _error != null
+          : (_error != null && !_editMode)
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(28),
@@ -14163,9 +17143,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           alignment: WrapAlignment.center,
                           children: [
                             FilledButton.icon(
-                              onPressed: _loadDoc,
-                              icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Повторить'),
+                              onPressed: () => setState(() {
+                                _paragraphs = [_DocParagraph(text: '')];
+                                _error = null;
+                                _editMode = true;
+                                _syncParaCtrl();
+                              }),
+                              icon: const Icon(Icons.edit_rounded),
+                              label: const Text('Редактировать'),
                             ),
                             if (widget.onOpenExternal != null)
                               OutlinedButton.icon(
@@ -14201,6 +17186,157 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           onChanged: (v) => setState(() => _query = v),
                         ),
                       ),
+                    // Панель форматирования Word в режиме редактирования
+                    if (_editMode && activePara != null)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: paperColor,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: const Color(0xFF3B82F6).withAlpha(80),
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _undoStack.isNotEmpty ? _undo : null,
+                                tooltip: 'Отменить',
+                                icon: const Icon(Icons.undo_rounded, size: 20),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: _redoStack.isNotEmpty ? _redo : null,
+                                tooltip: 'Повторить',
+                                icon: const Icon(Icons.redo_rounded, size: 20),
+                              ),
+                              const SizedBox(width: 4),
+                              _wordFormatBtn(
+                                label: 'B',
+                                active: activePara.bold,
+                                bold: true,
+                                onTap: () => _mutateSelected((p) => p.bold = !p.bold),
+                              ),
+                              _wordFormatBtn(
+                                label: 'I',
+                                active: activePara.italic,
+                                italic: true,
+                                onTap: () => _mutateSelected((p) => p.italic = !p.italic),
+                              ),
+                              _wordFormatBtn(
+                                label: 'U',
+                                active: activePara.underline,
+                                underline: true,
+                                onTap: () => _mutateSelected((p) => p.underline = !p.underline),
+                              ),
+                              _wordFormatBtn(
+                                label: 'H1',
+                                active: activePara.isHeading && activePara.level == 1,
+                                bold: true,
+                                onTap: () => _mutateSelected((p) {
+                                  if (p.isHeading && p.level == 1) {
+                                    p.isHeading = false;
+                                    p.level = 0;
+                                  } else {
+                                    p.isHeading = true;
+                                    p.level = 1;
+                                    p.bold = true;
+                                  }
+                                }),
+                              ),
+                              _wordFormatBtn(
+                                label: 'H2',
+                                active: activePara.isHeading && activePara.level == 2,
+                                bold: true,
+                                onTap: () => _mutateSelected((p) {
+                                  if (p.isHeading && p.level == 2) {
+                                    p.isHeading = false;
+                                    p.level = 0;
+                                  } else {
+                                    p.isHeading = true;
+                                    p.level = 2;
+                                    p.bold = true;
+                                  }
+                                }),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Маркированный список',
+                                onPressed: () => _mutateSelected((p) {
+                                  if (p.text.startsWith('• ')) {
+                                    p.text = p.text.substring(2);
+                                  } else {
+                                    p.text = '• ${p.text}';
+                                  }
+                                  _syncParaCtrl();
+                                }),
+                                icon: const Icon(Icons.format_list_bulleted_rounded, size: 20),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Выравнивание',
+                                onPressed: () => _mutateSelected((p) {
+                                  p.align = p.align == 'left'
+                                      ? 'center'
+                                      : (p.align == 'center' ? 'right' : 'left');
+                                }),
+                                icon: Icon(
+                                  activePara.align == 'center'
+                                      ? Icons.format_align_center_rounded
+                                      : (activePara.align == 'right'
+                                          ? Icons.format_align_right_rounded
+                                          : Icons.format_align_left_rounded),
+                                  size: 20,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Новый абзац',
+                                onPressed: _addParagraphAfter,
+                                icon: const Icon(Icons.add_box_rounded,
+                                    size: 20, color: Color(0xFF10B981)),
+                              ),
+                              if (_paragraphs.length > 1)
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  tooltip: 'Удалить абзац',
+                                  onPressed: _deleteSelectedParagraph,
+                                  icon: const Icon(Icons.delete_outline_rounded,
+                                      size: 20, color: Color(0xFFE11D48)),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (_editMode && activePara != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 4, 14, 6),
+                        child: TextField(
+                          controller: _paraEditCtrl,
+                          maxLines: 4,
+                          minLines: 2,
+                          decoration: InputDecoration(
+                            labelText: 'Редактирование абзаца #${_selectedIdx + 1}',
+                            filled: true,
+                            fillColor: paperColor,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          onChanged: (val) {
+                            if (_selectedIdx >= 0 && _selectedIdx < _paragraphs.length) {
+                              setState(() {
+                                _paragraphs[_selectedIdx].text = val;
+                                _dirty = true;
+                              });
+                            }
+                          },
+                        ),
+                      ),
                     Expanded(
                       child: GestureDetector(
                         onScaleStart: (_) => _basePinchFont = _fontSize,
@@ -14212,27 +17348,55 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           }
                         },
                         child: ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
                           itemCount: visible.length,
                           itemBuilder: (_, i) {
                             final p = visible[i];
+                            final origIdx = _paragraphs.indexOf(p);
+                            final selected = _editMode && origIdx == _selectedIdx;
                             final headingBoost = p.isHeading
                                 ? (p.level == 1 ? 5.5 : (p.level == 2 ? 3.5 : 2.0))
                                 : 0.0;
-                            return Container(
-                              margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                              decoration: BoxDecoration(
-                                color: paperColor,
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: SelectableText(
-                                p.text,
-                                style: TextStyle(
-                                  fontSize: _fontSize + headingBoost,
-                                  height: 1.55,
-                                  fontWeight: p.isHeading ? FontWeight.w800 : FontWeight.w400,
-                                  color: textColor,
+                            final textAlign = p.align == 'center'
+                                ? TextAlign.center
+                                : (p.align == 'right' ? TextAlign.right : TextAlign.left);
+                            return GestureDetector(
+                              onTap: _editMode
+                                  ? () {
+                                      setState(() {
+                                        _selectedIdx = origIdx >= 0 ? origIdx : i;
+                                        _syncParaCtrl();
+                                      });
+                                    }
+                                  : null,
+                              child: Container(
+                                margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
+                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: paperColor,
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: selected
+                                      ? Border.all(
+                                          color: const Color(0xFF3B82F6),
+                                          width: 1.8,
+                                        )
+                                      : null,
+                                ),
+                                child: SelectableText(
+                                  p.text.isEmpty ? 'Пустой абзац (нажмите для ввода)' : p.text,
+                                  textAlign: textAlign,
+                                  style: TextStyle(
+                                    fontSize: _fontSize + headingBoost,
+                                    height: 1.55,
+                                    fontWeight: (p.isHeading || p.bold)
+                                        ? FontWeight.w800
+                                        : FontWeight.w400,
+                                    fontStyle: p.italic ? FontStyle.italic : FontStyle.normal,
+                                    decoration: p.underline
+                                        ? TextDecoration.underline
+                                        : TextDecoration.none,
+                                    color: p.text.isEmpty ? Colors.grey : textColor,
+                                  ),
                                 ),
                               ),
                             );
@@ -14260,9 +17424,9 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                         child: Row(
                           children: [
                             Text(
-                              'Абзацев: ${visible.length}',
+                              'Абзацев: ${visible.length} • $_wordCount слов',
                               style: TextStyle(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                                 color: Colors.grey.shade500,
                               ),
@@ -14305,6 +17469,1167 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                     ),
                   ],
                 ),
+    );
+  }
+
+  Widget _wordFormatBtn({
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+    bool bold = false,
+    bool italic = false,
+    bool underline = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: active
+                ? const Color(0xFF3B82F6)
+                : Colors.grey.withAlpha(32),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+              fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+              decoration: underline ? TextDecoration.underline : TextDecoration.none,
+              color: active ? Colors.white : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/* =========================================================================
+   11.56. РЕДАКТОР ТАБЛИЦ EXCEL / GOOGLE SHEETS (.XLSX, .CSV) С ФОРМУЛАМИ
+   ========================================================================= */
+
+class _SpreadsheetSheetData {
+  String name;
+  List<List<String>> rows;
+  _SpreadsheetSheetData({required this.name, required this.rows});
+}
+
+class OfficeSpreadsheetEditorScreen extends StatefulWidget {
+  final ExplorerItem item;
+  final VoidCallback onShare;
+  final VoidCallback onSendWifi;
+  final VoidCallback? onOpenExternal;
+  final VoidCallback? onSaved;
+
+  const OfficeSpreadsheetEditorScreen({
+    super.key,
+    required this.item,
+    required this.onShare,
+    required this.onSendWifi,
+    this.onOpenExternal,
+    this.onSaved,
+  });
+
+  @override
+  State<OfficeSpreadsheetEditorScreen> createState() =>
+      _OfficeSpreadsheetEditorScreenState();
+}
+
+class _OfficeSpreadsheetEditorScreenState
+    extends State<OfficeSpreadsheetEditorScreen> {
+  bool _loading = true;
+  bool _saving = false;
+  bool _dirty = false;
+  List<_SpreadsheetSheetData> _sheets = [];
+  int _activeSheetIdx = 0;
+  int _selRow = 0;
+  int _selCol = 0;
+  final TextEditingController _formulaCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _formulaCtrl.dispose();
+    super.dispose();
+  }
+
+  _SpreadsheetSheetData get _sheet => _sheets[_activeSheetIdx];
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final raw = await NativeBridge.readSpreadsheetSheets(widget.item.path);
+    final loaded = <_SpreadsheetSheetData>[];
+    for (final s in raw) {
+      final name = (s['name'] as String?) ?? 'Лист ${loaded.length + 1}';
+      final rawRows = s['rows'];
+      final rows = <List<String>>[];
+      int maxCols = 6;
+      if (rawRows is List) {
+        for (final r in rawRows) {
+          if (r is List) {
+            final row = r.map((c) => c?.toString() ?? '').toList();
+            if (row.length > maxCols) maxCols = row.length;
+            rows.add(row);
+          }
+        }
+      }
+      while (rows.length < 15) {
+        rows.add(List.filled(maxCols, ''));
+      }
+      for (final r in rows) {
+        while (r.length < maxCols) {
+          r.add('');
+        }
+      }
+      loaded.add(_SpreadsheetSheetData(name: name, rows: rows));
+    }
+    if (loaded.isEmpty) {
+      loaded.add(_SpreadsheetSheetData(
+        name: 'Лист 1',
+        rows: List.generate(15, (_) => List.filled(6, '')),
+      ));
+    }
+    if (!mounted) return;
+    setState(() {
+      _sheets = loaded;
+      _activeSheetIdx = 0;
+      _selRow = 0;
+      _selCol = 0;
+      _loading = false;
+      _formulaCtrl.text = _cellRaw(0, 0);
+    });
+  }
+
+  String _colName(int col) {
+    int n = col + 1;
+    final sb = StringBuffer();
+    while (n > 0) {
+      final rem = (n - 1) % 26;
+      sb.write(String.fromCharCode(65 + rem));
+      n = (n - 1) ~/ 26;
+    }
+    return sb.toString().split('').reversed.join();
+  }
+
+  (int, int)? _parseCellRef(String ref) {
+    final m = RegExp(r'^([A-Za-z]+)(\d+)$').firstMatch(ref.trim());
+    if (m == null) return null;
+    final letters = m.group(1)!.toUpperCase();
+    final rowNum = int.tryParse(m.group(2)!);
+    if (rowNum == null || rowNum < 1) return null;
+    int col = 0;
+    for (int i = 0; i < letters.length; i++) {
+      col = col * 26 + (letters.codeUnitAt(i) - 64);
+    }
+    return (rowNum - 1, col - 1);
+  }
+
+  String _cellRaw(int r, int c) {
+    if (r < 0 || r >= _sheet.rows.length) return '';
+    if (c < 0 || c >= _sheet.rows[r].length) return '';
+    return _sheet.rows[r][c];
+  }
+
+  double _evalCellNum(int r, int c, int depth) {
+    if (depth > 8) return 0;
+    final val = _displayCell(r, c, depth + 1);
+    return double.tryParse(val.replaceAll(',', '.')) ?? 0;
+  }
+
+  String _displayCell(int r, int c, [int depth = 0]) {
+    final raw = _cellRaw(r, c).trim();
+    if (!raw.startsWith('=') || depth > 8) return raw;
+    try {
+      final expr = raw.substring(1).trim();
+      final fnMatch = RegExp(
+        r'^(SUM|СУММ|AVERAGE|AVG|СРЗНАЧ|MIN|МИН|MAX|МАКС|COUNT|СЧЁТ)\(([^)]+)\)$',
+        caseSensitive: false,
+      ).firstMatch(expr);
+      if (fnMatch != null) {
+        final fn = fnMatch.group(1)!.toUpperCase();
+        final arg = fnMatch.group(2)!.trim();
+        final nums = <double>[];
+        for (final part in arg.split(RegExp(r'[,;]'))) {
+          final p = part.trim();
+          if (p.contains(':')) {
+            final bounds = p.split(':');
+            final a = _parseCellRef(bounds[0]);
+            final b = bounds.length > 1 ? _parseCellRef(bounds[1]) : null;
+            if (a != null && b != null) {
+              for (int rr = math.min(a.$1, b.$1); rr <= math.max(a.$1, b.$1); rr++) {
+                for (int cc = math.min(a.$2, b.$2); cc <= math.max(a.$2, b.$2); cc++) {
+                  final rawItem = _cellRaw(rr, cc).trim();
+                  if (rawItem.isNotEmpty) {
+                    nums.add(_evalCellNum(rr, cc, depth + 1));
+                  }
+                }
+              }
+            }
+          } else {
+            final cell = _parseCellRef(p);
+            if (cell != null) {
+              nums.add(_evalCellNum(cell.$1, cell.$2, depth + 1));
+            } else {
+              final d = double.tryParse(p.replaceAll(',', '.'));
+              if (d != null) nums.add(d);
+            }
+          }
+        }
+        double res = 0;
+        if (fn == 'SUM' || fn == 'СУММ') {
+          res = nums.fold<double>(0, (s, x) => s + x);
+        } else if (fn == 'AVERAGE' || fn == 'AVG' || fn == 'СРЗНАЧ') {
+          res = nums.isEmpty ? 0 : nums.fold<double>(0, (s, x) => s + x) / nums.length;
+        } else if (fn == 'MIN' || fn == 'МИН') {
+          res = nums.isEmpty ? 0 : nums.reduce(math.min);
+        } else if (fn == 'MAX' || fn == 'МАКС') {
+          res = nums.isEmpty ? 0 : nums.reduce(math.max);
+        } else if (fn == 'COUNT' || fn == 'СЧЁТ') {
+          res = nums.length.toDouble();
+        }
+        return res == res.roundToDouble()
+            ? res.toInt().toString()
+            : res.toStringAsFixed(2);
+      }
+
+      // Простые арифметические формулы вида =B2*C2, =A1+B1-C1/2
+      final replaced = expr.replaceAllMapped(
+        RegExp(r'\b([A-Za-z]+\d+)\b'),
+        (m) {
+          final rc = _parseCellRef(m.group(1)!);
+          if (rc == null) return '0';
+          return _evalCellNum(rc.$1, rc.$2, depth + 1).toString();
+        },
+      );
+      final val = _evalSimpleArithmetic(replaced);
+      if (val != null) {
+        return val == val.roundToDouble()
+            ? val.toInt().toString()
+            : val.toStringAsFixed(2);
+      }
+    } catch (_) {}
+    return raw;
+  }
+
+  double? _evalSimpleArithmetic(String input) {
+    final clean = input.replaceAll(' ', '').replaceAll(',', '.');
+    final tokens = RegExp(r'(\d+(?:\.\d+)?|[+\-*/])')
+        .allMatches(clean)
+        .map((m) => m.group(0)!)
+        .toList();
+    if (tokens.isEmpty) return null;
+    // Сначала * и /
+    final vals = <double>[];
+    final ops = <String>[];
+    double? first = double.tryParse(tokens.first);
+    if (first == null) return null;
+    vals.add(first);
+    int i = 1;
+    while (i + 1 < tokens.length) {
+      final op = tokens[i];
+      final rhs = double.tryParse(tokens[i + 1]);
+      if (rhs == null) return null;
+      if (op == '*') {
+        vals[vals.length - 1] = vals.last * rhs;
+      } else if (op == '/') {
+        vals[vals.length - 1] = rhs == 0 ? 0 : vals.last / rhs;
+      } else if (op == '+' || op == '-') {
+        ops.add(op);
+        vals.add(rhs);
+      } else {
+        return null;
+      }
+      i += 2;
+    }
+    double acc = vals.first;
+    for (int k = 0; k < ops.length; k++) {
+      if (ops[k] == '+') acc += vals[k + 1];
+      if (ops[k] == '-') acc -= vals[k + 1];
+    }
+    return acc;
+  }
+
+  void _selectCell(int r, int c) {
+    setState(() {
+      _selRow = r;
+      _selCol = c;
+      _formulaCtrl.text = _cellRaw(r, c);
+    });
+  }
+
+  void _updateSelectedCell(String value) {
+    setState(() {
+      _sheet.rows[_selRow][_selCol] = value;
+      _dirty = true;
+    });
+  }
+
+  void _addRow() {
+    final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 6;
+    setState(() {
+      _sheet.rows.add(List.filled(cols, ''));
+      _dirty = true;
+    });
+  }
+
+  void _addCol() {
+    setState(() {
+      for (final r in _sheet.rows) {
+        r.add('');
+      }
+      _dirty = true;
+    });
+  }
+
+  void _addSheet() {
+    setState(() {
+      _sheets.add(_SpreadsheetSheetData(
+        name: 'Лист ${_sheets.length + 1}',
+        rows: List.generate(15, (_) => List.filled(6, '')),
+      ));
+      _activeSheetIdx = _sheets.length - 1;
+      _selRow = 0;
+      _selCol = 0;
+      _formulaCtrl.text = '';
+      _dirty = true;
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    final payload = _sheets
+        .map((s) => {'name': s.name, 'rows': s.rows})
+        .toList();
+    String targetPath = widget.item.path;
+    final ext = widget.item.extension.toLowerCase();
+    if (ext != 'xlsx' && ext != 'csv' && ext != 'tsv') {
+      final base = targetPath.contains('.')
+          ? targetPath.substring(0, targetPath.lastIndexOf('.'))
+          : targetPath;
+      targetPath = '$base.xlsx';
+    }
+    final ok = await NativeBridge.saveXlsxFile(targetPath, payload);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (ok) _dirty = false;
+    });
+    if (ok) {
+      widget.onSaved?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Таблица сохранена: ${targetPath.split('/').last}'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось сохранить таблицу'),
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final cellRef = '${_colName(_selCol)}${_selRow + 1}';
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              'Таблицы • Ячейка $cellRef${_dirty ? ' • Изменено' : ''}',
+              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: _saving ? null : _save,
+            tooltip: 'Сохранить таблицу',
+            icon: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.save_rounded, color: Color(0xFF10B981)),
+          ),
+          IconButton(
+            onPressed: _addRow,
+            tooltip: 'Добавить строку',
+            icon: const Icon(Icons.table_rows_rounded),
+          ),
+          IconButton(
+            onPressed: _addCol,
+            tooltip: 'Добавить столбец',
+            icon: const Icon(Icons.view_column_rounded),
+          ),
+          IconButton(
+            onPressed: widget.onSendWifi,
+            tooltip: 'Отправить по Wi-Fi',
+            icon: const Icon(Icons.wifi_tethering_rounded),
+          ),
+          IconButton(
+            onPressed: widget.onShare,
+            tooltip: 'Поделиться',
+            icon: const Icon(Icons.share_rounded),
+          ),
+        ],
+      ),
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                // Строка формул fx (как в Excel / Google Таблицах)
+                Container(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF151C28) : const Color(0xFFF1F5F9),
+                    border: Border(
+                      bottom: BorderSide(color: Colors.grey.withAlpha(45)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withAlpha(35),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          cellRef,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13,
+                            color: Color(0xFF059669),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      const Text(
+                        'fx',
+                        style: TextStyle(
+                          fontStyle: FontStyle.italic,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xFF6366F1),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _formulaCtrl,
+                          decoration: InputDecoration(
+                            hintText: 'Значение или формула (=SUM(A1:A5))',
+                            isDense: true,
+                            filled: true,
+                            fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 9,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(10),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                          onChanged: _updateSelectedCell,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                // Прокручиваемая 2D-сетка ячеек
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: 44.0 + (_sheet.rows.first.length * 108.0),
+                      child: ListView.builder(
+                        itemCount: _sheet.rows.length + 1,
+                        itemBuilder: (_, idx) {
+                          final cols = _sheet.rows.first.length;
+                          if (idx == 0) {
+                            return Row(
+                              children: [
+                                Container(
+                                  width: 44,
+                                  height: 34,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: isDark
+                                        ? const Color(0xFF1E293B)
+                                        : const Color(0xFFE2E8F0),
+                                    border: Border.all(
+                                      color: Colors.grey.withAlpha(55),
+                                      width: 0.6,
+                                    ),
+                                  ),
+                                  child: const Icon(Icons.grid_on_rounded, size: 15),
+                                ),
+                                for (int c = 0; c < cols; c++)
+                                  Container(
+                                    width: 108,
+                                    height: 34,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: c == _selCol
+                                          ? const Color(0xFF10B981).withAlpha(45)
+                                          : (isDark
+                                              ? const Color(0xFF1E293B)
+                                              : const Color(0xFFE2E8F0)),
+                                      border: Border.all(
+                                        color: Colors.grey.withAlpha(55),
+                                        width: 0.6,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _colName(c),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12.5,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          }
+                          final r = idx - 1;
+                          return Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 38,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: r == _selRow
+                                      ? const Color(0xFF10B981).withAlpha(45)
+                                      : (isDark
+                                          ? const Color(0xFF161E2C)
+                                          : const Color(0xFFF1F5F9)),
+                                  border: Border.all(
+                                    color: Colors.grey.withAlpha(55),
+                                    width: 0.6,
+                                  ),
+                                ),
+                                child: Text(
+                                  '${r + 1}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              for (int c = 0; c < cols; c++)
+                                GestureDetector(
+                                  onTap: () => _selectCell(r, c),
+                                  child: Container(
+                                    width: 108,
+                                    height: 38,
+                                    padding: const EdgeInsets.symmetric(horizontal: 7),
+                                    alignment: Alignment.centerLeft,
+                                    decoration: BoxDecoration(
+                                      color: (r == _selRow && c == _selCol)
+                                          ? const Color(0xFF10B981).withAlpha(32)
+                                          : (isDark
+                                              ? const Color(0xFF0E1420)
+                                              : Colors.white),
+                                      border: Border.all(
+                                        color: (r == _selRow && c == _selCol)
+                                            ? const Color(0xFF10B981)
+                                            : Colors.grey.withAlpha(45),
+                                        width: (r == _selRow && c == _selCol) ? 1.8 : 0.6,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _displayCell(r, c),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: r == 0
+                                            ? FontWeight.w800
+                                            : FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                // Вкладки листов внизу
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF141B27) : const Color(0xFFF1F5F9),
+                      border: Border(
+                        top: BorderSide(color: Colors.grey.withAlpha(45)),
+                      ),
+                    ),
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (int i = 0; i < _sheets.length; i++)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              selected: i == _activeSheetIdx,
+                              label: Text(_sheets[i].name),
+                              onSelected: (_) {
+                                setState(() {
+                                  _activeSheetIdx = i;
+                                  _selRow = 0;
+                                  _selCol = 0;
+                                  _formulaCtrl.text = _cellRaw(0, 0);
+                                });
+                              },
+                            ),
+                          ),
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded, size: 16),
+                          label: const Text('Лист'),
+                          onPressed: _addSheet,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+/* =========================================================================
+   11.57. РЕДАКТОР ПРЕЗЕНТАЦИЙ POWERPOINT (.PPTX) + ПОЛНОЭКРАННЫЙ ПОКАЗ
+   ========================================================================= */
+
+class _SlideData {
+  String title;
+  String body;
+  _SlideData({required this.title, required this.body});
+}
+
+class OfficePresentationEditorScreen extends StatefulWidget {
+  final ExplorerItem item;
+  final VoidCallback onShare;
+  final VoidCallback onSendWifi;
+  final VoidCallback? onOpenExternal;
+  final VoidCallback? onSaved;
+
+  const OfficePresentationEditorScreen({
+    super.key,
+    required this.item,
+    required this.onShare,
+    required this.onSendWifi,
+    this.onOpenExternal,
+    this.onSaved,
+  });
+
+  @override
+  State<OfficePresentationEditorScreen> createState() =>
+      _OfficePresentationEditorScreenState();
+}
+
+class _OfficePresentationEditorScreenState
+    extends State<OfficePresentationEditorScreen> {
+  bool _loading = true;
+  bool _saving = false;
+  bool _dirty = false;
+  bool _presenting = false;
+  List<_SlideData> _slides = [];
+  int _activeIdx = 0;
+  final TextEditingController _titleCtrl = TextEditingController();
+  final TextEditingController _bodyCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _titleCtrl.dispose();
+    _bodyCtrl.dispose();
+    super.dispose();
+  }
+
+  void _syncControllers() {
+    if (_slides.isEmpty) return;
+    final s = _slides[_activeIdx.clamp(0, _slides.length - 1)];
+    _titleCtrl.text = s.title;
+    _bodyCtrl.text = s.body;
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final raw = await NativeBridge.readPresentationSlides(widget.item.path);
+    final loaded = raw
+        .map((m) => _SlideData(
+              title: (m['title'] as String?) ?? '',
+              body: (m['body'] as String?) ?? '',
+            ))
+        .toList();
+    if (loaded.isEmpty) {
+      loaded.add(_SlideData(title: 'Слайд 1', body: 'Текст презентации'));
+    }
+    if (!mounted) return;
+    setState(() {
+      _slides = loaded;
+      _activeIdx = 0;
+      _loading = false;
+      _syncControllers();
+    });
+  }
+
+  void _addSlide() {
+    setState(() {
+      _slides.insert(
+        _activeIdx + 1,
+        _SlideData(title: 'Слайд ${_slides.length + 1}', body: '• Пункт 1\n• Пункт 2'),
+      );
+      _activeIdx++;
+      _dirty = true;
+      _syncControllers();
+    });
+  }
+
+  void _deleteSlide() {
+    if (_slides.length <= 1) return;
+    setState(() {
+      _slides.removeAt(_activeIdx);
+      _activeIdx = _activeIdx.clamp(0, _slides.length - 1);
+      _dirty = true;
+      _syncControllers();
+    });
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    String targetPath = widget.item.path;
+    if (!targetPath.toLowerCase().endsWith('.pptx')) {
+      final base = targetPath.contains('.')
+          ? targetPath.substring(0, targetPath.lastIndexOf('.'))
+          : targetPath;
+      targetPath = '$base.pptx';
+    }
+    final ok = await NativeBridge.savePptxFile(
+      targetPath,
+      _slides.map((s) => {'title': s.title, 'body': s.body}).toList(),
+    );
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      if (ok) _dirty = false;
+    });
+    if (ok) {
+      widget.onSaved?.call();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Презентация сохранена: ${targetPath.split('/').last}'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Не удалось сохранить презентацию'),
+          backgroundColor: Color(0xFFE11D48),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (_presenting && _slides.isNotEmpty) {
+      final sl = _slides[_activeIdx];
+      return Scaffold(
+        backgroundColor: const Color(0xFF0B1120),
+        body: SafeArea(
+          child: GestureDetector(
+            onTap: () {
+              if (_activeIdx + 1 < _slides.length) {
+                setState(() => _activeIdx++);
+              } else {
+                setState(() => _presenting = false);
+              }
+            },
+            child: Stack(
+              children: [
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: Container(
+                        padding: const EdgeInsets.all(26),
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [Color(0xFF1E293B), Color(0xFF0F172A)],
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: const Color(0xFF06B6D4).withAlpha(110),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              sl.title,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                child: Text(
+                                  sl.body,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 15.5,
+                                    height: 1.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 12,
+                  child: IconButton(
+                    onPressed: () => setState(() => _presenting = false),
+                    icon: const Icon(Icons.close_rounded, color: Colors.white),
+                  ),
+                ),
+                Positioned(
+                  bottom: 14,
+                  left: 0,
+                  right: 0,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      IconButton(
+                        onPressed: _activeIdx > 0
+                            ? () => setState(() => _activeIdx--)
+                            : null,
+                        icon: const Icon(Icons.chevron_left_rounded,
+                            color: Colors.white, size: 30),
+                      ),
+                      Text(
+                        '${_activeIdx + 1} / ${_slides.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _activeIdx + 1 < _slides.length
+                            ? () => setState(() => _activeIdx++)
+                            : null,
+                        icon: const Icon(Icons.chevron_right_rounded,
+                            color: Colors.white, size: 30),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final activeSlide = _slides.isNotEmpty ? _slides[_activeIdx] : null;
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.item.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              'Слайд ${_activeIdx + 1} из ${_slides.length}${_dirty ? ' • Изменено' : ''}',
+              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            onPressed: _slides.isNotEmpty
+                ? () => setState(() => _presenting = true)
+                : null,
+            tooltip: 'Показ слайдов',
+            icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF06B6D4)),
+          ),
+          IconButton(
+            onPressed: _saving ? null : _save,
+            tooltip: 'Сохранить презентацию',
+            icon: _saving
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.save_rounded, color: Color(0xFF10B981)),
+          ),
+          IconButton(
+            onPressed: widget.onSendWifi,
+            tooltip: 'Отправить по Wi-Fi',
+            icon: const Icon(Icons.wifi_tethering_rounded),
+          ),
+          IconButton(
+            onPressed: widget.onShare,
+            tooltip: 'Поделиться',
+            icon: const Icon(Icons.share_rounded),
+          ),
+        ],
+      ),
+      body: _loading || activeSlide == null
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                    children: [
+                      // Предпросмотр слайда 16:9
+                      AspectRatio(
+                        aspectRatio: 16 / 9,
+                        child: Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: isDark
+                                  ? const [Color(0xFF1E293B), Color(0xFF0F172A)]
+                                  : const [Color(0xFFFFFFFF), Color(0xFFF1F5F9)],
+                            ),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: const Color(0xFFF59E0B).withAlpha(110),
+                              width: 1.5,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withAlpha(28),
+                                blurRadius: 14,
+                                offset: const Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                activeSlide.title.isEmpty
+                                    ? 'Заголовок слайда'
+                                    : activeSlide.title,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Expanded(
+                                child: SingleChildScrollView(
+                                  child: Text(
+                                    activeSlide.body,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      height: 1.45,
+                                      color: isDark
+                                          ? Colors.white70
+                                          : const Color(0xFF334155),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: _titleCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Заголовок слайда',
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          setState(() {
+                            _slides[_activeIdx].title = v;
+                            _dirty = true;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _bodyCtrl,
+                        maxLines: 6,
+                        minLines: 4,
+                        decoration: InputDecoration(
+                          labelText: 'Текст слайда',
+                          alignLabelWithHint: true,
+                          filled: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onChanged: (v) {
+                          setState(() {
+                            _slides[_activeIdx].body = v;
+                            _dirty = true;
+                          });
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: _addSlide,
+                            icon: const Icon(Icons.add_to_photos_rounded, size: 18),
+                            label: const Text('Новый слайд'),
+                          ),
+                          const SizedBox(width: 10),
+                          if (_slides.length > 1)
+                            OutlinedButton.icon(
+                              onPressed: _deleteSlide,
+                              icon: const Icon(Icons.delete_outline_rounded,
+                                  size: 18, color: Color(0xFFE11D48)),
+                              label: const Text('Удалить слайд'),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                // Лента миниатюр слайдов
+                SafeArea(
+                  top: false,
+                  child: Container(
+                    height: 76,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF141B27) : const Color(0xFFF1F5F9),
+                      border: Border(
+                        top: BorderSide(color: Colors.grey.withAlpha(45)),
+                      ),
+                    ),
+                    child: ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: _slides.length,
+                      itemBuilder: (_, i) {
+                        final active = i == _activeIdx;
+                        return GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              _activeIdx = i;
+                              _syncControllers();
+                            });
+                          },
+                          child: Container(
+                            width: 100,
+                            margin: const EdgeInsets.only(right: 8),
+                            padding: const EdgeInsets.all(6),
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: active
+                                    ? const Color(0xFFF59E0B)
+                                    : Colors.grey.withAlpha(55),
+                                width: active ? 2 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${i + 1}. ${_slides[i].title}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Expanded(
+                                  child: Text(
+                                    _slides[i].body,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 }
@@ -15972,8 +20297,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   bool _processingPending = false;
   int _pendingSeq = 0;
 
-  // Режим передачи: false = «Одна сеть Wi-Fi», true = «Точка доступа (офлайн без интернета)»
-  bool _hotspotMode = false;
+  // Режим передачи: 0 = «Wi-Fi», 1 = «Точка доступа», 2 = «Интернет»
+  int _transferMode = 0;
+  bool get _hotspotMode => _transferMode == 1;
+  bool get _internetMode => _transferMode == 2;
   bool _hotspotActive = false;
   bool _hotspotStarting = false;
   bool _manualHotspotDetected = false;
@@ -15981,6 +20308,29 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   String? _hotspotSsid;
   String? _hotspotPassword;
   String? _hotspotError;
+
+  // Передача через интернет (между разными сетями, по 6-значному коду или ссылке/QR для ПК)
+  final TextEditingController _netCodeController = TextEditingController();
+  bool _netUploading = false;
+  double _netUploadProgress = 0.0;
+  String _netStatusText = '';
+  String? _netError;
+  String? _netShareCode;
+  List<Map<String, dynamic>> _netUploadedLinks = [];
+  bool _netCheckingCode = false;
+  bool _netDownloading = false;
+  double _netDownloadProgress = 0.0;
+  String _netDownloadLabel = '';
+  List<Map<String, dynamic>> _netIncomingFiles = [];
+
+  // Индивидуальный постоянный адрес (порт + ключ) этого устройства (сохраняется между запусками)
+  String _deviceToken = '';
+  int _devicePort = 45820;
+
+  // Сохранённый пользователем профиль системной (постоянной) точки доступа для QR-входа
+  String _savedHotspotSsid = '';
+  String _savedHotspotPass = '';
+  bool _showSavedHotspotQr = false;
 
   late List<ExplorerItem> _sharedFiles;
   final List<_WifiPendingUpload> _pendingUploads = [];
@@ -15998,7 +20348,205 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     for (int i = 0; i < _sharedFiles.length; i++) {
       _sharedClientStatus[i] = 'pending';
     }
-    _startServer();
+    _initTransferIdentityAndStart();
+  }
+
+  Future<void> _initTransferIdentityAndStart() async {
+    await _ensureDeviceIdentity();
+    await _loadSavedHotspotProfile();
+    if (!mounted) return;
+    await _startServer();
+  }
+
+  String _generateSecureToken([int len = 8]) {
+    const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+    final rng = math.Random.secure();
+    final sb = StringBuffer();
+    for (int i = 0; i < len; i++) {
+      sb.write(alphabet[rng.nextInt(alphabet.length)]);
+    }
+    return sb.toString();
+  }
+
+  int _generateDevicePort() {
+    final rng = math.Random.secure();
+    return 45100 + rng.nextInt(4800);
+  }
+
+  Future<void> _ensureDeviceIdentity() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null && dir.isNotEmpty) {
+        final f = File('$dir/provodnik_wifi_identity.json');
+        if (await f.exists()) {
+          final raw = jsonDecode(await f.readAsString());
+          if (raw is Map) {
+            final t = (raw['token'] ?? '').toString().trim();
+            final p = int.tryParse((raw['port'] ?? '').toString()) ?? 0;
+            if (t.length >= 6 && t.length <= 24 && p >= 45100 && p <= 49999) {
+              _deviceToken = t;
+              _devicePort = p;
+              return;
+            }
+          }
+        }
+        _deviceToken = _generateSecureToken(8);
+        _devicePort = _generateDevicePort();
+        await f.writeAsString(jsonEncode({
+          'token': _deviceToken,
+          'port': _devicePort,
+        }));
+        return;
+      }
+    } catch (_) {}
+    if (_deviceToken.isEmpty) {
+      _deviceToken = _generateSecureToken(8);
+      _devicePort = _generateDevicePort();
+    }
+  }
+
+  Future<void> _regenerateDeviceToken() async {
+    final oldToken = _deviceToken;
+    final oldPort = _devicePort;
+    String nextToken = _generateSecureToken(8);
+    if (nextToken == oldToken) nextToken = _generateSecureToken(8);
+    int nextPort = _generateDevicePort();
+    for (int i = 0; i < 6 && nextPort == oldPort; i++) {
+      nextPort = _generateDevicePort();
+    }
+    _deviceToken = nextToken;
+    _devicePort = nextPort;
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null && dir.isNotEmpty) {
+        await File('$dir/provodnik_wifi_identity.json').writeAsString(
+          jsonEncode({'token': _deviceToken, 'port': _devicePort}),
+        );
+      }
+    } catch (_) {}
+    _addLog('Адрес (порт $_devicePort) и ключ доступа обновлены — старые ссылки заблокированы');
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Адрес, порт и ключ доступа обновлены. Старые ссылки больше не работают.'),
+        ),
+      );
+    }
+    if (_internetMode) {
+      if (mounted) setState(() {});
+      return;
+    }
+    if (_hotspotMode && !_hotspotActive && _manualHotspotDetected) {
+      await _detectManualHotspotAndStart(showNotFoundError: false);
+    } else if (!_hotspotMode || _hotspotActive) {
+      await _startServer();
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadSavedHotspotProfile() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_saved_hotspot.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map && mounted) {
+        setState(() {
+          _savedHotspotSsid = (raw['ssid'] ?? '').toString().trim();
+          _savedHotspotPass = (raw['password'] ?? '').toString();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveHotspotProfile(String ssid, String password) async {
+    final cleanSsid = ssid.trim();
+    final cleanPass = password.trim();
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null && dir.isNotEmpty) {
+        await File('$dir/provodnik_saved_hotspot.json').writeAsString(
+          jsonEncode({'ssid': cleanSsid, 'password': cleanPass}),
+        );
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _savedHotspotSsid = cleanSsid;
+      _savedHotspotPass = cleanPass;
+      if (cleanSsid.isEmpty) _showSavedHotspotQr = false;
+    });
+  }
+
+  Future<void> _showEditSavedHotspotDialog() async {
+    final ssidCtrl = TextEditingController(text: _savedHotspotSsid);
+    final passCtrl = TextEditingController(text: _savedHotspotPass);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Данные вашей точки доступа'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Укажите имя и пароль, которые вы один раз задали в настройках телефона (Режим модема / Точка доступа). Они сохранятся локально, чтобы показывать QR-код быстрого подключения.',
+                style: TextStyle(fontSize: 12.5, height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ssidCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Имя Wi-Fi сети (SSID)',
+                  hintText: 'Например: MyPhone',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Пароль (от 8 символов или пусто)',
+                  hintText: 'Например: 12345678',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          if (_savedHotspotSsid.isNotEmpty)
+            TextButton(
+              onPressed: () {
+                ssidCtrl.clear();
+                passCtrl.clear();
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Очистить'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    final ssidVal = ssidCtrl.text;
+    final passVal = passCtrl.text;
+    ssidCtrl.dispose();
+    passCtrl.dispose();
+    if (saved == true) {
+      await _saveHotspotProfile(ssidVal, passVal);
+    }
   }
 
   @override
@@ -16017,6 +20565,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       NativeBridge.stopLocalHotspot();
     }
     _server?.close(force: true);
+    _netCodeController.dispose();
     _cleanupPendingTempFilesSync();
     super.dispose();
   }
@@ -16523,15 +21072,15 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     }
   }
 
-  Future<void> _switchTransferMode(bool toHotspot) async {
-    if (_hotspotMode == toHotspot) return;
-    if (!toHotspot) {
-      if (_hotspotActive) {
-        await NativeBridge.stopLocalHotspot();
-      }
-      if (!mounted) return;
+  Future<void> _switchTransferMode(int mode) async {
+    if (_transferMode == mode) return;
+    if (_hotspotActive && mode != 1) {
+      await NativeBridge.stopLocalHotspot();
+    }
+    if (!mounted) return;
+    if (mode == 0) {
       setState(() {
-        _hotspotMode = false;
+        _transferMode = 0;
         _hotspotActive = false;
         _hotspotStarting = false;
         _manualHotspotDetected = false;
@@ -16541,16 +21090,797 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _hotspotError = null;
       });
       await _startServer(preferHotspot: false);
-    } else {
+    } else if (mode == 1) {
       setState(() {
-        _hotspotMode = true;
+        _transferMode = 1;
         _hotspotError = null;
         _manualHotspotDetected = false;
         _showWifiJoinQr = false;
       });
       // Если системная точка доступа уже включена — сразу подхватим её без лишних шагов
       await _detectManualHotspotAndStart(showNotFoundError: false);
+    } else {
+      setState(() {
+        _transferMode = 2;
+        _hotspotActive = false;
+        _hotspotStarting = false;
+        _manualHotspotDetected = false;
+        _showWifiJoinQr = false;
+        _hotspotSsid = null;
+        _hotspotPassword = null;
+        _hotspotError = null;
+        _netError = null;
+      });
     }
+  }
+
+  /* =========================================================================
+     ПЕРЕДАЧА ЧЕРЕЗ ИНТЕРНЕТ (МЕЖДУ РАЗНЫМИ СЕТЯМИ: 6-ЗНАЧНЫЙ КОД И ССЫЛКА/QR)
+     ========================================================================= */
+
+  String _internetTopicForCode(String digits) {
+    final digest = PureDartSha256.hashString('provodnik_internet_v1::$digits');
+    return 'provodnik_net_${digest.substring(0, 20)}';
+  }
+
+  Uint8List _xorStreamCipher(Uint8List input, String keySeed) {
+    final out = Uint8List(input.length);
+    var offset = 0;
+    var block = 0;
+    while (offset < input.length) {
+      final hex = PureDartSha256.hashString('$keySeed::$block');
+      for (int i = 0; i < 32 && offset < input.length; i++, offset++) {
+        final kb = int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16);
+        out[offset] = input[offset] ^ kb;
+      }
+      block++;
+    }
+    return out;
+  }
+
+  String _encryptInternetManifest(Map<String, dynamic> payload, String digits) {
+    final rawBytes = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    final enc = _xorStreamCipher(rawBytes, 'pv_net_cipher::$digits');
+    return 'PV1:${base64UrlEncode(enc)}';
+  }
+
+  Map<String, dynamic>? _decryptInternetManifest(String encoded, String digits) {
+    try {
+      final trimmed = encoded.trim();
+      if (!trimmed.startsWith('PV1:')) return null;
+      final enc = base64Url.decode(trimmed.substring(4));
+      final dec = _xorStreamCipher(Uint8List.fromList(enc), 'pv_net_cipher::$digits');
+      final decoded = jsonDecode(utf8.decode(dec));
+      if (decoded is Map<String, dynamic> && decoded['v'] == 1) {
+        return decoded;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> _uploadFileToTempRelay(
+    File file,
+    String fileName,
+    void Function(double progress) onProgress,
+  ) async {
+    final fileLen = await file.length();
+    if (fileLen > 95 * 1024 * 1024) {
+      throw Exception('Файл «$fileName» больше 95 МБ (лимит бесплатного канала).');
+    }
+    final boundary = '----ProvodnikBoundary${DateTime.now().microsecondsSinceEpoch}';
+    final safeName = fileName.replaceAll('"', '_').replaceAll('\r', '').replaceAll('\n', '');
+    final headerBytes = utf8.encode(
+      '--$boundary\r\n'
+      'Content-Disposition: form-data; name="file"; filename="$safeName"\r\n'
+      'Content-Type: application/octet-stream\r\n\r\n',
+    );
+    final footerBytes = utf8.encode('\r\n--$boundary--\r\n');
+    final totalBytes = headerBytes.length + fileLen + footerBytes.length;
+
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 25);
+    try {
+      final req = await client.postUrl(Uri.parse('https://tmpfiles.org/api/v1/upload'));
+      req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
+      req.headers.set('Accept', 'application/json');
+      req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
+      req.contentLength = totalBytes;
+
+      req.add(headerBytes);
+      int sent = 0;
+      await for (final chunk in file.openRead()) {
+        req.add(chunk);
+        sent += chunk.length;
+        if (fileLen > 0) {
+          onProgress((sent / fileLen).clamp(0.0, 1.0));
+        }
+      }
+      req.add(footerBytes);
+      final resp = await req.close().timeout(const Duration(minutes: 4));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('Сервер передачи вернул HTTP ${resp.statusCode}');
+      }
+      final parsed = jsonDecode(body);
+      final rawUrl = (parsed is Map && parsed['data'] is Map)
+          ? (parsed['data']['url'] ?? '').toString().trim()
+          : '';
+      if (rawUrl.isEmpty) {
+        throw Exception('Не удалось получить ссылку на загруженный файл');
+      }
+      final normalizedWeb = rawUrl.startsWith('http://')
+          ? rawUrl.replaceFirst('http://', 'https://')
+          : rawUrl;
+      final dlUrl = normalizedWeb.contains('tmpfiles.org/dl/')
+          ? normalizedWeb
+          : normalizedWeb.replaceFirst('tmpfiles.org/', 'tmpfiles.org/dl/');
+      return {
+        'name': fileName,
+        'size': fileLen,
+        'webUrl': normalizedWeb,
+        'dlUrl': dlUrl,
+      };
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _publishInternetManifest(String digits, Map<String, dynamic> manifest) async {
+    final topic = _internetTopicForCode(digits);
+    final cipherText = _encryptInternetManifest(manifest, digits);
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 15);
+    try {
+      final req = await client.postUrl(Uri.parse('https://ntfy.sh/$topic'));
+      req.headers.set('Content-Type', 'text/plain; charset=utf-8');
+      req.headers.set('Title', 'ProvodnikTransfer');
+      req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
+      req.write(cipherText);
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      await resp.drain<void>();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('Не удалось зарегистрировать код передачи (HTTP ${resp.statusCode})');
+      }
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _startInternetSendFlow() async {
+    if (_netUploading) return;
+    if (_sharedFiles.isEmpty) {
+      setState(() {
+        _netError = 'Сначала выберите файлы в «Проводнике» и нажмите «Передать», либо добавьте их ниже.';
+      });
+      return;
+    }
+    setState(() {
+      _netUploading = true;
+      _netUploadProgress = 0.0;
+      _netError = null;
+      _netShareCode = null;
+      _netUploadedLinks = [];
+      _netStatusText = 'Подготовка отправки...';
+    });
+
+    try {
+      final uploaded = <Map<String, dynamic>>[];
+      final total = _sharedFiles.length;
+      for (int i = 0; i < total; i++) {
+        final item = _sharedFiles[i];
+        final file = File(item.path);
+        if (!await file.exists()) {
+          throw Exception('Файл не найден: ${item.name}');
+        }
+        if (mounted) {
+          setState(() {
+            _netStatusText = 'Отправка (${i + 1}/$total): ${item.name}';
+          });
+        }
+        final entry = await _uploadFileToTempRelay(file, item.name, (p) {
+          if (!mounted) return;
+          final overall = (i + p) / total;
+          setState(() => _netUploadProgress = overall.clamp(0.0, 0.96));
+        });
+        uploaded.add(entry);
+      }
+
+      if (mounted) {
+        setState(() {
+          _netStatusText = 'Создание 6-значного кода...';
+          _netUploadProgress = 0.98;
+        });
+      }
+
+      final rng = math.Random.secure();
+      final digits = (100000 + rng.nextInt(900000)).toString();
+      await _publishInternetManifest(digits, {
+        'v': 1,
+        'createdAt': DateTime.now().millisecondsSinceEpoch,
+        'files': uploaded,
+      });
+
+      if (!mounted) return;
+      setState(() {
+        _netUploading = false;
+        _netUploadProgress = 1.0;
+        _netShareCode = digits;
+        _netUploadedLinks = uploaded;
+        _netStatusText = 'Готово! Файлы доступны 60 минут.';
+      });
+      _addLog('Интернет-передача создана · код ${digits.substring(0, 3)} ${digits.substring(3)}');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _netUploading = false;
+        _netStatusText = '';
+        _netError = 'Не удалось отправить через интернет: ${e.toString().replaceFirst("Exception: ", "")}';
+      });
+    }
+  }
+
+  Future<void> _fetchInternetFilesByCode() async {
+    if (_netCheckingCode || _netDownloading) return;
+    final digits = _netCodeController.text.replaceAll(RegExp(r'[^0-9]'), '');
+    if (digits.length != 6) {
+      setState(() {
+        _netError = 'Введите 6-значный код (например: 482 915).';
+      });
+      return;
+    }
+    setState(() {
+      _netCheckingCode = true;
+      _netError = null;
+      _netIncomingFiles = [];
+    });
+
+    final topic = _internetTopicForCode(digits);
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 15);
+    try {
+      final uri = Uri.parse('https://ntfy.sh/$topic/json?poll=1&since=2h');
+      final req = await client.getUrl(uri);
+      req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
+      final resp = await req.close().timeout(const Duration(seconds: 20));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw Exception('Ошибка связи с сервером кода (HTTP ${resp.statusCode})');
+      }
+
+      Map<String, dynamic>? found;
+      for (final line in LineSplitter.split(body)) {
+        if (line.trim().isEmpty) continue;
+        try {
+          final row = jsonDecode(line);
+          if (row is Map && row['event'] == 'message' && row['message'] is String) {
+            final dec = _decryptInternetManifest(row['message'] as String, digits);
+            if (dec != null) found = dec;
+          }
+        } catch (_) {}
+      }
+
+      if (!mounted) return;
+      if (found == null || found['files'] is! List || (found['files'] as List).isEmpty) {
+        setState(() {
+          _netCheckingCode = false;
+          _netError = 'По коду ${digits.substring(0, 3)} ${digits.substring(3)} файлы не найдены (проверьте цифры или срок действия 60 мин).';
+        });
+        return;
+      }
+
+      final parsedFiles = (found['files'] as List)
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+
+      setState(() {
+        _netCheckingCode = false;
+        _netIncomingFiles = parsedFiles;
+        _netError = null;
+      });
+      _addLog('Найдены файлы по коду: ${parsedFiles.length} шт.');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _netCheckingCode = false;
+        _netError = 'Не удалось проверить код: ${e.toString().replaceFirst("Exception: ", "")}';
+      });
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _downloadInternetFiles(List<Map<String, dynamic>> files) async {
+    if (_netDownloading || files.isEmpty) return;
+    setState(() {
+      _netDownloading = true;
+      _netDownloadProgress = 0.0;
+      _netError = null;
+      _netDownloadLabel = 'Подготовка скачивания...';
+    });
+
+    final client = HttpClient();
+    client.connectionTimeout = const Duration(seconds: 25);
+    int savedCount = 0;
+    try {
+      final destDir = Directory(widget.downloadDirPath);
+      if (!await destDir.exists()) {
+        await destDir.create(recursive: true);
+      }
+
+      for (int i = 0; i < files.length; i++) {
+        final f = files[i];
+        final rawName = (f['name'] ?? 'file_${i + 1}').toString();
+        final safeName = _sanitizeUploadName(rawName);
+        final dlUrl = (f['dlUrl'] ?? '').toString().trim();
+        if (dlUrl.isEmpty) continue;
+
+        if (mounted) {
+          setState(() {
+            _netDownloadLabel = 'Скачивание (${i + 1}/${files.length}): $safeName';
+          });
+        }
+
+        final req = await client.getUrl(Uri.parse(dlUrl));
+        req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
+        final resp = await req.close().timeout(const Duration(minutes: 4));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw Exception('Файл «$safeName» недоступен (HTTP ${resp.statusCode})');
+        }
+
+        final totalLen = resp.contentLength > 0
+            ? resp.contentLength
+            : ((f['size'] as num?)?.toInt() ?? 0);
+        final outFile = File(_uniquePath(destDir.path, safeName));
+        final sink = outFile.openWrite();
+        int received = 0;
+        try {
+          await for (final chunk in resp) {
+            sink.add(chunk);
+            received += chunk.length;
+            if (mounted && totalLen > 0) {
+              final overall = (i + (received / totalLen).clamp(0.0, 1.0)) / files.length;
+              setState(() => _netDownloadProgress = overall.clamp(0.0, 1.0));
+            }
+          }
+          await sink.flush();
+        } finally {
+          await sink.close();
+        }
+
+        await NativeBridge.notifyMediaScanner([outFile.path]);
+        final now = DateTime.now();
+        final t =
+            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+        if (mounted) {
+          setState(() {
+            _uploadedAny = true;
+            _receivedFiles.insert(
+              0,
+              _WifiReceivedItem(
+                name: outFile.path.split('/').last,
+                folderLabel: 'Загрузки (Интернет)',
+                bytes: received,
+                timeStr: t,
+              ),
+            );
+          });
+        }
+        savedCount++;
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _netDownloading = false;
+        _netDownloadProgress = 1.0;
+        _netDownloadLabel = 'Сохранено в Загрузки: $savedCount шт.';
+      });
+      _addLog('Принято через интернет: $savedCount шт. → Загрузки');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Сохранено в Загрузки: $savedCount шт.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _netDownloading = false;
+        _netDownloadLabel = '';
+        _netError = 'Ошибка скачивания: ${e.toString().replaceFirst("Exception: ", "")}';
+      });
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Widget _buildInternetTab(bool isDark, Color cardColor) {
+    final codeFormatted = (_netShareCode != null && _netShareCode!.length == 6)
+        ? '${_netShareCode!.substring(0, 3)} ${_netShareCode!.substring(3)}'
+        : '';
+    final primaryPcLink = _netUploadedLinks.isNotEmpty
+        ? (_netUploadedLinks.first['dlUrl'] ?? '').toString()
+        : '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Блок 1: Отправить через интернет
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: const Color(0xFF7C3AED).withAlpha(120),
+              width: 1.2,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF7C3AED).withAlpha(32),
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                    child: const Icon(
+                      Icons.public_rounded,
+                      color: Color(0xFF7C3AED),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Отправить через интернет',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 15.5,
+                          ),
+                        ),
+                        Text(
+                          'Между разными сетями, операторами и городами',
+                          style: TextStyle(
+                            fontSize: 11.8,
+                            color: Color(0xFF7C3AED),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                _sharedFiles.isEmpty
+                    ? 'Чтобы отправить файлы, выберите их в Проводнике и нажмите «Передать». Либо примите файлы по 6-значному коду ниже.'
+                    : 'Выбрано для отправки: ${pluralize(_sharedFiles.length, 'файл', 'файла', 'файлов')} (до 95 МБ на файл). Регистрация не нужна — файлы автоматически удалятся через 60 мин.',
+                style: TextStyle(
+                  fontSize: 12.4,
+                  height: 1.38,
+                  color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+                ),
+              ),
+              if (_netUploading) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _netStatusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: _netUploadProgress > 0 ? _netUploadProgress : null,
+                    minHeight: 7,
+                    color: const Color(0xFF7C3AED),
+                  ),
+                ),
+              ],
+              if (_sharedFiles.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _netUploading ? null : _startInternetSendFlow,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF7C3AED),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    icon: const Icon(Icons.cloud_upload_rounded, size: 19),
+                    label: Text(
+                      _netShareCode == null
+                          ? 'Отправить и получить код (${_sharedFiles.length})'
+                          : 'Отправить заново и обновить код',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                  ),
+                ),
+              ],
+              if (codeFormatted.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF6D28D9), Color(0xFF2563EB)],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Column(
+                    children: [
+                      const Text(
+                        'Код для другого телефона (вкладка «Интернет»):',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.8,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: _netShareCode!));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Код передачи скопирован')),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(36),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: Colors.white.withAlpha(90)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                codeFormatted,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 26,
+                                  letterSpacing: 3,
+                                  fontWeight: FontWeight.w900,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Icon(Icons.copy_rounded, color: Colors.white, size: 18),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (primaryPcLink.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Или QR / ссылка для браузера ПК (в любой сети):',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.white, fontSize: 11.5),
+                        ),
+                        const SizedBox(height: 8),
+                        QrCodeWidget(data: primaryPcLink, size: 156),
+                        const SizedBox(height: 8),
+                        ..._netUploadedLinks.map((entry) {
+                          final url = (entry['dlUrl'] ?? '').toString();
+                          final name = (entry['name'] ?? '').toString();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: url));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('Ссылка на «$name» скопирована')),
+                                );
+                              },
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: Colors.white,
+                                side: BorderSide(color: Colors.white.withAlpha(110)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.link_rounded, size: 16),
+                              label: Text(
+                                'Скопировать ссылку: $name',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        // Блок 2: Принять по 6-значному коду
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            color: cardColor,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(
+              color: const Color(0xFF10B981).withAlpha(110),
+              width: 1.2,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Row(
+                children: [
+                  Icon(Icons.download_for_offline_rounded, color: Color(0xFF10B981), size: 22),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Принять файлы по коду',
+                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _netCodeController,
+                      keyboardType: TextInputType.number,
+                      maxLength: 7,
+                      decoration: InputDecoration(
+                        counterText: '',
+                        hintText: 'Код, напр. 482915',
+                        filled: true,
+                        fillColor: isDark ? const Color(0xFF111622) : const Color(0xFFF8FAFC),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 16,
+                        letterSpacing: 2,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: (_netCheckingCode || _netDownloading)
+                        ? null
+                        : _fetchInternetFilesByCode,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: _netCheckingCode
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Найти', style: TextStyle(fontWeight: FontWeight.w800)),
+                  ),
+                ],
+              ),
+              if (_netDownloading) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _netDownloadLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: LinearProgressIndicator(
+                    value: _netDownloadProgress > 0 ? _netDownloadProgress : null,
+                    minHeight: 7,
+                    color: const Color(0xFF10B981),
+                  ),
+                ),
+              ],
+              if (_netIncomingFiles.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _netDownloading
+                        ? null
+                        : () => _downloadInternetFiles(_netIncomingFiles),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                    ),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: Text(
+                      'Скачать все в Загрузки (${_netIncomingFiles.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ..._netIncomingFiles.map((f) {
+                  final name = (f['name'] ?? 'Файл').toString();
+                  final sz = (f['size'] as num?)?.toInt() ?? 0;
+                  return ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    leading: const Icon(Icons.insert_drive_file_rounded, color: Color(0xFF10B981)),
+                    title: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(formatBytes(sz)),
+                    trailing: TextButton(
+                      onPressed: _netDownloading
+                          ? null
+                          : () => _downloadInternetFiles([f]),
+                      child: const Text('Скачать'),
+                    ),
+                  );
+                }),
+              ],
+              if (_netError != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(11),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF43F5E).withAlpha(isDark ? 34 : 22),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: const Color(0xFFF43F5E).withAlpha(110)),
+                  ),
+                  child: Text(
+                    _netError!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDark ? const Color(0xFFFDA4AF) : const Color(0xFF9F1239),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _detectManualHotspotAndStart({bool showNotFoundError = true}) async {
@@ -16670,6 +22000,9 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _starting = true;
       _error = null;
     });
+    if (_deviceToken.isEmpty) {
+      await _ensureDeviceIdentity();
+    }
     await _server?.close(force: true);
     _server = null;
 
@@ -16691,19 +22024,19 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     try {
       HttpServer srv;
       try {
-        srv = await HttpServer.bind(InternetAddress.anyIPv4, 8080, shared: true);
+        srv = await HttpServer.bind(InternetAddress.anyIPv4, _devicePort, shared: true);
       } catch (_) {
         srv = await HttpServer.bind(InternetAddress.anyIPv4, 0, shared: true);
       }
       _server = srv;
-      final url = 'http://$ip:${srv.port}';
+      final url = 'http://$ip:${srv.port}/s/$_deviceToken/';
       srv.listen(_handleRequest);
       if (!mounted) return;
       setState(() {
         _serverUrl = url;
         _starting = false;
       });
-      _addLog(useHotspot ? 'Сервер точки доступа: $url' : 'Сервер запущен: $url');
+      _addLog(useHotspot ? 'Личный сервер точки доступа: $url' : 'Личный сервер запущен: $url');
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -16711,6 +22044,51 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _error = 'Не удалось запустить сервер обмена: $e';
       });
     }
+  }
+
+  String _extractCookie(HttpRequest req, String name) {
+    try {
+      for (final c in req.cookies) {
+        if (c.name == name) return c.value;
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  bool _isRequestAuthorized(HttpRequest req) {
+    final tok = _deviceToken;
+    if (tok.isEmpty) return false;
+    final path = req.uri.path;
+    if (path == '/s/$tok' || path == '/s/$tok/') return true;
+    if (req.uri.queryParameters['k'] == tok) return true;
+    if (req.headers.value('x-provodnik-key') == tok) return true;
+    if (_extractCookie(req, 'provodnik_k') == tok) return true;
+    return false;
+  }
+
+  Future<void> _sendUnauthorized(HttpRequest req) async {
+    final remote = req.connectionInfo?.remoteAddress.address ?? 'неизвестно';
+    final path = req.uri.path;
+    if (path != '/favicon.ico') {
+      _addLog('Заблокирован чужой доступ ($remote)');
+    }
+    req.response.statusCode = HttpStatus.forbidden;
+    final isApi = path == '/folders' ||
+        path == '/upload-status' ||
+        path == '/client-confirm' ||
+        path == '/upload' ||
+        path.startsWith('/download/');
+    if (isApi) {
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode({
+        'ok': false,
+        'error': 'Доступ запрещён. Откройте личную ссылку или QR-код из приложения Проводник.',
+      }));
+    } else {
+      req.response.headers.contentType = ContentType.html;
+      req.response.write('''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ ограничен</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1120;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:24px}.box{max-width:420px;background:#161d2f;border:1px solid #334155;border-radius:20px;padding:26px;text-align:center}h1{font-size:19px;margin:0 0 10px;color:#fb7185}p{font-size:14px;line-height:1.5;color:#cbd5e1;margin:0}</style></head><body><div class="box"><h1>Доступ ограничен</h1><p>Этот сервер «Проводника» защищён персональным ключом устройства. Отсканируйте QR-код или откройте полную личную ссылку с экрана телефона.</p></div></body></html>''');
+    }
+    await req.response.close();
   }
 
   Future<void> _handleRequest(HttpRequest req) async {
@@ -16726,7 +22104,30 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         return;
       }
 
+      if (req.method == 'GET' &&
+          (path == '/s/$_deviceToken' || path == '/s/$_deviceToken/')) {
+        req.response.headers.add(
+          'Set-Cookie',
+          'provodnik_k=$_deviceToken; Path=/; HttpOnly; SameSite=Strict',
+        );
+        final html = _buildWebPageHtml();
+        req.response.statusCode = HttpStatus.ok;
+        req.response.headers.contentType = ContentType.html;
+        req.response.write(html);
+        await req.response.close();
+        return;
+      }
+
+      if (!_isRequestAuthorized(req)) {
+        await _sendUnauthorized(req);
+        return;
+      }
+
       if (req.method == 'GET' && path == '/') {
+        req.response.headers.add(
+          'Set-Cookie',
+          'provodnik_k=$_deviceToken; Path=/; HttpOnly; SameSite=Strict',
+        );
         final html = _buildWebPageHtml();
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.html;
@@ -17408,6 +22809,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
 const shared = __FILES_JSON__;
 const folders = __FOLDERS_JSON__;
 const defaultTheme = '__DEFAULT_THEME__';
+const ACCESS_KEY = '__ACCESS_KEY__';
 let selectedRelPath = folders.length ? folders[0].relPath : 'Download';
 let totalAccepted = 0;
 let uploadSeq = 0;
@@ -17512,8 +22914,9 @@ const sharedControls = [];
 
 async function notifyPhoneConfirm(idx, action) {
   try {
-    await fetch('/client-confirm?idx=' + encodeURIComponent(idx) + '&action=' + encodeURIComponent(action), {
+    await fetch('/client-confirm?idx=' + encodeURIComponent(idx) + '&action=' + encodeURIComponent(action) + '&k=' + encodeURIComponent(ACCESS_KEY), {
       method: 'POST',
+      headers: { 'X-Provodnik-Key': ACCESS_KEY },
       cache: 'no-store'
     });
   } catch (_) {}
@@ -17553,7 +22956,10 @@ async function downloadFileItem(ctrl) {
 
   try {
     if (pcDirHandle) {
-      const res = await fetch('/download/' + f.idx, { cache: 'no-store' });
+      const res = await fetch('/download/' + f.idx + '?k=' + encodeURIComponent(ACCESS_KEY), {
+        headers: { 'X-Provodnik-Key': ACCESS_KEY },
+        cache: 'no-store'
+      });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const total = Number(res.headers.get('Content-Length') || f.bytes || 0);
       const fileHandle = await pcDirHandle.getFileHandle(f.name, { create: true });
@@ -17585,7 +22991,7 @@ async function downloadFileItem(ctrl) {
     } else {
       // Прямое скачивание файла браузером без JS Blob-конвертации — 100% сохраняет исходное имя и формат
       const a = document.createElement('a');
-      a.href = '/download/' + f.idx;
+      a.href = '/download/' + f.idx + '?k=' + encodeURIComponent(ACCESS_KEY);
       a.download = f.name;
       document.body.appendChild(a);
       a.click();
@@ -17775,7 +23181,10 @@ function ensureStatusPolling() {
       return;
     }
     try {
-      const res = await fetch('/upload-status', { cache: 'no-store' });
+      const res = await fetch('/upload-status?k=' + encodeURIComponent(ACCESS_KEY), {
+        headers: { 'X-Provodnik-Key': ACCESS_KEY },
+        cache: 'no-store'
+      });
       if (!res.ok) return;
       const data = await res.json();
       const map = (data && data.statuses) ? data.statuses : {};
@@ -17894,9 +23303,11 @@ function uploadSingleFile(file, targetDir, onProgress) {
     const xhr = new XMLHttpRequest();
     const url = '/upload?name=' + encodeURIComponent(file.name) +
       '&dir=' + encodeURIComponent(targetDir) +
-      '&mime=' + encodeURIComponent(file.type || '');
+      '&mime=' + encodeURIComponent(file.type || '') +
+      '&k=' + encodeURIComponent(ACCESS_KEY);
     xhr.open('POST', url, true);
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.setRequestHeader('X-Provodnik-Key', ACCESS_KEY);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && e.total > 0) {
         onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
@@ -17922,7 +23333,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
     return template
         .replaceFirst('__FILES_JSON__', filesJson)
         .replaceFirst('__FOLDERS_JSON__', foldersJson)
-        .replaceFirst('__DEFAULT_THEME__', defaultTheme);
+        .replaceFirst('__DEFAULT_THEME__', defaultTheme)
+        .replaceFirst('__ACCESS_KEY__', _deviceToken);
   }
 
   Widget _buildSharedClientBadge(int idx) {
@@ -18004,6 +23416,11 @@ function uploadSingleFile(file, targetDir, onProgress) {
           ),
           actions: [
             IconButton(
+              onPressed: _regenerateDeviceToken,
+              icon: const Icon(Icons.vpn_key_rounded),
+              tooltip: 'Сменить личную ссылку и QR',
+            ),
+            IconButton(
               onPressed: () {
                 if (_hotspotMode && !_hotspotActive) {
                   _detectManualHotspotAndStart(showNotFoundError: true);
@@ -18023,7 +23440,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
             ),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
             children: [
-              // Переключатель режима: «Одна сеть Wi-Fi» vs «Точка доступа (офлайн без интернета)»
+              // Переключатель режима: «Wi-Fi» | «Точка доступа» | «Интернет»
               Container(
                 padding: const EdgeInsets.all(4),
                 margin: const EdgeInsets.only(bottom: 14),
@@ -18038,12 +23455,12 @@ function uploadSingleFile(file, targetDir, onProgress) {
                   children: [
                     Expanded(
                       child: GestureDetector(
-                        onTap: () => _switchTransferMode(false),
+                        onTap: () => _switchTransferMode(0),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                           decoration: BoxDecoration(
-                            color: !_hotspotMode
+                            color: _transferMode == 0
                                 ? const Color(0xFF4F46E5)
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
@@ -18053,21 +23470,21 @@ function uploadSingleFile(file, targetDir, onProgress) {
                             children: [
                               Icon(
                                 Icons.wifi_rounded,
-                                size: 17,
-                                color: !_hotspotMode
+                                size: 15,
+                                color: _transferMode == 0
                                     ? Colors.white
                                     : (isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'Одна сеть Wi-Fi',
+                                  'Wi-Fi',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 12.8,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w800,
-                                    color: !_hotspotMode
+                                    color: _transferMode == 0
                                         ? Colors.white
                                         : (isDark ? Colors.grey.shade300 : Colors.grey.shade800),
                                   ),
@@ -18078,15 +23495,15 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(width: 3),
                     Expanded(
                       child: GestureDetector(
-                        onTap: () => _switchTransferMode(true),
+                        onTap: () => _switchTransferMode(1),
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 180),
-                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
                           decoration: BoxDecoration(
-                            color: _hotspotMode
+                            color: _transferMode == 1
                                 ? const Color(0xFF0D9488)
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(12),
@@ -18096,21 +23513,64 @@ function uploadSingleFile(file, targetDir, onProgress) {
                             children: [
                               Icon(
                                 Icons.wifi_tethering_rounded,
-                                size: 17,
-                                color: _hotspotMode
+                                size: 15,
+                                color: _transferMode == 1
                                     ? Colors.white
                                     : (isDark ? Colors.grey.shade400 : Colors.grey.shade700),
                               ),
-                              const SizedBox(width: 6),
+                              const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'Точка доступа',
+                                  'Точка',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontSize: 12.8,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w800,
-                                    color: _hotspotMode
+                                    color: _transferMode == 1
+                                        ? Colors.white
+                                        : (isDark ? Colors.grey.shade300 : Colors.grey.shade800),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    Expanded(
+                      child: GestureDetector(
+                        onTap: () => _switchTransferMode(2),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: _transferMode == 2
+                                ? const Color(0xFF7C3AED)
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.public_rounded,
+                                size: 15,
+                                color: _transferMode == 2
+                                    ? Colors.white
+                                    : (isDark ? Colors.grey.shade400 : Colors.grey.shade700),
+                              ),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  'Интернет',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    color: _transferMode == 2
                                         ? Colors.white
                                         : (isDark ? Colors.grey.shade300 : Colors.grey.shade800),
                                   ),
@@ -18124,6 +23584,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                   ],
                 ),
               ),
+              if (_internetMode) _buildInternetTab(isDark, cardColor),
               if (_pendingUploads.isNotEmpty) ...[
                 Container(
                   padding: const EdgeInsets.all(16),
@@ -18310,7 +23771,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                       color: cardColor,
                       borderRadius: BorderRadius.circular(24),
                       border: Border.all(
-                        color: const Color(0xFF0D9488).withAlpha(110),
+                        color: const Color(0xFF0D9488).withAlpha(120),
                         width: 1.2,
                       ),
                     ),
@@ -18338,7 +23799,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Офлайн-точка доступа',
+                                    'Постоянная точка доступа',
                                     style: TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 16,
@@ -18346,7 +23807,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   ),
                                   SizedBox(height: 2),
                                   Text(
-                                    'Без роутера, интернета и серверов',
+                                    'Свой постоянный пароль — не меняется при выходе',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Color(0xFF0D9488),
@@ -18360,70 +23821,38 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         ),
                         const SizedBox(height: 12),
                         Text(
-                          'Телефон создаст прямую Wi-Fi сеть. Подключите к ней компьютер (Windows / Mac / Linux) или другой смартфон и откройте адрес обмена в браузере — файлы пойдут напрямую на максимальной скорости.',
+                          'Настройте имя сети и простой пароль 1 раз в системных настройках телефона — Android больше не будет их менять, а ПК и другой телефон подключатся автоматически. Стандарт Wi-Fi WPA2 требует от 8 символов (например 12345678), либо «Без пароля» — доступ к файлам всё равно защищён личным ключом ниже.',
                           style: TextStyle(
-                            fontSize: 12.8,
+                            fontSize: 12.6,
                             height: 1.4,
                             color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
                           ),
                         ),
                         const SizedBox(height: 14),
-                        SizedBox(
-                          width: double.infinity,
-                          child: FilledButton.icon(
-                            onPressed: _hotspotStarting ? null : _startLocalHotspotFlow,
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF0D9488),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 13),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            icon: _hotspotStarting
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2.2,
-                                      color: Colors.white,
-                                    ),
-                                  )
-                                : const Icon(Icons.bolt_rounded, size: 20),
-                            label: Text(
-                              _hotspotStarting
-                                  ? 'Запуск точки доступа...'
-                                  : 'Запустить точку доступа',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
                         Row(
                           children: [
                             Expanded(
-                              child: OutlinedButton.icon(
+                              child: FilledButton.icon(
                                 onPressed: () => NativeBridge.openHotspotSettings(),
-                                style: OutlinedButton.styleFrom(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0D9488),
+                                  foregroundColor: Colors.white,
                                   padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                    horizontal: 8,
+                                    vertical: 12,
+                                    horizontal: 10,
                                   ),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
-                                icon: const Icon(Icons.settings_rounded, size: 17),
+                                icon: const Icon(Icons.settings_rounded, size: 18),
                                 label: const Text(
-                                  'Настройки',
+                                  'Настройки точки',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
                                   ),
                                 ),
                               ),
@@ -18435,26 +23864,97 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                     _detectManualHotspotAndStart(showNotFoundError: true),
                                 style: OutlinedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(
-                                    vertical: 10,
-                                    horizontal: 8,
+                                    vertical: 12,
+                                    horizontal: 10,
                                   ),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                    borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
-                                icon: const Icon(Icons.radar_rounded, size: 17),
+                                icon: const Icon(Icons.radar_rounded, size: 18),
                                 label: const Text(
                                   'Я уже включил',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 13,
                                   ),
                                 ),
                               ),
                             ),
                           ],
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _showEditSavedHotspotDialog,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 9,
+                                horizontal: 10,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.bookmark_border_rounded, size: 17),
+                            label: Text(
+                              _savedHotspotSsid.isEmpty
+                                  ? 'Запомнить имя/пароль для QR-входа'
+                                  : 'Сохранённая сеть: $_savedHotspotSsid (изменить)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.2,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Divider(
+                          height: 1,
+                          color: Colors.grey.withAlpha(isDark ? 40 : 50),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Или быстрый одноразовый запуск в 1 клик (Android сам выдаст временный случайный пароль на одну сессию):',
+                          style: TextStyle(
+                            fontSize: 11.8,
+                            height: 1.35,
+                            color: Colors.grey.shade500,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: _hotspotStarting ? null : _startLocalHotspotFlow,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                            ),
+                            icon: _hotspotStarting
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.bolt_rounded, size: 18),
+                            label: Text(
+                              _hotspotStarting
+                                  ? 'Запуск временной точки...'
+                                  : 'Быстрая временная точка (1 клик)',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
                         ),
                         if (_hotspotError != null) ...[
                           const SizedBox(height: 12),
@@ -18484,7 +23984,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                     ),
                   ),
                 ] else if (_hotspotActive) ...[
-                  // Шаг 1: Имя сети и пароль созданной точки доступа (для ПК и второго телефона)
+                  // Шаг 1: Имя сети и пароль созданной временной точки доступа (для ПК и второго телефона)
                   Container(
                     padding: const EdgeInsets.all(16),
                     margin: const EdgeInsets.only(bottom: 14),
@@ -18527,7 +24027,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                     ),
                                   ),
                                   Text(
-                                    'Точка доступа активна (интернет не требуется)',
+                                    'Временная точка доступа активна (пароль выдал Android)',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: Color(0xFF0D9488),
@@ -18728,55 +24228,159 @@ function uploadSingleFile(file, targetDir, onProgress) {
                   ),
                 ] else if (_manualHotspotDetected) ...[
                   Container(
-                    padding: const EdgeInsets.all(14),
+                    padding: const EdgeInsets.all(15),
                     margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
                       color: cardColor,
-                      borderRadius: BorderRadius.circular(18),
+                      borderRadius: BorderRadius.circular(20),
                       border: Border.all(
-                        color: const Color(0xFF10B981).withAlpha(130),
+                        color: const Color(0xFF10B981).withAlpha(140),
                       ),
                     ),
-                    child: Row(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Icon(
-                          Icons.wifi_tethering_rounded,
-                          color: Color(0xFF10B981),
-                          size: 22,
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.wifi_tethering_rounded,
+                              color: Color(0xFF10B981),
+                              size: 22,
+                            ),
+                            const SizedBox(width: 10),
+                            const Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Постоянная точка доступа активна',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 13.8,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Имя и пароль не меняются — ПК подключится сам',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Colors.grey,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              onPressed: () => NativeBridge.openHotspotSettings(),
+                              icon: const Icon(Icons.settings_rounded, size: 19),
+                              tooltip: 'Настройки точки доступа',
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 10),
-                        const Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Системная точка доступа активна',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13.5,
-                                ),
+                        if (_savedHotspotSsid.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 11,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF111622)
+                                  : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: Colors.grey.withAlpha(isDark ? 36 : 45),
                               ),
-                              Text(
-                                'Подключите ПК или другой телефон к вашей точке доступа и откройте ссылку ниже',
-                                style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: Colors.grey,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Wi-Fi: $_savedHotspotSsid  •  ${_savedHotspotPass.isEmpty ? "Без пароля" : _savedHotspotPass}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w800,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
                                 ),
-                              ),
-                            ],
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: _showEditSavedHotspotDialog,
+                                  icon: const Icon(Icons.edit_rounded, size: 16),
+                                  tooltip: 'Изменить сохранённые данные',
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          onPressed: () => NativeBridge.openHotspotSettings(),
-                          icon: const Icon(Icons.settings_rounded, size: 19),
-                          tooltip: 'Настройки точки доступа',
-                        ),
+                          if (_showSavedHotspotQr) ...[
+                            const SizedBox(height: 10),
+                            Center(
+                              child: QrCodeWidget(
+                                data: _buildWifiJoinQrPayload(
+                                  _savedHotspotSsid,
+                                  _savedHotspotPass,
+                                ),
+                                size: 160,
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: () => setState(
+                                () => _showSavedHotspotQr = !_showSavedHotspotQr,
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                              label: Text(
+                                _showSavedHotspotQr
+                                    ? 'Скрыть QR подключения к Wi-Fi'
+                                    : 'Показать QR подключения к Wi-Fi',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            child: OutlinedButton.icon(
+                              onPressed: _showEditSavedHotspotDialog,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                              label: const Text(
+                                'Сохранить имя/пароль для QR-входа',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.2,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
                 ],
               ],
-              if (!_hotspotMode || _hotspotActive || _manualHotspotDetected)
+              if (!_internetMode && (!_hotspotMode || _hotspotActive || _manualHotspotDetected))
                 Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
@@ -18813,37 +24417,52 @@ function uploadSingleFile(file, targetDir, onProgress) {
                           label: const Text('Повторить'),
                         ),
                       ] else if (_serverUrl != null) ...[
-                        if (_hotspotMode) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            margin: const EdgeInsets.only(bottom: 10),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withAlpha(36),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: const Text(
-                              'Шаг 2 · Откройте на ПК или телефоне',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
                           ),
-                        ],
+                          margin: const EdgeInsets.only(bottom: 10),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withAlpha(34),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.bookmark_added_rounded,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  _hotspotMode
+                                      ? 'Шаг 2 · Постоянный адрес этого телефона'
+                                      : 'Постоянный адрес для закладок браузера',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                         QrCodeWidget(data: _serverUrl!, size: 196),
                         const SizedBox(height: 14),
                         Text(
                           _hotspotMode
-                              ? 'Введите этот адрес в браузере ПК (или отсканируйте QR):'
-                              : 'Отсканируйте QR или откройте в браузере ПК:',
+                              ? 'Введите этот постоянный адрес в браузере ПК (или отсканируйте QR):'
+                              : 'Сохраните этот адрес в закладки ПК — он остаётся неизменным при перезапуске:',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 12.5,
+                            fontSize: 12.4,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
@@ -18853,7 +24472,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                             Clipboard.setData(ClipboardData(text: _serverUrl!));
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
-                                content: Text('Ссылка скопирована в буфер обмена'),
+                                content: Text('Постоянная ссылка скопирована в буфер обмена'),
                               ),
                             );
                           },
@@ -18870,13 +24489,17 @@ function uploadSingleFile(file, targetDir, onProgress) {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text(
-                                  _serverUrl!,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w900,
-                                    fontFamily: 'monospace',
+                                Flexible(
+                                  child: Text(
+                                    _serverUrl!,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w900,
+                                      fontFamily: 'monospace',
+                                    ),
                                   ),
                                 ),
                                 const SizedBox(width: 8),
@@ -18890,14 +24513,74 @@ function uploadSingleFile(file, targetDir, onProgress) {
                           ),
                         ),
                         const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withAlpha(42),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                'Порт $_devicePort • Ключ: $_deviceToken',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11.2,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: _regenerateDeviceToken,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withAlpha(46),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: Colors.white.withAlpha(110)),
+                                ),
+                                child: const Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.vpn_key_rounded,
+                                      color: Colors.white,
+                                      size: 13,
+                                    ),
+                                    SizedBox(width: 5),
+                                    Text(
+                                      'Сменить адрес и ключ',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
                         Text(
                           _hotspotMode
-                              ? 'Работает без интернета, роутера и серверов — подходит для ПК, ноутбука и второго телефона.\nВсе входящие и исходящие файлы подтверждаются получателем.'
-                              : 'Оба устройства должны быть в одной сети Wi-Fi.\nВсе входящие и исходящие файлы подтверждаются получателем.',
+                              ? 'Адрес и ключ закреплены за этим устройством и не меняются при закрытии. Без этой ссылки посторонние получают отказ (403).'
+                              : 'Адрес и ключ закреплены за этим устройством и сохраняются после перезапуска. Нажмите «Сменить адрес и ключ», чтобы отозвать старую ссылку.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: Colors.white.withAlpha(220),
-                            fontSize: 11.5,
+                            fontSize: 11.4,
                           ),
                         ),
                       ],
