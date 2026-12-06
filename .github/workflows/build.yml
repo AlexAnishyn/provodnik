@@ -287,7 +287,10 @@ jobs:
               import android.graphics.Canvas
               import android.graphics.Color
               import android.graphics.Matrix
+              import android.graphics.Paint
+              import android.graphics.RectF
               import android.graphics.SurfaceTexture
+              import android.graphics.Typeface
               import android.graphics.pdf.PdfRenderer
               import android.hardware.biometrics.BiometricManager
               import android.hardware.biometrics.BiometricPrompt
@@ -350,9 +353,11 @@ jobs:
               import java.util.ArrayList
               import java.util.Locale
               import java.util.concurrent.Callable
+              import java.util.concurrent.ConcurrentHashMap
               import java.util.concurrent.Executors
               import java.util.concurrent.TimeUnit
               import java.util.concurrent.atomic.AtomicBoolean
+              import java.util.concurrent.atomic.AtomicInteger
               import java.util.zip.ZipEntry
               import java.util.zip.ZipFile
               import java.util.zip.ZipInputStream
@@ -363,13 +368,15 @@ jobs:
               class MainActivity : FlutterActivity() {
                   private val CHANNEL = "com.provodnik.app/native"
                   private val VIDEO_VIEW_TYPE = "com.provodnik.app/video_player"
-                  private val thumbExecutor = Executors.newFixedThreadPool(3)
+                  private val thumbExecutor = Executors.newFixedThreadPool(4)
                   private val hashExecutor = Executors.newFixedThreadPool(2)
                   private val ioExecutor = Executors.newFixedThreadPool(2)
                   private val treemapExecutor = Executors.newFixedThreadPool(4)
                   private val audioExecutor = Executors.newSingleThreadExecutor()
                   private val pdfExecutor = Executors.newSingleThreadExecutor()
-                  private val visionExecutor = Executors.newSingleThreadExecutor()
+                  private val visionExecutor = Executors.newFixedThreadPool(2)
+                  private val visionWorkerPool = Executors.newFixedThreadPool(4)
+                  private val visionGeneration = AtomicInteger(0)
 
                   private var nativeChannel: MethodChannel? = null
                   @Volatile private var pendingExternalPayload: Map<String, Any>? = null
@@ -943,18 +950,25 @@ jobs:
                                   result.success(true)
                               }
 
+                              "cancelVisionAnalysis" -> {
+                                  visionGeneration.incrementAndGet()
+                                  result.success(true)
+                              }
+
                               "analyzeImagesBatch" -> {
                                   val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  val startGen = visionGeneration.get()
                                   visionExecutor.execute {
-                                      val res = analyzeImagesBatchInternal(paths)
+                                      val res = analyzeImagesBatchInternal(paths, startGen)
                                       runOnUiThread { result.success(res) }
                                   }
                               }
 
                               "analyzeVideosBatch" -> {
                                   val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  val startGen = visionGeneration.get()
                                   visionExecutor.execute {
-                                      val res = analyzeVideosBatchInternal(paths)
+                                      val res = analyzeVideosBatchInternal(paths, startGen)
                                       runOnUiThread { result.success(res) }
                                   }
                               }
@@ -1271,8 +1285,9 @@ jobs:
                       return BitmapFactory.decodeFile(path, opts)
                   }
 
-                  private fun analyzeImagesBatchInternal(paths: List<String>): Map<String, Map<String, Any>> {
-                      val out = HashMap<String, Map<String, Any>>()
+                  private fun analyzeImagesBatchInternal(paths: List<String>, startGen: Int): Map<String, Map<String, Any>> {
+                      val out = ConcurrentHashMap<String, Map<String, Any>>()
+                      if (visionGeneration.get() != startGen) return out
                       try {
                           ensureVisionClients()
                       } catch (_: Throwable) {
@@ -1280,38 +1295,55 @@ jobs:
                       }
                       val detector = mlFaceDetector ?: return out
                       val labeler = mlImageLabeler ?: return out
-                      for (path in paths) {
-                          var bmp: Bitmap? = null
-                          try {
-                              bmp = decodeScaledBitmapForVision(path, 640) ?: continue
-                              val image = InputImage.fromBitmap(bmp, 0)
-                              val faces = try {
-                                  Tasks.await(detector.process(image), 8, TimeUnit.SECONDS).size
+                      val tasks = paths.map { path ->
+                          Callable {
+                              if (visionGeneration.get() != startGen) return@Callable Unit
+                              var bmp: Bitmap? = null
+                              try {
+                                  bmp = decodeScaledBitmapForVision(path, 256) ?: return@Callable Unit
+                                  if (visionGeneration.get() != startGen) return@Callable Unit
+                                  val image = InputImage.fromBitmap(bmp, 0)
+                                  val faceTask = detector.process(image)
+                                  val labelTask = labeler.process(image)
+                                  val faces = try {
+                                      Tasks.await(faceTask, 4, TimeUnit.SECONDS).size
+                                  } catch (_: Throwable) {
+                                      0
+                                  }
+                                  val labels = try {
+                                      Tasks.await(labelTask, 4, TimeUnit.SECONDS)
+                                          .sortedByDescending { it.confidence }
+                                          .take(8)
+                                          .map { it.text }
+                                  } catch (_: Throwable) {
+                                      emptyList<String>()
+                                  }
+                                  if (visionGeneration.get() == startGen) {
+                                      out[path] = mapOf(
+                                          "faces" to faces,
+                                          "labels" to labels
+                                      )
+                                  }
                               } catch (_: Throwable) {
-                                  0
+                              } finally {
+                                  try { bmp?.recycle() } catch (_: Exception) {}
                               }
-                              val labels = try {
-                                  Tasks.await(labeler.process(image), 8, TimeUnit.SECONDS)
-                                      .sortedByDescending { it.confidence }
-                                      .take(8)
-                                      .map { it.text }
-                              } catch (_: Throwable) {
-                                  emptyList<String>()
-                              }
-                              out[path] = mapOf(
-                                  "faces" to faces,
-                                  "labels" to labels
-                              )
-                          } catch (_: Throwable) {
-                          } finally {
-                              try { bmp?.recycle() } catch (_: Exception) {}
+                              Unit
                           }
                       }
-                      return out
+                      try {
+                          val futures = visionWorkerPool.invokeAll(tasks)
+                          for (f in futures) {
+                              if (visionGeneration.get() != startGen) break
+                              try { f.get(5, TimeUnit.SECONDS) } catch (_: Throwable) {}
+                          }
+                      } catch (_: Throwable) {}
+                      return HashMap(out)
                   }
 
-                  private fun analyzeVideosBatchInternal(paths: List<String>): Map<String, Map<String, Any>> {
-                      val out = HashMap<String, Map<String, Any>>()
+                  private fun analyzeVideosBatchInternal(paths: List<String>, startGen: Int): Map<String, Map<String, Any>> {
+                      val out = ConcurrentHashMap<String, Map<String, Any>>()
+                      if (visionGeneration.get() != startGen) return out
                       try {
                           ensureVisionClients()
                       } catch (_: Throwable) {
@@ -1319,71 +1351,92 @@ jobs:
                       }
                       val detector = mlFaceDetector ?: return out
                       val labeler = mlImageLabeler ?: return out
-                      for (path in paths) {
-                          val retriever = MediaMetadataRetriever()
-                          try {
-                              retriever.setDataSource(path)
-                              val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                              val timesUs = if (durMs > 2500L) {
-                                  listOf((durMs * 150L), (durMs * 500L), (durMs * 820L))
-                              } else {
-                                  listOf(0L)
-                              }
-                              var maxFaces = 0
-                              val labelScores = HashMap<String, Float>()
-                              for (tUs in timesUs) {
-                                  var frame: Bitmap? = null
-                                  var scaled: Bitmap? = null
+                      val tasks = paths.map { path ->
+                          Callable {
+                              if (visionGeneration.get() != startGen) return@Callable Unit
+                              val retriever = MediaMetadataRetriever()
+                              var frame: Bitmap? = null
+                              var scaled: Bitmap? = null
+                              try {
                                   try {
-                                      frame = retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                      if (frame == null) continue
-                                      val maxSide = maxOf(frame.width, frame.height)
-                                      scaled = if (maxSide > 512) {
-                                          val ratio = 512f / maxSide.toFloat()
-                                          Bitmap.createScaledBitmap(
-                                              frame,
-                                              (frame.width * ratio).toInt().coerceAtLeast(1),
-                                              (frame.height * ratio).toInt().coerceAtLeast(1),
-                                              true
-                                          )
-                                      } else {
-                                          frame
+                                      retriever.setDataSource(path)
+                                  } catch (_: Exception) {
+                                      FileInputStream(File(path)).use { fis ->
+                                          retriever.setDataSource(fis.fd)
                                       }
-                                      val img = InputImage.fromBitmap(scaled, 0)
-                                      val fCount = try {
-                                          Tasks.await(detector.process(img), 6, TimeUnit.SECONDS).size
-                                      } catch (_: Throwable) { 0 }
-                                      if (fCount > maxFaces) maxFaces = fCount
-                                      val lbs = try {
-                                          Tasks.await(labeler.process(img), 6, TimeUnit.SECONDS)
-                                      } catch (_: Throwable) { emptyList() }
-                                      for (lb in lbs) {
-                                          val prev = labelScores[lb.text] ?: 0f
-                                          if (lb.confidence > prev) labelScores[lb.text] = lb.confidence
-                                      }
-                                  } catch (_: Throwable) {
-                                  } finally {
-                                      if (scaled != null && scaled !== frame) {
-                                          try { scaled.recycle() } catch (_: Exception) {}
-                                      }
-                                      try { frame?.recycle() } catch (_: Exception) {}
                                   }
+                                  if (visionGeneration.get() != startGen) return@Callable Unit
+                                  val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                  val targetUs = if (durMs > 1500L) (durMs * 250L) else 0L
+                                  frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                      retriever.getScaledFrameAtTime(
+                                          targetUs,
+                                          MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                          256,
+                                          256
+                                      ) ?: retriever.getScaledFrameAtTime(
+                                          0L,
+                                          MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                          256,
+                                          256
+                                      )
+                                  } else {
+                                      retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                          ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                  }
+                                  val rawFrame = frame
+                                  if (rawFrame == null || visionGeneration.get() != startGen) return@Callable Unit
+                                  val maxSide = maxOf(rawFrame.width, rawFrame.height)
+                                  val readyBmp = if (maxSide > 256) {
+                                      val ratio = 256f / maxSide.toFloat()
+                                      Bitmap.createScaledBitmap(
+                                          rawFrame,
+                                          (rawFrame.width * ratio).toInt().coerceAtLeast(1),
+                                          (rawFrame.height * ratio).toInt().coerceAtLeast(1),
+                                          true
+                                      )
+                                  } else {
+                                      rawFrame
+                                  }
+                                  scaled = readyBmp
+                                  val img = InputImage.fromBitmap(readyBmp, 0)
+                                  val faceTask = detector.process(img)
+                                  val labelTask = labeler.process(img)
+                                  val fCount = try {
+                                      Tasks.await(faceTask, 4, TimeUnit.SECONDS).size
+                                  } catch (_: Throwable) { 0 }
+                                  val topLabels = try {
+                                      Tasks.await(labelTask, 4, TimeUnit.SECONDS)
+                                          .sortedByDescending { it.confidence }
+                                          .take(8)
+                                          .map { it.text }
+                                  } catch (_: Throwable) { emptyList<String>() }
+                                  if (visionGeneration.get() == startGen) {
+                                      out[path] = mapOf(
+                                          "faces" to fCount,
+                                          "labels" to topLabels,
+                                          "durationMs" to durMs
+                                      )
+                                  }
+                              } catch (_: Throwable) {
+                              } finally {
+                                  if (scaled != null && scaled !== frame) {
+                                      try { scaled.recycle() } catch (_: Exception) {}
+                                  }
+                                  try { frame?.recycle() } catch (_: Exception) {}
+                                  try { retriever.release() } catch (_: Exception) {}
                               }
-                              val topLabels = labelScores.entries
-                                  .sortedByDescending { it.value }
-                                  .take(10)
-                                  .map { it.key }
-                              out[path] = mapOf(
-                                  "faces" to maxFaces,
-                                  "labels" to topLabels,
-                                  "durationMs" to durMs
-                              )
-                          } catch (_: Throwable) {
-                          } finally {
-                              try { retriever.release() } catch (_: Exception) {}
+                              Unit
                           }
                       }
-                      return out
+                      try {
+                          val futures = visionWorkerPool.invokeAll(tasks)
+                          for (f in futures) {
+                              if (visionGeneration.get() != startGen) break
+                              try { f.get(6, TimeUnit.SECONDS) } catch (_: Throwable) {}
+                          }
+                      } catch (_: Throwable) {}
+                      return HashMap(out)
                   }
 
                   private fun extractDocumentSnippetsBatchInternal(paths: List<String>): Map<String, String> {
@@ -3106,8 +3159,29 @@ jobs:
                               "video" -> {
                                   val retriever = MediaMetadataRetriever()
                                   try {
-                                      retriever.setDataSource(path)
-                                      val frame = retriever.getFrameAtTime(1_000_000L) ?: retriever.getFrameAtTime(0L)
+                                      try {
+                                          retriever.setDataSource(path)
+                                      } catch (_: Exception) {
+                                          FileInputStream(file).use { fis ->
+                                              retriever.setDataSource(fis.fd)
+                                          }
+                                      }
+                                      val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                          retriever.getScaledFrameAtTime(
+                                              1_000_000L,
+                                              MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                              maxSize,
+                                              maxSize
+                                          ) ?: retriever.getScaledFrameAtTime(
+                                              0L,
+                                              MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                              maxSize,
+                                              maxSize
+                                          )
+                                      } else {
+                                          retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                              ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                      }
                                       if (frame == null) null else {
                                           val scaled = scaleBitmap(frame, maxSize)
                                           val out = ByteArrayOutputStream()
@@ -3150,6 +3224,10 @@ jobs:
                                   }
                               }
 
+                              "doc" -> {
+                                  renderDocumentPreviewThumbnail(file, maxSize)
+                              }
+
                               "apk" -> {
                                   val pm = packageManager
                                   @Suppress("DEPRECATION")
@@ -3171,6 +3249,7 @@ jobs:
 
                               "audio" -> {
                                   val retriever = MediaMetadataRetriever()
+                                  var artBytes: ByteArray? = null
                                   try {
                                       try {
                                           FileInputStream(file).use { fis ->
@@ -3179,21 +3258,158 @@ jobs:
                                       } catch (_: Exception) {
                                           retriever.setDataSource(path)
                                       }
-                                      val artBytes = retriever.embeddedPicture ?: return null
-                                      val bmp = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size) ?: return null
-                                      val scaled = scaleBitmap(bmp, maxSize)
-                                      val out = ByteArrayOutputStream()
-                                      scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
-                                      if (scaled != bmp) scaled.recycle()
-                                      bmp.recycle()
-                                      out.toByteArray()
+                                      artBytes = retriever.embeddedPicture
+                                  } catch (_: Throwable) {
                                   } finally {
                                       try { retriever.release() } catch (_: Exception) {}
                                   }
+                                  if (artBytes == null) {
+                                      artBytes = loadMediaStoreAlbumArt(path)
+                                  }
+                                  if (artBytes == null) return null
+                                  val bmp = BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size) ?: return null
+                                  val scaled = scaleBitmap(bmp, maxSize)
+                                  val out = ByteArrayOutputStream()
+                                  scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                  if (scaled != bmp) scaled.recycle()
+                                  bmp.recycle()
+                                  out.toByteArray()
                               }
 
                               else -> null
                           }
+                      } catch (_: Throwable) {
+                          null
+                      }
+                  }
+
+                  private fun loadMediaStoreAlbumArt(path: String): ByteArray? {
+                      return try {
+                          val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                          val proj = arrayOf(MediaStore.Audio.Media.ALBUM_ID)
+                          contentResolver.query(
+                              uri,
+                              proj,
+                              "${MediaStore.Audio.Media.DATA}=?",
+                              arrayOf(path),
+                              null
+                          )?.use { cursor ->
+                              if (cursor.moveToFirst()) {
+                                  val albumId = cursor.getLong(0)
+                                  if (albumId > 0L) {
+                                      val artUri = Uri.parse("content://media/external/audio/albumart/$albumId")
+                                      contentResolver.openInputStream(artUri)?.use { it.readBytes() }
+                                  } else null
+                              } else null
+                          }
+                      } catch (_: Throwable) {
+                          null
+                      }
+                  }
+
+                  private fun renderDocumentPreviewThumbnail(file: File, maxSize: Int): ByteArray? {
+                      return try {
+                          val ext = file.extension.lowercase(Locale.ROOT)
+                          val w = maxSize.coerceIn(140, 240)
+                          val h = (w * 1.22f).toInt()
+                          val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                          val canvas = Canvas(bmp)
+                          canvas.drawColor(Color.WHITE)
+
+                          val isSheet = ext in listOf("xlsx", "xls", "ods", "csv", "tsv")
+                          val isSlides = ext in listOf("pptx", "ppt", "odp")
+                          val isWord = ext in listOf("docx", "doc", "rtf", "odt")
+                          val accentColor = when {
+                              isSheet -> Color.parseColor("#16A34A")
+                              isSlides -> Color.parseColor("#EA580C")
+                              isWord -> Color.parseColor("#2563EB")
+                              else -> Color.parseColor("#475569")
+                          }
+
+                          val headerH = (h * 0.22f)
+                          val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
+                          canvas.drawRect(0f, 0f, w.toFloat(), headerH, headerPaint)
+
+                          val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                              color = Color.WHITE
+                              textSize = (w * 0.14f).coerceIn(16f, 26f)
+                              typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                          }
+                          val extLabel = ext.uppercase(Locale.ROOT).take(4).ifEmpty { "DOC" }
+                          canvas.drawText(extLabel, w * 0.08f, headerH * 0.68f, badgePaint)
+
+                          val snippet = try {
+                              val m = extractDocumentSnippetsBatchInternal(listOf(file.absolutePath))
+                              (m[file.absolutePath] ?: "").trim()
+                          } catch (_: Throwable) { "" }
+
+                          val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                              color = Color.parseColor("#1E293B")
+                              textSize = (w * 0.072f).coerceIn(9.5f, 14f)
+                          }
+                          val lineH = textPaint.textSize * 1.45f
+                          val padX = w * 0.07f
+                          var curY = headerH + lineH * 1.1f
+
+                          if (isSheet) {
+                              val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                  color = Color.parseColor("#CBD5E1")
+                                  strokeWidth = 1.2f
+                              }
+                              val cellBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                  color = Color.parseColor("#ECFDF5")
+                              }
+                              canvas.drawRect(padX, headerH + 6f, w - padX, headerH + 6f + lineH * 1.15f, cellBg)
+                              val colW = (w - padX * 2f) / 3f
+                              val rows = snippet.split('\n').filter { it.isNotBlank() }.take(7)
+                              for (r in 0 until 7) {
+                                  val yLine = headerH + 6f + r * (lineH * 1.25f)
+                                  if (yLine > h - 8f) break
+                                  canvas.drawLine(padX, yLine, w - padX, yLine, gridPaint)
+                                  val rowStr = if (r < rows.size) rows[r] else ""
+                                  val cells = rowStr.split(Regex("[|\t,;]")).take(3)
+                                  for (c in 0 until 3) {
+                                      val cx = padX + c * colW
+                                      canvas.drawLine(cx, headerH + 6f, cx, h - 8f, gridPaint)
+                                      val cellText = (if (c < cells.size) cells[c].trim() else "").take(8)
+                                      if (cellText.isNotEmpty()) {
+                                          canvas.drawText(cellText, cx + 3f, yLine + lineH * 0.9f, textPaint)
+                                      }
+                                  }
+                              }
+                          } else {
+                              val rawLines = if (snippet.isNotEmpty()) {
+                                  snippet.replace("\r\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }
+                              } else {
+                                  listOf(file.nameWithoutExtension)
+                              }
+                              val maxChars = ((w - padX * 2f) / (textPaint.textSize * 0.56f)).toInt().coerceIn(14, 34)
+                              val wrapped = ArrayList<String>()
+                              for (ln in rawLines) {
+                                  var rest = ln
+                                  while (rest.isNotEmpty() && wrapped.size < 9) {
+                                      if (rest.length <= maxChars) {
+                                          wrapped.add(rest)
+                                          break
+                                      } else {
+                                          wrapped.add(rest.substring(0, maxChars))
+                                          rest = rest.substring(maxChars).trimStart()
+                                      }
+                                  }
+                                  if (wrapped.size >= 9) break
+                              }
+                              for ((idx, lineStr) in wrapped.withIndex()) {
+                                  if (curY > h - 8f) break
+                                  textPaint.typeface = if (idx == 0) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                                  canvas.drawText(lineStr, padX, curY, textPaint)
+                                  curY += lineH
+                              }
+                          }
+
+                          val out = ByteArrayOutputStream()
+                          bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                          bmp.recycle()
+                          out.toByteArray()
                       } catch (_: Throwable) {
                           null
                       }
