@@ -301,6 +301,8 @@ jobs:
               import android.media.PlaybackParams
               import android.net.Uri
               import android.net.wifi.WifiManager
+              import android.net.wifi.p2p.WifiP2pConfig
+              import android.net.wifi.p2p.WifiP2pManager
               import android.os.Build
               import android.os.Bundle
               import android.os.CancellationSignal
@@ -383,6 +385,13 @@ jobs:
 
                   // Локальная точка доступа Wi-Fi (офлайн-передача без интернета и роутера)
                   private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
+                  private var p2pManager: WifiP2pManager? = null
+                  private var p2pChannel: WifiP2pManager.Channel? = null
+                  private var p2pGroupActive: Boolean = false
+                  private var p2pActiveSsid: String = ""
+                  private var p2pActivePass: String = ""
+                  private var pendingHotspotSsid: String? = null
+                  private var pendingHotspotPass: String? = null
                   private var pendingHotspotResult: MethodChannel.Result? = null
                   private val REQ_HOTSPOT_PERM = 1042
 
@@ -915,7 +924,9 @@ jobs:
                               }
 
                               "startLocalHotspot" -> {
-                                  startLocalHotspotRequest(result)
+                                  val customSsid = call.argument<String>("ssid")?.trim()
+                                  val customPassword = call.argument<String>("password")?.trim()
+                                  startLocalHotspotRequest(result, customSsid, customPassword)
                               }
 
                               "stopLocalHotspot" -> {
@@ -1527,17 +1538,53 @@ jobs:
                                   body.append("<w:jc w:val=\"").append(align).append("\"/>")
                               }
                               body.append("<w:spacing w:after=\"120\"/></w:pPr>")
-                              val lines = txt.split("\n")
-                              for ((idx, line) in lines.withIndex()) {
-                                  if (idx > 0) body.append("<w:r><w:br/></w:r>")
-                                  body.append("<w:r><w:rPr>")
-                                  if (bold) body.append("<w:b/>")
-                                  if (italic) body.append("<w:i/>")
-                                  if (underline) body.append("<w:u w:val=\"single\"/>")
-                                  body.append("<w:sz w:val=\"").append(sizeHalfPt).append("\"/>")
-                                  body.append("</w:rPr><w:t xml:space=\"preserve\">")
-                                  body.append(xmlEscape(line))
-                                  body.append("</w:t></w:r>")
+                              val rawRuns = p["runs"] as? List<*>
+                              if (rawRuns != null && rawRuns.isNotEmpty()) {
+                                  for (runObj in rawRuns) {
+                                      val rm = runObj as? Map<*, *> ?: continue
+                                      val rText = (rm["text"] as? String) ?: ""
+                                      if (rText.isEmpty()) continue
+                                      val rBold = (rm["bold"] as? Boolean) == true || isHeading
+                                      val rItalic = (rm["italic"] as? Boolean) == true
+                                      val rUnderline = (rm["underline"] as? Boolean) == true
+                                      val rStrike = (rm["strike"] as? Boolean) == true
+                                      val rColor = ((rm["color"] as? String) ?: "").replace("#", "").trim()
+                                      val rBg = ((rm["bgColor"] as? String) ?: "").replace("#", "").trim()
+                                      val rSz = ((rm["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt()
+                                          ?: sizeHalfPt).coerceIn(16, 72)
+                                      val rLines = rText.split("\n")
+                                      for ((rIdx, rLine) in rLines.withIndex()) {
+                                          if (rIdx > 0) body.append("<w:r><w:br/></w:r>")
+                                          body.append("<w:r><w:rPr>")
+                                          if (rBold) body.append("<w:b/>")
+                                          if (rItalic) body.append("<w:i/>")
+                                          if (rUnderline) body.append("<w:u w:val=\"single\"/>")
+                                          if (rStrike) body.append("<w:strike/>")
+                                          if (rColor.length == 6) {
+                                              body.append("<w:color w:val=\"").append(rColor).append("\"/>")
+                                          }
+                                          if (rBg.length == 6) {
+                                              body.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"").append(rBg).append("\"/>")
+                                          }
+                                          body.append("<w:sz w:val=\"").append(rSz).append("\"/>")
+                                          body.append("</w:rPr><w:t xml:space=\"preserve\">")
+                                          body.append(xmlEscape(rLine))
+                                          body.append("</w:t></w:r>")
+                                      }
+                                  }
+                              } else {
+                                  val lines = txt.split("\n")
+                                  for ((idx, line) in lines.withIndex()) {
+                                      if (idx > 0) body.append("<w:r><w:br/></w:r>")
+                                      body.append("<w:r><w:rPr>")
+                                      if (bold) body.append("<w:b/>")
+                                      if (italic) body.append("<w:i/>")
+                                      if (underline) body.append("<w:u w:val=\"single\"/>")
+                                      body.append("<w:sz w:val=\"").append(sizeHalfPt).append("\"/>")
+                                      body.append("</w:rPr><w:t xml:space=\"preserve\">")
+                                      body.append(xmlEscape(line))
+                                      body.append("</w:t></w:r>")
+                                  }
                               }
                               body.append("</w:p>")
                           }
@@ -1854,6 +1901,7 @@ jobs:
                                   wbRels.append("<Relationship Id=\"rId").append(num).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet").append(num).append(".xml\"/>")
 
                                   val rows = (sheet["rows"] as? List<*>) ?: emptyList<Any>()
+                                  val rawBorders = (sheet["borders"] as? Map<*, *>) ?: emptyMap<Any, Any>()
                                   val sd = StringBuilder()
                                   for ((rIdx, rowObj) in rows.withIndex()) {
                                       val cols = (rowObj as? List<*>) ?: continue
@@ -1862,19 +1910,23 @@ jobs:
                                       var hasAny = false
                                       for ((cIdx, cellObj) in cols.withIndex()) {
                                           val raw = cellObj?.toString() ?: ""
-                                          if (raw.isEmpty()) continue
+                                          val hasBorder = rawBorders["$rIdx:$cIdx"] == true
+                                          if (raw.isEmpty() && !hasBorder) continue
                                           hasAny = true
                                           val cellRef = "${indexToColLetters(cIdx)}$rowNum"
-                                          if (raw.startsWith("=") && raw.length > 1) {
-                                              rowSb.append("<c r=\"").append(cellRef).append("\"><f>")
+                                          val styleAttr = if (hasBorder) " s=\"1\"" else ""
+                                          if (raw.isEmpty()) {
+                                              rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append("/>")
+                                          } else if (raw.startsWith("=") && raw.length > 1) {
+                                              rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append("><f>")
                                                   .append(xmlEscape(raw.substring(1))).append("</f></c>")
                                           } else {
                                               val numVal = raw.replace(',', '.').toDoubleOrNull()
                                               if (numVal != null && !raw.startsWith("0") || raw == "0") {
-                                                  rowSb.append("<c r=\"").append(cellRef).append("\"><v>")
+                                                  rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append("><v>")
                                                       .append(numVal ?: 0.0).append("</v></c>")
                                               } else {
-                                                  rowSb.append("<c r=\"").append(cellRef).append("\" t=\"inlineStr\"><is><t>")
+                                                  rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append(" t=\"inlineStr\"><is><t>")
                                                       .append(xmlEscape(raw)).append("</t></is></c>")
                                               }
                                           }
@@ -1889,11 +1941,25 @@ jobs:
                                   writeZipEntryUtf8(zos, "xl/worksheets/sheet$num.xml", sheetXml)
                               }
 
+                              val stylesRelId = safeSheets.size + 1
+                              wbRels.append("<Relationship Id=\"rId$stylesRelId\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>")
+                              val stylesXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+                                  "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>" +
+                                  "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>" +
+                                  "<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border>" +
+                                  "<border><left style=\"thin\"><color auto=\"1\"/></left><right style=\"thin\"><color auto=\"1\"/></right><top style=\"thin\"><color auto=\"1\"/></top><bottom style=\"thin\"><color auto=\"1\"/></bottom><diagonal/></border></borders>" +
+                                  "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
+                                  "<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
+                                  "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\"/></cellXfs>" +
+                                  "</styleSheet>"
+
                               val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                                   "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
                                   "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
                                   "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
                                   "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
+                                  "<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>" +
                                   ctOverrides.toString() + "</Types>"
                               val rootRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                                   "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
@@ -1909,6 +1975,7 @@ jobs:
                               writeZipEntryUtf8(zos, "[Content_Types].xml", contentTypes)
                               writeZipEntryUtf8(zos, "_rels/.rels", rootRels)
                               writeZipEntryUtf8(zos, "xl/workbook.xml", wbXml)
+                              writeZipEntryUtf8(zos, "xl/styles.xml", stylesXml)
                               writeZipEntryUtf8(zos, "xl/_rels/workbook.xml.rels", wbRelsXml)
                           }
                           if (target.exists()) target.delete()
@@ -2237,8 +2304,14 @@ jobs:
                               val allGranted = grantResults.isNotEmpty() &&
                                   grantResults.all { it == PackageManager.PERMISSION_GRANTED }
                               if (allGranted) {
-                                  startLocalHotspotInternal(pending)
+                                  val reqSsid = pendingHotspotSsid
+                                  val reqPass = pendingHotspotPass
+                                  pendingHotspotSsid = null
+                                  pendingHotspotPass = null
+                                  startLocalHotspotInternal(pending, reqSsid, reqPass)
                               } else {
+                                  pendingHotspotSsid = null
+                                  pendingHotspotPass = null
                                   pending.success(
                                       mapOf(
                                           "ok" to false,
@@ -2269,7 +2342,20 @@ jobs:
                       }
                   }
 
-                  private fun startLocalHotspotRequest(result: MethodChannel.Result) {
+                  private fun formatP2pNetworkName(raw: String): String {
+                      val ascii = raw.trim().replace(Regex("[^A-Za-z0-9_\\- ]"), "").trim()
+                      if (Regex("^DIRECT-[A-Za-z0-9]{2}-.{1,22}$").matches(ascii)) {
+                          return ascii
+                      }
+                      val suffix = ascii.replace(Regex("^DIRECT-[A-Za-z0-9]{2}-?"), "").ifBlank { "Provodnik" }.take(20)
+                      return "DIRECT-PR-$suffix"
+                  }
+
+                  private fun startLocalHotspotRequest(
+                      result: MethodChannel.Result,
+                      customSsid: String? = null,
+                      customPassword: String? = null
+                  ) {
                       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                           result.success(
                               mapOf(
@@ -2281,17 +2367,32 @@ jobs:
                           return
                       }
 
-                      val existing = localHotspotReservation
-                      if (existing != null) {
-                          val creds = extractHotspotCredentials(existing)
-                          result.success(
-                              mapOf(
-                                  "ok" to true,
-                                  "ssid" to creds.first,
-                                  "password" to creds.second
+                      val wantsCustom = !customSsid.isNullOrBlank() && !customPassword.isNullOrBlank() && customPassword.length >= 8
+                      if (!wantsCustom) {
+                          if (p2pGroupActive && p2pActiveSsid.isNotEmpty()) {
+                              result.success(
+                                  mapOf(
+                                      "ok" to true,
+                                      "ssid" to p2pActiveSsid,
+                                      "password" to p2pActivePass,
+                                      "customEditable" to true
+                                  )
                               )
-                          )
-                          return
+                              return
+                          }
+                          val existing = localHotspotReservation
+                          if (existing != null) {
+                              val creds = extractHotspotCredentials(existing)
+                              result.success(
+                                  mapOf(
+                                      "ok" to true,
+                                      "ssid" to creds.first,
+                                      "password" to creds.second,
+                                      "customEditable" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                                  )
+                              )
+                              return
+                          }
                       }
 
                       val neededPerms = mutableListOf<String>()
@@ -2318,11 +2419,13 @@ jobs:
                               mapOf("ok" to false, "code" to "cancelled", "message" to "Повторный запрос точки доступа.")
                           )
                           pendingHotspotResult = result
+                          pendingHotspotSsid = customSsid
+                          pendingHotspotPass = customPassword
                           ActivityCompat.requestPermissions(this, neededPerms.toTypedArray(), REQ_HOTSPOT_PERM)
                           return
                       }
 
-                      startLocalHotspotInternal(result)
+                      startLocalHotspotInternal(result, customSsid, customPassword)
                   }
 
                   @Suppress("DEPRECATION")
@@ -2358,14 +2461,88 @@ jobs:
                       return Pair(ssid, pass)
                   }
 
-                  private fun startLocalHotspotInternal(result: MethodChannel.Result) {
-                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                          result.success(mapOf("ok" to false, "code" to "unsupported", "message" to "Требуется Android 8+"))
+                  @Suppress("MissingPermission")
+                  private fun startCustomP2pHotspot(
+                      rawSsid: String,
+                      rawPass: String,
+                      onSuccess: (String, String) -> Unit,
+                      onFallback: () -> Unit
+                  ) {
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                          onFallback()
                           return
                       }
-                      val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                      if (wifiManager == null) {
-                          result.success(mapOf("ok" to false, "code" to "no_wifi", "message" to "Wi-Fi адаптер недоступен"))
+                      try {
+                          val mgr = applicationContext.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+                          if (mgr == null) {
+                              onFallback()
+                              return
+                          }
+                          val ch = p2pChannel ?: mgr.initialize(applicationContext, mainLooper, null)
+                          if (ch == null) {
+                              onFallback()
+                              return
+                          }
+                          p2pManager = mgr
+                          p2pChannel = ch
+                          val netName = formatP2pNetworkName(rawSsid)
+                          val pass = rawPass.trim().take(63)
+                          if (pass.length < 8) {
+                              onFallback()
+                              return
+                          }
+                          val cfg = WifiP2pConfig.Builder()
+                              .setNetworkName(netName)
+                              .setPassphrase(pass)
+                              .build()
+
+                          val launchGroup = {
+                              try {
+                                  mgr.createGroup(ch, cfg, object : WifiP2pManager.ActionListener {
+                                      override fun onSuccess() {
+                                          p2pGroupActive = true
+                                          p2pActiveSsid = netName
+                                          p2pActivePass = pass
+                                          Handler(Looper.getMainLooper()).postDelayed({
+                                              onSuccess(netName, pass)
+                                          }, 450L)
+                                      }
+                                      override fun onFailure(reason: Int) {
+                                          p2pGroupActive = false
+                                          onFallback()
+                                      }
+                                  })
+                              } catch (_: Throwable) {
+                                  onFallback()
+                              }
+                          }
+
+                          if (p2pGroupActive) {
+                              mgr.removeGroup(ch, object : WifiP2pManager.ActionListener {
+                                  override fun onSuccess() {
+                                      p2pGroupActive = false
+                                      Handler(Looper.getMainLooper()).postDelayed({ launchGroup() }, 250L)
+                                  }
+                                  override fun onFailure(reason: Int) {
+                                      p2pGroupActive = false
+                                      launchGroup()
+                                  }
+                              })
+                          } else {
+                              launchGroup()
+                          }
+                      } catch (_: Throwable) {
+                          onFallback()
+                      }
+                  }
+
+                  private fun startLocalHotspotInternal(
+                      result: MethodChannel.Result,
+                      customSsid: String? = null,
+                      customPassword: String? = null
+                  ) {
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                          result.success(mapOf("ok" to false, "code" to "unsupported", "message" to "Требуется Android 8+"))
                           return
                       }
 
@@ -2376,83 +2553,136 @@ jobs:
                           }
                       }
 
-                      try {
-                          wifiManager.startLocalOnlyHotspot(
-                              object : WifiManager.LocalOnlyHotspotCallback() {
-                                  override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
-                                      super.onStarted(reservation)
-                                      localHotspotReservation = reservation
-                                      val creds = extractHotspotCredentials(reservation)
-                                      replyOnce(
-                                          mapOf(
-                                              "ok" to true,
-                                              "ssid" to creds.first,
-                                              "password" to creds.second
+                      fun startSystemLocalOnly() {
+                          val wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                          if (wifiManager == null) {
+                              replyOnce(mapOf("ok" to false, "code" to "no_wifi", "message" to "Wi-Fi адаптер недоступен"))
+                              return
+                          }
+                          try {
+                              localHotspotReservation?.close()
+                          } catch (_: Exception) {}
+                          localHotspotReservation = null
+
+                          try {
+                              wifiManager.startLocalOnlyHotspot(
+                                  object : WifiManager.LocalOnlyHotspotCallback() {
+                                      override fun onStarted(reservation: WifiManager.LocalOnlyHotspotReservation) {
+                                          super.onStarted(reservation)
+                                          localHotspotReservation = reservation
+                                          val creds = extractHotspotCredentials(reservation)
+                                          replyOnce(
+                                              mapOf(
+                                                  "ok" to true,
+                                                  "ssid" to creds.first,
+                                                  "password" to creds.second,
+                                                  "customEditable" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                                              )
                                           )
-                                      )
-                                  }
-
-                                  override fun onStopped() {
-                                      super.onStopped()
-                                      localHotspotReservation = null
-                                      runOnUiThread {
-                                          try {
-                                              nativeChannel?.invokeMethod("onHotspotStopped", null)
-                                          } catch (_: Exception) {}
                                       }
-                                  }
 
-                                  override fun onFailed(reason: Int) {
-                                      super.onFailed(reason)
-                                      localHotspotReservation = null
-                                      val msg = when (reason) {
-                                          ERROR_INCOMPATIBLE_MODE ->
-                                              "Системная точка доступа (режим модема) уже занята или несовместима. Вы можете включить её вручную в настройках — «Проводник» подхватит её адрес автоматически."
-                                          ERROR_TETHERING_DISALLOWED ->
-                                              "Автозапуск ограничен политикой устройства. Включите точку доступа вручную в настройках телефона."
-                                          ERROR_NO_CHANNEL ->
-                                              "Не удалось подобрать свободный Wi-Fi канал. Включите Wi-Fi и попробуйте снова."
-                                          else ->
-                                              "Не удалось запустить локальную точку доступа (код $reason). Можно включить её вручную в настройках."
+                                      override fun onStopped() {
+                                          super.onStopped()
+                                          localHotspotReservation = null
+                                          runOnUiThread {
+                                              try {
+                                                  nativeChannel?.invokeMethod("onHotspotStopped", null)
+                                              } catch (_: Exception) {}
+                                          }
                                       }
-                                      replyOnce(mapOf("ok" to false, "code" to "failed_$reason", "message" to msg))
-                                  }
-                              },
-                              Handler(Looper.getMainLooper())
-                          )
-                      } catch (se: SecurityException) {
-                          // На части прошивок (MIUI/Samsung) даже на Android 13 требуется включённая геолокация / ACCESS_FINE_LOCATION
-                          replyOnce(
-                              mapOf(
-                                  "ok" to false,
-                                  "code" to "security",
-                                  "message" to "На этой прошивке для автозапуска точки доступа включите Геолокацию (GPS) или откройте настройки точки доступа вручную."
+
+                                      override fun onFailed(reason: Int) {
+                                          super.onFailed(reason)
+                                          localHotspotReservation = null
+                                          val msg = when (reason) {
+                                              ERROR_INCOMPATIBLE_MODE ->
+                                                  "Системная точка доступа (режим модема) уже занята или несовместима. Вы можете включить её вручную в настройках — «Проводник» подхватит её адрес автоматически."
+                                              ERROR_TETHERING_DISALLOWED ->
+                                                  "Автозапуск ограничен политикой устройства. Включите точку доступа вручную в настройках телефона."
+                                              ERROR_NO_CHANNEL ->
+                                                  "Не удалось подобрать свободный Wi-Fi канал. Включите Wi-Fi и попробуйте снова."
+                                              else ->
+                                                  "Не удалось запустить локальную точку доступа (код $reason). Можно включить её вручную в настройках."
+                                          }
+                                          replyOnce(mapOf("ok" to false, "code" to "failed_$reason", "message" to msg))
+                                      }
+                                  },
+                                  Handler(Looper.getMainLooper())
                               )
-                          )
-                      } catch (ise: IllegalStateException) {
-                          replyOnce(
-                              mapOf(
-                                  "ok" to false,
-                                  "code" to "busy",
-                                  "message" to "Точка доступа уже активна. Нажмите «Найти адрес» — сервер сразу подхватит её."
+                          } catch (se: SecurityException) {
+                              replyOnce(
+                                  mapOf(
+                                      "ok" to false,
+                                      "code" to "security",
+                                      "message" to "На этой прошивке для автозапуска точки доступа включите Геолокацию (GPS) или откройте настройки точки доступа вручную."
+                                  )
                               )
-                          )
-                      } catch (e: Throwable) {
-                          replyOnce(
-                              mapOf(
-                                  "ok" to false,
-                                  "code" to "error",
-                                  "message" to "Ошибка запуска точки доступа: ${e.message ?: "неизвестно"}"
+                          } catch (ise: IllegalStateException) {
+                              replyOnce(
+                                  mapOf(
+                                      "ok" to false,
+                                      "code" to "busy",
+                                      "message" to "Точка доступа уже активна. Нажмите «Найти адрес» — сервер сразу подхватит её."
+                                  )
                               )
-                          )
+                          } catch (e: Throwable) {
+                              replyOnce(
+                                  mapOf(
+                                      "ok" to false,
+                                      "code" to "error",
+                                      "message" to "Ошибка запуска точки доступа: ${e.message ?: "неизвестно"}"
+                                  )
+                              )
+                          }
                       }
+
+                      // На Android 10+ (API 29+) поддерживаем редактируемую точку доступа с постоянным именем и паролем!
+                      val wantsCustom = !customSsid.isNullOrBlank() && !customPassword.isNullOrBlank() && customPassword.length >= 8
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wantsCustom) {
+                          try {
+                              localHotspotReservation?.close()
+                          } catch (_: Exception) {}
+                          localHotspotReservation = null
+                          startCustomP2pHotspot(
+                              rawSsid = customSsid!!,
+                              rawPass = customPassword!!,
+                              onSuccess = { ssid, pass ->
+                                  replyOnce(
+                                      mapOf(
+                                          "ok" to true,
+                                          "ssid" to ssid,
+                                          "password" to pass,
+                                          "customEditable" to true,
+                                          "isCustomP2p" to true
+                                      )
+                                  )
+                              },
+                              onFallback = { startSystemLocalOnly() }
+                          )
+                          return
+                      }
+
+                      startSystemLocalOnly()
                   }
 
+                  @Suppress("MissingPermission")
                   private fun stopLocalHotspotInternal() {
                       try {
                           localHotspotReservation?.close()
                       } catch (_: Exception) {}
                       localHotspotReservation = null
+                      if (p2pGroupActive) {
+                          try {
+                              val mgr = p2pManager
+                              val ch = p2pChannel
+                              if (mgr != null && ch != null) {
+                                  mgr.removeGroup(ch, null)
+                              }
+                          } catch (_: Exception) {}
+                          p2pGroupActive = false
+                          p2pActiveSsid = ""
+                          p2pActivePass = ""
+                      }
                   }
 
                   private fun openHotspotSettingsInternal(): Boolean {
