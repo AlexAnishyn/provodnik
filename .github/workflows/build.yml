@@ -98,6 +98,12 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <queries>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+              </queries>
           """)
           manifest = manifest.replace("<application", permissions + "\n    <application", 1)
           manifest = re.sub(
@@ -182,6 +188,19 @@ jobs:
                       g,
                       count=1,
                   )
+              g = re.sub(
+                  r'minSdk\s*=\s*flutter\.minSdkVersion',
+                  'minSdk = maxOf(flutter.minSdkVersion, 23)',
+                  g,
+                  count=1,
+              )
+              if "com.google.mlkit:face-detection" not in g:
+                  g += (
+                      '\ndependencies {\n'
+                      '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
+                      '    implementation("com.google.mlkit:image-labeling:17.0.9")\n'
+                      '}\n'
+                  )
               gradle_kts.write_text(g, encoding="utf-8")
           elif gradle_groovy.exists():
               g = gradle_groovy.read_text(encoding="utf-8")
@@ -208,6 +227,19 @@ jobs:
                       g,
                       count=1,
                   )
+              g = re.sub(
+                  r'minSdkVersion\s+flutter\.minSdkVersion',
+                  'minSdkVersion Math.max(flutter.minSdkVersion as int, 23)',
+                  g,
+                  count=1,
+              )
+              if "com.google.mlkit:face-detection" not in g:
+                  g += (
+                      "\ndependencies {\n"
+                      "    implementation 'com.google.mlkit:face-detection:16.1.7'\n"
+                      "    implementation 'com.google.mlkit:image-labeling:17.0.9'\n"
+                      "}\n"
+                  )
               gradle_groovy.write_text(g, encoding="utf-8")
 
           # 5. Защищаем Gradle от OOM (OutOfMemory) на раннерах GitHub Actions (7 ГБ RAM)
@@ -225,6 +257,7 @@ jobs:
               if "org.gradle.daemon=" not in props:
                   props += "org.gradle.daemon=false\n"
               gradle_props.write_text(props, encoding="utf-8")
+
 
           # 6. Находим MainActivity.kt и записываем расширенный нативный мост
           # (превью, SHA-256, мульти-шаринг, ZIP с прогрессом, биометрия, аудио/видео,
@@ -262,6 +295,7 @@ jobs:
               import android.media.MediaMetadataRetriever
               import android.media.MediaPlayer
               import android.media.MediaScannerConnection
+              import android.media.PlaybackParams
               import android.net.Uri
               import android.net.wifi.WifiManager
               import android.os.Build
@@ -273,8 +307,12 @@ jobs:
               import android.os.ParcelFileDescriptor
               import android.os.StatFs
               import android.provider.DocumentsContract
+              import android.provider.MediaStore
               import android.provider.OpenableColumns
               import android.provider.Settings
+              import android.speech.RecognitionListener
+              import android.speech.RecognizerIntent
+              import android.speech.SpeechRecognizer
               import android.view.Gravity
               import android.view.Surface
               import android.view.TextureView
@@ -284,6 +322,14 @@ jobs:
               import androidx.core.app.ActivityCompat
               import androidx.core.content.ContextCompat
               import androidx.core.content.FileProvider
+              import com.google.android.gms.tasks.Tasks
+              import com.google.mlkit.vision.common.InputImage
+              import com.google.mlkit.vision.face.FaceDetection
+              import com.google.mlkit.vision.face.FaceDetector
+              import com.google.mlkit.vision.face.FaceDetectorOptions
+              import com.google.mlkit.vision.label.ImageLabeler
+              import com.google.mlkit.vision.label.ImageLabeling
+              import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
               import io.flutter.embedding.android.FlutterActivity
               import io.flutter.embedding.engine.FlutterEngine
               import io.flutter.plugin.common.BinaryMessenger
@@ -303,7 +349,9 @@ jobs:
               import java.security.MessageDigest
               import java.util.ArrayList
               import java.util.Locale
+              import java.util.concurrent.Callable
               import java.util.concurrent.Executors
+              import java.util.concurrent.TimeUnit
               import java.util.concurrent.atomic.AtomicBoolean
               import java.util.zip.ZipEntry
               import java.util.zip.ZipFile
@@ -318,8 +366,10 @@ jobs:
                   private val thumbExecutor = Executors.newFixedThreadPool(3)
                   private val hashExecutor = Executors.newFixedThreadPool(2)
                   private val ioExecutor = Executors.newFixedThreadPool(2)
+                  private val treemapExecutor = Executors.newFixedThreadPool(4)
                   private val audioExecutor = Executors.newSingleThreadExecutor()
                   private val pdfExecutor = Executors.newSingleThreadExecutor()
+                  private val visionExecutor = Executors.newSingleThreadExecutor()
 
                   private var nativeChannel: MethodChannel? = null
                   @Volatile private var pendingExternalPayload: Map<String, Any>? = null
@@ -329,11 +379,27 @@ jobs:
                   private var pendingHotspotResult: MethodChannel.Result? = null
                   private val REQ_HOTSPOT_PERM = 1042
 
+                  // Непрерывный голосовой ввод (не выключается сам, пока пользователь не остановит)
+                  private val REQ_VOICE_PERM = 1043
+                  private val mainHandler = Handler(Looper.getMainLooper())
+                  private var speechRecognizer: SpeechRecognizer? = null
+                  private var voiceKeepListening: Boolean = false
+                  private var voiceBaseText: String = ""
+                  private var voiceLocale: String = "ru-RU"
+                  private var pendingVoiceResult: MethodChannel.Result? = null
+                  private var voiceRestartRunnable: Runnable? = null
+
+                  // Офлайн-анализ изображений на устройстве (ML Kit: лица + категории объектов)
+                  private var mlFaceDetector: FaceDetector? = null
+                  private var mlImageLabeler: ImageLabeler? = null
+
                   // Живой прогресс распаковки ZIP
                   @Volatile private var extractActive: Boolean = false
                   @Volatile private var extractCurrentFile: String = ""
                   @Volatile private var extractDoneCount: Int = 0
                   @Volatile private var extractTotalCount: Int = 0
+                  @Volatile private var extractBytesDone: Long = 0L
+                  @Volatile private var extractBytesTotal: Long = 0L
                   @Volatile private var extractPercent: Int = 0
 
                   private var cachedPdfPath: String? = null
@@ -347,6 +413,8 @@ jobs:
                   @Volatile private var audioCompleted: Boolean = false
                   @Volatile private var audioDurationMs: Int = 0
                   @Volatile private var audioGeneration: Long = 0L
+                  @Volatile private var audioSpeed: Float = 1.0f
+                  @Volatile private var audioLooping: Boolean = false
 
                   override fun onCreate(savedInstanceState: Bundle?) {
                       super.onCreate(savedInstanceState)
@@ -382,6 +450,8 @@ jobs:
                                           "currentFile" to extractCurrentFile,
                                           "extractedCount" to extractDoneCount,
                                           "totalCount" to extractTotalCount,
+                                          "bytesDone" to extractBytesDone,
+                                          "bytesTotal" to extractBytesTotal,
                                           "percent" to extractPercent
                                       )
                                   )
@@ -662,6 +732,40 @@ jobs:
                                   }
                               }
 
+                              "audioSetSpeed" -> {
+                                  val sp = ((call.argument<Double>("speed") ?: 1.0).toFloat()).coerceIn(0.5f, 2.0f)
+                                  audioSpeed = sp
+                                  audioExecutor.execute {
+                                      try {
+                                          val mp = mediaPlayer
+                                          if (mp != null && audioPrepared && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                              val wasPlaying = try { mp.isPlaying } catch (_: Exception) { false }
+                                              val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
+                                              params.speed = sp
+                                              mp.playbackParams = params
+                                              if (!wasPlaying) {
+                                                  try { if (mp.isPlaying) mp.pause() } catch (_: Exception) {}
+                                              }
+                                          }
+                                      } catch (_: Exception) {}
+                                      runOnUiThread { result.success(true) }
+                                  }
+                              }
+
+                              "audioSetLooping" -> {
+                                  val loop = call.argument<Boolean>("loop") ?: false
+                                  audioLooping = loop
+                                  audioExecutor.execute {
+                                      try {
+                                          val mp = mediaPlayer
+                                          if (mp != null && audioPrepared) {
+                                              mp.isLooping = loop
+                                          }
+                                      } catch (_: Exception) {}
+                                      runOnUiThread { result.success(true) }
+                                  }
+                              }
+
                               "audioStatus" -> {
                                   audioExecutor.execute {
                                       val mp = mediaPlayer
@@ -669,16 +773,22 @@ jobs:
                                           mapOf(
                                               "active" to false,
                                               "isPlaying" to false,
+                                              "completed" to false,
                                               "positionMs" to 0,
                                               "durationMs" to 0,
+                                              "speed" to audioSpeed.toDouble(),
+                                              "looping" to audioLooping,
                                               "path" to ""
                                           )
                                       } else if (!audioPrepared) {
                                           mapOf(
                                               "active" to true,
                                               "isPlaying" to false,
+                                              "completed" to false,
                                               "positionMs" to 0,
                                               "durationMs" to audioDurationMs,
+                                              "speed" to audioSpeed.toDouble(),
+                                              "looping" to audioLooping,
                                               "path" to (currentAudioPath ?: "")
                                           )
                                       } else {
@@ -690,8 +800,11 @@ jobs:
                                           mapOf(
                                               "active" to true,
                                               "isPlaying" to playing,
+                                              "completed" to audioCompleted,
                                               "positionMs" to pos,
                                               "durationMs" to dur,
+                                              "speed" to audioSpeed.toDouble(),
+                                              "looping" to audioLooping,
                                               "path" to (currentAudioPath ?: "")
                                           )
                                       }
@@ -814,9 +927,1244 @@ jobs:
                                   }
                               }
 
+                              "startVoiceInput" -> {
+                                  val initialText = call.argument<String>("initialText") ?: ""
+                                  val locale = call.argument<String>("locale") ?: "ru-RU"
+                                  startVoiceInputRequest(initialText, locale, result)
+                              }
+
+                              "stopVoiceInput" -> {
+                                  stopVoiceInputInternal()
+                                  result.success(true)
+                              }
+
+                              "updateVoiceBaseText" -> {
+                                  voiceBaseText = (call.argument<String>("text") ?: "").trim()
+                                  result.success(true)
+                              }
+
+                              "analyzeImagesBatch" -> {
+                                  val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  visionExecutor.execute {
+                                      val res = analyzeImagesBatchInternal(paths)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "analyzeVideosBatch" -> {
+                                  val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  visionExecutor.execute {
+                                      val res = analyzeVideosBatchInternal(paths)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "extractDocumentSnippetsBatch" -> {
+                                  val paths = call.argument<List<String>>("paths") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val res = extractDocumentSnippetsBatchInternal(paths)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "saveDocxFile" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  val paragraphs = call.argument<List<Map<String, Any>>>("paragraphs") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val ok = saveDocxFileInternal(path, paragraphs)
+                                      runOnUiThread { result.success(ok) }
+                                  }
+                              }
+
+                              "readSpreadsheetSheets" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  ioExecutor.execute {
+                                      val res = readSpreadsheetSheetsInternal(path)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "saveXlsxFile" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  val sheets = call.argument<List<Map<String, Any>>>("sheets") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val ok = saveXlsxFileInternal(path, sheets)
+                                      runOnUiThread { result.success(ok) }
+                                  }
+                              }
+
+                              "readPresentationSlides" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  ioExecutor.execute {
+                                      val res = readPresentationSlidesInternal(path)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "savePptxFile" -> {
+                                  val path = call.argument<String>("path") ?: ""
+                                  val slides = call.argument<List<Map<String, Any>>>("slides") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val ok = savePptxFileInternal(path, slides)
+                                      runOnUiThread { result.success(ok) }
+                                  }
+                              }
+
+                              "getFilesystemSignature" -> {
+                                  val roots = call.argument<List<String>>("roots") ?: emptyList()
+                                  ioExecutor.execute {
+                                      val sig = computeFilesystemSignatureInternal(roots)
+                                      runOnUiThread { result.success(sig) }
+                                  }
+                              }
+
+                              "computeFolderWeightsNative" -> {
+                                  val dirPath = call.argument<String>("dirPath") ?: ""
+                                  treemapExecutor.execute {
+                                      val res = computeFolderWeightsNativeInternal(dirPath)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
                               else -> result.notImplemented()
                           }
                       }
+                  }
+
+                  /* =========================================================================
+                     НЕПРЕРЫВНЫЙ ГОЛОСОВОЙ ВВОД (НЕ ВЫКЛЮЧАЕТСЯ САМ) И ОФЛАЙН-АНАЛИЗ ФОТО
+                     ========================================================================= */
+
+                  private fun joinVoiceText(base: String, added: String): String {
+                      val b = base.trim()
+                      val a = added.trim()
+                      if (b.isEmpty()) return a
+                      if (a.isEmpty()) return b
+                      return "$b $a"
+                  }
+
+                  private fun startVoiceInputRequest(
+                      initialText: String,
+                      locale: String,
+                      result: MethodChannel.Result
+                  ) {
+                      voiceBaseText = initialText.trim()
+                      voiceLocale = if (locale.isBlank()) "ru-RU" else locale
+                      if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+                          result.success(
+                              mapOf(
+                                  "ok" to false,
+                                  "code" to "unavailable",
+                                  "message" to "На устройстве не найдена служба распознавания речи Android."
+                              )
+                          )
+                          return
+                      }
+                      val granted = ContextCompat.checkSelfPermission(
+                          this,
+                          Manifest.permission.RECORD_AUDIO
+                      ) == PackageManager.PERMISSION_GRANTED
+                      if (!granted) {
+                          pendingVoiceResult = result
+                          ActivityCompat.requestPermissions(
+                              this,
+                              arrayOf(Manifest.permission.RECORD_AUDIO),
+                              REQ_VOICE_PERM
+                          )
+                          return
+                      }
+                      startVoiceListeningInternal(result)
+                  }
+
+                  private fun buildVoiceIntent(): Intent {
+                      return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                          putExtra(
+                              RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                              RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                          )
+                          putExtra(RecognizerIntent.EXTRA_LANGUAGE, voiceLocale)
+                          putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, voiceLocale)
+                          putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                          putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                          putExtra(
+                              RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                              15000L
+                          )
+                          putExtra(
+                              RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                              15000L
+                          )
+                          putExtra(
+                              RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS,
+                              30000L
+                          )
+                      }
+                  }
+
+                  private fun createFreshSpeechRecognizer() {
+                      try {
+                          speechRecognizer?.destroy()
+                      } catch (_: Exception) {}
+                      speechRecognizer = null
+                      val sr = SpeechRecognizer.createSpeechRecognizer(this)
+                      sr.setRecognitionListener(object : RecognitionListener {
+                          override fun onReadyForSpeech(params: Bundle?) {}
+                          override fun onBeginningOfSpeech() {}
+                          override fun onRmsChanged(rmsdB: Float) {}
+                          override fun onBufferReceived(buffer: ByteArray?) {}
+                          override fun onEndOfSpeech() {}
+                          override fun onEvent(eventType: Int, params: Bundle?) {}
+
+                          override fun onPartialResults(partialResults: Bundle?) {
+                              if (!voiceKeepListening) return
+                              val list = partialResults?.getStringArrayList(
+                                  SpeechRecognizer.RESULTS_RECOGNITION
+                              )
+                              val partial = list?.firstOrNull()?.trim() ?: ""
+                              if (partial.isNotEmpty()) {
+                                  val combined = joinVoiceText(voiceBaseText, partial)
+                                  nativeChannel?.invokeMethod(
+                                      "onVoiceResult",
+                                      mapOf("text" to combined, "isFinal" to false)
+                                  )
+                              }
+                          }
+
+                          override fun onResults(results: Bundle?) {
+                              if (!voiceKeepListening) return
+                              val list = results?.getStringArrayList(
+                                  SpeechRecognizer.RESULTS_RECOGNITION
+                              )
+                              val spoken = list?.firstOrNull()?.trim() ?: ""
+                              if (spoken.isNotEmpty()) {
+                                  voiceBaseText = joinVoiceText(voiceBaseText, spoken)
+                                  nativeChannel?.invokeMethod(
+                                      "onVoiceResult",
+                                      mapOf("text" to voiceBaseText, "isFinal" to true)
+                                  )
+                              }
+                              // Сразу перезапускаем сессию — микрофон НЕ выключается сам!
+                              if (voiceKeepListening) {
+                                  scheduleVoiceRestart(delayMs = 160L, recreate = false)
+                              }
+                          }
+
+                          override fun onError(error: Int) {
+                              if (!voiceKeepListening) return
+                              if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                  stopVoiceInputInternal()
+                                  nativeChannel?.invokeMethod(
+                                      "onVoiceState",
+                                      mapOf(
+                                          "listening" to false,
+                                          "error" to "Нет разрешения на использование микрофона"
+                                      )
+                                  )
+                                  return
+                              }
+                              val needRecreate = error == SpeechRecognizer.ERROR_CLIENT ||
+                                  error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                  error == SpeechRecognizer.ERROR_AUDIO
+                              scheduleVoiceRestart(
+                                  delayMs = if (needRecreate) 450L else 220L,
+                                  recreate = needRecreate
+                              )
+                          }
+                      })
+                      speechRecognizer = sr
+                  }
+
+                  private fun scheduleVoiceRestart(delayMs: Long, recreate: Boolean) {
+                      voiceRestartRunnable?.let { mainHandler.removeCallbacks(it) }
+                      val r = Runnable {
+                          if (!voiceKeepListening) return@Runnable
+                          try {
+                              if (recreate || speechRecognizer == null) {
+                                  createFreshSpeechRecognizer()
+                              }
+                              speechRecognizer?.startListening(buildVoiceIntent())
+                          } catch (_: Exception) {
+                              if (voiceKeepListening) {
+                                  try {
+                                      createFreshSpeechRecognizer()
+                                      speechRecognizer?.startListening(buildVoiceIntent())
+                                  } catch (_: Exception) {}
+                              }
+                          }
+                      }
+                      voiceRestartRunnable = r
+                      mainHandler.postDelayed(r, delayMs)
+                  }
+
+                  private fun startVoiceListeningInternal(result: MethodChannel.Result) {
+                      runOnUiThread {
+                          try {
+                              voiceRestartRunnable?.let { mainHandler.removeCallbacks(it) }
+                              voiceKeepListening = true
+                              createFreshSpeechRecognizer()
+                              speechRecognizer?.startListening(buildVoiceIntent())
+                              result.success(mapOf("ok" to true))
+                          } catch (e: Exception) {
+                              voiceKeepListening = false
+                              result.success(
+                                  mapOf(
+                                      "ok" to false,
+                                      "code" to "start_failed",
+                                      "message" to "Не удалось запустить микрофон: ${e.message ?: "ошибка"}"
+                                  )
+                              )
+                          }
+                      }
+                  }
+
+                  private fun stopVoiceInputInternal() {
+                      voiceKeepListening = false
+                      mainHandler.post {
+                          voiceRestartRunnable?.let { mainHandler.removeCallbacks(it) }
+                          voiceRestartRunnable = null
+                          try {
+                              speechRecognizer?.stopListening()
+                          } catch (_: Exception) {}
+                          try {
+                              speechRecognizer?.cancel()
+                          } catch (_: Exception) {}
+                          try {
+                              speechRecognizer?.destroy()
+                          } catch (_: Exception) {}
+                          speechRecognizer = null
+                      }
+                  }
+
+                  private fun ensureVisionClients() {
+                      if (mlFaceDetector == null) {
+                          val faceOpts = FaceDetectorOptions.Builder()
+                              .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                              .setMinFaceSize(0.06f)
+                              .build()
+                          mlFaceDetector = FaceDetection.getClient(faceOpts)
+                      }
+                      if (mlImageLabeler == null) {
+                          val labelOpts = ImageLabelerOptions.Builder()
+                              .setConfidenceThreshold(0.52f)
+                              .build()
+                          mlImageLabeler = ImageLabeling.getClient(labelOpts)
+                      }
+                  }
+
+                  private fun decodeScaledBitmapForVision(path: String, maxEdge: Int = 640): Bitmap? {
+                      val file = File(path)
+                      if (!file.exists() || !file.isFile) return null
+                      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                      BitmapFactory.decodeFile(path, bounds)
+                      val w = bounds.outWidth
+                      val h = bounds.outHeight
+                      if (w <= 0 || h <= 0) return null
+                      var sample = 1
+                      val longest = maxOf(w, h)
+                      while (longest / (sample * 2) >= maxEdge) {
+                          sample *= 2
+                      }
+                      val opts = BitmapFactory.Options().apply {
+                          inSampleSize = sample
+                          inPreferredConfig = Bitmap.Config.ARGB_8888
+                      }
+                      return BitmapFactory.decodeFile(path, opts)
+                  }
+
+                  private fun analyzeImagesBatchInternal(paths: List<String>): Map<String, Map<String, Any>> {
+                      val out = HashMap<String, Map<String, Any>>()
+                      try {
+                          ensureVisionClients()
+                      } catch (_: Throwable) {
+                          return out
+                      }
+                      val detector = mlFaceDetector ?: return out
+                      val labeler = mlImageLabeler ?: return out
+                      for (path in paths) {
+                          var bmp: Bitmap? = null
+                          try {
+                              bmp = decodeScaledBitmapForVision(path, 640) ?: continue
+                              val image = InputImage.fromBitmap(bmp, 0)
+                              val faces = try {
+                                  Tasks.await(detector.process(image), 8, TimeUnit.SECONDS).size
+                              } catch (_: Throwable) {
+                                  0
+                              }
+                              val labels = try {
+                                  Tasks.await(labeler.process(image), 8, TimeUnit.SECONDS)
+                                      .sortedByDescending { it.confidence }
+                                      .take(8)
+                                      .map { it.text }
+                              } catch (_: Throwable) {
+                                  emptyList<String>()
+                              }
+                              out[path] = mapOf(
+                                  "faces" to faces,
+                                  "labels" to labels
+                              )
+                          } catch (_: Throwable) {
+                          } finally {
+                              try { bmp?.recycle() } catch (_: Exception) {}
+                          }
+                      }
+                      return out
+                  }
+
+                  private fun analyzeVideosBatchInternal(paths: List<String>): Map<String, Map<String, Any>> {
+                      val out = HashMap<String, Map<String, Any>>()
+                      try {
+                          ensureVisionClients()
+                      } catch (_: Throwable) {
+                          return out
+                      }
+                      val detector = mlFaceDetector ?: return out
+                      val labeler = mlImageLabeler ?: return out
+                      for (path in paths) {
+                          val retriever = MediaMetadataRetriever()
+                          try {
+                              retriever.setDataSource(path)
+                              val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                              val timesUs = if (durMs > 2500L) {
+                                  listOf((durMs * 150L), (durMs * 500L), (durMs * 820L))
+                              } else {
+                                  listOf(0L)
+                              }
+                              var maxFaces = 0
+                              val labelScores = HashMap<String, Float>()
+                              for (tUs in timesUs) {
+                                  var frame: Bitmap? = null
+                                  var scaled: Bitmap? = null
+                                  try {
+                                      frame = retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                      if (frame == null) continue
+                                      val maxSide = maxOf(frame.width, frame.height)
+                                      scaled = if (maxSide > 512) {
+                                          val ratio = 512f / maxSide.toFloat()
+                                          Bitmap.createScaledBitmap(
+                                              frame,
+                                              (frame.width * ratio).toInt().coerceAtLeast(1),
+                                              (frame.height * ratio).toInt().coerceAtLeast(1),
+                                              true
+                                          )
+                                      } else {
+                                          frame
+                                      }
+                                      val img = InputImage.fromBitmap(scaled, 0)
+                                      val fCount = try {
+                                          Tasks.await(detector.process(img), 6, TimeUnit.SECONDS).size
+                                      } catch (_: Throwable) { 0 }
+                                      if (fCount > maxFaces) maxFaces = fCount
+                                      val lbs = try {
+                                          Tasks.await(labeler.process(img), 6, TimeUnit.SECONDS)
+                                      } catch (_: Throwable) { emptyList() }
+                                      for (lb in lbs) {
+                                          val prev = labelScores[lb.text] ?: 0f
+                                          if (lb.confidence > prev) labelScores[lb.text] = lb.confidence
+                                      }
+                                  } catch (_: Throwable) {
+                                  } finally {
+                                      if (scaled != null && scaled !== frame) {
+                                          try { scaled.recycle() } catch (_: Exception) {}
+                                      }
+                                      try { frame?.recycle() } catch (_: Exception) {}
+                                  }
+                              }
+                              val topLabels = labelScores.entries
+                                  .sortedByDescending { it.value }
+                                  .take(10)
+                                  .map { it.key }
+                              out[path] = mapOf(
+                                  "faces" to maxFaces,
+                                  "labels" to topLabels,
+                                  "durationMs" to durMs
+                              )
+                          } catch (_: Throwable) {
+                          } finally {
+                              try { retriever.release() } catch (_: Exception) {}
+                          }
+                      }
+                      return out
+                  }
+
+                  private fun extractDocumentSnippetsBatchInternal(paths: List<String>): Map<String, String> {
+                      val out = HashMap<String, String>()
+                      for (path in paths) {
+                          try {
+                              val f = File(path)
+                              if (!f.exists() || !f.isFile || f.length() > 16L * 1024L * 1024L) continue
+                              val ext = f.extension.lowercase(Locale.ROOT)
+                              val sb = StringBuilder()
+                              if (ext in listOf("txt", "md", "csv", "tsv", "json", "xml", "log", "html", "htm", "yaml", "yml")) {
+                                  FileInputStream(f).use { fis ->
+                                      val buf = ByteArray(4096)
+                                      val read = fis.read(buf)
+                                      if (read > 0) {
+                                          sb.append(String(buf, 0, read, Charset.forName("UTF-8")))
+                                      }
+                                  }
+                              } else {
+                                  val doc = extractDocumentTextInternal(path)
+                                  val pars = doc?.get("paragraphs") as? List<*>
+                                  if (pars != null) {
+                                      for (p in pars) {
+                                          val m = p as? Map<*, *> ?: continue
+                                          val t = m["text"] as? String ?: continue
+                                          if (sb.length > 0) sb.append(' ')
+                                          sb.append(t)
+                                          if (sb.length >= 1600) break
+                                      }
+                                  }
+                              }
+                              val snippet = sb.toString().replace(Regex("\\s+"), " ").trim().take(1500)
+                              if (snippet.isNotEmpty()) {
+                                  out[path] = snippet
+                              }
+                          } catch (_: Throwable) {}
+                      }
+                      return out
+                  }
+
+                  /* =========================================================================
+                     ОФИСНЫЕ РЕДАКТОРЫ: ЧТЕНИЕ И СОХРАНЕНИЕ DOCX / XLSX / CSV / PPTX
+                     ========================================================================= */
+
+                  private fun xmlEscape(s: String): String {
+                      val sb = StringBuilder(s.length + 16)
+                      for (c in s) {
+                          when (c) {
+                              '&' -> sb.append("&amp;")
+                              '<' -> sb.append("&lt;")
+                              '>' -> sb.append("&gt;")
+                              '"' -> sb.append("&quot;")
+                              '\'' -> sb.append("&apos;")
+                              else -> if (c.code >= 0x20 || c == '\n' || c == '\r' || c == '\t') sb.append(c)
+                          }
+                      }
+                      return sb.toString()
+                  }
+
+                  private fun writeZipEntryUtf8(zos: ZipOutputStream, name: String, content: String) {
+                      zos.putNextEntry(ZipEntry(name))
+                      zos.write(content.toByteArray(Charset.forName("UTF-8")))
+                      zos.closeEntry()
+                  }
+
+                  private fun saveDocxFileInternal(path: String, paragraphs: List<Map<String, Any>>): Boolean {
+                      if (path.isBlank()) return false
+                      return try {
+                          val target = File(path)
+                          target.parentFile?.mkdirs()
+                          val tmp = File(target.parentFile, ".tmp_${System.currentTimeMillis()}_${target.name}")
+                          val body = StringBuilder()
+                          for (p in paragraphs) {
+                              val txt = (p["text"] as? String) ?: ""
+                              val isHeading = (p["isHeading"] as? Boolean) == true
+                              val level = (p["level"] as? Number)?.toInt() ?: 0
+                              val bold = (p["bold"] as? Boolean) == true || isHeading
+                              val italic = (p["italic"] as? Boolean) == true
+                              val underline = (p["underline"] as? Boolean) == true
+                              val align = (p["align"] as? String) ?: "left"
+                              val sizeHalfPt = when {
+                                  isHeading && level <= 1 -> 36
+                                  isHeading && level == 2 -> 28
+                                  else -> ((p["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt() ?: 24).coerceIn(16, 72)
+                              }
+                              body.append("<w:p><w:pPr>")
+                              if (align == "center" || align == "right" || align == "both") {
+                                  body.append("<w:jc w:val=\"").append(align).append("\"/>")
+                              }
+                              body.append("<w:spacing w:after=\"120\"/></w:pPr>")
+                              val lines = txt.split("\n")
+                              for ((idx, line) in lines.withIndex()) {
+                                  if (idx > 0) body.append("<w:r><w:br/></w:r>")
+                                  body.append("<w:r><w:rPr>")
+                                  if (bold) body.append("<w:b/>")
+                                  if (italic) body.append("<w:i/>")
+                                  if (underline) body.append("<w:u w:val=\"single\"/>")
+                                  body.append("<w:sz w:val=\"").append(sizeHalfPt).append("\"/>")
+                                  body.append("</w:rPr><w:t xml:space=\"preserve\">")
+                                  body.append(xmlEscape(line))
+                                  body.append("</w:t></w:r>")
+                              }
+                              body.append("</w:p>")
+                          }
+                          val docXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                              "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+                              "<w:body>" + body.toString() + "<w:sectPr/></w:body></w:document>"
+                          val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                              "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                              "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                              "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                              "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                              "</Types>"
+                          val rootRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                              "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                              "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>" +
+                              "</Relationships>"
+                          ZipOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { zos ->
+                              writeZipEntryUtf8(zos, "[Content_Types].xml", contentTypes)
+                              writeZipEntryUtf8(zos, "_rels/.rels", rootRels)
+                              writeZipEntryUtf8(zos, "word/document.xml", docXml)
+                          }
+                          if (target.exists()) target.delete()
+                          val ok = tmp.renameTo(target)
+                          if (!ok) {
+                              tmp.copyTo(target, overwrite = true)
+                              tmp.delete()
+                          }
+                          true
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  private fun colLettersToIndex(ref: String): Int {
+                      var col = 0
+                      for (c in ref) {
+                          if (c in 'A'..'Z') {
+                              col = col * 26 + (c - 'A' + 1)
+                          } else if (c in 'a'..'z') {
+                              col = col * 26 + (c - 'a' + 1)
+                          } else {
+                              break
+                          }
+                      }
+                      return (col - 1).coerceAtLeast(0)
+                  }
+
+                  private fun indexToColLetters(index: Int): String {
+                      var n = index + 1
+                      val sb = StringBuilder()
+                      while (n > 0) {
+                          val rem = (n - 1) % 26
+                          sb.append(Char('A'.code + rem))
+                          n = (n - 1) / 26
+                      }
+                      return sb.reverse().toString()
+                  }
+
+                  private fun parseCsvLine(line: String, sep: Char): List<String> {
+                      val out = ArrayList<String>()
+                      val cur = StringBuilder()
+                      var inQuotes = false
+                      var i = 0
+                      while (i < line.length) {
+                          val c = line[i]
+                          if (inQuotes) {
+                              if (c == '"') {
+                                  if (i + 1 < line.length && line[i + 1] == '"') {
+                                      cur.append('"')
+                                      i++
+                                  } else {
+                                      inQuotes = false
+                                  }
+                              } else {
+                                  cur.append(c)
+                              }
+                          } else {
+                              if (c == '"') {
+                                  inQuotes = true
+                              } else if (c == sep) {
+                                  out.add(cur.toString())
+                                  cur.setLength(0)
+                              } else {
+                                  cur.append(c)
+                              }
+                          }
+                          i++
+                      }
+                      out.add(cur.toString())
+                      return out
+                  }
+
+                  private fun readSpreadsheetSheetsInternal(path: String): Map<String, Any> {
+                      val sheetsOut = ArrayList<Map<String, Any>>()
+                      try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return mapOf("sheets" to sheetsOut)
+                          val ext = file.extension.lowercase(Locale.ROOT)
+                          if (ext == "csv" || ext == "tsv") {
+                              val text = file.readText(Charset.forName("UTF-8"))
+                              val lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+                              val sep = if (ext == "tsv") '\t' else {
+                                  val first = lines.firstOrNull() ?: ""
+                                  if (first.count { it == ';' } > first.count { it == ',' }) ';' else ','
+                              }
+                              val rows = ArrayList<List<String>>()
+                              for (ln in lines.take(400)) {
+                                  if (ln.isEmpty() && rows.isNotEmpty()) continue
+                                  rows.add(parseCsvLine(ln, sep).take(50))
+                              }
+                              if (rows.isEmpty()) rows.add(listOf("", "", "", ""))
+                              sheetsOut.add(mapOf("name" to file.nameWithoutExtension.ifBlank { "Лист 1" }, "rows" to rows))
+                              return mapOf("sheets" to sheetsOut)
+                          }
+
+                          ZipFile(file).use { zip ->
+                              val sharedStrings = ArrayList<String>()
+                              val ssEntry = zip.getEntry("xl/sharedStrings.xml")
+                              if (ssEntry != null) {
+                                  val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                  zip.getInputStream(ssEntry).use { ins ->
+                                      parser.setInput(ins, "UTF-8")
+                                      var event = parser.eventType
+                                      var inSi = false
+                                      var inT = false
+                                      val cur = StringBuilder()
+                                      while (event != XmlPullParser.END_DOCUMENT) {
+                                          when (event) {
+                                              XmlPullParser.START_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  if (nm == "si") { inSi = true; cur.setLength(0) }
+                                                  else if (inSi && nm == "t") { inT = true }
+                                              }
+                                              XmlPullParser.TEXT -> {
+                                                  if (inSi && inT) cur.append(parser.text ?: "")
+                                              }
+                                              XmlPullParser.END_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  if (nm == "t") inT = false
+                                                  else if (nm == "si") {
+                                                      sharedStrings.add(cur.toString())
+                                                      inSi = false
+                                                  }
+                                              }
+                                          }
+                                          event = parser.next()
+                                      }
+                                  }
+                              }
+
+                              val sheetNames = ArrayList<String>()
+                              val wbEntry = zip.getEntry("xl/workbook.xml")
+                              if (wbEntry != null) {
+                                  val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                  zip.getInputStream(wbEntry).use { ins ->
+                                      parser.setInput(ins, "UTF-8")
+                                      var event = parser.eventType
+                                      while (event != XmlPullParser.END_DOCUMENT) {
+                                          if (event == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "sheet") {
+                                              val sName = parser.getAttributeValue(null, "name") ?: "Лист ${sheetNames.size + 1}"
+                                              sheetNames.add(sName)
+                                          }
+                                          event = parser.next()
+                                      }
+                                  }
+                              }
+
+                              val wsEntries = zip.entries().toList()
+                                  .filter { it.name.startsWith("xl/worksheets/sheet") && it.name.endsWith(".xml") }
+                                  .sortedBy {
+                                      Regex("sheet(\\d+)\\.xml").find(it.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999
+                                  }
+
+                              for ((sIdx, entry) in wsEntries.take(12).withIndex()) {
+                                  val rowMap = HashMap<Int, HashMap<Int, String>>()
+                                  var maxRow = 0
+                                  var maxCol = 0
+                                  val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                  zip.getInputStream(entry).use { ins ->
+                                      parser.setInput(ins, "UTF-8")
+                                      var event = parser.eventType
+                                      var curRowIdx = -1
+                                      var curColIdx = 0
+                                      var cellType = ""
+                                      var inV = false
+                                      var inF = false
+                                      var inT = false
+                                      val valBuf = StringBuilder()
+                                      val fBuf = StringBuilder()
+                                      while (event != XmlPullParser.END_DOCUMENT) {
+                                          when (event) {
+                                              XmlPullParser.START_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  when (nm) {
+                                                      "row" -> {
+                                                          val rAttr = parser.getAttributeValue(null, "r")?.toIntOrNull()
+                                                          curRowIdx = if (rAttr != null) (rAttr - 1).coerceAtLeast(0) else (curRowIdx + 1)
+                                                          curColIdx = 0
+                                                      }
+                                                      "c" -> {
+                                                          val ref = parser.getAttributeValue(null, "r") ?: ""
+                                                          if (ref.isNotEmpty()) curColIdx = colLettersToIndex(ref)
+                                                          cellType = parser.getAttributeValue(null, "t") ?: ""
+                                                          valBuf.setLength(0)
+                                                          fBuf.setLength(0)
+                                                      }
+                                                      "v" -> inV = true
+                                                      "f" -> inF = true
+                                                      "t" -> inT = true
+                                                  }
+                                              }
+                                              XmlPullParser.TEXT -> {
+                                                  val txt = parser.text ?: ""
+                                                  if (inF) fBuf.append(txt)
+                                                  else if (inV || inT) valBuf.append(txt)
+                                              }
+                                              XmlPullParser.END_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  when (nm) {
+                                                      "v" -> inV = false
+                                                      "f" -> inF = false
+                                                      "t" -> inT = false
+                                                      "c" -> {
+                                                          val rawV = valBuf.toString()
+                                                          val rawF = fBuf.toString().trim()
+                                                          val resolved = when {
+                                                              rawF.isNotEmpty() -> if (rawF.startsWith("=")) rawF else "=$rawF"
+                                                              cellType == "s" -> {
+                                                                  val ssIdx = rawV.trim().toIntOrNull() ?: -1
+                                                                  if (ssIdx in sharedStrings.indices) sharedStrings[ssIdx] else rawV
+                                                              }
+                                                              else -> rawV
+                                                          }
+                                                          if (curRowIdx in 0..399 && curColIdx in 0..49) {
+                                                              if (resolved.isNotEmpty()) {
+                                                                  rowMap.getOrPut(curRowIdx) { HashMap() }[curColIdx] = resolved
+                                                                  if (curRowIdx > maxRow) maxRow = curRowIdx
+                                                                  if (curColIdx > maxCol) maxCol = curColIdx
+                                                              }
+                                                          }
+                                                          curColIdx++
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                          event = parser.next()
+                                      }
+                                  }
+                                  val rowCount = (maxRow + 1).coerceIn(1, 400)
+                                  val colCount = (maxCol + 1).coerceIn(1, 50)
+                                  val rows = ArrayList<List<String>>(rowCount)
+                                  for (r in 0 until rowCount) {
+                                      val rm = rowMap[r]
+                                      val rowList = ArrayList<String>(colCount)
+                                      for (c in 0 until colCount) {
+                                          rowList.add(rm?.get(c) ?: "")
+                                      }
+                                      rows.add(rowList)
+                                  }
+                                  val sName = sheetNames.getOrNull(sIdx) ?: "Лист ${sIdx + 1}"
+                                  sheetsOut.add(mapOf("name" to sName, "rows" to rows))
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      if (sheetsOut.isEmpty()) {
+                          sheetsOut.add(mapOf("name" to "Лист 1", "rows" to List(12) { List(6) { "" } }))
+                      }
+                      return mapOf("sheets" to sheetsOut)
+                  }
+
+                  private fun saveXlsxFileInternal(path: String, sheets: List<Map<String, Any>>): Boolean {
+                      if (path.isBlank()) return false
+                      return try {
+                          val target = File(path)
+                          target.parentFile?.mkdirs()
+                          val ext = target.extension.lowercase(Locale.ROOT)
+                          if (ext == "csv" || ext == "tsv") {
+                              val sep = if (ext == "tsv") '\t' else ','
+                              val first = sheets.firstOrNull()
+                              val rows = (first?.get("rows") as? List<*>) ?: emptyList<Any>()
+                              val sb = StringBuilder()
+                              for ((rIdx, rowObj) in rows.withIndex()) {
+                                  if (rIdx > 0) sb.append('\n')
+                                  val cols = (rowObj as? List<*>) ?: emptyList<Any>()
+                                  for ((cIdx, cellObj) in cols.withIndex()) {
+                                      if (cIdx > 0) sb.append(sep)
+                                      val s = (cellObj?.toString() ?: "")
+                                      if (s.contains(sep) || s.contains('"') || s.contains('\n')) {
+                                          sb.append('"').append(s.replace("\"", "\"\"")).append('"')
+                                      } else {
+                                          sb.append(s)
+                                      }
+                                  }
+                              }
+                              target.writeText(sb.toString(), Charset.forName("UTF-8"))
+                              return true
+                          }
+
+                          val tmp = File(target.parentFile, ".tmp_${System.currentTimeMillis()}_${target.name}")
+                          val safeSheets = if (sheets.isEmpty()) {
+                              listOf(mapOf("name" to "Лист 1", "rows" to listOf(listOf(""))))
+                          } else sheets
+
+                          val ctOverrides = StringBuilder()
+                          val wbSheets = StringBuilder()
+                          val wbRels = StringBuilder()
+
+                          ZipOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { zos ->
+                              for ((idx, sheet) in safeSheets.withIndex()) {
+                                  val num = idx + 1
+                                  val sName = ((sheet["name"] as? String) ?: "Лист $num").take(31).ifBlank { "Лист $num" }
+                                  ctOverrides.append("<Override PartName=\"/xl/worksheets/sheet$num.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>")
+                                  wbSheets.append("<sheet name=\"").append(xmlEscape(sName)).append("\" sheetId=\"").append(num).append("\" r:id=\"rId").append(num).append("\"/>")
+                                  wbRels.append("<Relationship Id=\"rId").append(num).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet").append(num).append(".xml\"/>")
+
+                                  val rows = (sheet["rows"] as? List<*>) ?: emptyList<Any>()
+                                  val sd = StringBuilder()
+                                  for ((rIdx, rowObj) in rows.withIndex()) {
+                                      val cols = (rowObj as? List<*>) ?: continue
+                                      val rowNum = rIdx + 1
+                                      val rowSb = StringBuilder()
+                                      var hasAny = false
+                                      for ((cIdx, cellObj) in cols.withIndex()) {
+                                          val raw = cellObj?.toString() ?: ""
+                                          if (raw.isEmpty()) continue
+                                          hasAny = true
+                                          val cellRef = "${indexToColLetters(cIdx)}$rowNum"
+                                          if (raw.startsWith("=") && raw.length > 1) {
+                                              rowSb.append("<c r=\"").append(cellRef).append("\"><f>")
+                                                  .append(xmlEscape(raw.substring(1))).append("</f></c>")
+                                          } else {
+                                              val numVal = raw.replace(',', '.').toDoubleOrNull()
+                                              if (numVal != null && !raw.startsWith("0") || raw == "0") {
+                                                  rowSb.append("<c r=\"").append(cellRef).append("\"><v>")
+                                                      .append(numVal ?: 0.0).append("</v></c>")
+                                              } else {
+                                                  rowSb.append("<c r=\"").append(cellRef).append("\" t=\"inlineStr\"><is><t>")
+                                                      .append(xmlEscape(raw)).append("</t></is></c>")
+                                              }
+                                          }
+                                      }
+                                      if (hasAny) {
+                                          sd.append("<row r=\"").append(rowNum).append("\">").append(rowSb).append("</row>")
+                                      }
+                                  }
+                                  val sheetXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                      "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
+                                      "<sheetData>" + sd.toString() + "</sheetData></worksheet>"
+                                  writeZipEntryUtf8(zos, "xl/worksheets/sheet$num.xml", sheetXml)
+                              }
+
+                              val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                                  "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                                  "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                                  "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>" +
+                                  ctOverrides.toString() + "</Types>"
+                              val rootRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>" +
+                                  "</Relationships>"
+                              val wbXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">" +
+                                  "<sheets>" + wbSheets.toString() + "</sheets></workbook>"
+                              val wbRelsXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  wbRels.toString() + "</Relationships>"
+
+                              writeZipEntryUtf8(zos, "[Content_Types].xml", contentTypes)
+                              writeZipEntryUtf8(zos, "_rels/.rels", rootRels)
+                              writeZipEntryUtf8(zos, "xl/workbook.xml", wbXml)
+                              writeZipEntryUtf8(zos, "xl/_rels/workbook.xml.rels", wbRelsXml)
+                          }
+                          if (target.exists()) target.delete()
+                          val ok = tmp.renameTo(target)
+                          if (!ok) {
+                              tmp.copyTo(target, overwrite = true)
+                              tmp.delete()
+                          }
+                          true
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  private fun readPresentationSlidesInternal(path: String): Map<String, Any> {
+                      val slidesOut = ArrayList<Map<String, Any>>()
+                      try {
+                          val file = File(path)
+                          if (!file.exists() || !file.isFile) return mapOf("slides" to slidesOut)
+                          ZipFile(file).use { zip ->
+                              val slideEntries = zip.entries().toList()
+                                  .filter { it.name.startsWith("ppt/slides/slide") && it.name.endsWith(".xml") }
+                                  .sortedBy {
+                                      Regex("slide(\\d+)\\.xml").find(it.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999
+                                  }
+                              for ((idx, entry) in slideEntries.take(80).withIndex()) {
+                                  val blocks = ArrayList<String>()
+                                  val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                  zip.getInputStream(entry).use { ins ->
+                                      parser.setInput(ins, "UTF-8")
+                                      var event = parser.eventType
+                                      var inP = false
+                                      var inT = false
+                                      val pBuf = StringBuilder()
+                                      while (event != XmlPullParser.END_DOCUMENT) {
+                                          when (event) {
+                                              XmlPullParser.START_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  if (nm == "p") { inP = true; pBuf.setLength(0) }
+                                                  else if (inP && nm == "t") inT = true
+                                              }
+                                              XmlPullParser.TEXT -> {
+                                                  if (inP && inT) pBuf.append(parser.text ?: "")
+                                              }
+                                              XmlPullParser.END_TAG -> {
+                                                  val nm = parser.name.substringAfter(':')
+                                                  if (nm == "t") inT = false
+                                                  else if (nm == "p") {
+                                                      val line = pBuf.toString().trim()
+                                                      if (line.isNotEmpty()) blocks.add(line)
+                                                      inP = false
+                                                  }
+                                              }
+                                          }
+                                          event = parser.next()
+                                      }
+                                  }
+                                  val title = blocks.firstOrNull() ?: "Слайд ${idx + 1}"
+                                  val body = if (blocks.size > 1) blocks.drop(1).joinToString("\n") else ""
+                                  slidesOut.add(mapOf("title" to title, "body" to body))
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      if (slidesOut.isEmpty()) {
+                          slidesOut.add(mapOf("title" to "Заголовок слайда", "body" to "Добавьте текст слайда"))
+                      }
+                      return mapOf("slides" to slidesOut)
+                  }
+
+                  private fun savePptxFileInternal(path: String, slides: List<Map<String, Any>>): Boolean {
+                      if (path.isBlank()) return false
+                      return try {
+                          val target = File(path)
+                          target.parentFile?.mkdirs()
+                          val tmp = File(target.parentFile, ".tmp_${System.currentTimeMillis()}_${target.name}")
+                          val safeSlides = if (slides.isEmpty()) {
+                              listOf(mapOf("title" to "Слайд 1", "body" to ""))
+                          } else slides
+
+                          val ctSlides = StringBuilder()
+                          val sldIdLst = StringBuilder()
+                          val presRels = StringBuilder()
+
+                          ZipOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { zos ->
+                              for ((idx, sl) in safeSlides.withIndex()) {
+                                  val num = idx + 1
+                                  val title = (sl["title"] as? String) ?: "Слайд $num"
+                                  val body = (sl["body"] as? String) ?: ""
+                                  val rId = "rId${num + 1}"
+                                  val sldId = 256 + idx
+                                  ctSlides.append("<Override PartName=\"/ppt/slides/slide$num.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slide+xml\"/>")
+                                  sldIdLst.append("<p:sldId id=\"$sldId\" r:id=\"$rId\"/>")
+                                  presRels.append("<Relationship Id=\"$rId\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide$num.xml\"/>")
+
+                                  val bodyParas = StringBuilder()
+                                  for (ln in body.split("\n")) {
+                                      bodyParas.append("<a:p><a:r><a:rPr lang=\"ru-RU\" sz=\"2000\"/><a:t>")
+                                          .append(xmlEscape(ln)).append("</a:t></a:r></a:p>")
+                                  }
+
+                                  val slideXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                      "<p:sld xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\">" +
+                                      "<p:cSld><p:spTree>" +
+                                      "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>" +
+                                      "<p:grpSpPr/>" +
+                                      "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                                      "<p:spPr><a:xfrm><a:off x=\"457200\" y=\"365760\"/><a:ext cx=\"8229600\" cy=\"1143000\"/></a:xfrm></p:spPr>" +
+                                      "<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang=\"ru-RU\" sz=\"3600\" b=\"1\"/><a:t>${xmlEscape(title)}</a:t></a:r></a:p></p:txBody></p:sp>" +
+                                      "<p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Content\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>" +
+                                      "<p:spPr><a:xfrm><a:off x=\"457200\" y=\"1650000\"/><a:ext cx=\"8229600\" cy=\"4572000\"/></a:xfrm></p:spPr>" +
+                                      "<p:txBody><a:bodyPr/><a:lstStyle/>${bodyParas}</p:txBody></p:sp>" +
+                                      "</p:spTree></p:cSld></p:sld>"
+
+                                  val slideRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                      "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                      "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
+                                      "</Relationships>"
+
+                                  writeZipEntryUtf8(zos, "ppt/slides/slide$num.xml", slideXml)
+                                  writeZipEntryUtf8(zos, "ppt/slides/_rels/slide$num.xml.rels", slideRels)
+                              }
+
+                              val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+                                  "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+                                  "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+                                  "<Override PartName=\"/ppt/presentation.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml\"/>" +
+                                  "<Override PartName=\"/ppt/slideMasters/slideMaster1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml\"/>" +
+                                  "<Override PartName=\"/ppt/slideLayouts/slideLayout1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml\"/>" +
+                                  ctSlides.toString() + "</Types>"
+                              val rootRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"ppt/presentation.xml\"/>" +
+                                  "</Relationships>"
+                              val presXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<p:presentation xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\">" +
+                                  "<p:sldMasterIdLst><p:sldMasterId id=\"2147483648\" r:id=\"rId1\"/></p:sldMasterIdLst>" +
+                                  "<p:sldIdLst>${sldIdLst}</p:sldIdLst>" +
+                                  "<p:sldSz cx=\"9144000\" cy=\"5143500\" type=\"screen16x9\"/>" +
+                                  "<p:notesSz cx=\"6858000\" cy=\"9144000\"/>" +
+                                  "</p:presentation>"
+                              val presRelsXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"slideMasters/slideMaster1.xml\"/>" +
+                                  presRels.toString() + "</Relationships>"
+                              val masterXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<p:sldMaster xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\">" +
+                                  "<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld>" +
+                                  "<p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/></p:sldLayoutIdLst></p:sldMaster>"
+                              val masterRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout\" Target=\"../slideLayouts/slideLayout1.xml\"/>" +
+                                  "</Relationships>"
+                              val layoutXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<p:sldLayout xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p=\"http://schemas.openxmlformats.org/presentationml/2006/main\" type=\"blank\">" +
+                                  "<p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/></p:spTree></p:cSld></p:sldLayout>"
+                              val layoutRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                                  "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                                  "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster\" Target=\"../slideMasters/slideMaster1.xml\"/>" +
+                                  "</Relationships>"
+
+                              writeZipEntryUtf8(zos, "[Content_Types].xml", contentTypes)
+                              writeZipEntryUtf8(zos, "_rels/.rels", rootRels)
+                              writeZipEntryUtf8(zos, "ppt/presentation.xml", presXml)
+                              writeZipEntryUtf8(zos, "ppt/_rels/presentation.xml.rels", presRelsXml)
+                              writeZipEntryUtf8(zos, "ppt/slideMasters/slideMaster1.xml", masterXml)
+                              writeZipEntryUtf8(zos, "ppt/slideMasters/_rels/slideMaster1.xml.rels", masterRels)
+                              writeZipEntryUtf8(zos, "ppt/slideLayouts/slideLayout1.xml", layoutXml)
+                              writeZipEntryUtf8(zos, "ppt/slideLayouts/_rels/slideLayout1.xml.rels", layoutRels)
+                          }
+                          if (target.exists()) target.delete()
+                          val ok = tmp.renameTo(target)
+                          if (!ok) {
+                              tmp.copyTo(target, overwrite = true)
+                              tmp.delete()
+                          }
+                          true
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  /* =========================================================================
+                     БЫСТРАЯ СИГНАТУРА ИЗМЕНЕНИЙ ФС (БЕЗ ЛИШНИХ СКАНОВ) И ПАРАЛЛЕЛЬНАЯ КАРТА ПАМЯТИ
+                     ========================================================================= */
+
+                  private fun computeFilesystemSignatureInternal(roots: List<String>): String {
+                      val sb = StringBuilder()
+                      for (root in roots) {
+                          try {
+                              val f = File(root)
+                              if (!f.exists()) continue
+                              val sf = StatFs(root)
+                              sb.append(root).append('|')
+                                  .append(sf.availableBytes / 4096L).append('|')
+                                  .append(f.lastModified()).append('|')
+                              val children = f.listFiles()
+                              if (children != null) {
+                                  sb.append(children.size).append(':')
+                                  var maxMod = 0L
+                                  var sumNames = 0L
+                                  for (ch in children) {
+                                      val nm = ch.name
+                                      if (nm.startsWith(".")) continue
+                                      val lm = ch.lastModified()
+                                      if (lm > maxMod) maxMod = lm
+                                      sumNames = sumNames * 31L + nm.hashCode().toLong() + lm
+                                  }
+                                  sb.append(maxMod).append(':').append(sumNames).append(';')
+                              }
+                          } catch (_: Throwable) {}
+                      }
+                      try {
+                          val uri = MediaStore.Files.getContentUri("external")
+                          val proj = arrayOf("COUNT(*)", "MAX(${MediaStore.Files.FileColumns.DATE_MODIFIED})")
+                          contentResolver.query(uri, proj, null, null, null)?.use { c ->
+                              if (c.moveToFirst()) {
+                                  sb.append("MS:").append(c.getLong(0)).append(':').append(c.getLong(1))
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return sb.toString()
+                  }
+
+                  private fun computeSingleDirWeight(rootDir: File, maxDepth: Int): Pair<Long, Int> {
+                      var totalBytes = 0L
+                      var fileCount = 0
+                      val stack = ArrayDeque<Pair<File, Int>>()
+                      stack.addLast(Pair(rootDir, 0))
+                      while (stack.isNotEmpty()) {
+                          val (cur, depth) = stack.removeLast()
+                          val children = try { cur.listFiles() } catch (_: Throwable) { null } ?: continue
+                          for (ch in children) {
+                              val name = ch.name
+                              if (name.isEmpty() || name.startsWith(".")) continue
+                              if (ch.isDirectory) {
+                                  val low = ch.absolutePath.lowercase(Locale.ROOT)
+                                  if (low.contains("/android/data") || low.contains("/android/obb") ||
+                                      low.contains("/.provodniktrash") || low.contains("/.provodnikvault")) {
+                                      continue
+                                  }
+                                  if (depth < maxDepth) {
+                                      stack.addLast(Pair(ch, depth + 1))
+                                  }
+                              } else {
+                                  totalBytes += ch.length()
+                                  fileCount++
+                              }
+                          }
+                      }
+                      return Pair(totalBytes, fileCount)
+                  }
+
+                  private fun computeFolderWeightsNativeInternal(dirPath: String): Map<String, Any> {
+                      val entriesOut = ArrayList<Map<String, Any>>()
+                      try {
+                          val dir = File(dirPath)
+                          if (!dir.exists() || !dir.isDirectory) return mapOf("entries" to entriesOut)
+                          val rawList = dir.listFiles() ?: return mapOf("entries" to entriesOut)
+                          val dirTasks = ArrayList<Callable<Map<String, Any>?>>()
+                          for (f in rawList) {
+                              val name = f.name
+                              if (name.isEmpty() || name.startsWith(".")) continue
+                              val low = f.absolutePath.lowercase(Locale.ROOT)
+                              if (low.contains("/android/data") || low.contains("/android/obb") ||
+                                  low.contains("/.provodniktrash") || low.contains("/.provodnikvault")) {
+                                  continue
+                              }
+                              if (f.isDirectory) {
+                                  dirTasks.add(Callable {
+                                      val (bytes, cnt) = computeSingleDirWeight(f, 8)
+                                      if (bytes > 0L) {
+                                          mapOf(
+                                              "path" to f.absolutePath,
+                                              "name" to name,
+                                              "isDirectory" to true,
+                                              "bytes" to bytes,
+                                              "count" to cnt,
+                                              "modifiedMs" to f.lastModified()
+                                          )
+                                      } else null
+                                  })
+                              } else {
+                                  val sz = f.length()
+                                  if (sz > 0L) {
+                                      entriesOut.add(
+                                          mapOf(
+                                              "path" to f.absolutePath,
+                                              "name" to name,
+                                              "isDirectory" to false,
+                                              "bytes" to sz,
+                                              "count" to 1,
+                                              "modifiedMs" to f.lastModified()
+                                          )
+                                      )
+                                  }
+                              }
+                          }
+                          if (dirTasks.isNotEmpty()) {
+                              val futures = treemapExecutor.invokeAll(dirTasks)
+                              for (fut in futures) {
+                                  try {
+                                      val m = fut.get()
+                                      if (m != null) entriesOut.add(m)
+                                  } catch (_: Throwable) {}
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return mapOf("entries" to entriesOut)
                   }
 
                   /* =========================================================================
@@ -843,6 +2191,24 @@ jobs:
                                           "ok" to false,
                                           "code" to "permission_denied",
                                           "message" to "Нет разрешения на локальный Wi-Fi. Вы можете разрешить доступ или включить обычную точку доступа в настройках телефона."
+                                      )
+                                  )
+                              }
+                          }
+                      } else if (requestCode == REQ_VOICE_PERM) {
+                          val pending = pendingVoiceResult
+                          pendingVoiceResult = null
+                          if (pending != null) {
+                              val granted = grantResults.isNotEmpty() &&
+                                  grantResults[0] == PackageManager.PERMISSION_GRANTED
+                              if (granted) {
+                                  startVoiceListeningInternal(pending)
+                              } else {
+                                  pending.success(
+                                      mapOf(
+                                          "ok" to false,
+                                          "code" to "permission_denied",
+                                          "message" to "Разрешите доступ к микрофону в настройках телефона для голосового поиска."
                                       )
                                   )
                               }
@@ -1435,6 +2801,8 @@ jobs:
                       extractCurrentFile = "Подготовка архива..."
                       extractDoneCount = 0
                       extractTotalCount = 0
+                      extractBytesDone = 0L
+                      extractBytesTotal = 0L
                       extractPercent = 0
                       return try {
                           val zipFile = File(path)
@@ -1462,6 +2830,7 @@ jobs:
                               }
                           } catch (_: Exception) {}
                           extractTotalCount = totalFiles
+                          extractBytesTotal = totalBytes
 
                           var count = 0
                           var writtenBytes = 0L
@@ -1482,6 +2851,7 @@ jobs:
                                               while (len > 0) {
                                                   bos.write(buffer, 0, len)
                                                   writtenBytes += len
+                                                  extractBytesDone = writtenBytes
                                                   if (totalBytes > 0L) {
                                                       extractPercent = ((writtenBytes * 100L) / totalBytes).toInt().coerceIn(1, 99)
                                                   }
@@ -1491,7 +2861,7 @@ jobs:
                                           count++
                                           extractDoneCount = count
                                           if (totalBytes <= 0L && totalFiles > 0) {
-                                              extractPercent = ((count * 100) / totalFiles).coerceIn(1, 99)
+                                              extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
                                           }
                                       }
                                   }
@@ -1624,6 +2994,14 @@ jobs:
                                           audioPrepared = true
                                           audioCompleted = false
                                           audioDurationMs = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                                          try { player.isLooping = audioLooping } catch (_: Exception) {}
+                                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && audioSpeed != 1.0f) {
+                                              try {
+                                                  val params = try { player.playbackParams } catch (_: Exception) { PlaybackParams() }
+                                                  params.speed = audioSpeed
+                                                  player.playbackParams = params
+                                              } catch (_: Exception) {}
+                                          }
                                           player.start()
                                           replyOnce(
                                               mapOf(
@@ -1640,7 +3018,7 @@ jobs:
                               }
 
                               mp.setOnCompletionListener {
-                                  if (gen == audioGeneration) {
+                                  if (gen == audioGeneration && !audioLooping) {
                                       audioCompleted = true
                                   }
                               }
@@ -2435,6 +3813,7 @@ jobs:
 
                   override fun onDestroy() {
                       stopLocalHotspotInternal()
+                      stopVoiceInputInternal()
                       audioGeneration++
                       try {
                           audioExecutor.execute { releaseAudioOnExecutor() }
@@ -2442,8 +3821,18 @@ jobs:
                       try {
                           pdfExecutor.execute { closeCachedPdfOnExecutor() }
                       } catch (_: Exception) {}
+                      try {
+                          mlFaceDetector?.close()
+                          mlFaceDetector = null
+                      } catch (_: Exception) {}
+                      try {
+                          mlImageLabeler?.close()
+                          mlImageLabeler = null
+                      } catch (_: Exception) {}
                       audioExecutor.shutdown()
                       pdfExecutor.shutdown()
+                      visionExecutor.shutdownNow()
+                      treemapExecutor.shutdownNow()
                       thumbExecutor.shutdownNow()
                       hashExecutor.shutdownNow()
                       ioExecutor.shutdownNow()
@@ -2495,6 +3884,9 @@ jobs:
                   @Volatile private var durationMs: Int = 0
                   @Volatile private var videoW: Int = 0
                   @Volatile private var videoH: Int = 0
+                  @Volatile private var speed: Float = 1.0f
+                  @Volatile private var looping: Boolean = false
+                  @Volatile private var aspectMode: String = "fit"
 
                   init {
                       container.addView(textureView)
@@ -2551,6 +3943,46 @@ jobs:
                                       container.post { result.success(true) }
                                   }
                               }
+                              "setSpeed" -> {
+                                  val sp = ((call.argument<Double>("speed") ?: 1.0).toFloat()).coerceIn(0.5f, 2.0f)
+                                  speed = sp
+                                  videoExecutor.execute {
+                                      try {
+                                          val mp = player
+                                          if (mp != null && prepared && !disposed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                              val wasPlaying = try { mp.isPlaying } catch (_: Exception) { false }
+                                              val params = try { mp.playbackParams } catch (_: Exception) { PlaybackParams() }
+                                              params.speed = sp
+                                              mp.playbackParams = params
+                                              if (!wasPlaying) {
+                                                  try { if (mp.isPlaying) mp.pause() } catch (_: Exception) {}
+                                              }
+                                          }
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "setLooping" -> {
+                                  val lp = call.argument<Boolean>("loop") ?: false
+                                  looping = lp
+                                  videoExecutor.execute {
+                                      try {
+                                          val mp = player
+                                          if (mp != null && prepared && !disposed) {
+                                              mp.isLooping = lp
+                                          }
+                                      } catch (_: Exception) {}
+                                      container.post { result.success(true) }
+                                  }
+                              }
+                              "setAspectMode" -> {
+                                  val mode = call.argument<String>("mode") ?: "fit"
+                                  aspectMode = mode
+                                  container.post {
+                                      applyAspectRatioTransform()
+                                      result.success(true)
+                                  }
+                              }
                               "status" -> {
                                   videoExecutor.execute {
                                       val mp = player
@@ -2558,18 +3990,24 @@ jobs:
                                           mapOf(
                                               "prepared" to false,
                                               "isPlaying" to false,
+                                              "completed" to false,
                                               "positionMs" to 0,
                                               "durationMs" to durationMs,
                                               "muted" to muted,
+                                              "speed" to speed.toDouble(),
+                                              "looping" to looping,
                                               "error" to hasError
                                           )
                                       } else if (!prepared) {
                                           mapOf(
                                               "prepared" to false,
                                               "isPlaying" to false,
+                                              "completed" to false,
                                               "positionMs" to 0,
                                               "durationMs" to 0,
                                               "muted" to muted,
+                                              "speed" to speed.toDouble(),
+                                              "looping" to looping,
                                               "error" to hasError
                                           )
                                       } else {
@@ -2581,9 +4019,12 @@ jobs:
                                           mapOf(
                                               "prepared" to true,
                                               "isPlaying" to playing,
+                                              "completed" to completed,
                                               "positionMs" to pos,
                                               "durationMs" to dur,
                                               "muted" to muted,
+                                              "speed" to speed.toDouble(),
+                                              "looping" to looping,
                                               "error" to hasError
                                           )
                                       }
@@ -2674,6 +4115,14 @@ jobs:
                                       videoH = try { readyPlayer.videoHeight } catch (_: Exception) { videoH }
                                       val vol = if (muted) 0f else 1f
                                       readyPlayer.setVolume(vol, vol)
+                                      try { readyPlayer.isLooping = looping } catch (_: Exception) {}
+                                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
+                                          try {
+                                              val params = try { readyPlayer.playbackParams } catch (_: Exception) { PlaybackParams() }
+                                              params.speed = speed
+                                              readyPlayer.playbackParams = params
+                                          } catch (_: Exception) {}
+                                      }
                                       container.post { applyAspectRatioTransform() }
                                       if (initialPositionMs > 0 && (durationMs <= 0 || initialPositionMs < durationMs)) {
                                           try { readyPlayer.seekTo(initialPositionMs) } catch (_: Exception) {}
@@ -2687,7 +4136,7 @@ jobs:
                               }
                           }
                           mp.setOnCompletionListener {
-                              completed = true
+                              if (!looping) completed = true
                           }
                           mp.setOnErrorListener { _, _, _ ->
                               hasError = true
@@ -2712,13 +4161,21 @@ jobs:
                       val mh = videoH
                       if (vw <= 0 || vh <= 0 || mw <= 0 || mh <= 0) return
                       val viewRatio = vw.toFloat() / vh.toFloat()
-                      val videoRatio = mw.toFloat() / mh.toFloat()
+                      val videoRatio = if (aspectMode == "16:9") (16f / 9f) else (mw.toFloat() / mh.toFloat())
                       var sx = 1f
                       var sy = 1f
-                      if (videoRatio > viewRatio) {
-                          sy = viewRatio / videoRatio
+                      if (aspectMode == "fill") {
+                          if (videoRatio > viewRatio) {
+                              sx = videoRatio / viewRatio
+                          } else {
+                              sy = viewRatio / videoRatio
+                          }
                       } else {
-                          sx = videoRatio / viewRatio
+                          if (videoRatio > viewRatio) {
+                              sy = viewRatio / videoRatio
+                          } else {
+                              sx = videoRatio / viewRatio
+                          }
                       }
                       val matrix = Matrix()
                       matrix.setScale(sx, sy, vw / 2f, vh / 2f)
