@@ -461,9 +461,22 @@ class NativeBridge {
     return [];
   }
 
-  static Future<Map<String, dynamic>> startLocalHotspot() async {
+  static Future<Map<String, dynamic>> startLocalHotspot({
+    String? ssid,
+    String? password,
+  }) async {
     try {
-      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('startLocalHotspot');
+      final args = <String, dynamic>{};
+      if (ssid != null && ssid.trim().isNotEmpty) {
+        args['ssid'] = ssid.trim();
+      }
+      if (password != null && password.trim().isNotEmpty) {
+        args['password'] = password.trim();
+      }
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'startLocalHotspot',
+        args.isEmpty ? null : args,
+      );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (e) {
       return {'ok': false, 'code': 'exception', 'message': 'Ошибка запуска точки доступа: $e'};
@@ -3011,6 +3024,162 @@ class _ProvodnikAppState extends State<ProvodnikApp> {
   }
 }
 
+class ProvodnikBrandMark extends StatelessWidget {
+  final double size;
+  final bool elevated;
+
+  const ProvodnikBrandMark({
+    super.key,
+    this.size = 48,
+    this.elevated = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = size * 0.30;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF0A1E44),
+            Color(0xFF0E346E),
+            Color(0xFF0369A1),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: const Color(0xFF38BDF8).withAlpha(elevated ? 210 : 150),
+          width: size > 70 ? 2.2 : 1.5,
+        ),
+        boxShadow: elevated
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF00D8FF).withAlpha(115),
+                  blurRadius: size * 0.36,
+                  spreadRadius: size > 70 ? 2 : 0.5,
+                  offset: Offset(0, size * 0.08),
+                ),
+                BoxShadow(
+                  color: const Color(0xFF1D4ED8).withAlpha(90),
+                  blurRadius: size * 0.24,
+                  offset: Offset(0, size * 0.12),
+                ),
+              ]
+            : null,
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius - 1),
+        child: CustomPaint(
+          painter: _ProvodnikRibbonLogoPainter(),
+        ),
+      ),
+    );
+  }
+}
+
+class _ProvodnikRibbonLogoPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+
+    // Тонкое радиальное свечение за геометрическим знаком
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        center: const Alignment(0.15, -0.2),
+        radius: 0.85,
+        colors: [
+          const Color(0xFF38BDF8).withAlpha(95),
+          const Color(0xFF0EA5E9).withAlpha(25),
+          Colors.transparent,
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, h), glowPaint);
+
+    // Верхняя яркая диагональная лента (электрический циан)
+    final topWing = Path()
+      ..moveTo(w * 0.54, h * 0.14)
+      ..lineTo(w * 0.82, h * 0.14)
+      ..lineTo(w * 0.35, h * 0.61)
+      ..lineTo(w * 0.21, h * 0.47)
+      ..close();
+    final topPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topRight,
+        end: Alignment.bottomLeft,
+        colors: [Color(0xFF7DD3FC), Color(0xFF00E5FF), Color(0xFF38BDF8)],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawPath(topWing, topPaint);
+
+    // Средняя перекрестная лента (насыщенный небесный)
+    final midWing = Path()
+      ..moveTo(w * 0.54, h * 0.48)
+      ..lineTo(w * 0.82, h * 0.48)
+      ..lineTo(w * 0.56, h * 0.74)
+      ..lineTo(w * 0.42, h * 0.60)
+      ..close();
+    final midPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF38BDF8), Color(0xFF0284C7)],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawPath(midWing, midPaint);
+
+    // Нижнее ответвление (королевский сапфир)
+    final bottomLeg = Path()
+      ..moveTo(w * 0.42, h * 0.60)
+      ..lineTo(w * 0.56, h * 0.74)
+      ..lineTo(w * 0.82, h * 0.86)
+      ..lineTo(w * 0.55, h * 0.86)
+      ..close();
+    final bottomPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF0369A1), Color(0xFF2563EB)],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawPath(bottomLeg, bottomPaint);
+
+    // Глубокая геометрическая складка в точке пересечения (эффект 3D-оригами)
+    final foldDiamond = Path()
+      ..moveTo(w * 0.42, h * 0.60)
+      ..lineTo(w * 0.56, h * 0.46)
+      ..lineTo(w * 0.69, h * 0.60)
+      ..lineTo(w * 0.56, h * 0.74)
+      ..close();
+    final foldPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          const Color(0xFF0284C7).withAlpha(235),
+          const Color(0xFF0C4A6E).withAlpha(245),
+        ],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+    canvas.drawPath(foldDiamond, foldPaint);
+
+    // Чёткий световой блик по верхней грани
+    final highlight = Path()
+      ..moveTo(w * 0.54, h * 0.14)
+      ..lineTo(w * 0.82, h * 0.14)
+      ..lineTo(w * 0.77, h * 0.19)
+      ..lineTo(w * 0.51, h * 0.19)
+      ..close();
+    canvas.drawPath(
+      highlight,
+      Paint()..color = Colors.white.withAlpha(115),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class SplashScreen extends StatefulWidget {
   final VoidCallback onFinished;
   const SplashScreen({super.key, required this.onFinished});
@@ -3031,11 +3200,11 @@ class _SplashScreenState extends State<SplashScreen>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1850),
+      duration: const Duration(milliseconds: 1750),
     );
     _scaleAnim = TweenSequence<double>([
       TweenSequenceItem(
-        tween: Tween(begin: 0.72, end: 1.06).chain(CurveTween(curve: Curves.easeOutBack)),
+        tween: Tween(begin: 0.74, end: 1.06).chain(CurveTween(curve: Curves.easeOutBack)),
         weight: 50,
       ),
       TweenSequenceItem(
@@ -3076,38 +3245,47 @@ class _SplashScreenState extends State<SplashScreen>
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
             colors: [
-              Color(0xFF4F46E5),
-              Color(0xFF7C3AED),
-              Color(0xFFDB2777),
-              Color(0xFFF97316),
+              Color(0xFF040B1B),
+              Color(0xFF09214D),
+              Color(0xFF0B4683),
+              Color(0xFF0883A8),
             ],
           ),
         ),
         child: SafeArea(
           child: Stack(
             children: [
-              // Декоративные светящиеся круги
               Positioned(
-                top: -60,
-                right: -50,
+                top: -70,
+                right: -55,
                 child: Container(
-                  width: 220,
-                  height: 220,
+                  width: 240,
+                  height: 240,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.white.withAlpha(24),
+                    gradient: RadialGradient(
+                      colors: [
+                        const Color(0xFF38BDF8).withAlpha(85),
+                        Colors.transparent,
+                      ],
+                    ),
                   ),
                 ),
               ),
               Positioned(
-                bottom: -80,
-                left: -60,
+                bottom: -90,
+                left: -65,
                 child: Container(
-                  width: 260,
-                  height: 260,
+                  width: 280,
+                  height: 280,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: Colors.white.withAlpha(20),
+                    gradient: RadialGradient(
+                      colors: [
+                        const Color(0xFF2563EB).withAlpha(90),
+                        Colors.transparent,
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -3119,48 +3297,26 @@ class _SplashScreenState extends State<SplashScreen>
                     children: [
                       ScaleTransition(
                         scale: _scaleAnim,
-                        child: Container(
-                          width: 112,
-                          height: 112,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withAlpha(42),
-                            borderRadius: BorderRadius.circular(34),
-                            border: Border.all(
-                              color: Colors.white.withAlpha(110),
-                              width: 1.5,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withAlpha(55),
-                                blurRadius: 30,
-                                offset: const Offset(0, 14),
-                              ),
-                            ],
-                          ),
-                          child: const Icon(
-                            Icons.folder_special_rounded,
-                            color: Colors.white,
-                            size: 62,
-                          ),
-                        ),
+                        child: const ProvodnikBrandMark(size: 124),
                       ),
-                      const SizedBox(height: 26),
+                      const SizedBox(height: 28),
                       const Text(
                         'Проводник',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 34,
+                          fontSize: 35,
                           fontWeight: FontWeight.w900,
-                          letterSpacing: -0.5,
+                          letterSpacing: -0.6,
                         ),
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Яркая навигация • Умная очистка',
+                        'Файлы • Умный поиск • Обмен',
                         style: TextStyle(
-                          color: Colors.white.withAlpha(220),
+                          color: const Color(0xFFBAE6FD).withAlpha(235),
                           fontSize: 14,
-                          fontWeight: FontWeight.w500,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.2,
                         ),
                       ),
                       const SizedBox(height: 44),
@@ -3168,15 +3324,15 @@ class _SplashScreenState extends State<SplashScreen>
                         animation: _progressAnim,
                         builder: (context, _) {
                           return SizedBox(
-                            width: 180,
+                            width: 192,
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(10),
                               child: LinearProgressIndicator(
                                 value: _progressAnim.value,
                                 minHeight: 6,
-                                backgroundColor: Colors.white.withAlpha(65),
+                                backgroundColor: Colors.white.withAlpha(42),
                                 valueColor: const AlwaysStoppedAnimation<Color>(
-                                  Colors.white,
+                                  Color(0xFF38BDF8),
                                 ),
                               ),
                             ),
@@ -3233,6 +3389,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _cleanupSubTab = 'smart'; // 'smart' | 'duplicates' | 'treemap'
   String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
   final Set<String> _selectedCleanupPaths = {};
+  final Set<String> _cleanupWhitelist = {};
   int _totalFreedBytesSession = 0;
   int _scannedEntriesCount = 0;
 
@@ -3332,7 +3489,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _treemapCacheSig = '';
 
   // Умная очистка с защитой семейных фото/видео + группировка по категориям
-  int _protectedMediaCount = 0;
   String _cleanerCatType = 'video'; // 'video' | 'audio' | 'doc' | 'apk'
   String _cleanerCatSort = 'size'; // 'size' | 'date' | 'name'
   String? _cleanerActiveGroupKey;
@@ -3352,9 +3508,92 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       onState: _onVoiceSearchState,
     );
     _initExplorer();
+    _loadCleanupWhitelist();
     _loadVisualIndexCache();
     _loadRecentOpenedFiles();
     _startAutoRefresh();
+  }
+
+  bool _matchesCategoryFilter(ExplorerItem e, FileCategory filter) {
+    if (e.isDirectory) return false;
+    if (filter == FileCategory.doc) {
+      return e.category == FileCategory.doc || e.category == FileCategory.archive;
+    }
+    return e.category == filter;
+  }
+
+  Future<void> _loadCleanupWhitelist() async {
+    try {
+      final cfg = await NativeBridge.getConfigDir();
+      if (cfg == null || cfg.isEmpty) return;
+      final file = File('$cfg/provodnik_cleanup_whitelist.json');
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is List) {
+        final loaded = decoded.map((e) => e.toString()).where((e) => e.isNotEmpty).toSet();
+        if (mounted && loaded.isNotEmpty) {
+          setState(() {
+            _cleanupWhitelist.addAll(loaded);
+            _cleanupCandidates.removeWhere((c) => _cleanupWhitelist.contains(c.path));
+            _selectedCleanupPaths.removeWhere(_cleanupWhitelist.contains);
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCleanupWhitelist() async {
+    try {
+      final cfg = await NativeBridge.getConfigDir();
+      if (cfg == null || cfg.isEmpty) return;
+      final file = File('$cfg/provodnik_cleanup_whitelist.json');
+      await file.writeAsString(jsonEncode(_cleanupWhitelist.toList()));
+    } catch (_) {}
+  }
+
+  Future<void> _markFilesAsNeeded(List<ExplorerItem> items) async {
+    if (items.isEmpty) return;
+    final paths = items.map((e) => e.path).toList();
+    setState(() {
+      _cleanupWhitelist.addAll(paths);
+      _cleanupCandidates.removeWhere((c) => _cleanupWhitelist.contains(c.path));
+      for (final p in paths) {
+        _selectedCleanupPaths.remove(p);
+      }
+    });
+    await _saveCleanupWhitelist();
+    if (!mounted) return;
+    final label = items.length == 1
+        ? '«${items.first.name}» убран из очистки — отмечен как нужный'
+        : '${pluralize(items.length, 'файл', 'файла', 'файлов')} убрано из очистки (нужные)';
+    ScaffoldMessenger.of(context).clearSnackBars();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(label),
+        backgroundColor: const Color(0xFF0F766E),
+        action: SnackBarAction(
+          label: 'Отменить',
+          textColor: Colors.white,
+          onPressed: () {
+            setState(() {
+              for (final p in paths) {
+                _cleanupWhitelist.remove(p);
+              }
+            });
+            unawaited(_saveCleanupWhitelist());
+            unawaited(_scanAllVolumes());
+          },
+        ),
+      ),
+    );
+  }
+
+  Future<void> _clearCleanupWhitelist() async {
+    if (_cleanupWhitelist.isEmpty) return;
+    setState(() => _cleanupWhitelist.clear());
+    await _saveCleanupWhitelist();
+    _showSnack('Список подтверждённых нужных файлов сброшен');
+    unawaited(_scanAllVolumes());
   }
 
   @override
@@ -4110,19 +4349,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   void _reapplySmartCleanupProtection() {
-    int protectedCnt = 0;
     final filtered = <ExplorerItem>[];
     for (final c in _cleanupCandidates) {
       if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
           _isProtectedPersonalMedia(c)) {
-        protectedCnt++;
+        continue;
       } else {
         filtered.add(c);
       }
     }
     if (mounted) {
       setState(() {
-        _protectedMediaCount = protectedCnt;
         _cleanupCandidates = filtered;
         final valid = filtered.map((e) => e.path).toSet();
         _selectedCleanupPaths.removeWhere((p) => !valid.contains(p));
@@ -4948,7 +5185,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (item.path.isEmpty) continue;
         indexed.add(item);
         if (item.isDownload) downloads.add(item);
-        if (item.cleanupReason != null) candidates.add(item);
+        if (item.cleanupReason != null && !_cleanupWhitelist.contains(item.path)) {
+          candidates.add(item);
+        }
       }
       if (indexed.isEmpty || !mounted) return false;
       downloads.sort((a, b) => b.modified.compareTo(a.modified));
@@ -5282,13 +5521,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     downloads.sort((a, b) => b.modified.compareTo(a.modified));
     candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
 
-    // Интеллектуальная защита семейных / личных фото и видео (по кэшу ML Kit)
-    int protectedCnt = 0;
+    // Интеллектуальная защита семейных / личных фото, видео и подтверждённых пользователем нужных файлов
     final smartCandidates = <ExplorerItem>[];
     for (final c in candidates) {
+      if (_cleanupWhitelist.contains(c.path)) {
+        continue;
+      }
       if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
           _isProtectedPersonalMedia(c)) {
-        protectedCnt++;
+        continue;
       } else {
         smartCandidates.add(c);
       }
@@ -5305,7 +5546,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _indexedFiles = indexed;
       _recentDownloads = downloads;
       _cleanupCandidates = smartCandidates;
-      _protectedMediaCount = protectedCnt;
       _scannedEntriesCount = visited;
       _isScanning = false;
       _hasCompletedInitialScan = true;
@@ -9029,6 +9269,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             Expanded(
                               child: FilledButton.icon(
                                 onPressed: () {
+                                  Navigator.of(ctx).pop();
+                                  _markFilesAsNeeded([item]);
+                                },
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0F766E),
+                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.verified_rounded, size: 18),
+                                label: const Text('Нужный'),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: () {
                                   setState(() {
                                     if (isMarked) {
                                       _selectedCleanupPaths.remove(item.path);
@@ -9053,7 +9311,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       : Icons.check_circle_outline_rounded,
                                   size: 18,
                                 ),
-                                label: Text(isMarked ? 'Снять отметку' : 'На удаление'),
+                                label: Text(isMarked ? 'Снять' : 'Удалить'),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -9569,24 +9827,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         children: [
           Row(
             children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFF6366F1), Color(0xFFEC4899)],
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [
-                    BoxShadow(
-                      color: const Color(0xFF6366F1).withAlpha(80),
-                      blurRadius: 12,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(Icons.folder_rounded, color: Colors.white, size: 22),
-              ),
+              const ProvodnikBrandMark(size: 48),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -10581,7 +10822,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             childAspectRatio: 0.98,
             children: cats.map((c) {
               final items = _indexedFiles
-                  .where((f) => !f.isDirectory && f.category == c.$1)
+                  .where((f) => _matchesCategoryFilter(f, c.$1))
                   .toList();
               final bytes = items.fold<int>(0, (s, f) => s + f.sizeBytes);
               final pal = kPalette[c.$3]!;
@@ -10788,7 +11029,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         : _activeCategoryFilter != null
             ? _sortedItems(
                 _indexedFiles
-                    .where((e) => !e.isDirectory && e.category == _activeCategoryFilter)
+                    .where((e) => _matchesCategoryFilter(e, _activeCategoryFilter!))
                     .toList(),
               )
             : _sortedItems(_currentEntries);
@@ -12315,6 +12556,219 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  Widget _buildCleanerGroupBadge(String catType, String groupKey, int idx) {
+    final k = groupKey.toLowerCase();
+    IconData mainIcon;
+    IconData? subIcon;
+    List<Color> colors;
+
+    if (catType == 'video') {
+      const videoShades = <List<Color>>[
+        [Color(0xFF7C3AED), Color(0xFF4F46E5)],
+        [Color(0xFF9333EA), Color(0xFFC026D3)],
+        [Color(0xFF0284C7), Color(0xFF2563EB)],
+        [Color(0xFF0D9488), Color(0xFF0284C7)],
+        [Color(0xFFE11D48), Color(0xFF9333EA)],
+        [Color(0xFFD97706), Color(0xFFEA580C)],
+      ];
+      if (k.contains('telegram')) {
+        mainIcon = Icons.send_rounded;
+        subIcon = Icons.videocam_rounded;
+        colors = const [Color(0xFF0EA5E9), Color(0xFF2563EB)];
+      } else if (k.contains('whatsapp')) {
+        mainIcon = Icons.chat_rounded;
+        subIcon = Icons.videocam_rounded;
+        colors = const [Color(0xFF10B981), Color(0xFF059669)];
+      } else if (k.contains('camera') || k.contains('dcim') || k.contains('камера')) {
+        mainIcon = Icons.photo_camera_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF6366F1), Color(0xFF4338CA)];
+      } else if (k.contains('screen') || k.contains('record') || k.contains('экран')) {
+        mainIcon = Icons.screen_share_rounded;
+        subIcon = Icons.fiber_manual_record_rounded;
+        colors = const [Color(0xFFF59E0B), Color(0xFFEA580C)];
+      } else if (k.contains('download') || k.contains('загруз')) {
+        mainIcon = Icons.download_rounded;
+        subIcon = Icons.movie_rounded;
+        colors = const [Color(0xFF2563EB), Color(0xFF1D4ED8)];
+      } else if (k.contains('movie') || k.contains('film') || k.contains('кино') || k.contains('видео')) {
+        mainIcon = Icons.movie_creation_rounded;
+        subIcon = null;
+        colors = const [Color(0xFFE11D48), Color(0xFFBE123C)];
+      } else if (k.contains('tiktok') || k.contains('instagram') || k.contains('reels') || k.contains('shorts')) {
+        mainIcon = Icons.smart_display_rounded;
+        subIcon = null;
+        colors = const [Color(0xFFEC4899), Color(0xFF9333EA)];
+      } else if (k.contains('vk') || k.contains('viber')) {
+        mainIcon = Icons.forum_rounded;
+        subIcon = Icons.play_arrow_rounded;
+        colors = const [Color(0xFF3B82F6), Color(0xFF6366F1)];
+      } else {
+        mainIcon = Icons.video_file_rounded;
+        subIcon = null;
+        colors = videoShades[idx % videoShades.length];
+      }
+    } else if (catType == 'audio') {
+      const audioShades = <List<Color>>[
+        [Color(0xFF059669), Color(0xFF10B981)],
+        [Color(0xFF0D9488), Color(0xFF14B8A6)],
+        [Color(0xFF16A34A), Color(0xFF22C55E)],
+        [Color(0xFF0891B2), Color(0xFF06B6D4)],
+        [Color(0xFF65A30D), Color(0xFF16A34A)],
+        [Color(0xFF047857), Color(0xFF0D9488)],
+      ];
+      if (k.contains('telegram')) {
+        mainIcon = Icons.send_rounded;
+        subIcon = Icons.music_note_rounded;
+        colors = const [Color(0xFF0284C7), Color(0xFF0D9488)];
+      } else if (k.contains('whatsapp')) {
+        mainIcon = Icons.chat_rounded;
+        subIcon = Icons.mic_rounded;
+        colors = const [Color(0xFF16A34A), Color(0xFF059669)];
+      } else if (k.contains('voice') || k.contains('record') || k.contains('call') || k == 'amr' || k == 'ogg' || k == 'opus') {
+        mainIcon = Icons.mic_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF0D9488), Color(0xFF0891B2)];
+      } else if (k == 'flac' || k == 'wav' || k == 'alac') {
+        mainIcon = Icons.graphic_eq_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF047857), Color(0xFF10B981)];
+      } else if (k == 'mp3' || k == 'aac' || k == 'm4a') {
+        mainIcon = Icons.headphones_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF16A34A), Color(0xFF0D9488)];
+      } else if (k.contains('ring') || k.contains('alarm') || k.contains('notif')) {
+        mainIcon = Icons.notifications_active_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF65A30D), Color(0xFF15803D)];
+      } else {
+        mainIcon = Icons.audiotrack_rounded;
+        subIcon = null;
+        colors = audioShades[idx % audioShades.length];
+      }
+    } else if (catType == 'doc') {
+      const docShades = <List<Color>>[
+        [Color(0xFF2563EB), Color(0xFF3B82F6)],
+        [Color(0xFF4F46E5), Color(0xFF6366F1)],
+        [Color(0xFF0284C7), Color(0xFF0EA5E9)],
+        [Color(0xFF475569), Color(0xFF64748B)],
+      ];
+      if (k == 'pdf') {
+        mainIcon = Icons.picture_as_pdf_rounded;
+        subIcon = null;
+        colors = const [Color(0xFFE11D48), Color(0xFFDC2626)];
+      } else if (k == 'xlsx' || k == 'xls' || k == 'csv' || k == 'ods') {
+        mainIcon = Icons.table_chart_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF15803D), Color(0xFF16A34A)];
+      } else if (k == 'docx' || k == 'doc' || k == 'rtf' || k == 'odt') {
+        mainIcon = Icons.article_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF1D4ED8), Color(0xFF2563EB)];
+      } else if (k == 'pptx' || k == 'ppt' || k == 'odp') {
+        mainIcon = Icons.slideshow_rounded;
+        subIcon = null;
+        colors = const [Color(0xFFEA580C), Color(0xFFD97706)];
+      } else if (k == 'zip' || k == 'rar' || k == '7z' || k == 'tar' || k == 'gz') {
+        mainIcon = Icons.folder_zip_rounded;
+        subIcon = null;
+        colors = const [Color(0xFFD97706), Color(0xFFF59E0B)];
+      } else if (k == 'epub' || k == 'fb2' || k == 'djvu') {
+        mainIcon = Icons.menu_book_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF7C3AED), Color(0xFF9333EA)];
+      } else if (k == 'txt' || k == 'md' || k == 'log') {
+        mainIcon = Icons.notes_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF334155), Color(0xFF475569)];
+      } else if (k == 'html' || k == 'htm' || k == 'json' || k == 'xml') {
+        mainIcon = Icons.code_rounded;
+        subIcon = null;
+        colors = const [Color(0xFF0891B2), Color(0xFF0284C7)];
+      } else {
+        mainIcon = Icons.description_rounded;
+        subIcon = null;
+        colors = docShades[idx % docShades.length];
+      }
+    } else {
+      const apkShades = <List<Color>>[
+        [Color(0xFFEA580C), Color(0xFFF97316)],
+        [Color(0xFFD97706), Color(0xFFF59E0B)],
+        [Color(0xFF0D9488), Color(0xFF059669)],
+        [Color(0xFF4F46E5), Color(0xFF6366F1)],
+        [Color(0xFFE11D48), Color(0xFFEA580C)],
+      ];
+      if (k.contains('telegram')) {
+        mainIcon = Icons.send_rounded;
+        subIcon = Icons.android_rounded;
+        colors = const [Color(0xFF0284C7), Color(0xFF0EA5E9)];
+      } else if (k.contains('download') || k.contains('загруз')) {
+        mainIcon = Icons.download_for_offline_rounded;
+        subIcon = Icons.android_rounded;
+        colors = const [Color(0xFFEA580C), Color(0xFFD97706)];
+      } else if (k.contains('backup') || k.contains('резерв')) {
+        mainIcon = Icons.inventory_2_rounded;
+        subIcon = Icons.android_rounded;
+        colors = const [Color(0xFF0D9488), Color(0xFF0F766E)];
+      } else if (k.contains('whatsapp')) {
+        mainIcon = Icons.chat_rounded;
+        subIcon = Icons.android_rounded;
+        colors = const [Color(0xFF16A34A), Color(0xFF15803D)];
+      } else {
+        mainIcon = Icons.android_rounded;
+        subIcon = null;
+        colors = apkShades[idx % apkShades.length];
+      }
+    }
+
+    return SizedBox(
+      width: 46,
+      height: 46,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: colors,
+              ),
+              borderRadius: BorderRadius.circular(13),
+              boxShadow: [
+                BoxShadow(
+                  color: colors.first.withAlpha(65),
+                  blurRadius: 8,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            alignment: Alignment.center,
+            child: Icon(mainIcon, color: Colors.white, size: 22),
+          ),
+          if (subIcon != null)
+            Positioned(
+              right: -2,
+              bottom: -2,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0F172A),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+                alignment: Alignment.center,
+                child: Icon(subIcon, color: Colors.white, size: 11.5),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCategorizedCleanupSubTab(bool isDark) {
     final targetCat = _cleanerCatType == 'video'
         ? FileCategory.video
@@ -12323,7 +12777,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             : (_cleanerCatType == 'doc' ? FileCategory.doc : FileCategory.apk));
 
     final allItems = _indexedFiles
-        .where((f) => !f.isDirectory && f.category == targetCat)
+        .where((f) => _matchesCategoryFilter(f, targetCat) && !_cleanupWhitelist.contains(f.path))
         .toList();
 
     int compareItems(ExplorerItem a, ExplorerItem b) {
@@ -12334,7 +12788,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return b.sizeBytes.compareTo(a.sizeBytes);
     }
 
-    // Группировка: видео по папкам/источникам, аудио и документы по формату, APK по папке
+    // Группировка: видео и APK по папкам/источникам, аудио и документы (включая ZIP) по формату
     final groups = <String, List<ExplorerItem>>{};
     for (final it in allItems) {
       String key;
@@ -12366,7 +12820,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             children: [
               ('video', 'Видео', Icons.movie_rounded),
               ('audio', 'Аудио', Icons.music_note_rounded),
-              ('doc', 'Документы', Icons.description_rounded),
+              ('doc', 'Документы и ZIP', Icons.description_rounded),
               ('apk', 'Приложения (APK)', Icons.android_rounded),
             ].map((c) {
               final active = _cleanerCatType == c.$1;
@@ -12456,33 +12910,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               borderRadius: BorderRadius.circular(18),
                             ),
                             onTap: () => setState(() => _cleanerActiveGroupKey = gk),
-                            leading: Container(
-                              width: 44,
-                              height: 44,
-                              decoration: BoxDecoration(
-                                gradient: (_cleanerCatType == 'video'
-                                        ? kPalette['violet']!
-                                        : (_cleanerCatType == 'audio'
-                                            ? kPalette['emerald']!
-                                            : (_cleanerCatType == 'doc'
-                                                ? kPalette['blue']!
-                                                : kPalette['amber']!)))
-                                    .gradient,
-                                borderRadius: BorderRadius.circular(13),
-                              ),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                _cleanerCatType == 'video'
-                                    ? Icons.video_library_rounded
-                                    : (_cleanerCatType == 'audio'
-                                        ? Icons.audiotrack_rounded
-                                        : (_cleanerCatType == 'doc'
-                                            ? Icons.description_rounded
-                                            : Icons.android_rounded)),
-                                color: Colors.white,
-                                size: 22,
-                              ),
-                            ),
+                            leading: _buildCleanerGroupBadge(_cleanerCatType, gk, i),
                             title: Text(
                               gk,
                               style: const TextStyle(
@@ -12507,7 +12935,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     value: share.clamp(0.02, 1.0),
                                     minHeight: 4,
                                     backgroundColor: Colors.grey.withAlpha(35),
-                                    color: const Color(0xFF0D9488),
+                                    color: const Color(0xFF9F1239),
                                   ),
                                 ),
                               ],
@@ -12559,13 +12987,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     color: Colors.grey.shade500,
                                   ),
                                 ),
-                                trailing: IconButton(
-                                  tooltip: 'Удалить в корзину',
-                                  icon: const Icon(
-                                    Icons.delete_outline_rounded,
-                                    color: Color(0xFFE11D48),
-                                  ),
-                                  onPressed: () => _confirmDeleteSingle(item),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Нужный файл — убрать из очистки',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.verified_outlined,
+                                        color: Color(0xFF10B981),
+                                      ),
+                                      onPressed: () => _markFilesAsNeeded([item]),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Удалить в корзину',
+                                      visualDensity: VisualDensity.compact,
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: Color(0xFFE11D48),
+                                      ),
+                                      onPressed: () => _confirmDeleteSingle(item),
+                                    ),
+                                  ],
                                 ),
                               ),
                             );
@@ -12601,16 +13044,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
               children: [
-                // Главная карточка очистки с работающей кнопкой «Сканировать»
+                // Главная карточка очистки — дизайнерский бордово-гранатовый градиент
                 Container(
                   padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                       colors: _cleanupCandidates.isNotEmpty
-                          ? const [Color(0xFF0D9488), Color(0xFF10B981)]
-                          : const [Color(0xFF059669), Color(0xFF14B8A6)],
+                          ? const [Color(0xFF5A1124), Color(0xFF8C1C38), Color(0xFFB32849)]
+                          : const [Color(0xFF4A1525), Color(0xFF742038)],
                     ),
                     borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: const Color(0xFFFB7185).withAlpha(75),
+                      width: 1.0,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF881337).withAlpha(85),
+                        blurRadius: 18,
+                        offset: const Offset(0, 7),
+                      ),
+                    ],
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -12624,9 +13080,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 const Text(
                                   'Интеллектуальная очистка',
                                   style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFFECDD3),
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.2,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -12638,7 +13095,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                           : 'Память чиста!',
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 25,
+                                    fontSize: 26,
                                     fontWeight: FontWeight.w900,
                                   ),
                                 ),
@@ -12650,8 +13107,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ? null
                                 : () => _scanAllVolumes(showFeedback: true),
                             style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white.withAlpha(55),
-                              disabledBackgroundColor: Colors.white.withAlpha(35),
+                              backgroundColor: Colors.white.withAlpha(46),
+                              disabledBackgroundColor: Colors.white.withAlpha(28),
                               foregroundColor: Colors.white,
                               disabledForegroundColor: Colors.white70,
                             ),
@@ -12669,62 +13126,51 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        _isScanning
-                            ? 'Проверено объектов: $_scannedEntriesCount...'
-                            : _cleanupCandidates.isNotEmpty
-                                ? 'Семейные фото и видео с людьми защищены от удаления. Файлы переносятся в корзину.'
-                                : _totalFreedBytesSession > 0
-                                    ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
-                                    : 'Давно неиспользуемых и временных файлов не найдено.',
-                        style: TextStyle(
-                          color: Colors.white.withAlpha(235),
-                          fontSize: 12,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.shield_rounded,
-                            color: Colors.white.withAlpha(230),
-                            size: 16,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              _visualIndexing
-                                  ? 'ИИ-анализ фото и видео: $_visualIndexedCount / $_visualTotalToIndex...'
-                                  : _protectedMediaCount > 0
-                                      ? 'Защищено личных фото/видео с людьми: $_protectedMediaCount'
-                                      : 'Защита семейных фото и видео активна',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                          if (!_visualIndexing)
-                            TextButton(
-                              onPressed: () => _ensureVisualIndexForSearch(),
-                              style: TextButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 8),
-                                minimumSize: const Size(0, 26),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                              ),
-                              child: const Text(
-                                'ИИ-проверка',
+                      if (_isScanning ||
+                          _cleanupCandidates.isEmpty ||
+                          _cleanupWhitelist.isNotEmpty ||
+                          _visualIndexing) ...[
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _isScanning
+                                    ? 'Проверено объектов: $_scannedEntriesCount...'
+                                    : _visualIndexing
+                                        ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
+                                        : _cleanupCandidates.isEmpty
+                                            ? (_totalFreedBytesSession > 0
+                                                ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
+                                                : 'Давно неиспользуемых и временных файлов не найдено.')
+                                            : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
                                 style: TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w900,
+                                  color: Colors.white.withAlpha(235),
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ),
-                        ],
-                      ),
+                            if (_cleanupWhitelist.isNotEmpty)
+                              TextButton(
+                                onPressed: _clearCleanupWhitelist,
+                                style: TextButton.styleFrom(
+                                  foregroundColor: const Color(0xFFFECDD3),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                                  minimumSize: const Size(0, 26),
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text(
+                                  'Сбросить нужные',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -12907,11 +13353,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               ),
                             ),
                           ),
-                          IconButton(
-                            onPressed: () =>
-                                _showPreviewSheet(item, fromCleanup: true),
-                            icon: const Icon(Icons.visibility_rounded, size: 21),
-                            tooltip: 'Увеличить превью',
+                          Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _markFilesAsNeeded([item]),
+                                icon: const Icon(
+                                  Icons.verified_outlined,
+                                  size: 20,
+                                  color: Color(0xFF10B981),
+                                ),
+                                tooltip: 'Нужный файл — убрать из очистки',
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    _showPreviewSheet(item, fromCleanup: true),
+                                icon: const Icon(Icons.visibility_rounded, size: 19),
+                                tooltip: 'Увеличить превью',
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -12926,39 +13388,67 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (_cleanupCandidates.isNotEmpty)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: selectedItems.isEmpty ? null : _showCleanupConfirmSheet,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFE11D48),
-                  padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 18),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
+            child: Row(
+              children: [
+                if (selectedItems.isNotEmpty) ...[
+                  FilledButton.tonalIcon(
+                    onPressed: () => _markFilesAsNeeded(selectedItems),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0F766E).withAlpha(isDark ? 70 : 35),
+                      foregroundColor:
+                          isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
+                      padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    icon: const Icon(Icons.verified_rounded, size: 18),
+                    label: Text(
+                      'Нужные (${selectedItems.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                Expanded(
+                  child: FilledButton(
+                    onPressed: selectedItems.isEmpty ? null : _showCleanupConfirmSheet,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFBE123C),
+                      padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 16),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            selectedItems.isEmpty
+                                ? 'Выберите файлы'
+                                : 'В корзину (${selectedItems.length})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          formatBytes(selectedBytes),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w900,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      selectedItems.isEmpty
-                          ? 'Выберите файлы для очистки'
-                          : 'В корзину (${selectedItems.length})',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 14,
-                      ),
-                    ),
-                    Text(
-                      formatBytes(selectedBytes),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              ],
             ),
           ),
       ],
@@ -17220,6 +17710,349 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
    11.55. ВСТРОЕННАЯ ЧИТАЛКА ДОКУМЕНТОВ (DOCX, DOC, RTF, TXT, MD) С МАСШТАБОМ
    ========================================================================= */
 
+class _DocRichRun {
+  int start;
+  int end;
+  bool bold;
+  bool italic;
+  bool underline;
+  bool strike;
+  Color? color;
+  Color? bgColor;
+  double fontScale;
+
+  _DocRichRun({
+    required this.start,
+    required this.end,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.strike = false,
+    this.color,
+    this.bgColor,
+    this.fontScale = 1.0,
+  });
+
+  bool get isPlain =>
+      !bold &&
+      !italic &&
+      !underline &&
+      !strike &&
+      color == null &&
+      bgColor == null &&
+      (fontScale - 1.0).abs() < 0.01;
+
+  bool sameStyle(_DocRichRun o) =>
+      bold == o.bold &&
+      italic == o.italic &&
+      underline == o.underline &&
+      strike == o.strike &&
+      color == o.color &&
+      bgColor == o.bgColor &&
+      (fontScale - o.fontScale).abs() < 0.01;
+
+  _DocRichRun copy({int? start, int? end}) => _DocRichRun(
+        start: start ?? this.start,
+        end: end ?? this.end,
+        bold: bold,
+        italic: italic,
+        underline: underline,
+        strike: strike,
+        color: color,
+        bgColor: bgColor,
+        fontScale: fontScale,
+      );
+
+  static String? colorToHex(Color? c) {
+    if (c == null) return null;
+    final r = (c.r * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final g = (c.g * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final b = (c.b * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    return '$r$g$b'.toUpperCase();
+  }
+}
+
+class _RichDocEditingController extends TextEditingController {
+  List<_DocRichRun> runs = [];
+  Map<int, int> headingLevels = {};
+  _DocRichRun typingStyle = _DocRichRun(start: 0, end: 0);
+  String _prevText = '';
+
+  void resetWithText(String newText, List<_DocRichRun> newRuns) {
+    runs = newRuns.map((r) => r.copy()).toList();
+    _normalizeRuns(newText.length);
+    _prevText = newText;
+    value = TextEditingValue(
+      text: newText,
+      selection: TextSelection.collapsed(offset: newText.length),
+    );
+  }
+
+  void syncPrevText() {
+    _prevText = text;
+  }
+
+  void handleTextEdited(String newText) {
+    final oldText = _prevText;
+    if (newText == oldText) return;
+
+    // Вычисляем изменённый диапазон через общий префикс и суффикс
+    int prefix = 0;
+    final minLen = math.min(oldText.length, newText.length);
+    while (prefix < minLen && oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
+      prefix++;
+    }
+    int suffix = 0;
+    while (suffix < (minLen - prefix) &&
+        oldText.codeUnitAt(oldText.length - 1 - suffix) ==
+            newText.codeUnitAt(newText.length - 1 - suffix)) {
+      suffix++;
+    }
+
+    final oldEnd = oldText.length - suffix;
+    final newEnd = newText.length - suffix;
+    final delta = newEnd - oldEnd;
+
+    final updated = <_DocRichRun>[];
+    for (final r in runs) {
+      if (r.end <= prefix) {
+        updated.add(r);
+      } else if (r.start >= oldEnd) {
+        updated.add(r.copy(start: r.start + delta, end: r.end + delta));
+      } else {
+        // Пересечение с редактируемым участком
+        if (r.start < prefix) {
+          updated.add(r.copy(start: r.start, end: prefix));
+        }
+        if (r.end > oldEnd) {
+          updated.add(r.copy(start: newEnd, end: r.end + delta));
+        }
+      }
+    }
+
+    // Если вставлены новые символы и активен стиль ввода — применяем его ТОЛЬКО к вставленному фрагменту
+    if (newEnd > prefix && !typingStyle.isPlain) {
+      updated.add(typingStyle.copy(start: prefix, end: newEnd));
+    }
+
+    runs = updated;
+    _normalizeRuns(newText.length);
+    _prevText = newText;
+  }
+
+  void applyStyleToRange(int start, int end, void Function(_DocRichRun r) mutate) {
+    final s = start.clamp(0, text.length);
+    final e = end.clamp(0, text.length);
+    if (e <= s) return;
+
+    final points = <int>{s, e};
+    for (final r in runs) {
+      if (r.start >= 0 && r.start <= text.length) points.add(r.start);
+      if (r.end >= 0 && r.end <= text.length) points.add(r.end);
+    }
+    final sorted = points.toList()..sort();
+    final nextRuns = <_DocRichRun>[];
+    for (int i = 0; i < sorted.length - 1; i++) {
+      final a = sorted[i];
+      final b = sorted[i + 1];
+      if (b <= a) continue;
+      _DocRichRun? existing;
+      for (final r in runs) {
+        if (r.start <= a && r.end >= b) {
+          existing = r;
+          break;
+        }
+      }
+      final seg = existing != null ? existing.copy(start: a, end: b) : _DocRichRun(start: a, end: b);
+      if (a >= s && b <= e) {
+        mutate(seg);
+      }
+      if (!seg.isPlain) {
+        nextRuns.add(seg);
+      }
+    }
+    runs = nextRuns;
+    _normalizeRuns(text.length);
+    notifyListeners();
+  }
+
+  _DocRichRun styleAt(int offset) {
+    final len = text.length;
+    if (len == 0) return typingStyle;
+    final probe = offset > 0 ? (offset - 1).clamp(0, len - 1) : 0;
+    for (final r in runs) {
+      if (r.start <= probe && probe < r.end) return r;
+    }
+    return typingStyle;
+  }
+
+  bool isRangeAll(int start, int end, bool Function(_DocRichRun r) pred) {
+    final s = start.clamp(0, text.length);
+    final e = end.clamp(0, text.length);
+    if (e <= s) return pred(typingStyle);
+    int pos = s;
+    for (final r in runs) {
+      if (r.end <= pos) continue;
+      if (r.start > pos) {
+        if (!pred(_DocRichRun(start: pos, end: math.min(r.start, e)))) return false;
+        pos = math.min(r.start, e);
+      }
+      if (pos >= e) break;
+      if (!pred(r)) return false;
+      pos = math.min(r.end, e);
+      if (pos >= e) break;
+    }
+    if (pos < e) {
+      return pred(_DocRichRun(start: pos, end: e));
+    }
+    return true;
+  }
+
+  void _normalizeRuns(int textLen) {
+    final cleaned = <_DocRichRun>[];
+    for (final r in runs) {
+      final s = r.start.clamp(0, textLen);
+      final e = r.end.clamp(0, textLen);
+      if (e > s && !r.isPlain) {
+        cleaned.add(r.copy(start: s, end: e));
+      }
+    }
+    cleaned.sort((a, b) => a.start.compareTo(b.start));
+    final merged = <_DocRichRun>[];
+    for (final r in cleaned) {
+      if (merged.isNotEmpty && merged.last.end == r.start && merged.last.sameStyle(r)) {
+        merged.last.end = r.end;
+      } else {
+        merged.add(r);
+      }
+    }
+    runs = merged;
+  }
+
+  TextSpan buildSpansForSlice(
+    int sliceStart,
+    int sliceEnd,
+    TextStyle baseStyle, {
+    int headingLevel = 0,
+  }) {
+    final safeStart = sliceStart.clamp(0, text.length);
+    final safeEnd = sliceEnd.clamp(safeStart, text.length);
+    final baseSize = baseStyle.fontSize ?? 16.5;
+    final headingBoost = headingLevel == 1 ? 5.5 : (headingLevel == 2 ? 3.5 : 0.0);
+
+    final children = <InlineSpan>[];
+    int pos = safeStart;
+
+    void emitPlain(int a, int b) {
+      if (b <= a) return;
+      children.add(TextSpan(
+        text: text.substring(a, b),
+        style: baseStyle.copyWith(
+          fontSize: baseSize + headingBoost,
+          fontWeight: headingLevel > 0 ? FontWeight.w800 : baseStyle.fontWeight,
+        ),
+      ));
+    }
+
+    for (final r in runs) {
+      if (r.end <= safeStart) continue;
+      if (r.start >= safeEnd) break;
+      final a = math.max(r.start, safeStart);
+      final b = math.min(r.end, safeEnd);
+      if (a > pos) emitPlain(pos, a);
+      if (b > a) {
+        final decs = <TextDecoration>[];
+        if (r.underline) decs.add(TextDecoration.underline);
+        if (r.strike) decs.add(TextDecoration.lineThrough);
+        children.add(TextSpan(
+          text: text.substring(a, b),
+          style: baseStyle.copyWith(
+            fontSize: (baseSize * r.fontScale) + headingBoost,
+            fontWeight: (r.bold || headingLevel > 0) ? FontWeight.w800 : FontWeight.w400,
+            fontStyle: r.italic ? FontStyle.italic : FontStyle.normal,
+            decoration: decs.isEmpty ? TextDecoration.none : TextDecoration.combine(decs),
+            color: r.color ?? (r.bgColor != null ? const Color(0xFF0F172A) : baseStyle.color),
+            backgroundColor: r.bgColor,
+          ),
+        ));
+        pos = b;
+      }
+    }
+    if (pos < safeEnd) emitPlain(pos, safeEnd);
+    return TextSpan(style: baseStyle, children: children);
+  }
+
+  List<Map<String, dynamic>> exportRunsForLine(
+    int lineStart,
+    int lineEnd,
+    double baseFontSize, {
+    bool headingBold = false,
+  }) {
+    final safeStart = lineStart.clamp(0, text.length);
+    final safeEnd = lineEnd.clamp(safeStart, text.length);
+    if (safeEnd <= safeStart) return [];
+    final out = <Map<String, dynamic>>[];
+    int pos = safeStart;
+
+    void push(int a, int b, _DocRichRun? r) {
+      if (b <= a) return;
+      final map = <String, dynamic>{
+        'text': text.substring(a, b),
+        'bold': (r?.bold ?? false) || headingBold,
+        'italic': r?.italic ?? false,
+        'underline': r?.underline ?? false,
+        'strike': r?.strike ?? false,
+        'fontSize': baseFontSize * (r?.fontScale ?? 1.0),
+      };
+      final hexColor = _DocRichRun.colorToHex(r?.color);
+      if (hexColor != null) map['color'] = hexColor;
+      final hexBg = _DocRichRun.colorToHex(r?.bgColor);
+      if (hexBg != null) map['bgColor'] = hexBg;
+      out.add(map);
+    }
+
+    for (final r in runs) {
+      if (r.end <= safeStart) continue;
+      if (r.start >= safeEnd) break;
+      final a = math.max(r.start, safeStart);
+      final b = math.min(r.end, safeEnd);
+      if (a > pos) push(pos, a, null);
+      if (b > a) {
+        push(a, b, r);
+        pos = b;
+      }
+    }
+    if (pos < safeEnd) push(pos, safeEnd, null);
+    return out;
+  }
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final base = style ?? const TextStyle(fontSize: 16.5);
+    if (text.isEmpty) {
+      return TextSpan(style: base, text: '');
+    }
+    final children = <InlineSpan>[];
+    int lineIdx = 0;
+    int lineStart = 0;
+    while (lineStart <= text.length) {
+      final nl = text.indexOf('\n', lineStart);
+      final lineEnd = nl == -1 ? text.length : nl;
+      final hLevel = headingLevels[lineIdx] ?? 0;
+      children.add(buildSpansForSlice(lineStart, lineEnd, base, headingLevel: hLevel));
+      if (nl == -1) break;
+      children.add(TextSpan(text: '\n', style: base));
+      lineStart = nl + 1;
+      lineIdx++;
+    }
+    return TextSpan(style: base, children: children);
+  }
+}
+
 class _DocParagraph {
   String text;
   bool isHeading;
@@ -17249,7 +18082,7 @@ class _DocParagraph {
         align: align,
       );
 
-  Map<String, dynamic> toJson(double fontSize) => {
+  Map<String, dynamic> toJson(double fontSize, {List<Map<String, dynamic>>? runs}) => {
         'text': text,
         'isHeading': isHeading,
         'level': level,
@@ -17258,7 +18091,20 @@ class _DocParagraph {
         'underline': underline,
         'align': align,
         'fontSize': fontSize,
+        if (runs != null && runs.isNotEmpty) 'runs': runs,
       };
+}
+
+class _DocSnapshot {
+  final String text;
+  final List<_DocRichRun> runs;
+  final List<_DocParagraph> paragraphs;
+
+  _DocSnapshot({
+    required this.text,
+    required this.runs,
+    required this.paragraphs,
+  });
 }
 
 class DocumentViewerScreen extends StatefulWidget {
@@ -17291,8 +18137,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   String? _error;
   List<_DocParagraph> _paragraphs = [];
   int _selectedIdx = 0;
-  final List<List<_DocParagraph>> _undoStack = [];
-  final List<List<_DocParagraph>> _redoStack = [];
+  final List<_DocSnapshot> _undoStack = [];
+  final List<_DocSnapshot> _redoStack = [];
   double _fontSize = 16.5;
   double _basePinchFont = 16.5;
   String _readerTheme = 'auto'; // auto | light | sepia | dark
@@ -17300,7 +18146,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   String _query = '';
   bool _allowPop = false;
   final TextEditingController _searchCtrl = TextEditingController();
-  final TextEditingController _fullDocCtrl = TextEditingController();
+  final _RichDocEditingController _fullDocCtrl = _RichDocEditingController();
   final FocusNode _fullDocFocus = FocusNode();
 
   @override
@@ -17328,24 +18174,83 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     return idx.clamp(0, math.max(0, _paragraphs.length - 1));
   }
 
+  (int, int) _lineBounds(int lineIdx) {
+    final text = _fullDocCtrl.text;
+    int cur = 0;
+    int start = 0;
+    while (cur < lineIdx) {
+      final nl = text.indexOf('\n', start);
+      if (nl == -1) return (text.length, text.length);
+      start = nl + 1;
+      cur++;
+    }
+    final endNl = text.indexOf('\n', start);
+    return (start, endNl == -1 ? text.length : endNl);
+  }
+
+  bool get _hasSelection {
+    final sel = _fullDocCtrl.selection;
+    return sel.isValid && !sel.isCollapsed && sel.end > sel.start;
+  }
+
+  void _syncHeadingLevels() {
+    final map = <int, int>{};
+    for (int i = 0; i < _paragraphs.length; i++) {
+      if (_paragraphs[i].isHeading) {
+        map[i] = _paragraphs[i].level > 0 ? _paragraphs[i].level : 1;
+      }
+    }
+    _fullDocCtrl.headingLevels = map;
+  }
+
   void _onCursorOrSelectionMoved() {
     if (!_editMode || !mounted) return;
     final idx = _paragraphIndexAtCursor();
-    if (idx != _selectedIdx) {
-      setState(() => _selectedIdx = idx);
+    if (!_hasSelection) {
+      final off = _fullDocCtrl.selection.baseOffset;
+      if (off >= 0 && off <= _fullDocCtrl.text.length) {
+        final probe = _fullDocCtrl.styleAt(off);
+        if (probe != _fullDocCtrl.typingStyle) {
+          _fullDocCtrl.typingStyle = probe.copy(start: 0, end: 0);
+        }
+      }
     }
+    setState(() => _selectedIdx = idx);
   }
 
-  void _syncFullDocFromParagraphs({bool preserveCursor = false}) {
+  void _syncFullDocFromParagraphs({bool preserveCursor = false, bool resetRuns = false}) {
     final joined = _paragraphs.map((p) => p.text).join('\n');
+    _syncHeadingLevels();
+    if (resetRuns) {
+      final initRuns = <_DocRichRun>[];
+      int offset = 0;
+      for (int i = 0; i < _paragraphs.length; i++) {
+        final p = _paragraphs[i];
+        final len = p.text.length;
+        if (len > 0 && (p.bold || p.italic || p.underline)) {
+          initRuns.add(_DocRichRun(
+            start: offset,
+            end: offset + len,
+            bold: p.bold,
+            italic: p.italic,
+            underline: p.underline,
+          ));
+        }
+        offset += len + 1;
+      }
+      _fullDocCtrl.resetWithText(joined, initRuns);
+      return;
+    }
     if (_fullDocCtrl.text != joined) {
       final prevOffset = preserveCursor
           ? _fullDocCtrl.selection.baseOffset.clamp(0, joined.length)
           : joined.length;
+      _fullDocCtrl.handleTextEdited(joined);
       _fullDocCtrl.value = TextEditingValue(
         text: joined,
         selection: TextSelection.collapsed(offset: prevOffset),
       );
+      _fullDocCtrl.syncPrevText();
     }
   }
 
@@ -17358,9 +18263,6 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         text: lines[i],
         isHeading: prev?.isHeading ?? false,
         level: prev?.level ?? 0,
-        bold: prev?.bold ?? false,
-        italic: prev?.italic ?? false,
-        underline: prev?.underline ?? false,
         align: prev?.align ?? 'left',
       ));
     }
@@ -17368,35 +18270,40 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       next.add(_DocParagraph(text: ''));
     }
     _paragraphs = next;
+    _syncHeadingLevels();
     _selectedIdx = _paragraphIndexAtCursor();
   }
 
+  _DocSnapshot _captureSnapshot() => _DocSnapshot(
+        text: _fullDocCtrl.text,
+        runs: _fullDocCtrl.runs.map((r) => r.copy()).toList(),
+        paragraphs: _paragraphs.map((p) => p.copy()).toList(),
+      );
+
   void _pushUndo() {
-    _undoStack.add(_paragraphs.map((p) => p.copy()).toList());
-    if (_undoStack.length > 30) _undoStack.removeAt(0);
+    _undoStack.add(_captureSnapshot());
+    if (_undoStack.length > 35) _undoStack.removeAt(0);
     _redoStack.clear();
+  }
+
+  void _restoreSnapshot(_DocSnapshot snap) {
+    _paragraphs = snap.paragraphs.map((p) => p.copy()).toList();
+    _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
+    _syncHeadingLevels();
+    _fullDocCtrl.resetWithText(snap.text, snap.runs);
+    _dirty = true;
   }
 
   void _undo() {
     if (_undoStack.isEmpty) return;
-    _redoStack.add(_paragraphs.map((p) => p.copy()).toList());
-    setState(() {
-      _paragraphs = _undoStack.removeLast();
-      _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
-      _syncFullDocFromParagraphs(preserveCursor: true);
-      _dirty = true;
-    });
+    _redoStack.add(_captureSnapshot());
+    setState(() => _restoreSnapshot(_undoStack.removeLast()));
   }
 
   void _redo() {
     if (_redoStack.isEmpty) return;
-    _undoStack.add(_paragraphs.map((p) => p.copy()).toList());
-    setState(() {
-      _paragraphs = _redoStack.removeLast();
-      _selectedIdx = _selectedIdx.clamp(0, math.max(0, _paragraphs.length - 1));
-      _syncFullDocFromParagraphs(preserveCursor: true);
-      _dirty = true;
-    });
+    _undoStack.add(_captureSnapshot());
+    setState(() => _restoreSnapshot(_redoStack.removeLast()));
   }
 
   Future<void> _loadDoc() async {
@@ -17446,12 +18353,30 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       _paragraphs = parsed;
       _loading = false;
       _selectedIdx = 0;
-      _syncFullDocFromParagraphs();
+      _syncFullDocFromParagraphs(resetRuns: true);
       if (parsed.isEmpty) {
         _error =
             'Не удалось прочитать документ (возможно, файл защищён паролем). Вы можете создать новый текст в режиме редактора.';
       }
     });
+  }
+
+  List<Map<String, dynamic>> _buildExportParagraphs() {
+    final result = <Map<String, dynamic>>[];
+    int offset = 0;
+    for (int i = 0; i < _paragraphs.length; i++) {
+      final p = _paragraphs[i];
+      final lineEnd = offset + p.text.length;
+      final lineRuns = _fullDocCtrl.exportRunsForLine(
+        offset,
+        lineEnd,
+        _fontSize,
+        headingBold: p.isHeading,
+      );
+      result.add(p.toJson(_fontSize, runs: lineRuns));
+      offset = lineEnd + 1;
+    }
+    return result;
   }
 
   Future<bool> _saveDocument() async {
@@ -17465,24 +18390,17 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     try {
       final ext = widget.item.extension.toLowerCase();
       if (ext == 'docx') {
-        ok = await NativeBridge.saveDocxFile(
-          savedPath,
-          _paragraphs.map((p) => p.toJson(_fontSize)).toList(),
-        );
+        ok = await NativeBridge.saveDocxFile(savedPath, _buildExportParagraphs());
       } else if (isTextPreviewable(ext)) {
         final txt = _paragraphs.map((p) => p.text).join('\n');
         await File(savedPath).writeAsString(txt);
         ok = true;
       } else {
-        // Для .doc/.rtf/.odt сохраняем как современный .docx рядом с оригиналом
         final base = savedPath.contains('.')
             ? savedPath.substring(0, savedPath.lastIndexOf('.'))
             : savedPath;
         savedPath = '$base.docx';
-        ok = await NativeBridge.saveDocxFile(
-          savedPath,
-          _paragraphs.map((p) => p.toJson(_fontSize)).toList(),
-        );
+        ok = await NativeBridge.saveDocxFile(savedPath, _buildExportParagraphs());
       }
     } catch (_) {
       ok = false;
@@ -17590,16 +18508,200 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     return count;
   }
 
-  void _mutateSelected(void Function(_DocParagraph p) fn, {bool syncText = false}) {
+  void _applyInlineStyle(void Function(_DocRichRun r) mutate) {
+    final sel = _fullDocCtrl.selection;
+    if (sel.isValid && !sel.isCollapsed && sel.end > sel.start) {
+      _pushUndo();
+      setState(() {
+        _fullDocCtrl.applyStyleToRange(sel.start, sel.end, mutate);
+        _dirty = true;
+      });
+    } else {
+      setState(() {
+        mutate(_fullDocCtrl.typingStyle);
+      });
+    }
+  }
+
+  Future<void> _cutSelection() async {
+    final sel = _fullDocCtrl.selection;
+    if (!sel.isValid || sel.isCollapsed || sel.end <= sel.start) return;
+    final selectedText = _fullDocCtrl.text.substring(sel.start, sel.end);
+    await Clipboard.setData(ClipboardData(text: selectedText));
+    _pushUndo();
+    final nextText = _fullDocCtrl.text.replaceRange(sel.start, sel.end, '');
+    _fullDocCtrl.handleTextEdited(nextText);
+    _fullDocCtrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: sel.start),
+    );
+    _fullDocCtrl.syncPrevText();
+    setState(() {
+      _syncParagraphsFromFullDoc(nextText);
+      _dirty = true;
+    });
+  }
+
+  Future<void> _copySelection() async {
+    final sel = _fullDocCtrl.selection;
+    if (!sel.isValid || sel.isCollapsed || sel.end <= sel.start) return;
+    final selectedText = _fullDocCtrl.text.substring(sel.start, sel.end);
+    await Clipboard.setData(ClipboardData(text: selectedText));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Фрагмент скопирован')),
+    );
+  }
+
+  Future<void> _pasteAtCursor() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final clip = data?.text ?? '';
+    if (clip.isEmpty || !mounted) return;
+    _pushUndo();
+    final sel = _fullDocCtrl.selection;
+    final start = sel.isValid ? sel.start.clamp(0, _fullDocCtrl.text.length) : _fullDocCtrl.text.length;
+    final end = sel.isValid ? sel.end.clamp(start, _fullDocCtrl.text.length) : start;
+    final nextText = _fullDocCtrl.text.replaceRange(start, end, clip);
+    _fullDocCtrl.handleTextEdited(nextText);
+    _fullDocCtrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: start + clip.length),
+    );
+    _fullDocCtrl.syncPrevText();
+    setState(() {
+      _syncParagraphsFromFullDoc(nextText);
+      _dirty = true;
+    });
+  }
+
+  Future<void> _pickInlineColor({required bool isHighlight}) async {
+    final swatches = isHighlight
+        ? <(String, Color?)>[
+            ('Без маркера', null),
+            ('Жёлтый', const Color(0xFFFEF08A)),
+            ('Зелёный', const Color(0xFFBBF7D0)),
+            ('Голубой', const Color(0xFFBAE6FD)),
+            ('Розовый', const Color(0xFFFECDD3)),
+            ('Оранжевый', const Color(0xFFFED7AA)),
+            ('Сиреневый', const Color(0xFFE9D5FF)),
+          ]
+        : <(String, Color?)>[
+            ('Авто', null),
+            ('Красный', const Color(0xFFDC2626)),
+            ('Синий', const Color(0xFF2563EB)),
+            ('Зелёный', const Color(0xFF059669)),
+            ('Оранжевый', const Color(0xFFD97706)),
+            ('Фиолетовый', const Color(0xFF7C3AED)),
+            ('Серый', const Color(0xFF64748B)),
+          ];
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isHighlight
+                    ? 'Маркер (выделение цветом)'
+                    : 'Цвет выделенного текста',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _hasSelection
+                    ? 'Применится только к выделенному фрагменту'
+                    : 'Применится к тексту, который вы напечатаете далее',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 10,
+                runSpacing: 10,
+                children: swatches.map((sw) {
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      _applyInlineStyle((r) {
+                        if (isHighlight) {
+                          r.bgColor = sw.$2;
+                        } else {
+                          r.color = sw.$2;
+                        }
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: sw.$2 ?? Colors.grey.withAlpha(30),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.grey.withAlpha(80)),
+                      ),
+                      child: Text(
+                        sw.$1,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                          color: isHighlight && sw.$2 != null
+                              ? const Color(0xFF0F172A)
+                              : (!isHighlight && sw.$2 != null ? Colors.white : null),
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _mutateParagraph(void Function(_DocParagraph p) fn, {bool syncText = false}) {
     if (_paragraphs.isEmpty) return;
     _pushUndo();
     setState(() {
       final idx = _paragraphIndexAtCursor().clamp(0, _paragraphs.length - 1);
       _selectedIdx = idx;
       fn(_paragraphs[idx]);
+      _syncHeadingLevels();
       if (syncText) {
         _syncFullDocFromParagraphs(preserveCursor: true);
       }
+      _dirty = true;
+    });
+  }
+
+  void _toggleLinePrefix(String prefix) {
+    final idx = _paragraphIndexAtCursor().clamp(0, math.max(0, _paragraphs.length - 1));
+    if (_paragraphs.isEmpty) return;
+    _pushUndo();
+    final (start, _) = _lineBounds(idx);
+    final lineText = _paragraphs[idx].text;
+    String nextText;
+    int nextCursor;
+    if (lineText.startsWith(prefix)) {
+      nextText = _fullDocCtrl.text.replaceRange(start, start + prefix.length, '');
+      nextCursor = math.max(start, _fullDocCtrl.selection.baseOffset - prefix.length);
+    } else {
+      nextText = _fullDocCtrl.text.replaceRange(start, start, prefix);
+      nextCursor = _fullDocCtrl.selection.baseOffset + prefix.length;
+    }
+    _fullDocCtrl.handleTextEdited(nextText);
+    _fullDocCtrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextCursor.clamp(0, nextText.length)),
+    );
+    _fullDocCtrl.syncPrevText();
+    setState(() {
+      _syncParagraphsFromFullDoc(nextText);
       _dirty = true;
     });
   }
@@ -17626,9 +18728,12 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             : const Color(0xFF1E293B);
 
     final q = _query.trim().toLowerCase();
-    final visible = q.isEmpty
-        ? _paragraphs
-        : _paragraphs.where((p) => p.text.toLowerCase().contains(q)).toList();
+    final visibleIndices = <int>[];
+    for (int i = 0; i < _paragraphs.length; i++) {
+      if (q.isEmpty || _paragraphs[i].text.toLowerCase().contains(q)) {
+        visibleIndices.add(i);
+      }
+    }
     final activePara = (_paragraphs.isNotEmpty &&
             _selectedIdx >= 0 &&
             _selectedIdx < _paragraphs.length)
@@ -17637,6 +18742,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final activeAlign = activePara?.align == 'center'
         ? TextAlign.center
         : (activePara?.align == 'right' ? TextAlign.right : TextAlign.left);
+
+    final sel = _fullDocCtrl.selection;
+    final selStart = sel.isValid ? sel.start : 0;
+    final selEnd = sel.isValid ? sel.end : 0;
+    final isBoldActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.bold);
+    final isItalicActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.italic);
+    final isUnderlineActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.underline);
+    final isStrikeActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.strike);
+    final probeRun = _hasSelection ? _fullDocCtrl.styleAt(selEnd) : _fullDocCtrl.typingStyle;
 
     return PopScope(
       canPop: _allowPop || !_dirty,
@@ -17689,8 +18803,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                     if (_paragraphs.isEmpty) {
                       _paragraphs = [_DocParagraph(text: '')];
                       _error = null;
+                      _syncFullDocFromParagraphs(resetRuns: true);
                     }
-                    _syncFullDocFromParagraphs();
                     _editMode = true;
                   }
                 });
@@ -17700,7 +18814,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                   });
                 }
               },
-              tooltip: _editMode ? 'Режим чтения' : 'Редактировать весь документ',
+              tooltip: _editMode ? 'Режим чтения' : 'Редактировать документ',
               icon: Icon(
                 _editMode ? Icons.menu_book_rounded : Icons.edit_rounded,
                 size: 24,
@@ -17788,7 +18902,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   _paragraphs = [_DocParagraph(text: '')];
                                   _error = null;
                                   _editMode = true;
-                                  _syncFullDocFromParagraphs();
+                                  _syncFullDocFromParagraphs(resetRuns: true);
                                 }),
                                 icon: const Icon(Icons.edit_rounded),
                                 label: const Text('Редактировать'),
@@ -17816,7 +18930,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                             decoration: InputDecoration(
                               hintText: 'Найти в документе...',
                               prefixIcon: const Icon(Icons.search_rounded, size: 22),
-                              suffixText: q.isEmpty ? null : '${visible.length} совп.',
+                              suffixText: q.isEmpty ? null : '${visibleIndices.length} совп.',
                               filled: true,
                               isDense: true,
                               border: OutlineInputBorder(
@@ -17827,7 +18941,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                             onChanged: (v) => setState(() => _query = v),
                           ),
                         ),
-                      // Увеличенная удобная панель форматирования Word в режиме редактирования
+                      // Панель Word: форматирование ТОЛЬКО выделенного фрагмента (или ввода)
                       if (_editMode && activePara != null)
                         Container(
                           margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
@@ -17862,37 +18976,101 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   enabled: _redoStack.isNotEmpty,
                                   onTap: _redo,
                                 ),
+                                _wordIconBtn(
+                                  icon: Icons.content_cut_rounded,
+                                  tooltip: 'Вырезать',
+                                  enabled: _hasSelection,
+                                  onTap: _cutSelection,
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.content_copy_rounded,
+                                  tooltip: 'Копировать',
+                                  enabled: _hasSelection,
+                                  onTap: _copySelection,
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.content_paste_rounded,
+                                  tooltip: 'Вставить',
+                                  onTap: _pasteAtCursor,
+                                ),
                                 const SizedBox(width: 4),
                                 _wordFormatBtn(
                                   label: 'B',
-                                  active: activePara.bold,
+                                  active: isBoldActive,
                                   bold: true,
-                                  onTap: () => _mutateSelected((p) => p.bold = !p.bold),
+                                  onTap: () => _applyInlineStyle((r) => r.bold = !isBoldActive),
                                 ),
                                 _wordFormatBtn(
                                   label: 'I',
-                                  active: activePara.italic,
+                                  active: isItalicActive,
                                   italic: true,
-                                  onTap: () => _mutateSelected((p) => p.italic = !p.italic),
+                                  onTap: () => _applyInlineStyle((r) => r.italic = !isItalicActive),
                                 ),
                                 _wordFormatBtn(
                                   label: 'U',
-                                  active: activePara.underline,
+                                  active: isUnderlineActive,
                                   underline: true,
-                                  onTap: () => _mutateSelected((p) => p.underline = !p.underline),
+                                  onTap: () => _applyInlineStyle((r) => r.underline = !isUnderlineActive),
+                                ),
+                                _wordFormatBtn(
+                                  label: 'S',
+                                  active: isStrikeActive,
+                                  strike: true,
+                                  onTap: () => _applyInlineStyle((r) => r.strike = !isStrikeActive),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.format_color_text_rounded,
+                                  tooltip: 'Цвет выделенного текста',
+                                  active: probeRun.color != null,
+                                  onTap: () => _pickInlineColor(isHighlight: false),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.border_color_rounded,
+                                  tooltip: 'Маркер (выделение цветом)',
+                                  active: probeRun.bgColor != null,
+                                  onTap: () => _pickInlineColor(isHighlight: true),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.text_decrease_rounded,
+                                  tooltip: _hasSelection
+                                      ? 'Уменьшить выделенный текст'
+                                      : 'Меньше шрифт',
+                                  onTap: () {
+                                    if (_hasSelection) {
+                                      _applyInlineStyle((r) {
+                                        r.fontScale = (r.fontScale - 0.15).clamp(0.75, 1.85);
+                                      });
+                                    } else {
+                                      setState(() => _fontSize = (_fontSize - 1.5).clamp(12.0, 32.0));
+                                    }
+                                  },
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.text_increase_rounded,
+                                  tooltip: _hasSelection
+                                      ? 'Увеличить выделенный текст'
+                                      : 'Больше шрифт',
+                                  onTap: () {
+                                    if (_hasSelection) {
+                                      _applyInlineStyle((r) {
+                                        r.fontScale = (r.fontScale + 0.15).clamp(0.75, 1.85);
+                                      });
+                                    } else {
+                                      setState(() => _fontSize = (_fontSize + 1.5).clamp(12.0, 32.0));
+                                    }
+                                  },
                                 ),
                                 _wordFormatBtn(
                                   label: 'H1',
                                   active: activePara.isHeading && activePara.level == 1,
                                   bold: true,
-                                  onTap: () => _mutateSelected((p) {
+                                  onTap: () => _mutateParagraph((p) {
                                     if (p.isHeading && p.level == 1) {
                                       p.isHeading = false;
                                       p.level = 0;
                                     } else {
                                       p.isHeading = true;
                                       p.level = 1;
-                                      p.bold = true;
                                     }
                                   }),
                                 ),
@@ -17900,14 +19078,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   label: 'H2',
                                   active: activePara.isHeading && activePara.level == 2,
                                   bold: true,
-                                  onTap: () => _mutateSelected((p) {
+                                  onTap: () => _mutateParagraph((p) {
                                     if (p.isHeading && p.level == 2) {
                                       p.isHeading = false;
                                       p.level = 0;
                                     } else {
                                       p.isHeading = true;
                                       p.level = 2;
-                                      p.bold = true;
                                     }
                                   }),
                                 ),
@@ -17915,51 +19092,37 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   icon: Icons.format_list_bulleted_rounded,
                                   tooltip: 'Маркированный список',
                                   active: activePara.text.startsWith('• '),
-                                  onTap: () => _mutateSelected((p) {
-                                    if (p.text.startsWith('• ')) {
-                                      p.text = p.text.substring(2);
-                                    } else {
-                                      p.text = '• ${p.text}';
-                                    }
-                                  }, syncText: true),
+                                  onTap: () => _toggleLinePrefix('• '),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.format_list_numbered_rounded,
+                                  tooltip: 'Нумерованный список',
+                                  active: RegExp(r'^\d+\.\s').hasMatch(activePara.text),
+                                  onTap: () => _toggleLinePrefix('1. '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_left_rounded,
                                   tooltip: 'По левому краю',
                                   active: activePara.align == 'left',
-                                  onTap: () => _mutateSelected((p) => p.align = 'left'),
+                                  onTap: () => _mutateParagraph((p) => p.align = 'left'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_center_rounded,
                                   tooltip: 'По центру',
                                   active: activePara.align == 'center',
-                                  onTap: () => _mutateSelected((p) => p.align = 'center'),
+                                  onTap: () => _mutateParagraph((p) => p.align = 'center'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_right_rounded,
                                   tooltip: 'По правому краю',
                                   active: activePara.align == 'right',
-                                  onTap: () => _mutateSelected((p) => p.align = 'right'),
-                                ),
-                                _wordIconBtn(
-                                  icon: Icons.text_decrease_rounded,
-                                  tooltip: 'Меньше шрифт',
-                                  enabled: _fontSize > 12.5,
-                                  onTap: () => setState(() =>
-                                      _fontSize = (_fontSize - 1.5).clamp(12.0, 32.0)),
-                                ),
-                                _wordIconBtn(
-                                  icon: Icons.text_increase_rounded,
-                                  tooltip: 'Больше шрифт',
-                                  enabled: _fontSize < 31.5,
-                                  onTap: () => setState(() =>
-                                      _fontSize = (_fontSize + 1.5).clamp(12.0, 32.0)),
+                                  onTap: () => _mutateParagraph((p) => p.align = 'right'),
                                 ),
                               ],
                             ),
                           ),
                         ),
-                      // Единый полноэкранный редактор всего документа (как в Word) ИЛИ режим чтения
+                      // Полноэкранный редактор с точечным форматированием выделенного текста ИЛИ режим чтения
                       Expanded(
                         child: _editMode
                             ? Container(
@@ -17985,16 +19148,6 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                       fontSize: _fontSize,
                                       height: 1.58,
                                       color: textColor,
-                                      fontWeight: (activePara?.bold == true ||
-                                              activePara?.isHeading == true)
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                      fontStyle: activePara?.italic == true
-                                          ? FontStyle.italic
-                                          : FontStyle.normal,
-                                      decoration: activePara?.underline == true
-                                          ? TextDecoration.underline
-                                          : TextDecoration.none,
                                     ),
                                     decoration: const InputDecoration(
                                       border: InputBorder.none,
@@ -18005,6 +19158,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                       if (!_dirty || _undoStack.isEmpty) {
                                         _pushUndo();
                                       }
+                                      _fullDocCtrl.handleTextEdited(val);
                                       setState(() {
                                         _syncParagraphsFromFullDoc(val);
                                         _dirty = true;
@@ -18025,19 +19179,31 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 },
                                 child: ListView.builder(
                                   padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-                                  itemCount: visible.length,
-                                  itemBuilder: (_, i) {
-                                    final p = visible[i];
-                                    final headingBoost = p.isHeading
-                                        ? (p.level == 1
-                                            ? 5.5
-                                            : (p.level == 2 ? 3.5 : 2.0))
-                                        : 0.0;
+                                  itemCount: visibleIndices.length,
+                                  itemBuilder: (_, idxPos) {
+                                    final paraIdx = visibleIndices[idxPos];
+                                    final p = _paragraphs[paraIdx];
+                                    final (lineStart, lineEnd) = _lineBounds(paraIdx);
                                     final textAlign = p.align == 'center'
                                         ? TextAlign.center
                                         : (p.align == 'right'
                                             ? TextAlign.right
                                             : TextAlign.left);
+                                    final baseStyle = TextStyle(
+                                      fontSize: _fontSize,
+                                      height: 1.55,
+                                      color: textColor,
+                                    );
+                                    final span = lineEnd > lineStart
+                                        ? _fullDocCtrl.buildSpansForSlice(
+                                            lineStart,
+                                            lineEnd,
+                                            baseStyle,
+                                            headingLevel: p.isHeading
+                                                ? (p.level > 0 ? p.level : 1)
+                                                : 0,
+                                          )
+                                        : TextSpan(text: ' ', style: baseStyle);
                                     return Container(
                                       margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
                                       padding: const EdgeInsets.symmetric(
@@ -18046,23 +19212,9 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                         color: paperColor,
                                         borderRadius: BorderRadius.circular(14),
                                       ),
-                                      child: SelectableText(
-                                        p.text.isEmpty ? ' ' : p.text,
+                                      child: SelectableText.rich(
+                                        span,
                                         textAlign: textAlign,
-                                        style: TextStyle(
-                                          fontSize: _fontSize + headingBoost,
-                                          height: 1.55,
-                                          fontWeight: (p.isHeading || p.bold)
-                                              ? FontWeight.w800
-                                              : FontWeight.w400,
-                                          fontStyle: p.italic
-                                              ? FontStyle.italic
-                                              : FontStyle.normal,
-                                          decoration: p.underline
-                                              ? TextDecoration.underline
-                                              : TextDecoration.none,
-                                          color: textColor,
-                                        ),
                                       ),
                                     );
                                   },
@@ -18089,11 +19241,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           child: Row(
                             children: [
                               Text(
-                                'Абзацев: ${visible.length} • $_wordCount слов',
+                                _editMode && _hasSelection
+                                    ? 'Выделено: ${selEnd - selStart} симв.'
+                                    : 'Абзацев: ${visibleIndices.length} • $_wordCount слов',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
-                                  color: Colors.grey.shade500,
+                                  color: _editMode && _hasSelection
+                                      ? const Color(0xFF3B82F6)
+                                      : Colors.grey.shade500,
                                 ),
                               ),
                               const Spacer(),
@@ -18156,8 +19312,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
           borderRadius: BorderRadius.circular(12),
           onTap: enabled ? onTap : null,
           child: Container(
-            width: 44,
-            height: 42,
+            width: 42,
+            height: 40,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: active
@@ -18167,7 +19323,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             ),
             child: Icon(
               icon,
-              size: 24,
+              size: 22,
               color: active
                   ? Colors.white
                   : (enabled ? null : Colors.grey.withAlpha(110)),
@@ -18185,15 +19341,19 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     bool bold = false,
     bool italic = false,
     bool underline = false,
+    bool strike = false,
   }) {
+    final decs = <TextDecoration>[];
+    if (underline) decs.add(TextDecoration.underline);
+    if (strike) decs.add(TextDecoration.lineThrough);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 3),
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 44, minHeight: 42),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active
@@ -18204,10 +19364,10 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 16,
+              fontSize: 15.5,
               fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
               fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-              decoration: underline ? TextDecoration.underline : TextDecoration.none,
+              decoration: decs.isEmpty ? TextDecoration.none : TextDecoration.combine(decs),
               color: active ? Colors.white : null,
             ),
           ),
@@ -18228,6 +19388,10 @@ class _CellStyle {
   String align; // 'left' | 'center' | 'right'
   Color? bgColor;
   Color? textColor;
+  bool borderTop;
+  bool borderBottom;
+  bool borderLeft;
+  bool borderRight;
 
   _CellStyle({
     this.bold = false,
@@ -18236,7 +19400,13 @@ class _CellStyle {
     this.align = 'left',
     this.bgColor,
     this.textColor,
+    this.borderTop = false,
+    this.borderBottom = false,
+    this.borderLeft = false,
+    this.borderRight = false,
   });
+
+  bool get hasAnyBorder => borderTop || borderBottom || borderLeft || borderRight;
 }
 
 class _SpreadsheetSheetData {
@@ -18281,6 +19451,9 @@ class _OfficeSpreadsheetEditorScreenState
   int _activeSheetIdx = 0;
   int _selRow = 0;
   int _selCol = 0;
+  int _selEndRow = 0;
+  int _selEndCol = 0;
+  bool _rangeSelectMode = false;
   final List<List<List<String>>> _undoStack = [];
   final TextEditingController _formulaCtrl = TextEditingController();
   final FocusNode _formulaFocus = FocusNode();
@@ -18300,6 +19473,22 @@ class _OfficeSpreadsheetEditorScreenState
 
   _SpreadsheetSheetData get _sheet => _sheets[_activeSheetIdx];
 
+  int get _minR => math.min(_selRow, _selEndRow);
+  int get _maxR => math.max(_selRow, _selEndRow);
+  int get _minC => math.min(_selCol, _selEndCol);
+  int get _maxC => math.max(_selCol, _selEndCol);
+  bool get _hasRange => _minR != _maxR || _minC != _maxC;
+
+  bool _isInSelection(int r, int c) =>
+      r >= _minR && r <= _maxR && c >= _minC && c <= _maxC;
+
+  String get _selectionRefLabel {
+    final startRef = '${_colName(_minC)}${_minR + 1}';
+    if (!_hasRange) return startRef;
+    final endRef = '${_colName(_maxC)}${_maxR + 1}';
+    return '$startRef:$endRef';
+  }
+
   String _styleKey(int r, int c) => '$r:$c';
 
   _CellStyle _styleFor(int r, int c) {
@@ -18308,11 +19497,131 @@ class _OfficeSpreadsheetEditorScreenState
 
   void _mutateStyle(void Function(_CellStyle s) fn) {
     setState(() {
-      final key = _styleKey(_selRow, _selCol);
-      final st = _sheet.styles.putIfAbsent(key, () => _CellStyle(bold: _selRow == 0));
-      fn(st);
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          final key = _styleKey(r, c);
+          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle(bold: r == 0));
+          fn(st);
+        }
+      }
       _dirty = true;
     });
+  }
+
+  void _applyRangeBorders(String mode) {
+    setState(() {
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          final key = _styleKey(r, c);
+          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle(bold: r == 0));
+          if (mode == 'all') {
+            st.borderTop = true;
+            st.borderBottom = true;
+            st.borderLeft = true;
+            st.borderRight = true;
+          } else if (mode == 'outer') {
+            if (r == _minR) st.borderTop = true;
+            if (r == _maxR) st.borderBottom = true;
+            if (c == _minC) st.borderLeft = true;
+            if (c == _maxC) st.borderRight = true;
+          } else if (mode == 'bottom') {
+            st.borderBottom = true;
+          } else if (mode == 'topBottom') {
+            st.borderTop = true;
+            st.borderBottom = true;
+          } else if (mode == 'clear') {
+            st.borderTop = false;
+            st.borderBottom = false;
+            st.borderLeft = false;
+            st.borderRight = false;
+          }
+        }
+      }
+      _dirty = true;
+    });
+  }
+
+  Future<void> _showBordersSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Границы и таблица ($_selectionRefLabel)',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Подсказка: удерживайте ячейку или включите «Диапазон», чтобы выделить область таблицы.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () {
+                      _applyRangeBorders('all');
+                      Navigator.pop(ctx);
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF16A34A),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.border_all_rounded, size: 18),
+                    label: const Text('Все границы (Таблица)'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      _applyRangeBorders('outer');
+                      Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.border_outer_rounded, size: 18),
+                    label: const Text('Внешняя рамка'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      _applyRangeBorders('bottom');
+                      Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.border_bottom_rounded, size: 18),
+                    label: const Text('Нижняя граница'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      _applyRangeBorders('topBottom');
+                      Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.border_horizontal_rounded, size: 18),
+                    label: const Text('Верхняя и нижняя'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      _applyRangeBorders('clear');
+                      Navigator.pop(ctx);
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFE11D48),
+                    ),
+                    icon: const Icon(Icons.border_clear_rounded, size: 18),
+                    label: const Text('Без границ'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _pushUndo() {
@@ -18328,6 +19637,8 @@ class _OfficeSpreadsheetEditorScreenState
       _selRow = _selRow.clamp(0, math.max(0, _sheet.rows.length - 1));
       final maxC = _sheet.rows.isNotEmpty ? _sheet.rows.first.length - 1 : 0;
       _selCol = _selCol.clamp(0, math.max(0, maxC));
+      _selEndRow = _selRow;
+      _selEndCol = _selCol;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
       _dirty = true;
     });
@@ -18373,6 +19684,8 @@ class _OfficeSpreadsheetEditorScreenState
       _activeSheetIdx = 0;
       _selRow = 0;
       _selCol = 0;
+      _selEndRow = 0;
+      _selEndCol = 0;
       _loading = false;
       _formulaCtrl.text = _cellRaw(0, 0);
     });
@@ -18526,16 +19839,23 @@ class _OfficeSpreadsheetEditorScreenState
     return acc;
   }
 
-  void _selectCell(int r, int c, {bool focusInput = false}) {
+  void _selectCell(int r, int c, {bool focusInput = false, bool extendRange = false}) {
     setState(() {
-      _selRow = r;
-      _selCol = c;
-      _formulaCtrl.text = _cellRaw(r, c);
-      _formulaCtrl.selection = TextSelection.collapsed(
-        offset: _formulaCtrl.text.length,
-      );
+      if (extendRange || _rangeSelectMode) {
+        _selEndRow = r;
+        _selEndCol = c;
+      } else {
+        _selRow = r;
+        _selCol = c;
+        _selEndRow = r;
+        _selEndCol = c;
+        _formulaCtrl.text = _cellRaw(r, c);
+        _formulaCtrl.selection = TextSelection.collapsed(
+          offset: _formulaCtrl.text.length,
+        );
+      }
     });
-    if (focusInput) {
+    if (focusInput && !extendRange && !_rangeSelectMode) {
       _formulaFocus.requestFocus();
     }
   }
@@ -18550,9 +19870,17 @@ class _OfficeSpreadsheetEditorScreenState
   void _insertAutoSum() {
     _pushUndo();
     final col = _colName(_selCol);
-    final formula = _selRow > 0 ? '=SUM(${col}1:$col$_selRow)' : '=SUM(${col}2:${col}10)';
+    final formula = _hasRange
+        ? '=SUM($_selectionRefLabel)'
+        : (_selRow > 0 ? '=SUM(${col}1:$col$_selRow)' : '=SUM(${col}2:${col}10)');
     setState(() {
-      _sheet.rows[_selRow][_selCol] = formula;
+      final targetR = _hasRange ? math.min(_maxR + 1, _sheet.rows.length - 1) : _selRow;
+      final targetC = _hasRange ? _minC : _selCol;
+      _sheet.rows[targetR][targetC] = formula;
+      _selRow = targetR;
+      _selCol = targetC;
+      _selEndRow = targetR;
+      _selEndCol = targetC;
       _formulaCtrl.text = formula;
       _dirty = true;
     });
@@ -18588,7 +19916,13 @@ class _OfficeSpreadsheetEditorScreenState
   void _clearSelectedCell() {
     _pushUndo();
     setState(() {
-      _sheet.rows[_selRow][_selCol] = '';
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          if (r < _sheet.rows.length && c < _sheet.rows[r].length) {
+            _sheet.rows[r][c] = '';
+          }
+        }
+      }
       _formulaCtrl.text = '';
       _dirty = true;
     });
@@ -18600,6 +19934,7 @@ class _OfficeSpreadsheetEditorScreenState
     setState(() {
       _sheet.rows.removeAt(_selRow);
       _selRow = _selRow.clamp(0, _sheet.rows.length - 1);
+      _selEndRow = _selRow;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
       _dirty = true;
     });
@@ -18613,6 +19948,7 @@ class _OfficeSpreadsheetEditorScreenState
         if (_selCol < r.length) r.removeAt(_selCol);
       }
       _selCol = _selCol.clamp(0, _sheet.rows.first.length - 1);
+      _selEndCol = _selCol;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
       _dirty = true;
     });
@@ -18650,7 +19986,9 @@ class _OfficeSpreadsheetEditorScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                isBg ? 'Заливка ячейки' : 'Цвет текста ячейки',
+                isBg
+                    ? 'Заливка ($_selectionRefLabel)'
+                    : 'Цвет текста ($_selectionRefLabel)',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 12),
@@ -18726,7 +20064,47 @@ class _OfficeSpreadsheetEditorScreenState
       _activeSheetIdx = _sheets.length - 1;
       _selRow = 0;
       _selCol = 0;
+      _selEndRow = 0;
+      _selEndCol = 0;
       _formulaCtrl.text = '';
+      _dirty = true;
+    });
+  }
+
+  Future<void> _deleteSheet(int idx) async {
+    if (_sheets.length <= 1 || idx < 0 || idx >= _sheets.length) return;
+    final sheetName = _sheets[idx].name;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Удалить лист?'),
+        content: Text('Лист «$sheetName» и все данные на нём будут удалены.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    setState(() {
+      _sheets.removeAt(idx);
+      _activeSheetIdx = _activeSheetIdx.clamp(0, _sheets.length - 1);
+      _selRow = 0;
+      _selCol = 0;
+      _selEndRow = 0;
+      _selEndCol = 0;
+      _formulaCtrl.text = _cellRaw(0, 0);
       _dirty = true;
     });
   }
@@ -18734,9 +20112,17 @@ class _OfficeSpreadsheetEditorScreenState
   Future<bool> _save() async {
     if (_saving) return false;
     setState(() => _saving = true);
-    final payload = _sheets
-        .map((s) => {'name': s.name, 'rows': s.rows})
-        .toList();
+    final payload = _sheets.map((s) {
+      final borders = <String, bool>{};
+      for (final e in s.styles.entries) {
+        if (e.value.hasAnyBorder) borders[e.key] = true;
+      }
+      return {
+        'name': s.name,
+        'rows': s.rows,
+        if (borders.isNotEmpty) 'borders': borders,
+      };
+    }).toList();
     String targetPath = widget.item.path;
     final ext = widget.item.extension.toLowerCase();
     if (ext != 'xlsx' && ext != 'csv' && ext != 'tsv') {
@@ -18891,8 +20277,11 @@ class _OfficeSpreadsheetEditorScreenState
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cellRef = '${_colName(_selCol)}${_selRow + 1}';
+    final cellRef = _selectionRefLabel;
     final selStyle = _sheets.isNotEmpty ? _styleFor(_selRow, _selCol) : _CellStyle();
+    final tableBorderColor =
+        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
+    final gridLineColor = Colors.grey.withAlpha(45);
 
     return PopScope(
       canPop: _allowPop || !_dirty,
@@ -18916,7 +20305,7 @@ class _OfficeSpreadsheetEditorScreenState
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               ),
               Text(
-                'Excel • Ячейка $cellRef${_dirty ? ' • Изменено' : ''}',
+                'Excel • ${_hasRange ? "Диапазон" : "Ячейка"} $cellRef${_dirty ? ' • Изменено' : ''}',
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
             ],
@@ -18977,7 +20366,7 @@ class _OfficeSpreadsheetEditorScreenState
                             cellRef,
                             style: const TextStyle(
                               fontWeight: FontWeight.w900,
-                              fontSize: 13,
+                              fontSize: 12.5,
                               color: Color(0xFF16A34A),
                             ),
                           ),
@@ -19016,7 +20405,7 @@ class _OfficeSpreadsheetEditorScreenState
                       ],
                     ),
                   ),
-                  // Панель инструментов Excel: стили, выравнивание, заливка, SUM, сортировка, удаление
+                  // Панель инструментов Excel: диапазон, границы/таблица, стили, заливка, SUM, сортировка, удаление
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
@@ -19037,25 +20426,41 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: _undo,
                           ),
                           _excelToolBtn(
+                            icon: Icons.select_all_rounded,
+                            tooltip: _rangeSelectMode
+                                ? 'Режим диапазона ВКЛ (нажмите конечную ячейку)'
+                                : 'Выделить диапазон ячеек',
+                            active: _rangeSelectMode,
+                            accent: const Color(0xFF0284C7),
+                            onTap: () => setState(() => _rangeSelectMode = !_rangeSelectMode),
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.border_all_rounded,
+                            tooltip: 'Границы / Сделать таблицу',
+                            active: selStyle.hasAnyBorder,
+                            accent: const Color(0xFF16A34A),
+                            onTap: _showBordersSheet,
+                          ),
+                          _excelToolBtn(
                             label: 'B',
                             tooltip: 'Жирный',
                             bold: true,
                             active: selStyle.bold,
-                            onTap: () => _mutateStyle((s) => s.bold = !s.bold),
+                            onTap: () => _mutateStyle((s) => s.bold = !selStyle.bold),
                           ),
                           _excelToolBtn(
                             label: 'I',
                             tooltip: 'Курсив',
                             italic: true,
                             active: selStyle.italic,
-                            onTap: () => _mutateStyle((s) => s.italic = !s.italic),
+                            onTap: () => _mutateStyle((s) => s.italic = !selStyle.italic),
                           ),
                           _excelToolBtn(
                             label: 'U',
                             tooltip: 'Подчёркнутый',
                             underline: true,
                             active: selStyle.underline,
-                            onTap: () => _mutateStyle((s) => s.underline = !s.underline),
+                            onTap: () => _mutateStyle((s) => s.underline = !selStyle.underline),
                           ),
                           _excelToolBtn(
                             icon: Icons.format_align_left_rounded,
@@ -19089,7 +20494,7 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelToolBtn(
                             label: 'Σ SUM',
-                            tooltip: 'Вставить автосумму столбца',
+                            tooltip: 'Вставить автосумму',
                             accent: const Color(0xFF16A34A),
                             onTap: _insertAutoSum,
                           ),
@@ -19105,7 +20510,7 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelToolBtn(
                             icon: Icons.backspace_outlined,
-                            tooltip: 'Очистить ячейку',
+                            tooltip: 'Очистить выделенное',
                             onTap: _clearSelectedCell,
                           ),
                           _excelToolBtn(
@@ -19159,7 +20564,7 @@ class _OfficeSpreadsheetEditorScreenState
                                       height: 34,
                                       alignment: Alignment.center,
                                       decoration: BoxDecoration(
-                                        color: c == _selCol
+                                        color: (c >= _minC && c <= _maxC)
                                             ? const Color(0xFF16A34A).withAlpha(45)
                                             : (isDark
                                                 ? const Color(0xFF1E293B)
@@ -19188,7 +20593,7 @@ class _OfficeSpreadsheetEditorScreenState
                                   height: 40,
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
-                                    color: r == _selRow
+                                    color: (r >= _minR && r <= _maxR)
                                         ? const Color(0xFF16A34A).withAlpha(45)
                                         : (isDark
                                             ? const Color(0xFF161E2C)
@@ -19210,26 +20615,50 @@ class _OfficeSpreadsheetEditorScreenState
                                   Builder(
                                     builder: (_) {
                                       final st = _styleFor(r, c);
-                                      final isSel = r == _selRow && c == _selCol;
+                                      final isAnchor = r == _selRow && c == _selCol;
+                                      final inSel = _isInSelection(r, c);
                                       final align = st.align == 'center'
                                           ? Alignment.center
                                           : (st.align == 'right'
                                               ? Alignment.centerRight
                                               : Alignment.centerLeft);
                                       final cellBg = st.bgColor ??
-                                          (isSel
-                                              ? const Color(0xFF16A34A).withAlpha(32)
-                                              : (isDark
-                                                  ? const Color(0xFF0E1420)
-                                                  : Colors.white));
+                                          (isAnchor
+                                              ? const Color(0xFF16A34A).withAlpha(40)
+                                              : (inSel
+                                                  ? const Color(0xFF16A34A).withAlpha(24)
+                                                  : (isDark
+                                                      ? const Color(0xFF0E1420)
+                                                      : Colors.white)));
                                       final cellTextColor = st.textColor ??
                                           (st.bgColor != null
                                               ? const Color(0xFF0F172A)
                                               : null);
+
+                                      BorderSide sideFor(bool customBorder, bool selEdge) {
+                                        if (selEdge) {
+                                          return const BorderSide(
+                                            color: Color(0xFF16A34A),
+                                            width: 2.0,
+                                          );
+                                        }
+                                        if (customBorder) {
+                                          return BorderSide(
+                                            color: tableBorderColor,
+                                            width: 1.6,
+                                          );
+                                        }
+                                        return BorderSide(color: gridLineColor, width: 0.6);
+                                      }
+
                                       return GestureDetector(
                                         onTap: () => _selectCell(r, c),
                                         onDoubleTap: () =>
                                             _selectCell(r, c, focusInput: true),
+                                        onLongPress: () {
+                                          HapticFeedback.selectionClick();
+                                          _selectCell(r, c, extendRange: true);
+                                        },
                                         child: Container(
                                           width: 112,
                                           height: 40,
@@ -19237,11 +20666,11 @@ class _OfficeSpreadsheetEditorScreenState
                                           alignment: align,
                                           decoration: BoxDecoration(
                                             color: cellBg,
-                                            border: Border.all(
-                                              color: isSel
-                                                  ? const Color(0xFF16A34A)
-                                                  : Colors.grey.withAlpha(45),
-                                              width: isSel ? 2.0 : 0.6,
+                                            border: Border(
+                                              top: sideFor(st.borderTop, inSel && r == _minR),
+                                              bottom: sideFor(st.borderBottom, inSel && r == _maxR),
+                                              left: sideFor(st.borderLeft, inSel && c == _minC),
+                                              right: sideFor(st.borderRight, inSel && c == _maxC),
                                             ),
                                           ),
                                           child: Text(
@@ -19273,11 +20702,11 @@ class _OfficeSpreadsheetEditorScreenState
                       ),
                     ),
                   ),
-                  // Вкладки листов внизу
+                  // Вкладки листов внизу (с возможностью удаления листа)
                   SafeArea(
                     top: false,
                     child: Container(
-                      height: 46,
+                      height: 48,
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                       decoration: BoxDecoration(
                         color: isDark ? const Color(0xFF141B27) : const Color(0xFFF1F5F9),
@@ -19291,17 +20720,71 @@ class _OfficeSpreadsheetEditorScreenState
                           for (int i = 0; i < _sheets.length; i++)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: ChoiceChip(
-                                selected: i == _activeSheetIdx,
-                                label: Text(_sheets[i].name),
-                                onSelected: (_) {
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
                                   setState(() {
                                     _activeSheetIdx = i;
                                     _selRow = 0;
                                     _selCol = 0;
+                                    _selEndRow = 0;
+                                    _selEndCol = 0;
                                     _formulaCtrl.text = _cellRaw(0, 0);
                                   });
                                 },
+                                child: Container(
+                                  padding: EdgeInsets.fromLTRB(
+                                    12,
+                                    0,
+                                    _sheets.length > 1 ? 6 : 12,
+                                    0,
+                                  ),
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: i == _activeSheetIdx
+                                        ? const Color(0xFF16A34A)
+                                        : (isDark
+                                            ? const Color(0xFF1E293B)
+                                            : Colors.white),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: i == _activeSheetIdx
+                                          ? const Color(0xFF16A34A)
+                                          : Colors.grey.withAlpha(55),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        _sheets[i].name,
+                                        style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: i == _activeSheetIdx
+                                              ? Colors.white
+                                              : null,
+                                        ),
+                                      ),
+                                      if (_sheets.length > 1) ...[
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: () => _deleteSheet(i),
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(2),
+                                            child: Icon(
+                                              Icons.close_rounded,
+                                              size: 16,
+                                              color: i == _activeSheetIdx
+                                                  ? Colors.white.withAlpha(220)
+                                                  : Colors.grey.shade500,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
                               ),
                             ),
                           ActionChip(
@@ -21508,12 +22991,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   String? _netShareCode;
   List<Map<String, dynamic>> _netUploadedLinks = [];
   bool _netCheckingCode = false;
-  bool _netCheckingPcInbox = false;
   bool _netDownloading = false;
   double _netDownloadProgress = 0.0;
   String _netDownloadLabel = '';
   List<Map<String, dynamic>> _netIncomingFiles = [];
-  final Set<String> _handledPcDropIds = {};
 
   // Индивидуальный постоянный адрес (порт + ключ) этого устройства (сохраняется между запусками)
   String _deviceToken = '';
@@ -22511,12 +23992,334 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     }
   }
 
-  Future<void> _fetchInternetFilesByCode() async {
+  Future<void> _showInAppFilePicker() async {
+    final root = widget.storageRootPath;
+    final quickDirs = <Map<String, String>>[
+      {'label': 'Загрузки', 'path': widget.downloadDirPath},
+      {'label': 'Камера', 'path': '$root/DCIM/Camera'},
+      {'label': 'Картинки', 'path': '$root/Pictures'},
+      {'label': 'Видео', 'path': '$root/Movies'},
+      {'label': 'Документы', 'path': '$root/Documents'},
+      {'label': 'Память', 'path': root},
+    ];
+    String currentDir = widget.downloadDirPath;
+    if (!Directory(currentDir).existsSync()) {
+      currentDir = root;
+    }
+    final pickedPaths = _sharedFiles.map((e) => e.path).toSet();
+    final pickedMap = <String, ExplorerItem>{
+      for (final f in _sharedFiles) f.path: f,
+    };
+
+    List<ExplorerItem> listEntries(String dirPath) {
+      final result = <ExplorerItem>[];
+      try {
+        final d = Directory(dirPath);
+        if (!d.existsSync()) return result;
+        for (final ent in d.listSync(followLinks: false)) {
+          final p = ent.path;
+          final name = p.split('/').last;
+          if (name.startsWith('.')) continue;
+          try {
+            final st = ent.statSync();
+            final isDir = st.type == FileSystemEntityType.directory;
+            if (!isDir && st.type != FileSystemEntityType.file) continue;
+            result.add(
+              ExplorerItem(
+                path: p,
+                name: name,
+                parentPath: dirPath,
+                isDirectory: isDir,
+                sizeBytes: isDir ? 0 : st.size,
+                modified: st.modified,
+                category: isDir ? FileCategory.other : classifyFile(name),
+              ),
+            );
+          } catch (_) {}
+        }
+        result.sort((a, b) {
+          if (a.isDirectory != b.isDirectory) return a.isDirectory ? -1 : 1;
+          return b.modified.compareTo(a.modified);
+        });
+      } catch (_) {}
+      return result;
+    }
+
+    var entries = listEntries(currentDir);
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final bg = isDark ? const Color(0xFF141926) : Colors.white;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return Container(
+              height: MediaQuery.of(ctx).size.height * 0.78,
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(26)),
+              ),
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 42,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(110),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                    child: Row(
+                      children: [
+                        if (currentDir != root && currentDir.startsWith(root))
+                          IconButton(
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () {
+                              final parent = Directory(currentDir).parent.path;
+                              final nextDir = parent.length >= root.length ? parent : root;
+                              setSheetState(() {
+                                currentDir = nextDir;
+                                entries = listEntries(currentDir);
+                              });
+                            },
+                            icon: const Icon(Icons.arrow_back_rounded),
+                          ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Выбрать файлы для отправки',
+                                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                              ),
+                              Text(
+                                currentDir.replaceFirst(root, 'Память'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF7C3AED),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: Text(
+                            'Готово (${pickedPaths.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(
+                    height: 36,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      itemCount: quickDirs.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final q = quickDirs[idx];
+                        final active = currentDir == q['path'];
+                        return ChoiceChip(
+                          label: Text(
+                            q['label']!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: active ? Colors.white : null,
+                            ),
+                          ),
+                          selected: active,
+                          selectedColor: const Color(0xFF7C3AED),
+                          onSelected: (_) {
+                            final target = q['path']!;
+                            setSheetState(() {
+                              currentDir = Directory(target).existsSync() ? target : root;
+                              entries = listEntries(currentDir);
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: entries.isEmpty
+                        ? Center(
+                            child: Text(
+                              'В этой папке пока пусто',
+                              style: TextStyle(color: Colors.grey.shade500),
+                            ),
+                          )
+                        : ListView.builder(
+                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                            itemCount: entries.length,
+                            itemBuilder: (_, i) {
+                              final item = entries[i];
+                              final selected = pickedPaths.contains(item.path);
+                              return ListTile(
+                                dense: true,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                selected: selected,
+                                selectedTileColor: const Color(0xFF7C3AED).withAlpha(28),
+                                leading: Icon(
+                                  item.isDirectory
+                                      ? Icons.folder_rounded
+                                      : Icons.insert_drive_file_rounded,
+                                  color: item.isDirectory
+                                      ? const Color(0xFFF59E0B)
+                                      : (selected
+                                          ? const Color(0xFF7C3AED)
+                                          : const Color(0xFF38BDF8)),
+                                ),
+                                title: Text(
+                                  item.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes),
+                                  style: const TextStyle(fontSize: 11.5),
+                                ),
+                                trailing: item.isDirectory
+                                    ? const Icon(Icons.chevron_right_rounded, size: 19)
+                                    : Icon(
+                                        selected
+                                            ? Icons.check_circle_rounded
+                                            : Icons.radio_button_unchecked_rounded,
+                                        color: selected
+                                            ? const Color(0xFF7C3AED)
+                                            : Colors.grey.shade500,
+                                        size: 21,
+                                      ),
+                                onTap: () {
+                                  if (item.isDirectory) {
+                                    setSheetState(() {
+                                      currentDir = item.path;
+                                      entries = listEntries(currentDir);
+                                    });
+                                  } else {
+                                    setSheetState(() {
+                                      if (selected) {
+                                        pickedPaths.remove(item.path);
+                                        pickedMap.remove(item.path);
+                                      } else {
+                                        pickedPaths.add(item.path);
+                                        pickedMap[item.path] = item;
+                                      }
+                                    });
+                                  }
+                                },
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      setState(() {
+        _sharedFiles = pickedPaths
+            .map((p) => pickedMap[p])
+            .whereType<ExplorerItem>()
+            .toList();
+        _sharedClientStatus.clear();
+        for (int i = 0; i < _sharedFiles.length; i++) {
+          _sharedClientStatus[i] = 'pending';
+        }
+        _netShareCode = null;
+        _netUploadedLinks = [];
+        _netError = null;
+      });
+    }
+  }
+
+  Future<void> _fetchInternetByCodeOrUrl() async {
     if (_netCheckingCode || _netDownloading) return;
-    final digits = _netCodeController.text.replaceAll(RegExp(r'[^0-9]'), '');
+    final rawInput = _netCodeController.text.trim();
+    if (rawInput.isEmpty) {
+      setState(() {
+        _netError = 'Введите 6-значный код с другого телефона или вставьте прямую ссылку на файл.';
+      });
+      return;
+    }
+
+    // Сценарий А: Пользователь вставил ссылку (например, с ПК через tmpfiles.org или прямой URL файла)
+    if (rawInput.startsWith('http://') ||
+        rawInput.startsWith('https://') ||
+        rawInput.contains('tmpfiles.org/')) {
+      String url = rawInput;
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'https://$url';
+      }
+      if (url.startsWith('http://tmpfiles.org/')) {
+        url = url.replaceFirst('http://', 'https://');
+      }
+      if (url.contains('tmpfiles.org/') && !url.contains('tmpfiles.org/dl/')) {
+        url = url.replaceFirst('tmpfiles.org/', 'tmpfiles.org/dl/');
+      }
+      Uri? parsedUri;
+      try {
+        parsedUri = Uri.parse(url);
+      } catch (_) {}
+      if (parsedUri == null || parsedUri.host.isEmpty) {
+        setState(() {
+          _netError = 'Некорректная ссылка. Скопируйте полную ссылку (https://...) и попробуйте снова.';
+        });
+        return;
+      }
+      final segs = parsedUri.pathSegments.where((s) => s.trim().isNotEmpty).toList();
+      final decodedName = segs.isNotEmpty
+          ? Uri.decodeComponent(segs.last)
+          : 'downloaded_file_${DateTime.now().millisecondsSinceEpoch}';
+      final directItem = <Map<String, dynamic>>[
+        {
+          'name': decodedName,
+          'size': 0,
+          'dlUrl': url,
+        }
+      ];
+      setState(() {
+        _netError = null;
+        _netIncomingFiles = directItem;
+      });
+      await _downloadInternetFiles(directItem);
+      return;
+    }
+
+    // Сценарий Б: 6-значный код с другого телефона (Проводник → Интернет)
+    final digits = rawInput.replaceAll(RegExp(r'[^0-9]'), '');
     if (digits.length != 6) {
       setState(() {
-        _netError = 'Введите 6-значный код (например: 482 915).';
+        _netError = 'Введите 6-значный код (напр. 482 915) или вставьте ссылку (https://...).';
       });
       return;
     }
@@ -22683,74 +24486,6 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     }
   }
 
-  String get _pcInternetInboxTopic =>
-      'provodnik_pc_${_deviceToken.isEmpty ? "room" : _deviceToken}';
-
-  String get _pcInternetInboxUrl => 'https://ntfy.sh/$_pcInternetInboxTopic';
-
-  Future<void> _checkPcInternetDrop() async {
-    if (_netCheckingPcInbox || _netDownloading) return;
-    setState(() {
-      _netCheckingPcInbox = true;
-      _netError = null;
-    });
-    final client = HttpClient();
-    client.connectionTimeout = const Duration(seconds: 15);
-    try {
-      final uri = Uri.parse('https://ntfy.sh/$_pcInternetInboxTopic/json?poll=1&since=2h');
-      final req = await client.getUrl(uri);
-      req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
-      final resp = await req.close().timeout(const Duration(seconds: 20));
-      final body = await resp.transform(utf8.decoder).join();
-      final found = <Map<String, dynamic>>[];
-      for (final rawLine in body.split('\n')) {
-        final line = rawLine.trim();
-        if (line.isEmpty) continue;
-        try {
-          final obj = jsonDecode(line);
-          if (obj is! Map) continue;
-          final msgId = (obj['id'] ?? '').toString();
-          if (msgId.isNotEmpty && _handledPcDropIds.contains(msgId)) continue;
-          final att = obj['attachment'];
-          if (att is Map) {
-            final attUrl = (att['url'] ?? '').toString().trim();
-            final attName = (att['name'] ?? 'file_from_pc').toString().trim();
-            final attSize = (att['size'] as num?)?.toInt() ?? 0;
-            if (attUrl.isNotEmpty) {
-              if (msgId.isNotEmpty) _handledPcDropIds.add(msgId);
-              found.add({
-                'name': attName.isEmpty ? 'file_from_pc' : attName,
-                'size': attSize,
-                'dlUrl': attUrl,
-              });
-            }
-          }
-        } catch (_) {}
-      }
-      if (!mounted) return;
-      setState(() => _netCheckingPcInbox = false);
-      if (found.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Новых файлов с ПК пока нет. Откройте ссылку на ПК и отправьте файл (скрепка 📎).',
-            ),
-          ),
-        );
-        return;
-      }
-      await _downloadInternetFiles(found);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _netCheckingPcInbox = false;
-        _netError = 'Не удалось проверить входящие с ПК: $e';
-      });
-    } finally {
-      client.close(force: true);
-    }
-  }
-
   Widget _buildInternetTab(bool isDark, Color cardColor) {
     final codeFormatted = (_netShareCode != null && _netShareCode!.length == 6)
         ? '${_netShareCode!.substring(0, 3)} ${_netShareCode!.substring(3)}'
@@ -22758,19 +24493,18 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     final primaryPcLink = _netUploadedLinks.isNotEmpty
         ? (_netUploadedLinks.first['dlUrl'] ?? '').toString()
         : '';
-    final pcRoomUrl = _pcInternetInboxUrl;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Блок 1: Принять с ПК через интернет (постоянная веб-комната + QR)
+        // Блок 1: Отправить файлы прямо отсюда (на другой телефон или на ПК)
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: cardColor,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: const Color(0xFF0EA5E9).withAlpha(130),
+              color: const Color(0xFF7C3AED).withAlpha(130),
               width: 1.2,
             ),
           ),
@@ -22780,15 +24514,17 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
               Row(
                 children: [
                   Container(
-                    width: 40,
-                    height: 40,
+                    width: 42,
+                    height: 42,
                     decoration: BoxDecoration(
-                      color: const Color(0xFF0EA5E9).withAlpha(32),
-                      borderRadius: BorderRadius.circular(13),
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF7C3AED), Color(0xFF2563EB)],
+                      ),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Icon(
-                      Icons.computer_rounded,
-                      color: Color(0xFF0EA5E9),
+                      Icons.cloud_upload_rounded,
+                      color: Colors.white,
                       size: 22,
                     ),
                   ),
@@ -22798,17 +24534,17 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Принять с ПК через интернет',
+                          'Отправить файлы',
                           style: TextStyle(
                             fontWeight: FontWeight.w900,
-                            fontSize: 15.5,
+                            fontSize: 16,
                           ),
                         ),
                         Text(
-                          'Работает в разных сетях — откройте ссылку в браузере ПК',
+                          'На другой телефон (код) или на ПК (прямая ссылка / QR)',
                           style: TextStyle(
                             fontSize: 11.5,
-                            color: Color(0xFF0EA5E9),
+                            color: Color(0xFF8B5CF6),
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -22817,154 +24553,83 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: isDark ? const Color(0xFF111622) : const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.grey.withAlpha(isDark ? 38 : 48)),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: SelectableText(
-                        pcRoomUrl,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w800,
-                          fontFamily: 'monospace',
-                          color: Color(0xFF0EA5E9),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: pcRoomUrl));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Ссылка для браузера ПК скопирована')),
-                        );
-                      },
-                      tooltip: 'Скопировать ссылку',
-                      icon: const Icon(Icons.copy_rounded, size: 18),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              Center(child: QrCodeWidget(data: pcRoomUrl, size: 138)),
-              const SizedBox(height: 10),
-              Text(
-                '1. Откройте ссылку на ПК в браузере.\n2. Нажмите «Отправить» (значок скрепки 📎) и прикрепите файл.\n3. Нажмите кнопку ниже — файл загрузится в «Загрузки».',
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.4,
-                  color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
-                ),
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
+              // Выбор файлов прямо на вкладке «Интернет»
               SizedBox(
                 width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: (_netCheckingPcInbox || _netDownloading)
-                      ? null
-                      : _checkPcInternetDrop,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF0EA5E9),
-                    foregroundColor: Colors.white,
+                child: OutlinedButton.icon(
+                  onPressed: _netUploading ? null : _showInAppFilePicker,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: isDark ? const Color(0xFFC4B5FD) : const Color(0xFF6D28D9),
+                    side: BorderSide(color: const Color(0xFF7C3AED).withAlpha(130)),
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  icon: _netCheckingPcInbox
-                      ? const SizedBox(
-                          width: 17,
-                          height: 17,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.cloud_download_rounded, size: 19),
+                  icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
                   label: Text(
-                    _netCheckingPcInbox
-                        ? 'Проверяем входящие с ПК...'
-                        : 'Принять отправленные с ПК файлы',
+                    _sharedFiles.isEmpty
+                        ? 'Выбрать файлы для отправки'
+                        : 'Изменить выбранные файлы (${_sharedFiles.length})',
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                   ),
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        // Блок 2: Отправить через интернет (на ПК по ссылке/QR или на телефон по 6-значному коду)
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: cardColor,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(
-              color: const Color(0xFF7C3AED).withAlpha(120),
-              width: 1.2,
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF7C3AED).withAlpha(32),
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: const Icon(
-                      Icons.public_rounded,
-                      color: Color(0xFF7C3AED),
-                      size: 22,
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Отправить с телефона (ПК / телефон)',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 15,
+              if (_sharedFiles.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: _sharedFiles.take(6).map((f) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF7C3AED).withAlpha(isDark ? 36 : 18),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 160),
+                            child: Text(
+                              f.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.8,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
-                        ),
-                        Text(
-                          'Создаст 6-значный код и прямую ссылку для ПК',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: Color(0xFF7C3AED),
-                            fontWeight: FontWeight.w700,
+                          const SizedBox(width: 4),
+                          GestureDetector(
+                            onTap: _netUploading
+                                ? null
+                                : () {
+                                    setState(() {
+                                      _sharedFiles.removeWhere((e) => e.path == f.path);
+                                      _netShareCode = null;
+                                      _netUploadedLinks = [];
+                                    });
+                                  },
+                            child: const Icon(Icons.close_rounded, size: 15),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _sharedFiles.isEmpty
-                    ? 'Чтобы отправить файлы с телефона: выберите их в «Проводнике» → нажмите «Отправить по Wi-Fi» и откройте вкладку «Интернет».'
-                    : 'Готово к отправке: ${pluralize(_sharedFiles.length, 'файл', 'файла', 'файлов')} (до 95 МБ на файл, хранятся 60 мин).',
-                style: TextStyle(
-                  fontSize: 12.4,
-                  height: 1.38,
-                  color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+                        ],
+                      ),
+                    );
+                  }).toList(),
                 ),
-              ),
+                if (_sharedFiles.length > 6)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'И ещё ${_sharedFiles.length - 6} файлов...',
+                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                    ),
+                  ),
+              ],
               if (_netUploading) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -22992,16 +24657,16 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF7C3AED),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(vertical: 13),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
-                    icon: const Icon(Icons.cloud_upload_rounded, size: 19),
+                    icon: const Icon(Icons.send_rounded, size: 18),
                     label: Text(
                       _netShareCode == null
                           ? 'Отправить и получить код / ссылку (${_sharedFiles.length})'
-                          : 'Отправить заново и обновить код',
+                          : 'Отправить заново',
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                     ),
                   ),
@@ -23011,7 +24676,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                 const SizedBox(height: 14),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(14),
+                  padding: const EdgeInsets.all(15),
                   decoration: BoxDecoration(
                     gradient: const LinearGradient(
                       colors: [Color(0xFF6D28D9), Color(0xFF2563EB)],
@@ -23021,7 +24686,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   child: Column(
                     children: [
                       const Text(
-                        'Код для другого телефона (вкладка «Интернет»):',
+                        'Для другого телефона (Проводник → Интернет → Получить):',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Colors.white,
@@ -23029,20 +24694,20 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                           fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 8),
                       GestureDetector(
                         onTap: () {
                           Clipboard.setData(ClipboardData(text: _netShareCode!));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Код передачи скопирован')),
+                            const SnackBar(content: Text('6-значный код скопирован')),
                           );
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
                           decoration: BoxDecoration(
                             color: Colors.white.withAlpha(36),
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: Colors.white.withAlpha(90)),
+                            border: Border.all(color: Colors.white.withAlpha(95)),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -23051,7 +24716,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                                 codeFormatted,
                                 style: const TextStyle(
                                   color: Colors.white,
-                                  fontSize: 26,
+                                  fontSize: 27,
                                   letterSpacing: 3,
                                   fontWeight: FontWeight.w900,
                                   fontFamily: 'monospace',
@@ -23064,14 +24729,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                         ),
                       ),
                       if (primaryPcLink.isNotEmpty) ...[
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 14),
                         const Text(
-                          'Или QR / ссылка для скачивания на ПК:',
+                          'Для ПК (откройте ссылку или QR — файл скачается сразу):',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.white, fontSize: 11.5),
                         ),
                         const SizedBox(height: 8),
-                        QrCodeWidget(data: primaryPcLink, size: 156),
+                        QrCodeWidget(data: primaryPcLink, size: 152),
                         const SizedBox(height: 8),
                         ..._netUploadedLinks.map((entry) {
                           final url = (entry['dlUrl'] ?? '').toString();
@@ -23082,12 +24747,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                               onPressed: () {
                                 Clipboard.setData(ClipboardData(text: url));
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Ссылка на «$name» скопирована')),
+                                  SnackBar(content: Text('Прямая ссылка на «$name» скопирована')),
                                 );
                               },
                               style: OutlinedButton.styleFrom(
                                 foregroundColor: Colors.white,
-                                side: BorderSide(color: Colors.white.withAlpha(110)),
+                                side: BorderSide(color: Colors.white.withAlpha(115)),
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
                                 ),
@@ -23111,43 +24776,75 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           ),
         ),
         const SizedBox(height: 14),
-        // Блок 3: Принять с другого телефона по 6-значному коду
+        // Блок 2: Получить файлы (по 6-значному коду с телефона ИЛИ по прямой ссылке с ПК)
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
             color: cardColor,
             borderRadius: BorderRadius.circular(24),
             border: Border.all(
-              color: const Color(0xFF10B981).withAlpha(110),
+              color: const Color(0xFF10B981).withAlpha(125),
               width: 1.2,
             ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Row(
+              Row(
                 children: [
-                  Icon(Icons.download_for_offline_rounded, color: Color(0xFF10B981), size: 22),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Принять с телефона по коду',
-                      style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5),
+                  Container(
+                    width: 42,
+                    height: 42,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF10B981).withAlpha(32),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.download_for_offline_rounded,
+                      color: Color(0xFF10B981),
+                      size: 22,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Получить файлы',
+                          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                        ),
+                        Text(
+                          'По 6-значному коду или по прямой ссылке с ПК',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF10B981),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 10),
+              Text(
+                '• С другого телефона: введите 6-значный код отправителя.\n• С компьютера: загрузите файл на tmpfiles.org, скопируйте ссылку и вставьте сюда.',
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: isDark ? Colors.grey.shade300 : Colors.grey.shade700,
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
                     child: TextField(
                       controller: _netCodeController,
-                      keyboardType: TextInputType.number,
-                      maxLength: 7,
+                      keyboardType: TextInputType.url,
                       decoration: InputDecoration(
-                        counterText: '',
-                        hintText: 'Код, напр. 482915',
+                        hintText: 'Код (482915) или ссылка https://...',
                         filled: true,
                         fillColor: isDark ? const Color(0xFF111622) : const Color(0xFFF8FAFC),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -23155,12 +24852,24 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                           borderRadius: BorderRadius.circular(14),
                           borderSide: BorderSide.none,
                         ),
+                        suffixIcon: IconButton(
+                          tooltip: 'Вставить из буфера',
+                          onPressed: () async {
+                            final data = await Clipboard.getData(Clipboard.kTextPlain);
+                            final txt = data?.text?.trim() ?? '';
+                            if (txt.isNotEmpty && mounted) {
+                              setState(() {
+                                _netCodeController.text = txt;
+                                _netError = null;
+                              });
+                            }
+                          },
+                          icon: const Icon(Icons.content_paste_rounded, size: 19),
+                        ),
                       ),
                       style: const TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 16,
-                        letterSpacing: 2,
-                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w800,
+                        fontSize: 14,
                       ),
                     ),
                   ),
@@ -23168,11 +24877,11 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   FilledButton(
                     onPressed: (_netCheckingCode || _netDownloading)
                         ? null
-                        : _fetchInternetFilesByCode,
+                        : _fetchInternetByCodeOrUrl,
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF10B981),
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 14),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
@@ -23186,7 +24895,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                               color: Colors.white,
                             ),
                           )
-                        : const Text('Найти', style: TextStyle(fontWeight: FontWeight.w800)),
+                        : const Text('Получить', style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),
@@ -23245,7 +24954,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    subtitle: Text(formatBytes(sz)),
+                    subtitle: Text(sz > 0 ? formatBytes(sz) : 'Прямая ссылка'),
                     trailing: TextButton(
                       onPressed: _netDownloading
                           ? null
@@ -23311,7 +25020,107 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     }
   }
 
-  Future<void> _startLocalHotspotFlow() async {
+  Future<void> _showEditActiveHotspotDialog() async {
+    final currentSsid = (_savedHotspotSsid.isNotEmpty
+            ? _savedHotspotSsid
+            : (_hotspotSsid ?? 'Provodnik'))
+        .replaceFirst(RegExp(r'^DIRECT-[A-Za-z0-9]{2}-'), '');
+    final currentPass = _savedHotspotPass.length >= 8
+        ? _savedHotspotPass
+        : ((_hotspotPassword ?? '').length >= 8 ? _hotspotPassword! : '12345678');
+    final ssidCtrl = TextEditingController(text: currentSsid);
+    final passCtrl = TextEditingController(text: currentPass);
+    String? formErr;
+
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) => AlertDialog(
+          title: const Text('Имя и пароль точки доступа'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Укажите удобное имя сети и постоянный пароль — они сохранятся в приложении и применятся сразу.',
+                  style: TextStyle(fontSize: 12.5, height: 1.35),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: ssidCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Имя сети (латиница / цифры)',
+                    hintText: 'Provodnik',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: passCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Постоянный пароль (от 8 символов)',
+                    hintText: '12345678',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                if (formErr != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    formErr!,
+                    style: const TextStyle(
+                      color: Color(0xFFF43F5E),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final p = passCtrl.text.trim();
+                if (p.length < 8) {
+                  setDlgState(
+                    () => formErr = 'Стандарт Wi-Fi WPA2 требует минимум 8 символов пароля.',
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(true);
+              },
+              child: const Text('Применить'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final nextSsid = ssidCtrl.text.trim();
+    final nextPass = passCtrl.text.trim();
+    ssidCtrl.dispose();
+    passCtrl.dispose();
+    if (apply != true || !mounted) return;
+
+    await _saveHotspotProfile(nextSsid.isEmpty ? 'Provodnik' : nextSsid, nextPass);
+    await _stopLocalHotspotFlow();
+    if (!mounted) return;
+    await _startLocalHotspotFlow(
+      customSsid: nextSsid.isEmpty ? 'Provodnik' : nextSsid,
+      customPassword: nextPass,
+    );
+  }
+
+  Future<void> _startLocalHotspotFlow({
+    String? customSsid,
+    String? customPassword,
+  }) async {
     if (_hotspotStarting) return;
     setState(() {
       _hotspotStarting = true;
@@ -23319,7 +25128,17 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _manualHotspotDetected = false;
     });
 
-    final res = await NativeBridge.startLocalHotspot();
+    final useSsid = (customSsid != null && customSsid.trim().isNotEmpty)
+        ? customSsid.trim()
+        : (_savedHotspotSsid.isNotEmpty ? _savedHotspotSsid : null);
+    final usePass = (customPassword != null && customPassword.trim().length >= 8)
+        ? customPassword.trim()
+        : (_savedHotspotPass.length >= 8 ? _savedHotspotPass : null);
+
+    final res = await NativeBridge.startLocalHotspot(
+      ssid: useSsid,
+      password: usePass,
+    );
     if (!mounted) return;
 
     final ok = (res['ok'] as bool?) ?? false;
@@ -23346,7 +25165,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     });
     _addLog('Локальная точка доступа создана: $_hotspotSsid');
 
-    // Даём системе до ~2.5 сек поднять IPv4 интерфейс (ap0/swlan0/192.168.43.x)
+    // Даём системе до ~2.5 сек поднять IPv4 интерфейс (p2p0/ap0/swlan0/192.168.49.x/192.168.43.x)
     String? detectedIp;
     for (int attempt = 0; attempt < 6; attempt++) {
       await Future.delayed(Duration(milliseconds: attempt == 0 ? 350 : 450));
@@ -25445,9 +27264,9 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: () => NativeBridge.openHotspotSettings(),
+                                    onPressed: _showEditActiveHotspotDialog,
                                     icon: const Icon(Icons.edit_rounded, size: 17),
-                                    tooltip: 'Изменить имя и постоянный пароль в настройках',
+                                    tooltip: 'Изменить имя и пароль точки доступа',
                                   ),
                                 ],
                               ),
@@ -25496,9 +27315,9 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                     ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
-                                    onPressed: () => NativeBridge.openHotspotSettings(),
+                                    onPressed: _showEditActiveHotspotDialog,
                                     icon: const Icon(Icons.edit_rounded, size: 17),
-                                    tooltip: 'Задать свой постоянный пароль',
+                                    tooltip: 'Изменить пароль точки доступа',
                                   ),
                                 ],
                               ),
