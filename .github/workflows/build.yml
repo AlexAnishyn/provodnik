@@ -2536,6 +2536,7 @@ jobs:
                       }
                   }
 
+                  @Suppress("MissingPermission")
                   private fun startLocalHotspotInternal(
                       result: MethodChannel.Result,
                       customSsid: String? = null,
