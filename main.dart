@@ -25686,7 +25686,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                                                 ? kPalette['violet']!
                                                 : item.category == FileCategory.audio
                                                     ? kPalette['emerald']!
-                                                    : item.category == FileCategory.document
+                                                    : item.category == FileCategory.doc
                                                         ? kPalette['blue']!
                                                         : item.category == FileCategory.archive
                                                             ? kPalette['amber']!
