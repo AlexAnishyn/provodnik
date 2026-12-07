@@ -4212,13 +4212,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   final Map<String, List<({String path, int size, bool isDir})>> _safeJunkBuckets = {
     'data_cache': [],
     'useless_cookies': [],
-    'packages': [],
     'remnants': [],
   };
   final Set<String> _selectedSafeJunkCats = {
     'data_cache',
     'useless_cookies',
-    'packages',
     'remnants',
   };
 
@@ -15612,7 +15610,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final dataCache = <({String path, int size, bool isDir})>[];
     final uselessCookies = <({String path, int size, bool isDir})>[];
-    final packages = <({String path, int size, bool isDir})>[];
     final remnants = <({String path, int size, bool isDir})>[];
     final seenPaths = <String>{};
 
@@ -15666,10 +15663,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       } catch (_) {}
 
-      // 2) Мгновенный проход по проиндексированным файлам (личные данные НЕ затрагиваются)
-      const cacheExts = {'tmp', 'temp', 'bak', 'cache', 'dmp', 'thumb'};
+      // 2) Мгновенный проход по проиндексированным файлам (личные файлы и установочные APK НЕ затрагиваются)
+      const cacheExts = {'tmp', 'temp', 'cache', 'dmp', 'thumb'};
       const uselessExts = {'log', 'old', 'journal', 'wal', 'shm', 'part', 'crdownload', 'chk'};
-      const pkgExts = {'apk', 'apks', 'xapk', 'obb'};
 
       for (final f in _indexedFiles) {
         if (f.isDirectory) continue;
@@ -15679,9 +15675,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final lowerPath = f.path.toLowerCase();
         final ext = f.extension.toLowerCase();
 
-        if (pkgExts.contains(ext)) {
-          addSafe(packages, f.path, f.sizeBytes, false);
-        } else if (cacheExts.contains(ext) ||
+        if (cacheExts.contains(ext) ||
             lowerPath.contains('/.thumbnails/') ||
             lowerPath.contains('/.cache/') ||
             lowerName.startsWith('.thumbdata')) {
@@ -15690,7 +15684,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             lowerName.contains('cookie') ||
             lowerName == 'thumbs.db' ||
             lowerName == '.ds_store' ||
-            (f.sizeBytes == 0 && !lowerName.startsWith('.nomedia'))) {
+            (f.sizeBytes == 0 && !lowerName.startsWith('.'))) {
           addSafe(uselessCookies, f.path, f.sizeBytes, false);
         } else if (lowerPath.contains('/debug_log/') ||
             lowerPath.contains('/.statuses/') ||
@@ -15714,7 +15708,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted) return;
     _safeJunkBuckets['data_cache'] = dataCache;
     _safeJunkBuckets['useless_cookies'] = uselessCookies;
-    _safeJunkBuckets['packages'] = packages;
     _safeJunkBuckets['remnants'] = remnants;
     final newScore = _computeSafeHealthScore();
 
@@ -15728,12 +15721,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
 
     if (showFeedback) {
-      final totalItems =
-          dataCache.length + uselessCookies.length + packages.length + remnants.length;
+      final totalItems = dataCache.length + uselessCookies.length + remnants.length;
       final totalBytes = [
         ...dataCache,
         ...uselessCookies,
-        ...packages,
         ...remnants,
       ].fold<int>(0, (s, e) => s + e.size);
       final canOptPct = (100.0 - newScore).round();
@@ -15909,23 +15900,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       (
         key: 'data_cache',
         title: 'Файлы данных и кэш',
-        subtitle: 'Временный кэш, миниатюры, .tmp / .bak',
+        subtitle: 'Временный кэш, миниатюры, .tmp / .temp',
         icon: Icons.cached_rounded,
         color: Color(0xFF38BDF8),
       ),
       (
         key: 'useless_cookies',
         title: 'Бесполезные файлы и куки',
-        subtitle: 'Логи, куки, 0-байт и пустые папки',
+        subtitle: 'Системные логи, куки, 0-байт и пустые папки',
         icon: Icons.cookie_outlined,
         color: Color(0xFFFBBF24),
-      ),
-      (
-        key: 'packages',
-        title: 'Установочные пакеты',
-        subtitle: 'Установленные файлы APK / APKS / XAPK',
-        icon: Icons.android_rounded,
-        color: Color(0xFF34D399),
       ),
       (
         key: 'remnants',
