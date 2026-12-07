@@ -1622,6 +1622,17 @@ bool isSafeCleanupProtectedPathTopLevel(String path) {
       lower.contains('/.provodniktrash');
 }
 
+/// Безопасный запуск чистого top-level воркера в отдельном фоновом изоляте.
+/// Вынесен на верхний уровень, чтобы замыкание НИКОГДА не захватывало `this` (State/BuildContext).
+/// При любой ошибке изолята автоматически выполняется на текущем потоке без потери данных.
+Future<R> _runIsolateWorker<Q, R>(R Function(Q) worker, Q message) async {
+  try {
+    return await Isolate.run(() => worker(message));
+  } catch (_) {
+    return worker(message);
+  }
+}
+
 /// Фоновый воркер загрузки папки в отдельном изоляте — не блокирует UI-поток.
 List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
   final items = <ExplorerItem>[];
@@ -4156,7 +4167,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _tabIndex = 0; // 0 Обзор, 1 Файлы, 2 Загрузки, 3 Очистка, 4 Корзина
   FileCategory? _activeCategoryFilter;
   bool _isGridView = true;
-  String _sortBy = 'name'; // 'name' | 'date' | 'size'
+  String _sortBy = 'date'; // 'date' | 'name' | 'size' (по умолчанию свежие сверху)
   bool _sortAsc = false;
   String _downloadsSortBy = 'date';
   bool _downloadsSortAsc = false;
@@ -6456,19 +6467,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _loadDirectory(String dirPath) async {
-    final items = await Isolate.run(() => _loadDirectoryIsolate(dirPath));
-    if (!mounted) return;
-    final orderedItems = _sortedItems(items);
-    final visuals = buildSiblingFolderVisuals(
-      orderedItems,
-      _customFolderColors,
-      contentVisuals: _inferredFolderVisualsFor(orderedItems),
-    );
-    setState(() {
-      _currentPath = dirPath;
-      _currentEntries = items;
-      _dirFolderVisuals = visuals;
-    });
+    try {
+      final items = await _runIsolateWorker(_loadDirectoryIsolate, dirPath);
+      if (!mounted) return;
+      final orderedItems = _sortedItems(items);
+      final visuals = buildSiblingFolderVisuals(
+        orderedItems,
+        _customFolderColors,
+        contentVisuals: _inferredFolderVisualsFor(orderedItems),
+      );
+      setState(() {
+        _currentPath = dirPath;
+        _currentEntries = items;
+        _dirFolderVisuals = visuals;
+      });
+    } catch (_) {}
   }
 
   Future<void> _scanAllVolumes({bool showFeedback = false, bool silent = false}) async {
@@ -6481,76 +6494,86 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
 
-    final freshVolumes = await NativeBridge.getStorageVolumes();
-    if (!mounted) return;
-    if (freshVolumes.isNotEmpty) {
-      setState(() => _volumes = freshVolumes);
-    }
-
-    await _purgeExpiredTrash(silent: true);
-
-    final volumePaths = _volumes.map((v) => v.path).toList();
-    final scanRes = await Isolate.run(() => _scanVolumesIsolate(volumePaths));
-    if (!mounted) return;
-
-    final indexed = scanRes.indexed;
-    final downloads = scanRes.downloads;
-    final candidates = scanRes.candidates;
-    final visited = scanRes.visited;
-
-    // Интеллектуальная защита семейных / личных фото, видео и подтверждённых пользователем нужных файлов
-    final smartCandidates = <ExplorerItem>[];
-    for (final c in candidates) {
-      if (_cleanupWhitelist.contains(c.path)) {
-        continue;
+    try {
+      final freshVolumes = await NativeBridge.getStorageVolumes();
+      if (!mounted) return;
+      if (freshVolumes.isNotEmpty) {
+        setState(() => _volumes = freshVolumes);
       }
-      if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
-          _isProtectedPersonalMedia(c)) {
-        continue;
-      } else {
-        smartCandidates.add(c);
+
+      await _purgeExpiredTrash(silent: true);
+
+      final volumePaths = _volumes.isNotEmpty
+          ? _volumes.map((v) => v.path).toList()
+          : <String>['/storage/emulated/0'];
+      final scanRes = await _runIsolateWorker(_scanVolumesIsolate, volumePaths);
+      if (!mounted) return;
+
+      final indexed = scanRes.indexed;
+      final downloads = scanRes.downloads;
+      final candidates = scanRes.candidates;
+      final visited = scanRes.visited;
+
+      // Интеллектуальная защита семейных / личных фото, видео и подтверждённых пользователем нужных файлов
+      final smartCandidates = <ExplorerItem>[];
+      for (final c in candidates) {
+        if (_cleanupWhitelist.contains(c.path)) {
+          continue;
+        }
+        if ((c.cleanupReason == 'unused' || c.cleanupReason == 'large') &&
+            _isProtectedPersonalMedia(c)) {
+          continue;
+        } else {
+          smartCandidates.add(c);
+        }
       }
-    }
 
-    final freshSig = await NativeBridge.getFilesystemSignature(volumePaths);
-    if (!mounted) return;
-    final validPaths = smartCandidates.map((e) => e.path).toSet();
-    _selectedCleanupPaths.removeWhere((p) => !validPaths.contains(p));
+      final freshSig = await NativeBridge.getFilesystemSignature(volumePaths);
+      if (!mounted) return;
+      final validPaths = smartCandidates.map((e) => e.path).toSet();
+      _selectedCleanupPaths.removeWhere((p) => !validPaths.contains(p));
 
-    setState(() {
-      _indexedFiles = indexed;
-      _rebuildFolderStatsCache();
-      _recentDownloads = downloads;
-      _cleanupCandidates = smartCandidates;
-      _scannedEntriesCount = visited;
-      _isScanning = false;
-      _hasCompletedInitialScan = true;
+      setState(() {
+        _indexedFiles = indexed;
+        _rebuildFolderStatsCache();
+        _recentDownloads = downloads;
+        _cleanupCandidates = smartCandidates;
+        _scannedEntriesCount = visited;
+        _isScanning = false;
+        _hasCompletedInitialScan = true;
+        if (freshSig.isNotEmpty) {
+          if (_treemapCacheSig != freshSig) _treemapCache.clear();
+          _lastFsSignature = freshSig;
+        }
+      });
       if (freshSig.isNotEmpty) {
-        if (_treemapCacheSig != freshSig) _treemapCache.clear();
-        _lastFsSignature = freshSig;
+        unawaited(_saveFsIndexCache(freshSig));
       }
-    });
-    if (freshSig.isNotEmpty) {
-      unawaited(_saveFsIndexCache(freshSig));
-    }
 
-    // Подгружаем ID3-метаданные аудио в фоне для мгновенного поиска по исполнителю и названию
-    final indexedAudio = indexed
-        .where((e) => !e.isDirectory && e.category == FileCategory.audio)
-        .toList();
-    if (indexedAudio.isNotEmpty) {
-      unawaited(_prefetchAudioMetaFor(indexedAudio));
-    }
+      // Подгружаем ID3-метаданные аудио в фоне для мгновенного поиска по исполнителю и названию
+      final indexedAudio = indexed
+          .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+          .toList();
+      if (indexedAudio.isNotEmpty) {
+        unawaited(_prefetchAudioMetaFor(indexedAudio));
+      }
 
-    if (showFeedback) {
-      final totalCandBytes = smartCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
-      if (smartCandidates.isNotEmpty) {
-        _showSnack(
-          'Сканирование завершено • Найдено ${pluralize(smartCandidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
-          isSuccess: true,
-        );
-      } else {
-        _showSnack('Сканирование завершено • Ненужных файлов не найдено', isSuccess: true);
+      if (showFeedback) {
+        final totalCandBytes = smartCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
+        if (smartCandidates.isNotEmpty) {
+          _showSnack(
+            'Сканирование завершено • Найдено ${pluralize(smartCandidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
+            isSuccess: true,
+          );
+        } else {
+          _showSnack('Сканирование завершено • Ненужных файлов не найдено', isSuccess: true);
+        }
+      }
+    } catch (_) {
+      // Исключение не должно оставлять бесконечный спиннер сканирования
+    } finally {
+      if (mounted && _isScanning) {
+        setState(() => _isScanning = false);
       }
     }
   }
@@ -12718,8 +12741,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }) {
     final fields = [
       if (includeRelevance) ('relevance', 'По совпадению'),
-      ('name', 'Имя'),
       ('date', 'Дата'),
+      ('name', 'Имя'),
       ('size', 'Размер'),
     ];
     return SingleChildScrollView(
@@ -13066,7 +13089,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             },
                           ),
                         ),
-                      ...[('name', 'Имя'), ('date', 'Дата'), ('size', 'Размер')].map((s) {
+                      ...[('date', 'Дата'), ('name', 'Имя'), ('size', 'Размер')].map((s) {
                         final active = _sortBy == s.$1;
                         final nameOrder = _sortAsc ? ' Я–А' : ' А–Я';
                         return Padding(
@@ -15290,28 +15313,41 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     try {
+      if (_indexedFiles.isEmpty && !_isScanning) {
+        await _scanAllVolumes(showFeedback: false, silent: true);
+        if (!mounted) {
+          _safeScanAnimTimer?.cancel();
+          _safeScanAnimTimer = null;
+          return;
+        }
+      }
+
       final roots = _volumes.isNotEmpty
           ? _volumes.map((v) => v.path).toList()
           : <String>['/storage/emulated/0'];
       final whitelistSnapshot = _cleanupWhitelist.toList();
 
       // 1) Обход системных директорий кэша, остатков, Android/data и пустых папок в фоновом изоляте
-      final dirScan = await Isolate.run(
-        () => _scanSafeJunkDirsIsolate((roots: roots, whitelist: whitelistSnapshot)),
-      );
-      if (!mounted) {
-        _safeScanAnimTimer?.cancel();
-        return;
-      }
-      for (final e in dirScan.dataCache) {
-        addSafe(dataCache, e.path, e.size, e.isDir);
-      }
-      for (final e in dirScan.uselessCookies) {
-        addSafe(uselessCookies, e.path, e.size, e.isDir);
-      }
-      for (final e in dirScan.remnants) {
-        addSafe(remnants, e.path, e.size, e.isDir);
-      }
+      try {
+        final dirScan = await _runIsolateWorker(
+          _scanSafeJunkDirsIsolate,
+          (roots: roots, whitelist: whitelistSnapshot),
+        );
+        if (!mounted) {
+          _safeScanAnimTimer?.cancel();
+          _safeScanAnimTimer = null;
+          return;
+        }
+        for (final e in dirScan.dataCache) {
+          addSafe(dataCache, e.path, e.size, e.isDir);
+        }
+        for (final e in dirScan.uselessCookies) {
+          addSafe(uselessCookies, e.path, e.size, e.isDir);
+        }
+        for (final e in dirScan.remnants) {
+          addSafe(remnants, e.path, e.size, e.isDir);
+        }
+      } catch (_) {}
 
       // 2) Мгновенный проход по проиндексированным файлам (личные данные НЕ затрагиваются)
       const cacheExts = {'tmp', 'temp', 'bak', 'cache', 'dmp', 'thumb'};
