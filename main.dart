@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -1612,6 +1613,266 @@ FileCategory detectCategory(String fileName, bool isDirectory) {
   if (apks.contains(ext)) return FileCategory.apk;
   if (junk.contains(ext)) return FileCategory.junk;
   return FileCategory.other;
+}
+
+bool isSafeCleanupProtectedPathTopLevel(String path) {
+  final lower = path.toLowerCase();
+  return lower.contains('/.provodnikconfig') ||
+      lower.contains('/.provodnikvault') ||
+      lower.contains('/.provodniktrash');
+}
+
+/// Фоновый воркер загрузки папки в отдельном изоляте — не блокирует UI-поток.
+List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
+  final items = <ExplorerItem>[];
+  try {
+    final dir = Directory(dirPath);
+    if (dir.existsSync()) {
+      for (final entity in dir.listSync(followLinks: false)) {
+        final name = entity.path.split('/').last;
+        if (name.isEmpty || name.startsWith('.')) continue;
+        try {
+          final stat = entity.statSync();
+          final isDir = stat.type == FileSystemEntityType.directory;
+          final cat = detectCategory(name, isDir);
+          items.add(ExplorerItem(
+            path: entity.path,
+            name: name,
+            parentPath: dirPath,
+            isDirectory: isDir,
+            sizeBytes: isDir ? 0 : stat.size,
+            modified: stat.modified,
+            category: cat,
+          ));
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+  return items;
+}
+
+/// Фоновый воркер сканирования накопителей в отдельном изоляте (60 FPS в интерфейсе).
+({
+  List<ExplorerItem> indexed,
+  List<ExplorerItem> downloads,
+  List<ExplorerItem> candidates,
+  int visited,
+}) _scanVolumesIsolate(List<String> volumePaths) {
+  final indexed = <ExplorerItem>[];
+  final downloads = <ExplorerItem>[];
+  final candidates = <ExplorerItem>[];
+  final now = DateTime.now();
+  int visited = 0;
+
+  void walk(Directory dir, int depth, bool insideDownload) {
+    if (depth > 5 || indexed.length >= 6000) return;
+    List<FileSystemEntity> entries;
+    try {
+      entries = dir.listSync(followLinks: false);
+    } catch (_) {
+      return;
+    }
+    for (final entity in entries) {
+      if (indexed.length >= 6000) return;
+      visited++;
+      final name = entity.path.split('/').last;
+      if (name.isEmpty || name.startsWith('.')) continue;
+      final lowPath = entity.path.toLowerCase();
+      if (lowPath.contains('/android/data') ||
+          lowPath.contains('/android/obb') ||
+          lowPath.contains('/android/media') ||
+          lowPath.contains('/.provodniktrash') ||
+          lowPath.contains('/.provodnikvault')) {
+        continue;
+      }
+      try {
+        final stat = entity.statSync();
+        final isDir = stat.type == FileSystemEntityType.directory;
+        final parent = entity.parent.path;
+        final cat = detectCategory(name, isDir);
+        final lowerName = name.toLowerCase();
+        final isDlFolder =
+            insideDownload || lowerName == 'download' || lowerName == 'downloads';
+
+        if (isDir) {
+          if (depth <= 2) {
+            indexed.add(ExplorerItem(
+              path: entity.path,
+              name: name,
+              parentPath: parent,
+              isDirectory: true,
+              sizeBytes: 0,
+              modified: stat.modified,
+              category: FileCategory.folder,
+            ));
+          }
+          walk(Directory(entity.path), depth + 1, isDlFolder);
+        } else {
+          final daysOld = now.difference(stat.modified).inDays;
+          String? cleanupReason;
+          String? reasonLabel;
+          if (cat == FileCategory.junk) {
+            cleanupReason = 'junk';
+            reasonLabel = 'Временный или лог-файл';
+          } else if (cat == FileCategory.apk && daysOld >= 14) {
+            cleanupReason = 'apk';
+            reasonLabel = 'Установочный APK ($daysOld дн.)';
+          } else if (daysOld >= 120 && stat.size >= 512 * 1024) {
+            cleanupReason = 'unused';
+            reasonLabel = 'Не изменялся $daysOld дн.';
+          } else if (stat.size >= 100 * 1024 * 1024 && daysOld >= 45) {
+            cleanupReason = 'large';
+            reasonLabel = 'Крупный файл ($daysOld дн.)';
+          }
+
+          final item = ExplorerItem(
+            path: entity.path,
+            name: name,
+            parentPath: parent,
+            isDirectory: false,
+            sizeBytes: stat.size,
+            modified: stat.modified,
+            category: cat,
+            cleanupReason: cleanupReason,
+            reasonLabel: reasonLabel,
+            isDownload: isDlFolder,
+          );
+          indexed.add(item);
+          if (isDlFolder) downloads.add(item);
+          if (cleanupReason != null) candidates.add(item);
+        }
+      } catch (_) {}
+    }
+  }
+
+  for (final volPath in volumePaths) {
+    walk(Directory(volPath), 0, false);
+  }
+  downloads.sort((a, b) => b.modified.compareTo(a.modified));
+  candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+  return (
+    indexed: indexed,
+    downloads: downloads,
+    candidates: candidates,
+    visited: visited,
+  );
+}
+
+/// Фоновый воркер безопасного анализа кэша, остатков и пустых папок в отдельном изоляте.
+({
+  List<({String path, int size, bool isDir})> dataCache,
+  List<({String path, int size, bool isDir})> uselessCookies,
+  List<({String path, int size, bool isDir})> remnants,
+}) _scanSafeJunkDirsIsolate(({List<String> roots, List<String> whitelist}) args) {
+  final dataCache = <({String path, int size, bool isDir})>[];
+  final uselessCookies = <({String path, int size, bool isDir})>[];
+  final remnants = <({String path, int size, bool isDir})>[];
+  final whitelistSet = args.whitelist.toSet();
+  final seen = <String>{};
+
+  void addSafe(
+    List<({String path, int size, bool isDir})> target,
+    String path,
+    int size,
+    bool isDir,
+  ) {
+    if (path.isEmpty || isSafeCleanupProtectedPathTopLevel(path)) return;
+    if (whitelistSet.contains(path)) return;
+    if (seen.add(path)) {
+      target.add((path: path, size: size, isDir: isDir));
+    }
+  }
+
+  void collectDir(
+    Directory dir,
+    List<({String path, int size, bool isDir})> bucket, {
+    int maxDepth = 3,
+  }) {
+    if (maxDepth < 0 || !dir.existsSync()) return;
+    if (isSafeCleanupProtectedPathTopLevel(dir.path)) return;
+    try {
+      for (final entity in dir.listSync(followLinks: false)) {
+        if (isSafeCleanupProtectedPathTopLevel(entity.path)) continue;
+        if (entity is File) {
+          try {
+            final st = entity.statSync();
+            addSafe(bucket, entity.path, st.size, false);
+          } catch (_) {}
+        } else if (entity is Directory && maxDepth > 0) {
+          collectDir(entity, bucket, maxDepth: maxDepth - 1);
+        }
+      }
+    } catch (_) {}
+  }
+
+  const protectedFolderNames = {
+    'dcim', 'camera', 'pictures', 'movies', 'music', 'documents',
+    'download', 'downloads', 'android', 'alarms', 'notifications',
+    'ringtones', 'podcasts', 'audiobooks', 'recordings',
+  };
+
+  for (final root in args.roots) {
+    for (final p in [
+      '$root/DCIM/.thumbnails',
+      '$root/Pictures/.thumbnails',
+      '$root/Movies/.thumbnails',
+      '$root/.thumbnails',
+      '$root/.cache',
+      '$root/cache',
+      '$root/tmp',
+      '$root/temp',
+    ]) {
+      collectDir(Directory(p), dataCache, maxDepth: 3);
+    }
+
+    for (final p in [
+      '$root/MIUI/debug_log',
+      '$root/lost+found',
+      '$root/WhatsApp/.Shared',
+      '$root/WhatsApp/Media/.Statuses',
+      '$root/Android/media/com.whatsapp/WhatsApp/.Shared',
+      '$root/Android/media/com.whatsapp/WhatsApp/Media/.Statuses',
+      '$root/Telegram/Telegram Cache',
+      '$root/.Trash',
+    ]) {
+      collectDir(Directory(p), remnants, maxDepth: 3);
+    }
+
+    final androidData = Directory('$root/Android/data');
+    if (androidData.existsSync()) {
+      try {
+        for (final pkg in androidData.listSync(followLinks: false)) {
+          if (pkg is! Directory) continue;
+          for (final sub in const ['cache', 'code_cache', 'files/Cache', 'files/cache']) {
+            collectDir(Directory('${pkg.path}/$sub'), remnants, maxDepth: 2);
+          }
+        }
+      } catch (_) {}
+    }
+
+    for (final rel in const ['Download', 'Documents', 'Pictures', 'Movies', 'Music']) {
+      final parentDir = Directory('$root/$rel');
+      if (!parentDir.existsSync()) continue;
+      try {
+        for (final entity in parentDir.listSync(followLinks: false)) {
+          if (entity is! Directory) continue;
+          final name = entity.path.split('/').last.toLowerCase();
+          if (name.startsWith('.') || protectedFolderNames.contains(name)) continue;
+          try {
+            if (entity.listSync(followLinks: false).isEmpty) {
+              addSafe(uselessCookies, entity.path, 0, true);
+            }
+          } catch (_) {}
+        }
+      } catch (_) {}
+    }
+  }
+
+  return (
+    dataCache: dataCache,
+    uselessCookies: uselessCookies,
+    remnants: remnants,
+  );
 }
 
 bool isTextPreviewable(String ext) {
@@ -3897,8 +4158,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _isGridView = true;
   String _sortBy = 'name'; // 'name' | 'date' | 'size'
   bool _sortAsc = false;
+  String _downloadsSortBy = 'date';
+  bool _downloadsSortAsc = false;
+  String _cleanupSortBy = 'size';
+  bool _cleanupSortAsc = false;
+  String _dupSortBy = 'size';
+  bool _dupSortAsc = false;
+  String _trashSortBy = 'date';
+  bool _trashSortAsc = false;
+  String _searchSortBy = 'relevance';
+  bool _searchSortAsc = false;
   final Map<String, int> _folderSizeCache = {};
   final Set<String> _folderSizePending = {};
+  final Map<String, FolderVisual> _inferredFolderVisualCache = {};
   String _searchQuery = '';
   String _searchTypeFilter = 'all';
   String _cleanupSubTab = 'smart'; // 'smart' | 'duplicates' | 'treemap'
@@ -4054,6 +4326,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   // Умная очистка с защитой семейных фото/видео + группировка по категориям
   String _cleanerCatType = 'video'; // 'video' | 'audio' | 'doc' | 'apk'
   String _cleanerCatSort = 'size'; // 'size' | 'date' | 'name'
+  bool _cleanerCatSortAsc = false;
   String? _cleanerActiveGroupKey;
 
   // История недавно открытых файлов (сохраняется на устройстве для блока на главном экране)
@@ -6009,8 +6282,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
       setState(() {
         _indexedFiles = indexed;
-        _folderSizeCache.clear();
-        _folderSizePending.clear();
+        _rebuildFolderStatsCache();
         _recentDownloads = downloads;
         _cleanupCandidates = candidates;
         _lastFsSignature = sig;
@@ -6150,8 +6422,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _selectedItemsByPath.removeWhere((k, _) => isRemoved(k));
         _selectedCleanupPaths.removeWhere(isRemoved);
         _selectedDuplicatePaths.removeWhere(isRemoved);
-        _folderSizeCache.clear();
-        _folderSizePending.clear();
+        _rebuildFolderStatsCache();
 
         if (_duplicateGroups.isNotEmpty) {
           final updatedGroups = <DuplicateGroup>[];
@@ -6185,31 +6456,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _loadDirectory(String dirPath) async {
-    final items = <ExplorerItem>[];
-    try {
-      final dir = Directory(dirPath);
-      if (await dir.exists()) {
-        await for (final entity in dir.list(followLinks: false)) {
-          final name = entity.path.split('/').last;
-          if (name.startsWith('.')) continue;
-          try {
-            final stat = await entity.stat();
-            final isDir = stat.type == FileSystemEntityType.directory;
-            final cat = detectCategory(name, isDir);
-            items.add(ExplorerItem(
-              path: entity.path,
-              name: name,
-              parentPath: dirPath,
-              isDirectory: isDir,
-              sizeBytes: isDir ? 0 : stat.size,
-              modified: stat.modified,
-              category: cat,
-            ));
-          } catch (_) {}
-        }
-      }
-    } catch (_) {}
-
+    final items = await Isolate.run(() => _loadDirectoryIsolate(dirPath));
     if (!mounted) return;
     final orderedItems = _sortedItems(items);
     final visuals = buildSiblingFolderVisuals(
@@ -6231,8 +6478,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _isScanning = true;
         _scannedEntriesCount = 0;
       });
-      // Даём интерфейсу отрисовать индикатор сканирования до обхода файлов
-      await Future<void>.delayed(const Duration(milliseconds: 24));
+      await Future<void>.delayed(const Duration(milliseconds: 16));
     }
 
     final freshVolumes = await NativeBridge.getStorageVolumes();
@@ -6243,108 +6489,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     await _purgeExpiredTrash(silent: true);
 
-    final indexed = <ExplorerItem>[];
-    final downloads = <ExplorerItem>[];
-    final candidates = <ExplorerItem>[];
-    final now = DateTime.now();
-    int visited = 0;
+    final volumePaths = _volumes.map((v) => v.path).toList();
+    final scanRes = await Isolate.run(() => _scanVolumesIsolate(volumePaths));
+    if (!mounted) return;
 
-    Future<void> walk(Directory dir, int depth, bool insideDownload) async {
-      if (depth > 5 || indexed.length >= 6000) return;
-      List<FileSystemEntity> entries;
-      try {
-        entries = await dir.list(followLinks: false).toList();
-      } catch (_) {
-        return;
-      }
-
-      for (final entity in entries) {
-        visited++;
-        if (visited % 60 == 0) {
-          if (mounted) {
-            setState(() => _scannedEntriesCount = visited);
-          }
-          await Future<void>.delayed(Duration.zero);
-        }
-
-        final name = entity.path.split('/').last;
-        if (name.isEmpty || name.startsWith('.')) continue;
-
-        final lowPath = entity.path.toLowerCase();
-        if (lowPath.contains('/android/data') ||
-            lowPath.contains('/android/obb') ||
-            lowPath.contains('/android/media') ||
-            lowPath.contains('/.provodniktrash') ||
-            lowPath.contains('/.provodnikvault')) {
-          continue;
-        }
-
-        try {
-          final stat = await entity.stat();
-          final isDir = stat.type == FileSystemEntityType.directory;
-          final parent = entity.parent.path;
-          final cat = detectCategory(name, isDir);
-          final isDlFolder =
-              insideDownload || name.toLowerCase() == 'download' || name.toLowerCase() == 'downloads';
-
-          if (isDir) {
-            if (depth <= 2) {
-              indexed.add(ExplorerItem(
-                path: entity.path,
-                name: name,
-                parentPath: parent,
-                isDirectory: true,
-                sizeBytes: 0,
-                modified: stat.modified,
-                category: FileCategory.folder,
-              ));
-            }
-            await walk(Directory(entity.path), depth + 1, isDlFolder);
-          } else {
-            final daysOld = now.difference(stat.modified).inDays;
-            String? cleanupReason;
-            String? reasonLabel;
-
-            if (cat == FileCategory.junk) {
-              cleanupReason = 'junk';
-              reasonLabel = 'Временный или лог-файл';
-            } else if (cat == FileCategory.apk && daysOld >= 14) {
-              cleanupReason = 'apk';
-              reasonLabel = 'Установочный APK ($daysOld дн.)';
-            } else if (daysOld >= 120 && stat.size >= 512 * 1024) {
-              cleanupReason = 'unused';
-              reasonLabel = 'Не изменялся $daysOld дн.';
-            } else if (stat.size >= 100 * 1024 * 1024 && daysOld >= 45) {
-              cleanupReason = 'large';
-              reasonLabel = 'Крупный файл ($daysOld дн.)';
-            }
-
-            final item = ExplorerItem(
-              path: entity.path,
-              name: name,
-              parentPath: parent,
-              isDirectory: false,
-              sizeBytes: stat.size,
-              modified: stat.modified,
-              category: cat,
-              cleanupReason: cleanupReason,
-              reasonLabel: reasonLabel,
-              isDownload: isDlFolder,
-            );
-            indexed.add(item);
-            if (isDlFolder) downloads.add(item);
-            if (cleanupReason != null) candidates.add(item);
-          }
-        } catch (_) {}
-      }
-    }
-
-    for (final vol in _volumes) {
-      await walk(Directory(vol.path), 0, false);
-    }
-
-    downloads.sort((a, b) => b.modified.compareTo(a.modified));
-    candidates.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    final indexed = scanRes.indexed;
+    final downloads = scanRes.downloads;
+    final candidates = scanRes.candidates;
+    final visited = scanRes.visited;
 
     // Интеллектуальная защита семейных / личных фото, видео и подтверждённых пользователем нужных файлов
     final smartCandidates = <ExplorerItem>[];
@@ -6360,17 +6512,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    final freshSig = await NativeBridge.getFilesystemSignature(
-      _volumes.map((v) => v.path).toList(),
-    );
+    final freshSig = await NativeBridge.getFilesystemSignature(volumePaths);
     if (!mounted) return;
     final validPaths = smartCandidates.map((e) => e.path).toSet();
     _selectedCleanupPaths.removeWhere((p) => !validPaths.contains(p));
 
     setState(() {
       _indexedFiles = indexed;
-      _folderSizeCache.clear();
-      _folderSizePending.clear();
+      _rebuildFolderStatsCache();
       _recentDownloads = downloads;
       _cleanupCandidates = smartCandidates;
       _scannedEntriesCount = visited;
@@ -6406,31 +6555,59 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  FolderVisual? _inferFolderVisualFromContents(String dirPath) {
-    if (_indexedFiles.isEmpty) return null;
-    final prefix = '$dirPath/';
-    final counts = <FileCategory, int>{};
-    int total = 0;
+  /// Однопроходный O(N) расчёт размеров и тематических иконок для всех папок (убирает лаги UI).
+  void _rebuildFolderStatsCache() {
+    _folderSizeCache.clear();
+    _folderSizePending.clear();
+    _inferredFolderVisualCache.clear();
+    if (_indexedFiles.isEmpty) return;
+
+    final catCounts = <String, Map<FileCategory, int>>{};
+    final totals = <String, int>{};
+
     for (final f in _indexedFiles) {
       if (f.isDirectory) continue;
-      if (!f.path.startsWith(prefix)) continue;
-      if (f.category == FileCategory.folder || f.category == FileCategory.junk) continue;
-      counts[f.category] = (counts[f.category] ?? 0) + 1;
-      total++;
+      final trackCat =
+          f.category != FileCategory.folder && f.category != FileCategory.junk;
+      var cur = f.parentPath;
+      int guard = 0;
+      while (cur.length > 1 && guard < 12) {
+        guard++;
+        if (cur == '/storage' || cur == '/storage/emulated') break;
+        _folderSizeCache[cur] = (_folderSizeCache[cur] ?? 0) + f.sizeBytes;
+        if (trackCat) {
+          final bucket = catCounts.putIfAbsent(cur, () => <FileCategory, int>{});
+          bucket[f.category] = (bucket[f.category] ?? 0) + 1;
+          totals[cur] = (totals[cur] ?? 0) + 1;
+        }
+        final slash = cur.lastIndexOf('/');
+        if (slash <= 0) break;
+        cur = cur.substring(0, slash);
+      }
     }
-    if (total == 0) return null;
-    FileCategory? topCat;
-    int topCount = 0;
-    counts.forEach((cat, cnt) {
-      if (cnt > topCount) {
-        topCat = cat;
-        topCount = cnt;
+
+    catCounts.forEach((dirPath, counts) {
+      final total = totals[dirPath] ?? 0;
+      if (total == 0) return;
+      FileCategory? topCat;
+      int topCount = 0;
+      counts.forEach((cat, cnt) {
+        if (cnt > topCount) {
+          topCat = cat;
+          topCount = cnt;
+        }
+      });
+      if (topCat != null && topCount / total >= 0.60) {
+        final vis = thematicFolderVisualForCategory(topCat!);
+        if (vis != null) {
+          _inferredFolderVisualCache[dirPath] = vis;
+        }
       }
     });
-    if (topCat != null && topCount / total >= 0.60) {
-      return thematicFolderVisualForCategory(topCat!);
-    }
-    return null;
+  }
+
+  FolderVisual? _inferFolderVisualFromContents(String dirPath) {
+    return _inferredFolderVisualCache[dirPath];
   }
 
   Map<String, FolderVisual> _inferredFolderVisualsFor(List<ExplorerItem> items) {
@@ -6438,7 +6615,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     for (final it in items) {
       if (!it.isDirectory) continue;
       if (knownFolderVisualForName(it.name) != null) continue;
-      final inferred = _inferFolderVisualFromContents(it.path);
+      final inferred = _inferredFolderVisualCache[it.path];
       if (inferred != null) {
         map[it.path] = inferred;
       }
@@ -9041,8 +9218,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           _customFolderColors,
         );
         _indexedFiles = _indexedFiles.map(remapItem).toList();
-        _folderSizeCache.clear();
-        _folderSizePending.clear();
+        _rebuildFolderStatsCache();
         _recentDownloads = _recentDownloads.map(remapItem).toList();
 
         final nextRecent = _recentOpenedFiles.map((e) {
@@ -12510,6 +12686,115 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return list;
   }
 
+  int _compareExplorerItems(
+    ExplorerItem a,
+    ExplorerItem b,
+    String sortBy,
+    bool sortAsc,
+  ) {
+    if (sortBy == 'size') {
+      final sa = a.isDirectory ? _folderSizeFor(a) : a.sizeBytes;
+      final sb = b.isDirectory ? _folderSizeFor(b) : b.sizeBytes;
+      final cmp = sb.compareTo(sa);
+      if (cmp != 0) return sortAsc ? -cmp : cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    }
+    if (sortBy == 'date') {
+      final cmp = b.modified.compareTo(a.modified);
+      if (cmp != 0) return sortAsc ? -cmp : cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    }
+    final nameCmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return sortAsc ? -nameCmp : nameCmp;
+  }
+
+  /// Единая наглядная панель сортировки (Имя / Дата / Размер со стрелками ↑ / ↓).
+  Widget _buildSortChipsRow({
+    required bool isDark,
+    required String sortBy,
+    required bool sortAsc,
+    required void Function(String field, bool asc) onChanged,
+    bool includeRelevance = false,
+  }) {
+    final fields = [
+      if (includeRelevance) ('relevance', 'По совпадению'),
+      ('name', 'Имя'),
+      ('date', 'Дата'),
+      ('size', 'Размер'),
+    ];
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: fields.map((s) {
+          final active = sortBy == s.$1;
+          final isRelevance = s.$1 == 'relevance';
+          final nameOrder = sortAsc ? ' Я–А' : ' А–Я';
+          return Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: ChoiceChip(
+              selected: active,
+              showCheckmark: false,
+              selectedColor: const Color(0xFF4F46E5),
+              backgroundColor:
+                  isDark ? const Color(0xFF1A2234) : const Color(0xFFEDF1F9),
+              side: BorderSide(
+                color: active
+                    ? const Color(0xFF6366F1)
+                    : Colors.grey.withAlpha(55),
+              ),
+              label: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    active && s.$1 == 'name' ? '${s.$2}$nameOrder' : s.$2,
+                    style: TextStyle(
+                      fontSize: 12.2,
+                      fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                      color: active ? Colors.white : null,
+                    ),
+                  ),
+                  if (!isRelevance) ...[
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.all(1.5),
+                      decoration: active
+                          ? BoxDecoration(
+                              color: Colors.white.withAlpha(48),
+                              borderRadius: BorderRadius.circular(6),
+                            )
+                          : null,
+                      child: Icon(
+                        active
+                            ? (sortAsc
+                                ? Icons.arrow_upward_rounded
+                                : Icons.arrow_downward_rounded)
+                            : Icons.swap_vert_rounded,
+                        size: active ? 16 : 14.5,
+                        color: active
+                            ? Colors.white
+                            : (isDark
+                                ? Colors.grey.shade400
+                                : Colors.grey.shade600),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) {
+                if (sortBy == s.$1 && !isRelevance) {
+                  onChanged(s.$1, !sortAsc);
+                } else {
+                  onChanged(s.$1, false);
+                }
+              },
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
   Widget _buildFilesTab(bool isDark) {
     final activeTag = _activeTagFilterId != null
         ? _tags.firstWhere(
@@ -13309,34 +13594,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       typeCounts[bucket] = (typeCounts[bucket] ?? 0) + 1;
     }
 
-    final filteredDownloads = _downloadsCategoryFilter == null
-        ? _recentDownloads
-        : _recentDownloads.where((f) {
-            if (_downloadsCategoryFilter == FileCategory.other) {
-              return f.category == FileCategory.other ||
-                  f.category == FileCategory.junk ||
-                  f.category == FileCategory.folder;
-            }
-            return f.category == _downloadsCategoryFilter;
-          }).toList();
-
-    final today = <ExplorerItem>[];
-    final yesterday = <ExplorerItem>[];
-    final week = <ExplorerItem>[];
-    final older = <ExplorerItem>[];
-
-    for (final f in filteredDownloads) {
-      final d = f.daysSinceModified;
-      if (d == 0) {
-        today.add(f);
-      } else if (d == 1) {
-        yesterday.add(f);
-      } else if (d <= 7) {
-        week.add(f);
-      } else {
-        older.add(f);
-      }
-    }
+    final filteredDownloads = (_downloadsCategoryFilter == null
+            ? List<ExplorerItem>.from(_recentDownloads)
+            : _recentDownloads.where((f) {
+                if (_downloadsCategoryFilter == FileCategory.other) {
+                  return f.category == FileCategory.other ||
+                      f.category == FileCategory.junk ||
+                      f.category == FileCategory.folder;
+                }
+                return f.category == _downloadsCategoryFilter;
+              }).toList())
+      ..sort((a, b) => _compareExplorerItems(a, b, _downloadsSortBy, _downloadsSortAsc));
 
     const downloadTypeTabs = [
       (cat: null, label: 'Все', icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
@@ -13349,290 +13617,338 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       (cat: FileCategory.other, label: 'Другое', icon: Icons.insert_drive_file_rounded, color: Color(0xFF64748B)),
     ];
 
-    List<Widget> groupSection(String title, List<ExplorerItem> list) {
-      if (list.isEmpty) return [];
-      return [
-        Padding(
-          padding: const EdgeInsets.only(top: 12, bottom: 8, left: 4),
-          child: Text(
-            title.toUpperCase(),
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-              letterSpacing: 0.8,
-              color: Colors.grey.shade500,
-            ),
-          ),
-        ),
-        ...list.map(
-          (f) => _buildFileListTile(
-            f,
-            isDark,
-            contextItems: filteredDownloads,
-          ),
-        ),
-      ];
+    // Плоский список строк для ленивого ListView.builder (заголовки секций + файлы)
+    final listRows = <({String? header, ExplorerItem? item})>[];
+    if (_downloadsSortBy == 'date') {
+      final today = <ExplorerItem>[];
+      final yesterday = <ExplorerItem>[];
+      final week = <ExplorerItem>[];
+      final older = <ExplorerItem>[];
+      for (final f in filteredDownloads) {
+        final d = f.daysSinceModified;
+        if (d == 0) {
+          today.add(f);
+        } else if (d == 1) {
+          yesterday.add(f);
+        } else if (d <= 7) {
+          week.add(f);
+        } else {
+          older.add(f);
+        }
+      }
+      final sections = _downloadsSortAsc
+          ? [
+              ('Ранее', older),
+              ('На этой неделе', week),
+              ('Вчера', yesterday),
+              ('Сегодня', today),
+            ]
+          : [
+              ('Сегодня', today),
+              ('Вчера', yesterday),
+              ('На этой неделе', week),
+              ('Ранее', older),
+            ];
+      for (final sec in sections) {
+        if (sec.$2.isEmpty) continue;
+        listRows.add((header: sec.$1, item: null));
+        for (final f in sec.$2) {
+          listRows.add((header: null, item: f));
+        }
+      }
+    } else {
+      for (final f in filteredDownloads) {
+        listRows.add((header: null, item: f));
+      }
     }
 
-    return RefreshIndicator(
-      onRefresh: () => _loadAllData(forceScan: true),
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(18),
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFF06B6D4), Color(0xFF2563EB)],
+    final headerWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(18),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF06B6D4), Color(0xFF2563EB)],
+            ),
+            borderRadius: BorderRadius.circular(24),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF2563EB).withAlpha(isDark ? 90 : 65),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
               ),
-              borderRadius: BorderRadius.circular(24),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF2563EB).withAlpha(isDark ? 90 : 65),
-                  blurRadius: 16,
-                  offset: const Offset(0, 6),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Последние загрузки',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 19,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${pluralize(_recentDownloads.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
-                            style: TextStyle(
-                              color: Colors.white.withAlpha(235),
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      width: 46,
-                      height: 46,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withAlpha(50),
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                      child: const Icon(
-                        Icons.download_done_rounded,
-                        color: Colors.white,
-                        size: 25,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                // Контрастная дизайнерская кнопка (глубокий индиго-графит с неоновой окантовкой и чистым белым текстом)
-                SizedBox(
-                  width: double.infinity,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF0F172A), Color(0xFF1E1B4B)],
-                      ),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: const Color(0xFF67E8F9).withAlpha(170),
-                        width: 1.2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withAlpha(65),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: _isSortingDownloads ? null : _showSortDownloadsSheet,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (_isSortingDownloads)
-                                const SizedBox(
-                                  width: 17,
-                                  height: 17,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.2,
-                                    color: Color(0xFF38BDF8),
-                                  ),
-                                )
-                              else
-                                const Icon(
-                                  Icons.auto_fix_high_rounded,
-                                  size: 19,
-                                  color: Color(0xFF38BDF8),
-                                ),
-                              const SizedBox(width: 9),
-                              const Text(
-                                'Разобрать Загрузки',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 14.5,
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+            ],
           ),
-
-          // Меню фильтрации загрузок по типам файлов
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 44,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: downloadTypeTabs.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (_, i) {
-                final tab = downloadTypeTabs[i];
-                final active = _downloadsCategoryFilter == tab.cat;
-                final count = tab.cat == null
-                    ? _recentDownloads.length
-                    : (typeCounts[tab.cat] ?? 0);
-                return InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () {
-                    setState(() => _downloadsCategoryFilter = tab.cat);
-                  },
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? tab.color
-                          : (isDark ? const Color(0xFF161B26) : Colors.white),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: active
-                            ? tab.color
-                            : (isDark
-                                ? Colors.white.withAlpha(24)
-                                : Colors.grey.withAlpha(55)),
-                        width: 1.1,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          tab.icon,
-                          size: 16,
-                          color: active ? Colors.white : tab.color,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          tab.label,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: active ? FontWeight.w900 : FontWeight.w700,
-                            color: active
-                                ? Colors.white
-                                : (isDark ? Colors.white.withAlpha(230) : const Color(0xFF1E293B)),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            color: active
-                                ? Colors.white.withAlpha(52)
-                                : tab.color.withAlpha(isDark ? 42 : 24),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            '$count',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w900,
-                              color: active ? Colors.white : tab.color,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          if (_lastDownloadSortMoves.isNotEmpty)
-            Container(
-              margin: const EdgeInsets.only(top: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1B2333) : const Color(0xFFFEF3C7),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: const Color(0xFFF59E0B).withAlpha(120),
-                ),
-              ),
-              child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  const Icon(
-                    Icons.history_rounded,
-                    color: Color(0xFFD97706),
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
                   Expanded(
-                    child: Text(
-                      'Разложено ${pluralize(_lastDownloadSortMoves.length, 'файл', 'файла', 'файлов')} по папкам',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 13,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Последние загрузки',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 19,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${pluralize(_recentDownloads.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                          style: TextStyle(
+                            color: Colors.white.withAlpha(235),
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  TextButton(
-                    onPressed: _isSortingDownloads ? null : _undoLastDownloadSort,
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFB45309),
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withAlpha(50),
+                      borderRadius: BorderRadius.circular(15),
                     ),
-                    child: const Text(
-                      'Отменить разбор',
-                      style: TextStyle(fontWeight: FontWeight.w900),
+                    child: const Icon(
+                      Icons.download_done_rounded,
+                      color: Colors.white,
+                      size: 25,
                     ),
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+              // Гармоничная глубокая тёмно-синяя кнопка, органично вписанная в карточку загрузок
+              SizedBox(
+                width: double.infinity,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF0E4B78), Color(0xFF153E75)],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: const Color(0xFFBAE6FD).withAlpha(140),
+                      width: 1.15,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF0C345E).withAlpha(105),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: _isSortingDownloads ? null : _showSortDownloadsSheet,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 13, horizontal: 16),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (_isSortingDownloads)
+                              const SizedBox(
+                                width: 17,
+                                height: 17,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            else
+                              const Icon(
+                                Icons.auto_fix_high_rounded,
+                                size: 19,
+                                color: Color(0xFFBAE6FD),
+                              ),
+                            const SizedBox(width: 9),
+                            const Text(
+                              'Разобрать Загрузки',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 14.5,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        // Меню фильтрации загрузок по типам файлов
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 44,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: downloadTypeTabs.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 8),
+            itemBuilder: (_, i) {
+              final tab = downloadTypeTabs[i];
+              final active = _downloadsCategoryFilter == tab.cat;
+              final count = tab.cat == null
+                  ? _recentDownloads.length
+                  : (typeCounts[tab.cat] ?? 0);
+              return InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () {
+                  setState(() => _downloadsCategoryFilter = tab.cat);
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? tab.color
+                        : (isDark ? const Color(0xFF161B26) : Colors.white),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: active
+                          ? tab.color
+                          : (isDark
+                              ? Colors.white.withAlpha(24)
+                              : Colors.grey.withAlpha(55)),
+                      width: 1.1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        tab.icon,
+                        size: 16,
+                        color: active ? Colors.white : tab.color,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        tab.label,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: active ? FontWeight.w900 : FontWeight.w700,
+                          color: active
+                              ? Colors.white
+                              : (isDark
+                                  ? Colors.white.withAlpha(230)
+                                  : const Color(0xFF1E293B)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: active
+                              ? Colors.white.withAlpha(52)
+                              : tab.color.withAlpha(isDark ? 42 : 24),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          '$count',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            color: active ? Colors.white : tab.color,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+
+        // Сортировка загрузок по имени, дате и размеру (↑ / ↓)
+        const SizedBox(height: 10),
+        _buildSortChipsRow(
+          isDark: isDark,
+          sortBy: _downloadsSortBy,
+          sortAsc: _downloadsSortAsc,
+          onChanged: (field, asc) {
+            setState(() {
+              _downloadsSortBy = field;
+              _downloadsSortAsc = asc;
+            });
+          },
+        ),
+
+        if (_lastDownloadSortMoves.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF1B2333) : const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: const Color(0xFFF59E0B).withAlpha(120),
+              ),
             ),
-          if (filteredDownloads.isEmpty)
-            Padding(
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.history_rounded,
+                  color: Color(0xFFD97706),
+                  size: 22,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Разложено ${pluralize(_lastDownloadSortMoves.length, 'файл', 'файла', 'файлов')} по папкам',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _isSortingDownloads ? null : _undoLastDownloadSort,
+                  style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFB45309),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text(
+                    'Отменить разбор',
+                    style: TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (filteredDownloads.isNotEmpty && _downloadsSortBy != 'date')
+          const SizedBox(height: 8),
+      ],
+    );
+
+    return RefreshIndicator(
+      onRefresh: () => _loadAllData(forceScan: true),
+      child: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        itemCount: filteredDownloads.isEmpty ? 2 : (1 + listRows.length),
+        itemBuilder: (_, idx) {
+          if (idx == 0) return headerWidget;
+          if (filteredDownloads.isEmpty) {
+            return Padding(
               padding: const EdgeInsets.only(top: 56),
               child: Center(
                 child: Column(
@@ -13656,14 +13972,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ],
                 ),
               ),
-            )
-          else ...[
-            ...groupSection('Сегодня', today),
-            ...groupSection('Вчера', yesterday),
-            ...groupSection('На этой неделе', week),
-            ...groupSection('Ранее', older),
-          ],
-        ],
+            );
+          }
+          final row = listRows[idx - 1];
+          if (row.header != null) {
+            return Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 8, left: 4),
+              child: Text(
+                row.header!.toUpperCase(),
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.8,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            );
+          }
+          return _buildFileListTile(
+            row.item!,
+            isDark,
+            contextItems: filteredDownloads,
+          );
+        },
       ),
     );
   }
@@ -14586,16 +14917,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         .where((f) => _matchesCategoryFilter(f, targetCat) && !_cleanupWhitelist.contains(f.path))
         .toList();
 
-    int compareItems(ExplorerItem a, ExplorerItem b) {
-      if (_cleanerCatSort == 'date') return b.modified.compareTo(a.modified);
-      if (_cleanerCatSort == 'name') {
-        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
-      }
-      return b.sizeBytes.compareTo(a.sizeBytes);
-    }
+    int compareItems(ExplorerItem a, ExplorerItem b) =>
+        _compareExplorerItems(a, b, _cleanerCatSort, _cleanerCatSortAsc);
 
     // Группировка: видео и APK по папкам/источникам, аудио и документы (включая ZIP) по формату
     final groups = <String, List<ExplorerItem>>{};
+    final groupBytes = <String, int>{};
+    final groupNewest = <String, DateTime>{};
     for (final it in allItems) {
       String key;
       if (_cleanerCatType == 'audio' || _cleanerCatType == 'doc') {
@@ -14605,13 +14933,32 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         key = parts.isEmpty ? 'Корень' : parts.last;
       }
       groups.putIfAbsent(key, () => []).add(it);
+      groupBytes[key] = (groupBytes[key] ?? 0) + it.sizeBytes;
+      final prevDt = groupNewest[key];
+      if (prevDt == null || it.modified.isAfter(prevDt)) {
+        groupNewest[key] = it.modified;
+      }
     }
 
+    // Сортировка работает и для списка групп, и для файлов внутри группы (с ↑ / ↓)
     final sortedGroupKeys = groups.keys.toList()
       ..sort((a, b) {
-        final sa = groups[a]!.fold<int>(0, (s, f) => s + f.sizeBytes);
-        final sb = groups[b]!.fold<int>(0, (s, f) => s + f.sizeBytes);
-        return sb.compareTo(sa);
+        if (_cleanerCatSort == 'name') {
+          final cmp = a.toLowerCase().compareTo(b.toLowerCase());
+          return _cleanerCatSortAsc ? -cmp : cmp;
+        }
+        if (_cleanerCatSort == 'date') {
+          final da = groupNewest[a] ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final db = groupNewest[b] ?? DateTime.fromMillisecondsSinceEpoch(0);
+          final cmp = db.compareTo(da);
+          if (cmp != 0) return _cleanerCatSortAsc ? -cmp : cmp;
+          return a.toLowerCase().compareTo(b.toLowerCase());
+        }
+        final sa = groupBytes[a] ?? 0;
+        final sb = groupBytes[b] ?? 0;
+        final cmp = sb.compareTo(sa);
+        if (cmp != 0) return _cleanerCatSortAsc ? -cmp : cmp;
+        return a.toLowerCase().compareTo(b.toLowerCase());
       });
 
     final totalBytes = allItems.fold<int>(0, (s, f) => s + f.sizeBytes);
@@ -14646,12 +14993,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
           child: Row(
             children: [
               if (_cleanerActiveGroupKey != null)
                 TextButton.icon(
                   onPressed: () => setState(() => _cleanerActiveGroupKey = null),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 32),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   icon: const Icon(Icons.arrow_back_rounded, size: 18),
                   label: Text(
                     _cleanerActiveGroupKey!,
@@ -14669,22 +15021,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                 ),
-              if (_cleanerActiveGroupKey != null) const Spacer(),
-              SegmentedButton<String>(
-                showSelectedIcon: false,
-                style: ButtonStyle(
-                  visualDensity: VisualDensity.compact,
-                  textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 11)),
-                ),
-                segments: const [
-                  ButtonSegment(value: 'size', label: Text('Размер')),
-                  ButtonSegment(value: 'date', label: Text('Дата')),
-                  ButtonSegment(value: 'name', label: Text('Имя')),
-                ],
-                selected: {_cleanerCatSort},
-                onSelectionChanged: (s) => setState(() => _cleanerCatSort = s.first),
-              ),
             ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _buildSortChipsRow(
+              isDark: isDark,
+              sortBy: _cleanerCatSort,
+              sortAsc: _cleanerCatSortAsc,
+              onChanged: (field, asc) {
+                setState(() {
+                  _cleanerCatSort = field;
+                  _cleanerCatSortAsc = asc;
+                });
+              },
+            ),
           ),
         ),
         Expanded(
@@ -14871,15 +15225,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  bool _isSafeCleanupProtectedPath(String path) {
-    final lower = path.toLowerCase();
-    if (lower.contains('/.provodnikconfig') ||
-        lower.contains('/.provodnikvault') ||
-        lower.contains('/.provodniktrash')) {
-      return true;
-    }
-    return false;
-  }
+  bool _isSafeCleanupProtectedPath(String path) =>
+      isSafeCleanupProtectedPathTopLevel(path);
 
   double _computeSafeHealthScore({Set<String>? excludeCategories}) {
     int totalBytes = 0;
@@ -14910,7 +15257,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _safeScanAnimPercent = 8.0;
       _safeScanPulseTick = 0;
     });
-    _safeScanAnimTimer = Timer.periodic(const Duration(milliseconds: 55), (_) {
+    _safeScanAnimTimer = Timer.periodic(const Duration(milliseconds: 75), (_) {
       if (!mounted || !_isScanningSafeJunk) {
         _safeScanAnimTimer?.cancel();
         return;
@@ -14918,7 +15265,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       setState(() {
         _safeScanPulseTick = (_safeScanPulseTick + 1) % 6000;
         final remaining = 96.0 - _safeScanAnimPercent;
-        _safeScanAnimPercent = (_safeScanAnimPercent + math.max(1.4, remaining * 0.11)).clamp(8.0, 96.0);
+        _safeScanAnimPercent =
+            (_safeScanAnimPercent + math.max(1.8, remaining * 0.13)).clamp(8.0, 96.0);
       });
     });
 
@@ -14941,117 +15289,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    Future<void> collectFilesInDir(
-      Directory dir,
-      List<({String path, int size, bool isDir})> bucket, {
-      int maxDepth = 3,
-    }) async {
-      if (maxDepth < 0 || !await dir.exists()) return;
-      if (_isSafeCleanupProtectedPath(dir.path)) return;
-      try {
-        final entities = await dir.list(followLinks: false).toList();
-        final files = <File>[];
-        final subDirs = <Directory>[];
-        for (final entity in entities) {
-          if (_isSafeCleanupProtectedPath(entity.path)) continue;
-          if (entity is File) {
-            files.add(entity);
-          } else if (entity is Directory && maxDepth > 0) {
-            subDirs.add(entity);
-          }
-        }
-        const statChunk = 24;
-        for (int i = 0; i < files.length; i += statChunk) {
-          final slice = files.sublist(i, math.min(i + statChunk, files.length));
-          final results = await Future.wait(
-            slice.map((f) async {
-              try {
-                final st = await f.stat();
-                return (path: f.path, size: st.size);
-              } catch (_) {
-                return null;
-              }
-            }),
-          );
-          for (final r in results) {
-            if (r != null) addSafe(bucket, r.path, r.size, false);
-          }
-        }
-        if (subDirs.isNotEmpty) {
-          const dirChunk = 8;
-          for (int i = 0; i < subDirs.length; i += dirChunk) {
-            final slice = subDirs.sublist(i, math.min(i + dirChunk, subDirs.length));
-            await Future.wait(
-              slice.map((d) => collectFilesInDir(d, bucket, maxDepth: maxDepth - 1)),
-            );
-          }
-        }
-      } catch (_) {}
-    }
-
     try {
       final roots = _volumes.isNotEmpty
           ? _volumes.map((v) => v.path).toList()
           : <String>['/storage/emulated/0'];
+      final whitelistSnapshot = _cleanupWhitelist.toList();
 
-      // 1) Параллельный обход безопасных директорий кэша, остатков и Android/data
-      final dirTasks = <Future<void>>[];
-      for (final root in roots) {
-        final cacheDirs = [
-          '$root/DCIM/.thumbnails',
-          '$root/Pictures/.thumbnails',
-          '$root/Movies/.thumbnails',
-          '$root/.thumbnails',
-          '$root/.cache',
-          '$root/cache',
-          '$root/tmp',
-          '$root/temp',
-        ];
-        for (final p in cacheDirs) {
-          dirTasks.add(collectFilesInDir(Directory(p), dataCache, maxDepth: 3));
-        }
-
-        final remnantDirs = [
-          '$root/MIUI/debug_log',
-          '$root/lost+found',
-          '$root/WhatsApp/.Shared',
-          '$root/WhatsApp/Media/.Statuses',
-          '$root/Android/media/com.whatsapp/WhatsApp/.Shared',
-          '$root/Android/media/com.whatsapp/WhatsApp/Media/.Statuses',
-          '$root/Telegram/Telegram Cache',
-          '$root/.Trash',
-        ];
-        for (final p in remnantDirs) {
-          dirTasks.add(collectFilesInDir(Directory(p), remnants, maxDepth: 3));
-        }
+      // 1) Обход системных директорий кэша, остатков, Android/data и пустых папок в фоновом изоляте
+      final dirScan = await Isolate.run(
+        () => _scanSafeJunkDirsIsolate((roots: roots, whitelist: whitelistSnapshot)),
+      );
+      if (!mounted) {
+        _safeScanAnimTimer?.cancel();
+        return;
       }
-      await Future.wait(dirTasks);
-
-      // Остатки кэша приложений в Android/data/*/cache и code_cache (параллельными батчами)
-      for (final root in roots) {
-        final androidData = Directory('$root/Android/data');
-        if (await androidData.exists()) {
-          try {
-            final pkgs = (await androidData.list(followLinks: false).toList())
-                .whereType<Directory>()
-                .toList();
-            const pkgChunk = 14;
-            for (int i = 0; i < pkgs.length; i += pkgChunk) {
-              final slice = pkgs.sublist(i, math.min(i + pkgChunk, pkgs.length));
-              await Future.wait(
-                slice.map((pkg) async {
-                  for (final sub in const ['cache', 'code_cache', 'files/Cache', 'files/cache']) {
-                    await collectFilesInDir(
-                      Directory('${pkg.path}/$sub'),
-                      remnants,
-                      maxDepth: 2,
-                    );
-                  }
-                }),
-              );
-            }
-          } catch (_) {}
-        }
+      for (final e in dirScan.dataCache) {
+        addSafe(dataCache, e.path, e.size, e.isDir);
+      }
+      for (final e in dirScan.uselessCookies) {
+        addSafe(uselessCookies, e.path, e.size, e.isDir);
+      }
+      for (final e in dirScan.remnants) {
+        addSafe(remnants, e.path, e.size, e.isDir);
       }
 
       // 2) Мгновенный проход по проиндексированным файлам (личные данные НЕ затрагиваются)
@@ -15087,49 +15346,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           addSafe(remnants, f.path, f.sizeBytes, false);
         }
       }
-
-      // 3) Параллельная проверка пустых пользовательских папок
-      const protectedFolderNames = {
-        'dcim', 'camera', 'pictures', 'movies', 'music', 'documents',
-        'download', 'downloads', 'android', 'alarms', 'notifications',
-        'ringtones', 'podcasts', 'audiobooks', 'recordings',
-      };
-      final emptyScanTasks = <Future<void>>[];
-      for (final root in roots) {
-        for (final rel in const ['Download', 'Documents', 'Pictures', 'Movies', 'Music']) {
-          emptyScanTasks.add(() async {
-            final parentDir = Directory('$root/$rel');
-            if (!await parentDir.exists()) return;
-            try {
-              final subEntities = (await parentDir.list(followLinks: false).toList())
-                  .whereType<Directory>()
-                  .toList();
-              await Future.wait(
-                subEntities.map((entity) async {
-                  final name = entity.path.split('/').last.toLowerCase();
-                  if (name.startsWith('.') || protectedFolderNames.contains(name)) {
-                    return;
-                  }
-                  try {
-                    final children = await entity.list(followLinks: false).take(1).toList();
-                    if (children.isEmpty) {
-                      addSafe(uselessCookies, entity.path, 0, true);
-                    }
-                  } catch (_) {}
-                }),
-              );
-            } catch (_) {}
-          }());
-        }
-      }
-      await Future.wait(emptyScanTasks);
     } catch (_) {}
 
     // Короткая плавная визуальная фаза, чтобы динамичный тахометр успел красиво добежать до 100%
-    if (scanSw.elapsedMilliseconds < 460 && mounted) {
+    if (scanSw.elapsedMilliseconds < 420 && mounted) {
       setState(() => _safeScanAnimPercent = 100.0);
       await Future<void>.delayed(
-        Duration(milliseconds: math.max(120, 480 - scanSw.elapsedMilliseconds)),
+        Duration(milliseconds: math.max(100, 440 - scanSw.elapsedMilliseconds)),
       );
     }
     _safeScanAnimTimer?.cancel();
@@ -15213,9 +15436,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final filesFirst = toDelete.where((e) => !e.isDir).toList();
     final dirsAfter = toDelete.where((e) => e.isDir).toList();
     final sw = Stopwatch()..start();
+    int lastUiMs = 0;
 
-    // Быстрое параллельное удаление файлов батчами по 20
-    const batchSize = 20;
+    // Быстрое параллельное удаление файлов батчами по 40 с троттлингом перерисовок UI (60 FPS)
+    const batchSize = 40;
     for (int i = 0; i < filesFirst.length; i += batchSize) {
       final slice = filesFirst.sublist(i, math.min(i + batchSize, filesFirst.length));
       final results = await Future.wait(
@@ -15239,13 +15463,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       }
       processed += slice.length;
-      if (mounted) {
+      final nowMs = sw.elapsedMilliseconds;
+      if (mounted && (nowMs - lastUiMs >= 75 || processed >= filesFirst.length)) {
+        lastUiMs = nowMs;
         final ratio = (processed / totalCount).clamp(0.05, 0.98);
         setState(() {
           _safeCleanDone = processed;
           _safeCleanProgress = ratio;
           _safeHealthDisplayScore = startScore + (targetScore - startScore) * ratio;
         });
+        await Future<void>.delayed(Duration.zero);
       }
     }
 
@@ -15276,13 +15503,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           }
         }
         processed += slice.length;
-        if (mounted) {
+        final nowMs = sw.elapsedMilliseconds;
+        if (mounted && (nowMs - lastUiMs >= 75 || processed >= totalCount)) {
+          lastUiMs = nowMs;
           final ratio = (processed / totalCount).clamp(0.05, 0.99);
           setState(() {
             _safeCleanDone = processed;
             _safeCleanProgress = ratio;
             _safeHealthDisplayScore = startScore + (targetScore - startScore) * ratio;
           });
+          await Future<void>.delayed(Duration.zero);
         }
       }
     }
@@ -15896,7 +16126,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final filtered = _cleanupCandidates.where((f) {
       if (_cleanupFilter == 'all') return true;
       return f.cleanupReason == _cleanupFilter;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => _compareExplorerItems(a, b, _cleanupSortBy, _cleanupSortAsc));
 
     final totalAvailable =
         _cleanupCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
@@ -15907,6 +16138,288 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final allVisibleSelected = filtered.isNotEmpty &&
         filtered.every((f) => _selectedCleanupPaths.contains(f.path));
 
+    final headerBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // Верхняя карточка «Сканирование памяти» — глубокий гранатово-бордовый глянец с диагональным бликом
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(24),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFF711432),
+                Color(0xFF4F0C22),
+                Color(0xFF330716),
+              ],
+              stops: [0.0, 0.55, 1.0],
+            ),
+            border: Border.all(
+              color: const Color(0xFFFF7AA2).withAlpha(108),
+              width: 1.15,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF560A24).withAlpha(isDark ? 150 : 95),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(23),
+            child: CustomPaint(
+              painter: const _DiagonalSheenPainter(
+                sheenColor: Color(0xFFB52B56),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Сканирование памяти',
+                                style: TextStyle(
+                                  color: Color(0xFFF6DCE4),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              Text(
+                                _isScanning
+                                    ? 'Сканируем...'
+                                    : _cleanupCandidates.isNotEmpty
+                                        ? formatBytes(totalAvailable)
+                                        : 'Память чиста!',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.4,
+                                  height: 1.05,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                const Color(0xFF8B5867).withAlpha(155),
+                                const Color(0xFF4B212F).withAlpha(195),
+                              ],
+                            ),
+                            border: Border.all(
+                              color: Colors.white.withAlpha(175),
+                              width: 1.2,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withAlpha(65),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: _isScanning
+                                  ? null
+                                  : () async {
+                                      await _scanAllVolumes(showFeedback: true);
+                                      await _scanSafeMemoryJunk();
+                                    },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 11,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _isScanning
+                                        ? const SizedBox(
+                                            width: 16,
+                                            height: 16,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.refresh_rounded,
+                                            color: Colors.white,
+                                            size: 18,
+                                          ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      _isScanning ? 'Поиск...' : 'Сканировать',
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_isScanning ||
+                        _cleanupCandidates.isEmpty ||
+                        _cleanupWhitelist.isNotEmpty ||
+                        _visualIndexing) ...[
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _isScanning
+                                  ? 'Идёт быстрый фоновый анализ памяти...'
+                                  : _visualIndexing
+                                      ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
+                                      : _cleanupCandidates.isEmpty
+                                          ? (_totalFreedBytesSession > 0
+                                              ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
+                                              : 'Давно неиспользуемых и временных файлов не найдено.')
+                                          : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
+                              style: TextStyle(
+                                color: Colors.white.withAlpha(225),
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (_cleanupWhitelist.isNotEmpty)
+                            TextButton(
+                              onPressed: _clearCleanupWhitelist,
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFFECDD3),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 26),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'Сбросить нужные',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        // Безопасная 4-категорийная очистка памяти
+        _buildSafeMemoryCleanerCard(isDark),
+
+        if (_cleanupCandidates.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          SizedBox(
+            height: 38,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                ('all', 'Все (${_cleanupCandidates.length})'),
+                ('unused', 'Давно не открывались'),
+                ('junk', 'Кэш и логи'),
+                ('apk', 'Старые APK'),
+                ('large', 'Крупные'),
+              ].map((tab) {
+                final active = _cleanupFilter == tab.$1;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(
+                    selected: active,
+                    label: Text(tab.$2, style: const TextStyle(fontSize: 12)),
+                    onSelected: (_) => setState(() => _cleanupFilter = tab.$1),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          _buildSortChipsRow(
+            isDark: isDark,
+            sortBy: _cleanupSortBy,
+            sortAsc: _cleanupSortAsc,
+            onChanged: (field, asc) {
+              setState(() {
+                _cleanupSortBy = field;
+                _cleanupSortAsc = asc;
+              });
+            },
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              TextButton.icon(
+                onPressed: () {
+                  setState(() {
+                    if (allVisibleSelected) {
+                      for (final f in filtered) {
+                        _selectedCleanupPaths.remove(f.path);
+                      }
+                    } else {
+                      for (final f in filtered) {
+                        _selectedCleanupPaths.add(f.path);
+                      }
+                    }
+                  });
+                },
+                icon: Icon(
+                  allVisibleSelected
+                      ? Icons.check_box_rounded
+                      : Icons.check_box_outline_blank_rounded,
+                  size: 20,
+                ),
+                label: Text(
+                  allVisibleSelected ? 'Снять все' : 'Выбрать все показанные',
+                ),
+              ),
+              Text(
+                'Выбрано: ${selectedItems.length}',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: Colors.grey.shade500,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+        ],
+      ],
+    );
+
     return Column(
       children: [
         Expanded(
@@ -15915,403 +16428,140 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               await _scanAllVolumes(showFeedback: true);
               await _scanSafeMemoryJunk();
             },
-            child: ListView(
+            // Ленивый ListView.builder: при 1500+ файлах рисует только видимые карточки (0 лагов при анимации тахометра)
+            child: ListView.builder(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
-              children: [
-                // Верхняя карточка «Сканирование памяти» — глубокий гранатово-бордовый глянец с диагональным бликом
-                Container(
+              itemCount: 1 + (_cleanupCandidates.isNotEmpty ? filtered.length : 0),
+              itemBuilder: (_, idx) {
+                if (idx == 0) return headerBlock;
+                final item = filtered[idx - 1];
+                final checked = _selectedCleanupPaths.contains(item.path);
+                final pal = _colorForItem(item);
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(24),
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Color(0xFF711432),
-                        Color(0xFF4F0C22),
-                        Color(0xFF330716),
-                      ],
-                      stops: [0.0, 0.55, 1.0],
-                    ),
+                    color: isDark ? const Color(0xFF161B26) : Colors.white,
+                    borderRadius: BorderRadius.circular(20),
                     border: Border.all(
-                      color: const Color(0xFFFF7AA2).withAlpha(108),
-                      width: 1.15,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF560A24).withAlpha(isDark ? 150 : 95),
-                        blurRadius: 20,
-                        offset: const Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(23),
-                    child: CustomPaint(
-                      painter: const _DiagonalSheenPainter(
-                        sheenColor: Color(0xFFB52B56),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'Сканирование памяти',
-                                        style: TextStyle(
-                                          color: Color(0xFFF6DCE4),
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing: 0.1,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 5),
-                                      Text(
-                                        _isScanning
-                                            ? 'Сканируем...'
-                                            : _cleanupCandidates.isNotEmpty
-                                                ? formatBytes(totalAvailable)
-                                                : 'Память чиста!',
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 28,
-                                          fontWeight: FontWeight.w900,
-                                          letterSpacing: -0.4,
-                                          height: 1.05,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(999),
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topCenter,
-                                      end: Alignment.bottomCenter,
-                                      colors: [
-                                        const Color(0xFF8B5867).withAlpha(155),
-                                        const Color(0xFF4B212F).withAlpha(195),
-                                      ],
-                                    ),
-                                    border: Border.all(
-                                      color: Colors.white.withAlpha(175),
-                                      width: 1.2,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withAlpha(65),
-                                        blurRadius: 12,
-                                        offset: const Offset(0, 4),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      borderRadius: BorderRadius.circular(999),
-                                      onTap: _isScanning
-                                          ? null
-                                          : () async {
-                                              await _scanAllVolumes(showFeedback: true);
-                                              await _scanSafeMemoryJunk();
-                                            },
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 18,
-                                          vertical: 11,
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            _isScanning
-                                                ? const SizedBox(
-                                                    width: 16,
-                                                    height: 16,
-                                                    child: CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: Colors.white,
-                                                    ),
-                                                  )
-                                                : const Icon(
-                                                    Icons.refresh_rounded,
-                                                    color: Colors.white,
-                                                    size: 18,
-                                                  ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              _isScanning ? 'Поиск...' : 'Сканировать',
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 14.5,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (_isScanning ||
-                                _cleanupCandidates.isEmpty ||
-                                _cleanupWhitelist.isNotEmpty ||
-                                _visualIndexing) ...[
-                              const SizedBox(height: 10),
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      _isScanning
-                                          ? 'Проверено объектов: $_scannedEntriesCount...'
-                                          : _visualIndexing
-                                              ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
-                                              : _cleanupCandidates.isEmpty
-                                                  ? (_totalFreedBytesSession > 0
-                                                      ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
-                                                      : 'Давно неиспользуемых и временных файлов не найдено.')
-                                                  : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
-                                      style: TextStyle(
-                                        color: Colors.white.withAlpha(225),
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                  if (_cleanupWhitelist.isNotEmpty)
-                                    TextButton(
-                                      onPressed: _clearCleanupWhitelist,
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: const Color(0xFFFECDD3),
-                                        padding:
-                                            const EdgeInsets.symmetric(horizontal: 8),
-                                        minimumSize: const Size(0, 26),
-                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                      ),
-                                      child: const Text(
-                                        'Сбросить нужные',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
+                      color: checked
+                          ? const Color(0xFFF43F5E)
+                          : Colors.grey.withAlpha(35),
+                      width: checked ? 1.8 : 1,
                     ),
                   ),
-                ),
-
-                // Безопасная 4-категорийная очистка памяти
-                _buildSafeMemoryCleanerCard(isDark),
-
-                if (_cleanupCandidates.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 38,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      children: [
-                        ('all', 'Все (${_cleanupCandidates.length})'),
-                        ('unused', 'Давно не открывались'),
-                        ('junk', 'Кэш и логи'),
-                        ('apk', 'Старые APK'),
-                        ('large', 'Крупные'),
-                      ].map((tab) {
-                        final active = _cleanupFilter == tab.$1;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            selected: active,
-                            label: Text(tab.$2, style: const TextStyle(fontSize: 12)),
-                            onSelected: (_) => setState(() => _cleanupFilter = tab.$1),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Row(
                     children: [
-                      TextButton.icon(
-                        onPressed: () {
+                      Checkbox(
+                        value: checked,
+                        activeColor: const Color(0xFFE11D48),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        onChanged: (_) {
                           setState(() {
-                            if (allVisibleSelected) {
-                              for (final f in filtered) {
-                                _selectedCleanupPaths.remove(f.path);
-                              }
+                            if (checked) {
+                              _selectedCleanupPaths.remove(item.path);
                             } else {
-                              for (final f in filtered) {
-                                _selectedCleanupPaths.add(f.path);
-                              }
+                              _selectedCleanupPaths.add(item.path);
                             }
                           });
                         },
-                        icon: Icon(
-                          allVisibleSelected
-                              ? Icons.check_box_rounded
-                              : Icons.check_box_outline_blank_rounded,
-                          size: 20,
-                        ),
-                        label: Text(
-                          allVisibleSelected ? 'Снять все' : 'Выбрать все показанные',
+                      ),
+                      GestureDetector(
+                        onTap: () => _showPreviewSheet(item, fromCleanup: true),
+                        child: FileThumbnailWidget(
+                          item: item,
+                          palette: pal,
+                          size: 64,
+                          borderRadius: 15,
                         ),
                       ),
-                      Text(
-                        'Выбрано: ${selectedItems.length}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.grey.shade500,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  ...filtered.map((item) {
-                    final checked = _selectedCleanupPaths.contains(item.path);
-                    final pal = _colorForItem(item);
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: 10),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xFF161B26) : Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(
-                          color: checked
-                              ? const Color(0xFFF43F5E)
-                              : Colors.grey.withAlpha(35),
-                          width: checked ? 1.8 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Checkbox(
-                            value: checked,
-                            activeColor: const Color(0xFFE11D48),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            onChanged: (_) {
-                              setState(() {
-                                if (checked) {
-                                  _selectedCleanupPaths.remove(item.path);
-                                } else {
-                                  _selectedCleanupPaths.add(item.path);
-                                }
-                              });
-                            },
-                          ),
-                          GestureDetector(
-                            onTap: () => _showPreviewSheet(item, fromCleanup: true),
-                            child: FileThumbnailWidget(
-                              item: item,
-                              palette: pal,
-                              size: 64,
-                              borderRadius: 15,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  if (checked) {
-                                    _selectedCleanupPaths.remove(item.path);
-                                  } else {
-                                    _selectedCleanupPaths.add(item.path);
-                                  }
-                                });
-                              },
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () {
+                            setState(() {
+                              if (checked) {
+                                _selectedCleanupPaths.remove(item.path);
+                              } else {
+                                _selectedCleanupPaths.add(item.path);
+                              }
+                            });
+                          },
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
-                                  Text(
-                                    item.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 13.5,
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF43F5E).withAlpha(28),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Text(
+                                      item.reasonLabel ?? 'Давно не открывался',
+                                      style: const TextStyle(
+                                        color: Color(0xFFE11D48),
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    crossAxisAlignment: WrapCrossAlignment.center,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 7,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFF43F5E).withAlpha(28),
-                                          borderRadius: BorderRadius.circular(10),
-                                        ),
-                                        child: Text(
-                                          item.reasonLabel ?? 'Давно не открывался',
-                                          style: const TextStyle(
-                                            color: Color(0xFFE11D48),
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      Text(
-                                        formatBytes(item.sizeBytes),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 12.5,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
                                   Text(
-                                    _formatReadablePath(item.parentPath),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey.shade500,
+                                    formatBytes(item.sizeBytes),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 12.5,
                                     ),
                                   ),
                                 ],
                               ),
-                            ),
+                              const SizedBox(height: 3),
+                              Text(
+                                _formatReadablePath(item.parentPath),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => _markFilesAsNeeded([item]),
-                            icon: const Icon(
-                              Icons.verified_outlined,
-                              size: 21,
-                              color: Color(0xFF10B981),
-                            ),
-                            tooltip: 'Нужный файл — убрать из очистки',
-                          ),
-                        ],
+                        ),
                       ),
-                    );
-                  }),
-                ],
-              ],
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _markFilesAsNeeded([item]),
+                        icon: const Icon(
+                          Icons.verified_outlined,
+                          size: 21,
+                          color: Color(0xFF10B981),
+                        ),
+                        tooltip: 'Нужный файл — убрать из очистки',
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
           ),
         ),
@@ -16475,21 +16725,102 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
               if (_duplicateGroups.isNotEmpty) ...[
                 const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: () => _deleteDuplicates(keepOneOriginal: true),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F46E5),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                // Контрастная кнопка в единой сине-индиговой палитре с карточкой «100% дубликаты» выше
+                Container(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      begin: Alignment.centerLeft,
+                      end: Alignment.centerRight,
+                      colors: [
+                        Color(0xFF0284C7),
+                        Color(0xFF2563EB),
+                        Color(0xFF4F46E5),
+                      ],
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: const Color(0xFF7DD3FC).withAlpha(145),
+                      width: 1.15,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF2563EB).withAlpha(isDark ? 110 : 75),
+                        blurRadius: 14,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                  icon: const Icon(Icons.auto_fix_high_rounded, size: 19),
-                  label: Text(
-                    'Оставить по 1 оригиналу (убрать ${formatBytes(totalReclaim)})',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => _deleteDuplicates(keepOneOriginal: true),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.auto_fix_high_rounded,
+                              size: 19,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 9),
+                            Flexible(
+                              child: Text(
+                                'Оставить по 1 оригиналу (убрать ${formatBytes(totalReclaim)})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 13.5,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-                const SizedBox(height: 12),
-                ..._duplicateGroups.map((group) {
+                const SizedBox(height: 10),
+                _buildSortChipsRow(
+                  isDark: isDark,
+                  sortBy: _dupSortBy,
+                  sortAsc: _dupSortAsc,
+                  onChanged: (field, asc) {
+                    setState(() {
+                      _dupSortBy = field;
+                      _dupSortAsc = asc;
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                ...(List<DuplicateGroup>.from(_duplicateGroups)
+                      ..sort((a, b) {
+                        if (_dupSortBy == 'name') {
+                          final na = a.items.isNotEmpty ? a.items.first.name.toLowerCase() : '';
+                          final nb = b.items.isNotEmpty ? b.items.first.name.toLowerCase() : '';
+                          final cmp = na.compareTo(nb);
+                          return _dupSortAsc ? -cmp : cmp;
+                        }
+                        if (_dupSortBy == 'date') {
+                          final da = a.items.fold<DateTime>(
+                            DateTime.fromMillisecondsSinceEpoch(0),
+                            (m, e) => e.modified.isAfter(m) ? e.modified : m,
+                          );
+                          final db = b.items.fold<DateTime>(
+                            DateTime.fromMillisecondsSinceEpoch(0),
+                            (m, e) => e.modified.isAfter(m) ? e.modified : m,
+                          );
+                          final cmp = db.compareTo(da);
+                          return _dupSortAsc ? -cmp : cmp;
+                        }
+                        final cmp = b.reclaimableBytes.compareTo(a.reclaimableBytes);
+                        return _dupSortAsc ? -cmp : cmp;
+                      }))
+                    .map((group) {
                   final shortHash =
                       '${group.sha256.substring(0, 8)}…${group.sha256.substring(group.sha256.length - 4)}';
                   return Container(
@@ -17121,12 +17452,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Widget _buildTrashTab(bool isDark) {
-    final totalBytes = _trashItems.fold<int>(0, (s, e) => s + e.sizeBytes);
-    final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
-    final allTrashSelected = _trashItems.isNotEmpty &&
-        _trashItems.every((t) => _selectedTrashIds.contains(t.id));
+    final sortedTrash = List<TrashItem>.from(_trashItems)
+      ..sort((a, b) {
+        if (_trashSortBy == 'size') {
+          final cmp = b.sizeBytes.compareTo(a.sizeBytes);
+          if (cmp != 0) return _trashSortAsc ? -cmp : cmp;
+          return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        }
+        if (_trashSortBy == 'name') {
+          final cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+          return _trashSortAsc ? -cmp : cmp;
+        }
+        final cmp = b.deletedAt.compareTo(a.deletedAt);
+        if (cmp != 0) return _trashSortAsc ? -cmp : cmp;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
 
-    final allTrashExplorers = _trashItems
+    final totalBytes = sortedTrash.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
+    final allTrashSelected = sortedTrash.isNotEmpty &&
+        sortedTrash.every((t) => _selectedTrashIds.contains(t.id));
+
+    final allTrashExplorers = sortedTrash
         .map(
           (t) => ExplorerItem(
             path: t.trashPath,
@@ -17140,8 +17487,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         )
         .toList();
 
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+    final headerBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (_isTrashSelectionMode) ...[
           Container(
@@ -17177,7 +17524,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           if (allTrashSelected) {
                             _selectedTrashIds.clear();
                           } else {
-                            for (final t in _trashItems) {
+                            for (final t in sortedTrash) {
                               _selectedTrashIds.add(t.id);
                             }
                           }
@@ -17265,14 +17612,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          _trashItems.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
+                          sortedTrash.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 24,
                             fontWeight: FontWeight.w900,
                           ),
                         ),
-                        if (_trashItems.isNotEmpty) ...[
+                        if (sortedTrash.isNotEmpty) ...[
                           const SizedBox(height: 3),
                           Text(
                             'Нажмите на файл для просмотра или прослушивания',
@@ -17286,7 +17633,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ],
                     ),
                   ),
-                  if (_trashItems.isNotEmpty)
+                  if (sortedTrash.isNotEmpty)
                     FilledButton.tonalIcon(
                       onPressed: _emptyTrash,
                       style: FilledButton.styleFrom(
@@ -17322,9 +17669,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }),
           ],
         ),
+        if (sortedTrash.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _buildSortChipsRow(
+            isDark: isDark,
+            sortBy: _trashSortBy,
+            sortAsc: _trashSortAsc,
+            onChanged: (field, asc) {
+              setState(() {
+                _trashSortBy = field;
+                _trashSortAsc = asc;
+              });
+            },
+          ),
+        ],
         const SizedBox(height: 10),
-        if (_trashItems.isEmpty)
-          Container(
+      ],
+    );
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+      itemCount: sortedTrash.isEmpty ? 2 : (1 + sortedTrash.length),
+      itemBuilder: (_, rowIdx) {
+        if (rowIdx == 0) return headerBlock;
+        if (sortedTrash.isEmpty) {
+          return Container(
             padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
             decoration: BoxDecoration(
               color: cardColor,
@@ -17346,163 +17715,163 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
               ],
             ),
-          )
-        else
-          ...List.generate(_trashItems.length, (idx) {
-            final item = _trashItems[idx];
-            final daysLeft = item.daysRemaining(_trashRetentionDays);
-            final fakeExplorer = allTrashExplorers[idx];
-            final pal = _colorForItem(fakeExplorer);
-            final isSelected = _selectedTrashIds.contains(item.id);
-            final ext = fakeExplorer.extension.toLowerCase();
-            final previewIcon = item.isDirectory
-                ? Icons.folder_open_rounded
-                : (item.category == FileCategory.video || item.category == FileCategory.audio)
-                    ? Icons.play_circle_outline_rounded
-                    : ext == 'zip'
-                        ? Icons.folder_zip_outlined
-                        : Icons.visibility_outlined;
+          );
+        }
 
-            void toggleTrashSelect() {
-              setState(() {
-                if (isSelected) {
-                  _selectedTrashIds.remove(item.id);
-                } else {
-                  _selectedTrashIds.add(item.id);
-                }
-              });
+        final idx = rowIdx - 1;
+        final item = sortedTrash[idx];
+        final daysLeft = item.daysRemaining(_trashRetentionDays);
+        final fakeExplorer = allTrashExplorers[idx];
+        final pal = _colorForItem(fakeExplorer);
+        final isSelected = _selectedTrashIds.contains(item.id);
+        final ext = fakeExplorer.extension.toLowerCase();
+        final previewIcon = item.isDirectory
+            ? Icons.folder_open_rounded
+            : (item.category == FileCategory.video || item.category == FileCategory.audio)
+                ? Icons.play_circle_outline_rounded
+                : ext == 'zip'
+                    ? Icons.folder_zip_outlined
+                    : Icons.visibility_outlined;
+
+        void toggleTrashSelect() {
+          setState(() {
+            if (isSelected) {
+              _selectedTrashIds.remove(item.id);
+            } else {
+              _selectedTrashIds.add(item.id);
             }
+          });
+        }
 
-            return GestureDetector(
-              onLongPress: toggleTrashSelect,
-              onTap: _isTrashSelectionMode
-                  ? toggleTrashSelect
-                  : () => _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 22)
-                      : cardColor,
-                  borderRadius: BorderRadius.circular(20),
-                  border: isSelected
-                      ? Border.all(color: const Color(0xFF6366F1), width: 1.8)
-                      : null,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        return GestureDetector(
+          onLongPress: toggleTrashSelect,
+          onTap: _isTrashSelectionMode
+              ? toggleTrashSelect
+              : () => _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 22)
+                  : cardColor,
+              borderRadius: BorderRadius.circular(20),
+              border: isSelected
+                  ? Border.all(color: const Color(0xFF6366F1), width: 1.8)
+                  : null,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
+                    Stack(
                       children: [
-                        Stack(
-                          children: [
-                            FileThumbnailWidget(
-                              item: fakeExplorer,
-                              palette: pal,
-                              folderVisual: item.isDirectory
-                                  ? _folderVisualForItem(fakeExplorer)
+                        FileThumbnailWidget(
+                          item: fakeExplorer,
+                          palette: pal,
+                          folderVisual: item.isDirectory
+                              ? _folderVisualForItem(fakeExplorer)
+                              : null,
+                          size: 48,
+                          borderRadius: 13,
+                        ),
+                        if (_isTrashSelectionMode)
+                          Positioned(
+                            top: 2,
+                            left: 2,
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: isSelected
+                                    ? const Color(0xFF6366F1)
+                                    : Colors.black.withAlpha(130),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: Colors.white, width: 1.6),
+                              ),
+                              child: isSelected
+                                  ? const Icon(
+                                      Icons.check_rounded,
+                                      color: Colors.white,
+                                      size: 13,
+                                    )
                                   : null,
-                              size: 48,
-                              borderRadius: 13,
                             ),
-                            if (_isTrashSelectionMode)
-                              Positioned(
-                                top: 2,
-                                left: 2,
-                                child: Container(
-                                  width: 20,
-                                  height: 20,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? const Color(0xFF6366F1)
-                                        : Colors.black.withAlpha(130),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 1.6),
-                                  ),
-                                  child: isSelected
-                                      ? const Icon(
-                                          Icons.check_rounded,
-                                          color: Colors.white,
-                                          size: 13,
-                                        )
-                                      : null,
-                                ),
-                              ),
-                          ],
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${formatBytes(item.sizeBytes)} • Осталось $daysLeft дн.',
-                                style: const TextStyle(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFFD97706),
-                                ),
-                              ),
-                              Text(
-                                'Из: ${_formatReadablePath(item.originalParent)}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (!_isTrashSelectionMode)
-                          IconButton(
-                            onPressed: () =>
-                                _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
-                            icon: Icon(
-                              previewIcon,
-                              color: pal.primary,
-                              size: 22,
-                            ),
-                            tooltip: 'Открыть предпросмотр',
                           ),
                       ],
                     ),
-                    if (!_isTrashSelectionMode) ...[
-                      const SizedBox(height: 10),
-                      Row(
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: FilledButton.tonalIcon(
-                              onPressed: () => _restoreTrashItem(item),
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
-                              icon: const Icon(Icons.restore_rounded, size: 17),
-                              label: const Text('Восстановить', style: TextStyle(fontWeight: FontWeight.w700)),
+                          Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${formatBytes(item.sizeBytes)} • Осталось $daysLeft дн.',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFD97706),
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          IconButton.outlined(
-                            onPressed: () => _deleteTrashItemPermanently(item),
-                            icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFE11D48), size: 20),
-                            tooltip: 'Удалить навсегда',
+                          Text(
+                            'Из: ${_formatReadablePath(item.originalParent)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                           ),
                         ],
                       ),
-                    ],
+                    ),
+                    if (!_isTrashSelectionMode)
+                      IconButton(
+                        onPressed: () =>
+                            _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
+                        icon: Icon(
+                          previewIcon,
+                          color: pal.primary,
+                          size: 22,
+                        ),
+                        tooltip: 'Открыть предпросмотр',
+                      ),
                   ],
                 ),
-              ),
-            );
-          }),
-      ],
+                if (!_isTrashSelectionMode) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () => _restoreTrashItem(item),
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          icon: const Icon(Icons.restore_rounded, size: 17),
+                          label: const Text('Восстановить', style: TextStyle(fontWeight: FontWeight.w700)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.outlined(
+                        onPressed: () => _deleteTrashItemPermanently(item),
+                        icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFE11D48), size: 20),
+                        tooltip: 'Удалить навсегда',
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -17794,11 +18163,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    scoredResults.sort((a, b) {
-      final sc = b.score.compareTo(a.score);
-      if (sc != 0) return sc;
-      return b.item.modified.compareTo(a.item.modified);
-    });
+    if (_searchSortBy == 'relevance') {
+      scoredResults.sort((a, b) {
+        final sc = b.score.compareTo(a.score);
+        if (sc != 0) return sc;
+        return b.item.modified.compareTo(a.item.modified);
+      });
+    } else {
+      scoredResults.sort(
+        (a, b) => _compareExplorerItems(a.item, b.item, _searchSortBy, _searchSortAsc),
+      );
+    }
     final results = scoredResults.map((e) => e.item).toList();
 
     final searchAudioPalettes = buildAudioPalettesForList(results);
@@ -17868,6 +18243,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
               );
             }).toList(),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 2),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: _buildSortChipsRow(
+              isDark: isDark,
+              sortBy: _searchSortBy,
+              sortAsc: _searchSortAsc,
+              includeRelevance: true,
+              onChanged: (field, asc) {
+                setState(() {
+                  _searchSortBy = field;
+                  _searchSortAsc = asc;
+                });
+              },
+            ),
           ),
         ),
         if (intent.needsVisualScan || _visualIndexing) ...[
@@ -19418,6 +19811,8 @@ class VaultScreen extends StatefulWidget {
 class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   late List<VaultItem> _items;
   bool _poppingForLock = false;
+  String _vaultSortBy = 'date';
+  bool _vaultSortAsc = false;
 
   @override
   void initState() {
@@ -19446,6 +19841,25 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
+  List<VaultItem> _sortedVaultItems() {
+    final list = List<VaultItem>.from(_items);
+    list.sort((a, b) {
+      if (_vaultSortBy == 'size') {
+        final cmp = b.sizeBytes.compareTo(a.sizeBytes);
+        if (cmp != 0) return _vaultSortAsc ? -cmp : cmp;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      }
+      if (_vaultSortBy == 'name') {
+        final cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return _vaultSortAsc ? -cmp : cmp;
+      }
+      final cmp = b.movedAt.compareTo(a.movedAt);
+      if (cmp != 0) return _vaultSortAsc ? -cmp : cmp;
+      return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return list;
+  }
+
   ExplorerItem _toExplorer(VaultItem v) {
     return ExplorerItem(
       path: v.vaultPath,
@@ -19459,7 +19873,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _openVaultItem(VaultItem v) async {
-    final allExplorer = _items.map(_toExplorer).toList();
+    final allExplorer = _sortedVaultItems().map(_toExplorer).toList();
     final cur = _toExplorer(v);
     if (cur.category == FileCategory.image) {
       await widget.onOpenPhoto(cur, allExplorer);
@@ -19475,7 +19889,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final totalBytes = _items.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final sortedItems = _sortedVaultItems();
+    final totalBytes = sortedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
     final hasPin = widget.getHasPin();
 
     return Scaffold(
@@ -19501,7 +19916,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       body: Column(
         children: [
           Container(
-            margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
               gradient: kPalette['violet']!.gradient,
@@ -19520,9 +19935,9 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _items.isEmpty
+                        sortedItems.isEmpty
                             ? 'Сейф пуст'
-                            : '${pluralize(_items.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                            : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w800,
@@ -19560,8 +19975,86 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
               ],
             ),
           ),
+          if (sortedItems.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [('name', 'Имя'), ('date', 'Дата'), ('size', 'Размер')].map((s) {
+                      final active = _vaultSortBy == s.$1;
+                      final nameOrder = _vaultSortAsc ? ' Я–А' : ' А–Я';
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          selected: active,
+                          showCheckmark: false,
+                          selectedColor: const Color(0xFF4F46E5),
+                          backgroundColor:
+                              isDark ? const Color(0xFF1A2234) : const Color(0xFFEDF1F9),
+                          side: BorderSide(
+                            color: active
+                                ? const Color(0xFF6366F1)
+                                : Colors.grey.withAlpha(55),
+                          ),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                active && s.$1 == 'name' ? '${s.$2}$nameOrder' : s.$2,
+                                style: TextStyle(
+                                  fontSize: 12.2,
+                                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                                  color: active ? Colors.white : null,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Container(
+                                padding: const EdgeInsets.all(1.5),
+                                decoration: active
+                                    ? BoxDecoration(
+                                        color: Colors.white.withAlpha(48),
+                                        borderRadius: BorderRadius.circular(6),
+                                      )
+                                    : null,
+                                child: Icon(
+                                  active
+                                      ? (_vaultSortAsc
+                                          ? Icons.arrow_upward_rounded
+                                          : Icons.arrow_downward_rounded)
+                                      : Icons.swap_vert_rounded,
+                                  size: active ? 16 : 14.5,
+                                  color: active
+                                      ? Colors.white
+                                      : (isDark
+                                          ? Colors.grey.shade400
+                                          : Colors.grey.shade600),
+                                ),
+                              ),
+                            ],
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) {
+                            setState(() {
+                              if (_vaultSortBy == s.$1) {
+                                _vaultSortAsc = !_vaultSortAsc;
+                              } else {
+                                _vaultSortBy = s.$1;
+                                _vaultSortAsc = false;
+                              }
+                            });
+                          },
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+            ),
           Expanded(
-            child: _items.isEmpty
+            child: sortedItems.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32),
@@ -19592,9 +20085,9 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       crossAxisSpacing: 10,
                       childAspectRatio: 0.74,
                     ),
-                    itemCount: _items.length,
+                    itemCount: sortedItems.length,
                     itemBuilder: (_, idx) {
-                      final v = _items[idx];
+                      final v = sortedItems[idx];
                       final ex = _toExplorer(v);
                       final pal = widget.colorForItem(ex);
                       return Container(
