@@ -3245,13 +3245,13 @@ class _OptimizationTachometerPainter extends CustomPainter {
 
   const _OptimizationTachometerPainter({
     required this.percent,
-    this.segments = 60,
+    this.segments = 48,
     this.isScanning = false,
     this.scanTick = 0,
   });
 
   static Color colorForPercent(double p) {
-    if (p >= 85.0) return const Color(0xFF22E58B);
+    if (p >= 85.0) return const Color(0xFF34F29B);
     if (p >= 50.0) return const Color(0xFFFFC83D);
     return const Color(0xFFFF4D6D);
   }
@@ -3261,42 +3261,53 @@ class _OptimizationTachometerPainter extends CustomPainter {
     final center = Offset(size.width / 2, size.height / 2);
     final radius = math.min(size.width, size.height) / 2;
     final outerRadius = radius - 3.5;
-    final innerRadius = outerRadius - 13.5;
+    final innerRadius = outerRadius - 14.5;
     final clamped = percent.clamp(0.0, 100.0);
-    final activeCount = ((clamped / 100.0) * segments).round().clamp(0, segments);
+    final activeCount =
+        ((clamped / 100.0) * segments).round().clamp(0, segments);
     final activeColor =
         isScanning ? const Color(0xFF38BDF8) : colorForPercent(clamped);
 
-    // Глубокий стеклянный циферблат позади шкалы, чтобы цвета тахометра сияли контрастно
+    // Мягкий неоновый ореол вокруг кольца тахометра
+    final outerHaloPaint = Paint()
+      ..color = activeColor.withAlpha(78)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 14)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 9.0;
+    canvas.drawCircle(center, outerRadius - 2.0, outerHaloPaint);
+
+    // Глубокий тёмно-синий стеклянный циферблат позади шкалы
     final wellPaint = Paint()
       ..shader = RadialGradient(
         colors: [
-          const Color(0xFF0B1226).withAlpha(235),
-          const Color(0xFF0F1B38).withAlpha(245),
+          const Color(0xFF0A1026).withAlpha(242),
+          const Color(0xFF11193B).withAlpha(248),
         ],
-      ).createShader(Rect.fromCircle(center: center, radius: radius - 1));
-    canvas.drawCircle(center, radius - 1.2, wellPaint);
+      ).createShader(Rect.fromCircle(center: center, radius: radius - 1.5));
+    canvas.drawCircle(center, radius - 1.5, wellPaint);
 
-    // Внешнее тонкое металлическое кольцо корпуса
+    // Тонкое светящееся внешнее кольцо корпуса
     final bezelPaint = Paint()
-      ..color = Colors.white.withAlpha(56)
-      ..strokeWidth = 1.25
+      ..color = Color.lerp(const Color(0xFF60A5FA), activeColor, 0.45)!
+          .withAlpha(115)
+      ..strokeWidth = 1.4
       ..style = PaintingStyle.stroke;
-    canvas.drawCircle(center, radius - 1.2, bezelPaint);
+    canvas.drawCircle(center, radius - 1.5, bezelPaint);
 
-    // Тонкая внутренняя орбита вокруг цифр
+    // Внутренний ободок вокруг цифр
     final innerOrbitPaint = Paint()
-      ..color = activeColor.withAlpha(78)
-      ..strokeWidth = 1.1
+      ..color = activeColor.withAlpha(88)
+      ..strokeWidth = 1.15
       ..style = PaintingStyle.stroke;
-    canvas.drawCircle(center, innerRadius - 5.2, innerOrbitPaint);
+    canvas.drawCircle(center, innerRadius - 4.2, innerOrbitPaint);
 
-    // Мягкое свечение активной дуги
+    // Подсветка активной дуги под делениями
     if (activeCount > 0) {
       final sweepAngle = (clamped / 100.0) * 2 * math.pi;
       final arcGlowPaint = Paint()
-        ..color = activeColor.withAlpha(48)
-        ..strokeWidth = 11.0
+        ..color = activeColor.withAlpha(54)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6)
+        ..strokeWidth = 12.0
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       canvas.drawArc(
@@ -3309,40 +3320,46 @@ class _OptimizationTachometerPainter extends CustomPainter {
     }
 
     final glowPaint = Paint()
-      ..color = activeColor.withAlpha(92)
+      ..color = activeColor.withAlpha(128)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.2)
       ..strokeWidth = 4.6
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
     final activePaint = Paint()
       ..color = activeColor
-      ..strokeWidth = 2.5
+      ..strokeWidth = 2.85
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
-    final majorActivePaint = Paint()
-      ..color = Colors.white.withAlpha(240)
-      ..strokeWidth = 2.9
+    final majorTickGlowPaint = Paint()
+      ..color = Colors.white.withAlpha(115)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0)
+      ..strokeWidth = 4.6
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    final majorTickPaint = Paint()
+      ..color = Colors.white
+      ..strokeWidth = 3.1
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
     final inactivePaint = Paint()
-      ..color = Colors.white.withAlpha(36)
-      ..strokeWidth = 1.9
+      ..color = Colors.white.withAlpha(34)
+      ..strokeWidth = 2.1
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
 
     final step = (2 * math.pi) / segments;
+    final quarterStep = math.max(1, segments ~/ 4);
     final scanHead = scanTick % segments;
 
     for (int i = 0; i < segments; i++) {
       final angle = -math.pi / 2 + i * step;
-      final isQuarter = i % 15 == 0;
-      final isFifth = i % 5 == 0;
-      final rIn = isQuarter
-          ? innerRadius - 2.6
-          : (isFifth ? innerRadius - 1.1 : innerRadius + 0.6);
-      final rOut = isQuarter ? outerRadius : outerRadius - 0.8;
+      final isQuarter = i % quarterStep == 0;
+      final rIn = isQuarter ? innerRadius - 3.0 : innerRadius + 0.4;
+      final rOut = isQuarter ? outerRadius + 0.5 : outerRadius - 0.8;
       final p1 = Offset(
         center.dx + math.cos(angle) * rIn,
         center.dy + math.sin(angle) * rIn,
@@ -3354,33 +3371,38 @@ class _OptimizationTachometerPainter extends CustomPainter {
 
       if (isScanning) {
         final distBack = (scanHead - i + segments) % segments;
-        if (distBack < 14) {
-          final alpha = ((1.0 - distBack / 14.0) * 255).round().clamp(30, 255);
+        if (distBack < 12) {
+          final alpha = ((1.0 - distBack / 12.0) * 255).round().clamp(35, 255);
           final cometPaint = Paint()
             ..color = Color.lerp(
               const Color(0xFF38BDF8),
               Colors.white,
-              distBack < 3 ? 0.75 : 0.0,
+              distBack < 3 ? 0.78 : 0.0,
             )!
                 .withAlpha(alpha)
-            ..strokeWidth = distBack < 3 ? 3.0 : 2.3
+            ..strokeWidth = distBack < 3 ? 3.2 : 2.6
             ..strokeCap = StrokeCap.round
             ..style = PaintingStyle.stroke;
           canvas.drawLine(p1, p2, cometPaint);
+        } else if (isQuarter) {
+          canvas.drawLine(p1, p2, majorTickPaint);
         } else if (i < activeCount) {
           canvas.drawLine(p1, p2, activePaint);
         } else {
           canvas.drawLine(p1, p2, inactivePaint);
         }
+      } else if (isQuarter) {
+        canvas.drawLine(p1, p2, majorTickGlowPaint);
+        canvas.drawLine(p1, p2, majorTickPaint);
       } else if (i < activeCount) {
         canvas.drawLine(p1, p2, glowPaint);
-        canvas.drawLine(p1, p2, isQuarter ? majorActivePaint : activePaint);
+        canvas.drawLine(p1, p2, activePaint);
       } else {
         canvas.drawLine(p1, p2, inactivePaint);
       }
     }
 
-    // Светящаяся точка-индикатор на кончике шкалы
+    // Яркая светящаяся точка-индикатор на активной отметке
     final tipAngle = isScanning
         ? (-math.pi / 2 + scanHead * step)
         : (-math.pi / 2 + (clamped / 100.0) * 2 * math.pi);
@@ -3391,12 +3413,14 @@ class _OptimizationTachometerPainter extends CustomPainter {
     );
     canvas.drawCircle(
       tipCenter,
-      4.4,
-      Paint()..color = activeColor.withAlpha(110),
+      5.2,
+      Paint()
+        ..color = activeColor.withAlpha(130)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.5),
     );
     canvas.drawCircle(
       tipCenter,
-      2.3,
+      2.6,
       Paint()..color = Colors.white,
     );
   }
@@ -3408,6 +3432,38 @@ class _OptimizationTachometerPainter extends CustomPainter {
         oldDelegate.isScanning != isScanning ||
         oldDelegate.scanTick != scanTick;
   }
+}
+
+class _DiagonalSheenPainter extends CustomPainter {
+  final Color sheenColor;
+
+  const _DiagonalSheenPainter({required this.sheenColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width * 0.70, 0)
+      ..lineTo(size.width * 0.43, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          sheenColor.withAlpha(115),
+          sheenColor.withAlpha(42),
+          sheenColor.withAlpha(0),
+        ],
+        stops: const [0.0, 0.55, 1.0],
+      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _DiagonalSheenPainter oldDelegate) =>
+      oldDelegate.sheenColor != sheenColor;
 }
 
 /* =========================================================================
@@ -11769,7 +11825,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               final shadowColor = const Color(0xFF15595A);
 
               return GestureDetector(
-                onTap: () => setState(() => _tabIndex = 3),
+                onTap: () {
+                  setState(() => _tabIndex = 3);
+                  unawaited(_syncTabOnSwitch(3));
+                },
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 320),
                   curve: Curves.easeOutCubic,
@@ -15115,7 +15174,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _runSafeMemoryCleanup() async {
     if (_isCleaningSafeJunk || _isScanningSafeJunk) return;
-    if (!_hasScannedSafeJunk) {
+    final existingCount = _selectedSafeJunkCats.fold<int>(
+      0,
+      (sum, cat) => sum + (_safeJunkBuckets[cat]?.length ?? 0),
+    );
+    if (!_isSafeCheckFresh || existingCount == 0) {
       await _scanSafeMemoryJunk(showFeedback: false);
       if (!mounted) return;
     }
@@ -15291,7 +15354,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ];
 
     int totalSelectedBytes = 0;
-    int totalSelectedCount = 0;
     int totalFoundBytes = 0;
     int totalFoundCount = 0;
     for (final cat in categories) {
@@ -15300,7 +15362,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       totalFoundCount += list.length;
       totalFoundBytes += b;
       if (_selectedSafeJunkCats.contains(cat.key)) {
-        totalSelectedCount += list.length;
         totalSelectedBytes += b;
       }
     }
@@ -15317,19 +15378,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final cleanPct = (_safeCleanProgress * 100).round().clamp(0, 100);
     final scanPct = _safeScanAnimPercent.round().clamp(0, 100);
 
-    // Одна умная кнопка: «Проверить», если давно не проверялось или уже 100% чисто,
-    // иначе сразу «Оптимизировать» в цвет тахометра
-    final bool showOptimizeAction =
-        _isSafeCheckFresh && totalSelectedCount > 0 && !_isScanningSafeJunk;
-    final bool useDarkTextOnButton =
-        showOptimizeAction && displayScore >= 50.0 && !_isCleaningSafeJunk;
+    // Палитра градиента и свечения главной кнопки «Оптимизировать» в цвет тахометра
+    final List<Color> btnGradientColors = displayScore >= 85.0
+        ? const [Color(0xFF6EF7B8), Color(0xFF28DE8C), Color(0xFF12A978)]
+        : displayScore >= 50.0
+            ? const [Color(0xFFFFE58F), Color(0xFFFFBC30), Color(0xFFD9820B)]
+            : const [Color(0xFFFF8BA0), Color(0xFFFF496C), Color(0xFFC81E42)];
+    final Color btnTextColor =
+        displayScore >= 50.0 ? const Color(0xFF06231A) : Colors.white;
 
     final statusTitle = _isScanningSafeJunk
         ? 'Проверка $scanPct%'
         : _isCleaningSafeJunk
             ? 'Оптимизация $cleanPct%'
             : !_hasScannedSafeJunk
-                ? 'Требуется проверка'
+                ? 'Автопроверка...'
                 : displayScore >= 85.0
                     ? (totalFoundCount == 0 ? 'Оптимизировано' : 'Почти идеально')
                     : displayScore >= 50.0
@@ -15337,424 +15400,494 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         : 'Нужна очистка';
 
     final statusSub = _isScanningSafeJunk
-        ? 'Анализируем кэш и временные файлы...'
+        ? 'Автоматическая проверка памяти...'
         : _isCleaningSafeJunk
             ? 'Очищено $_safeCleanDone из $_safeCleanTotal'
-            : !_isSafeCheckFresh
-                ? 'Быстрая безопасная проверка памяти'
+            : !_hasScannedSafeJunk
+                ? 'Нажмите «Оптимизировать» для автопроверки'
                 : totalFoundCount == 0
-                    ? 'Лишних временных файлов нет'
+                    ? 'Найдено 0 Б • Память в идеальном порядке'
                     : 'Найдено ${formatBytes(totalFoundBytes)} • +$canOptimizePct% к оптимизации';
 
     return Container(
-      margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(16),
+      margin: const EdgeInsets.only(top: 14),
       decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(26),
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color(0xFF2563EB),
-            Color(0xFF3B5BDB),
-            Color(0xFF4F46E5),
+            Color(0xFF28267A),
+            Color(0xFF1A1B56),
+            Color(0xFF11133C),
           ],
+          stops: [0.0, 0.52, 1.0],
         ),
-        borderRadius: BorderRadius.circular(24),
         border: Border.all(
-          color: Colors.white.withAlpha(72),
-          width: 1.15,
+          color: const Color(0xFF6D7CFF).withAlpha(140),
+          width: 1.2,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF3B5BDB).withAlpha(isDark ? 110 : 82),
-            blurRadius: 20,
-            offset: const Offset(0, 8),
+            color: const Color(0xFF141652).withAlpha(isDark ? 165 : 115),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Чистый минималистичный блок: дизайнерский тахометр + краткий статус
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              SizedBox(
-                width: 116,
-                height: 116,
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween<double>(end: displayScore),
-                  duration: Duration(
-                    milliseconds: _isScanningSafeJunk
-                        ? 80
-                        : (_isCleaningSafeJunk ? 200 : 540),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(25),
+        child: Stack(
+          children: [
+            // Мягкое сияние за тахометром в левом верхнем углу карточки
+            Positioned(
+              left: -34,
+              top: -34,
+              width: 220,
+              height: 220,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: RadialGradient(
+                      colors: [
+                        const Color(0xFF4F6BFF).withAlpha(78),
+                        scoreColor.withAlpha(24),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.45, 1.0],
+                    ),
                   ),
-                  curve: Curves.easeOutCubic,
-                  builder: (_, animatedVal, _) {
-                    final dialColor = _isScanningSafeJunk
-                        ? const Color(0xFF38BDF8)
-                        : _OptimizationTachometerPainter.colorForPercent(animatedVal);
-                    return CustomPaint(
-                      painter: _OptimizationTachometerPainter(
-                        percent: animatedVal,
-                        segments: 60,
-                        isScanning: _isScanningSafeJunk,
-                        scanTick: _safeScanPulseTick,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Верхний ряд: дизайнерский тахометр + заголовок, статус-бейдж и сводка
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(
+                        width: 126,
+                        height: 126,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween<double>(end: displayScore),
+                          duration: Duration(
+                            milliseconds: _isScanningSafeJunk
+                                ? 80
+                                : (_isCleaningSafeJunk ? 200 : 540),
+                          ),
+                          curve: Curves.easeOutCubic,
+                          builder: (_, animatedVal, _) {
+                            final dialColor = _isScanningSafeJunk
+                                ? const Color(0xFF38BDF8)
+                                : _OptimizationTachometerPainter.colorForPercent(
+                                    animatedVal,
+                                  );
+                            return CustomPaint(
+                              painter: _OptimizationTachometerPainter(
+                                percent: animatedVal,
+                                segments: 48,
+                                isScanning: _isScanningSafeJunk,
+                                scanTick: _safeScanPulseTick,
+                              ),
+                              child: Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '${animatedVal.round()}%',
+                                      style: TextStyle(
+                                        color: dialColor,
+                                        fontSize: 27,
+                                        fontWeight: FontWeight.w900,
+                                        height: 1.0,
+                                        shadows: [
+                                          Shadow(
+                                            color: dialColor.withAlpha(110),
+                                            blurRadius: 12,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      _isScanningSafeJunk
+                                          ? 'ПОИСК'
+                                          : animatedVal >= 85
+                                              ? 'НОРМА'
+                                              : animatedVal >= 50
+                                                  ? 'СРЕДНЕ'
+                                                  : 'ЗАСОР',
+                                      style: const TextStyle(
+                                        color: Color(0xFFD6DEF8),
+                                        fontSize: 10.2,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 1.0,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
-                      child: Center(
+                      const SizedBox(width: 16),
+                      Expanded(
                         child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              '${animatedVal.round()}%',
+                            const Text(
+                              'Умная очистка памяти',
                               style: TextStyle(
-                                color: dialColor,
-                                fontSize: 24,
+                                color: Colors.white,
+                                fontSize: 17.5,
                                 fontWeight: FontWeight.w900,
-                                height: 1.0,
+                                height: 1.15,
                               ),
                             ),
-                            const SizedBox(height: 3),
+                            const SizedBox(height: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scoreColor.withAlpha(30),
+                                borderRadius: BorderRadius.circular(11),
+                                border: Border.all(
+                                  color: scoreColor.withAlpha(205),
+                                  width: 1.15,
+                                ),
+                              ),
+                              child: Text(
+                                statusTitle,
+                                style: TextStyle(
+                                  color: scoreColor,
+                                  fontSize: 12.8,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
                             Text(
-                              _isScanningSafeJunk
-                                  ? 'ПОИСК'
-                                  : animatedVal >= 85
-                                      ? 'НОРМА'
-                                      : animatedVal >= 50
-                                          ? 'СРЕДНЕ'
-                                          : 'ЗАСОР',
-                              style: TextStyle(
-                                color: Colors.white.withAlpha(220),
-                                fontSize: 9.2,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: 0.9,
+                              statusSub,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFC5CEE8),
+                                fontSize: 12.6,
+                                fontWeight: FontWeight.w500,
+                                height: 1.32,
                               ),
                             ),
                           ],
                         ),
                       ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Умная очистка памяти',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0B1226).withAlpha(115),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: scoreColor.withAlpha(170),
-                          width: 1,
-                        ),
-                      ),
-                      child: Text(
-                        statusTitle,
-                        style: TextStyle(
-                          color: scoreColor,
-                          fontSize: 12.2,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      statusSub,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withAlpha(235),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // Одна главная умная кнопка: «Проверить» или «Оптимизировать» в цвет тахометра
-          ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Material(
-              color: _isCleaningSafeJunk
-                  ? const Color(0xFF0B1226).withAlpha(140)
-                  : _isScanningSafeJunk
-                      ? const Color(0xFF0B1226).withAlpha(130)
-                      : showOptimizeAction
-                          ? scoreColor
-                          : Colors.white,
-              child: InkWell(
-                onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                    ? null
-                    : (showOptimizeAction
-                        ? _runSafeMemoryCleanup
-                        : () => _scanSafeMemoryJunk(showFeedback: true)),
-                child: SizedBox(
-                  height: 48,
-                  width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (_isCleaningSafeJunk)
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: _safeCleanProgress.clamp(0.04, 1.0),
-                          child: Container(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [
-                                  scoreColor.withAlpha(220),
-                                  const Color(0xFF22E58B),
-                                ],
-                              ),
-                            ),
-                          ),
-                        )
-                      else if (_isScanningSafeJunk)
-                        FractionallySizedBox(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
-                          child: Container(
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Color(0xFF0284C7), Color(0xFF38BDF8)],
-                              ),
-                            ),
-                          ),
-                        ),
-                      Center(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                _isScanningSafeJunk
-                                    ? Icons.radar_rounded
-                                    : _isCleaningSafeJunk
-                                        ? Icons.bolt_rounded
-                                        : showOptimizeAction
-                                            ? Icons.auto_fix_high_rounded
-                                            : Icons.radar_rounded,
-                                color: _isScanningSafeJunk || _isCleaningSafeJunk
-                                    ? Colors.white
-                                    : showOptimizeAction
-                                        ? (useDarkTextOnButton
-                                            ? const Color(0xFF0F172A)
-                                            : Colors.white)
-                                        : const Color(0xFF1E3A8A),
-                                size: 19,
-                              ),
-                              const SizedBox(width: 8),
-                              Flexible(
-                                child: Text(
-                                  _isScanningSafeJunk
-                                      ? 'Проверка $scanPct%'
-                                      : _isCleaningSafeJunk
-                                          ? 'Оптимизация $cleanPct%'
-                                          : showOptimizeAction
-                                              ? 'Оптимизировать (${formatBytes(totalSelectedBytes)})'
-                                              : 'Проверить',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: _isScanningSafeJunk || _isCleaningSafeJunk
-                                        ? Colors.white
-                                        : showOptimizeAction
-                                            ? (useDarkTextOnButton
-                                                ? const Color(0xFF0F172A)
-                                                : Colors.white)
-                                            : const Color(0xFF1E3A8A),
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
                     ],
                   ),
-                ),
-              ),
-            ),
-          ),
+                  const SizedBox(height: 18),
 
-          const SizedBox(height: 8),
-          // Выпадающая строка «Подробнее» (по умолчанию скрыта для чистоты карточки)
-          InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => setState(() => _safeDetailsExpanded = !_safeDetailsExpanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: Row(
-                children: [
-                  Text(
-                    'Подробнее',
-                    style: TextStyle(
-                      color: Colors.white.withAlpha(235),
-                      fontSize: 12.8,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _hasScannedSafeJunk
-                          ? (totalFoundCount == 0
-                              ? '• Всё чисто'
-                              : '• ${pluralize(totalFoundCount, 'объект', 'объекта', 'объектов')} (${formatBytes(totalFoundBytes)})')
-                          : '• 4 категории очистки',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: Colors.white.withAlpha(185),
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    _safeDetailsExpanded
-                        ? Icons.keyboard_arrow_up_rounded
-                        : Icons.keyboard_arrow_down_rounded,
-                    color: Colors.white.withAlpha(220),
-                    size: 20,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          if (_safeDetailsExpanded) ...[
-            const SizedBox(height: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: const Color(0xFF0B1226).withAlpha(110),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: Colors.white.withAlpha(35)),
-              ),
-              child: Column(
-                children: categories.map((cat) {
-                  final list = _safeJunkBuckets[cat.key] ?? const [];
-                  final bytes = list.fold<int>(0, (s, e) => s + e.size);
-                  final checked = _selectedSafeJunkCats.contains(cat.key);
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: _isCleaningSafeJunk
-                        ? null
-                        : () {
-                            setState(() {
-                              if (checked) {
-                                _selectedSafeJunkCats.remove(cat.key);
-                              } else {
-                                _selectedSafeJunkCats.add(cat.key);
-                              }
-                            });
-                          },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: cat.color.withAlpha(46),
-                              borderRadius: BorderRadius.circular(10),
+                  // Единая сияющая кнопка «Оптимизировать» (автопроверка + автооптимизация без лишних кнопок)
+                  Container(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      gradient: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                          ? const LinearGradient(
+                              colors: [Color(0xFF0E1633), Color(0xFF152047)],
+                            )
+                          : LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: btnGradientColors,
                             ),
-                            child: Icon(cat.icon, color: cat.color, size: 19),
+                      border: Border.all(
+                        color: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                            ? scoreColor.withAlpha(110)
+                            : Colors.white.withAlpha(125),
+                        width: 1.1,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: scoreColor.withAlpha(
+                            (_isScanningSafeJunk || _isCleaningSafeJunk) ? 55 : 120,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                          blurRadius: 22,
+                          spreadRadius: 1,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(15),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                              ? null
+                              : _runSafeMemoryCleanup,
+                          child: SizedBox(
+                            height: 50,
+                            width: double.infinity,
+                            child: Stack(
+                              fit: StackFit.expand,
                               children: [
-                                Text(
-                                  cat.title,
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w800,
+                                if (_isCleaningSafeJunk)
+                                  FractionallySizedBox(
+                                    alignment: Alignment.centerLeft,
+                                    widthFactor: _safeCleanProgress.clamp(0.05, 1.0),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            scoreColor.withAlpha(225),
+                                            const Color(0xFF34F29B),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                else if (_isScanningSafeJunk)
+                                  FractionallySizedBox(
+                                    alignment: Alignment.centerLeft,
+                                    widthFactor:
+                                        (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
+                                    child: Container(
+                                      decoration: const BoxDecoration(
+                                        gradient: LinearGradient(
+                                          colors: [
+                                            Color(0xFF0284C7),
+                                            Color(0xFF38BDF8),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  _hasScannedSafeJunk
-                                      ? '${pluralize(list.length, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}'
-                                      : cat.subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 10.8,
-                                    color: Colors.white.withAlpha(180),
+                                Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          _isScanningSafeJunk
+                                              ? Icons.radar_rounded
+                                              : _isCleaningSafeJunk
+                                                  ? Icons.bolt_rounded
+                                                  : Icons.auto_fix_high_rounded,
+                                          color: (_isScanningSafeJunk ||
+                                                  _isCleaningSafeJunk)
+                                              ? Colors.white
+                                              : btnTextColor,
+                                          size: 20,
+                                        ),
+                                        const SizedBox(width: 9),
+                                        Flexible(
+                                          child: Text(
+                                            _isScanningSafeJunk
+                                                ? 'Автопроверка $scanPct%'
+                                                : _isCleaningSafeJunk
+                                                    ? 'Оптимизация $cleanPct%'
+                                                    : _hasScannedSafeJunk
+                                                        ? 'Оптимизировать (${formatBytes(totalSelectedBytes)})'
+                                                        : 'Оптимизировать',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: (_isScanningSafeJunk ||
+                                                      _isCleaningSafeJunk)
+                                                  ? Colors.white
+                                                  : btnTextColor,
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 15,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            _hasScannedSafeJunk ? formatBytes(bytes) : '—',
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 10),
+                  // Минималистичная выпадающая строка «Подробнее»
+                  InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () =>
+                        setState(() => _safeDetailsExpanded = !_safeDetailsExpanded),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                      child: Row(
+                        children: [
+                          const Text(
+                            'Подробнее',
                             style: TextStyle(
-                              fontSize: 12.2,
-                              fontWeight: FontWeight.w900,
-                              color: bytes > 0 ? cat.color : Colors.white.withAlpha(150),
+                              color: Colors.white,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          SizedBox(
-                            width: 26,
-                            height: 26,
-                            child: Checkbox(
-                              value: checked,
-                              activeColor: const Color(0xFF22E58B),
-                              checkColor: const Color(0xFF0F172A),
-                              side: BorderSide(color: Colors.white.withAlpha(165), width: 1.5),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _hasScannedSafeJunk
+                                  ? '• ${pluralize(totalFoundCount, 'объект', 'объекта', 'объектов')} (${formatBytes(totalFoundBytes)})'
+                                  : '• 4 категории очистки',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFFB3BDDD),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
                               ),
-                              onChanged: _isCleaningSafeJunk
-                                  ? null
-                                  : (_) {
-                                      setState(() {
-                                        if (checked) {
-                                          _selectedSafeJunkCats.remove(cat.key);
-                                        } else {
-                                          _selectedSafeJunkCats.add(cat.key);
-                                        }
-                                      });
-                                    },
                             ),
+                          ),
+                          Icon(
+                            _safeDetailsExpanded
+                                ? Icons.keyboard_arrow_down_rounded
+                                : Icons.chevron_right_rounded,
+                            color: const Color(0xFFC8D1EE),
+                            size: 22,
                           ),
                         ],
                       ),
                     ),
-                  );
-                }).toList(),
+                  ),
+
+                  if (_safeDetailsExpanded) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0A0E29).withAlpha(145),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(
+                          color: const Color(0xFF6D7CFF).withAlpha(65),
+                        ),
+                      ),
+                      child: Column(
+                        children: categories.map((cat) {
+                          final list = _safeJunkBuckets[cat.key] ?? const [];
+                          final bytes = list.fold<int>(0, (s, e) => s + e.size);
+                          final checked = _selectedSafeJunkCats.contains(cat.key);
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: _isCleaningSafeJunk
+                                ? null
+                                : () {
+                                    setState(() {
+                                      if (checked) {
+                                        _selectedSafeJunkCats.remove(cat.key);
+                                      } else {
+                                        _selectedSafeJunkCats.add(cat.key);
+                                      }
+                                    });
+                                  },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: 6,
+                                horizontal: 2,
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: cat.color.withAlpha(42),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(cat.icon, color: cat.color, size: 19),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          cat.title,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text(
+                                          _hasScannedSafeJunk
+                                              ? '${pluralize(list.length, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}'
+                                              : cat.subtitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10.8,
+                                            color: Colors.white.withAlpha(175),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    _hasScannedSafeJunk ? formatBytes(bytes) : '—',
+                                    style: TextStyle(
+                                      fontSize: 12.2,
+                                      fontWeight: FontWeight.w900,
+                                      color: bytes > 0
+                                          ? cat.color
+                                          : Colors.white.withAlpha(150),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  SizedBox(
+                                    width: 26,
+                                    height: 26,
+                                    child: Checkbox(
+                                      value: checked,
+                                      activeColor: const Color(0xFF34F29B),
+                                      checkColor: const Color(0xFF06231A),
+                                      side: BorderSide(
+                                        color: Colors.white.withAlpha(165),
+                                        width: 1.5,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      onChanged: _isCleaningSafeJunk
+                                          ? null
+                                          : (_) {
+                                              setState(() {
+                                                if (checked) {
+                                                  _selectedSafeJunkCats.remove(cat.key);
+                                                } else {
+                                                  _selectedSafeJunkCats.add(cat.key);
+                                                }
+                                              });
+                                            },
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }
@@ -15785,137 +15918,200 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
               children: [
-                // Главная карточка очистки — дизайнерский бордово-гранатовый градиент
+                // Верхняя карточка «Сканирование памяти» — глубокий гранатово-бордовый глянец с диагональным бликом
                 Container(
-                  padding: const EdgeInsets.all(18),
                   decoration: BoxDecoration(
-                    gradient: LinearGradient(
+                    borderRadius: BorderRadius.circular(24),
+                    gradient: const LinearGradient(
                       begin: Alignment.topLeft,
                       end: Alignment.bottomRight,
-                      colors: _cleanupCandidates.isNotEmpty
-                          ? const [Color(0xFF5A1124), Color(0xFF8C1C38), Color(0xFFB32849)]
-                          : const [Color(0xFF4A1525), Color(0xFF742038)],
+                      colors: [
+                        Color(0xFF711432),
+                        Color(0xFF4F0C22),
+                        Color(0xFF330716),
+                      ],
+                      stops: [0.0, 0.55, 1.0],
                     ),
-                    borderRadius: BorderRadius.circular(24),
                     border: Border.all(
-                      color: const Color(0xFFFB7185).withAlpha(75),
-                      width: 1.0,
+                      color: const Color(0xFFFF7AA2).withAlpha(108),
+                      width: 1.15,
                     ),
                     boxShadow: [
                       BoxShadow(
-                        color: const Color(0xFF881337).withAlpha(85),
-                        blurRadius: 18,
-                        offset: const Offset(0, 7),
+                        color: const Color(0xFF560A24).withAlpha(isDark ? 150 : 95),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
                       ),
                     ],
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(23),
+                    child: CustomPaint(
+                      painter: const _DiagonalSheenPainter(
+                        sheenColor: Color(0xFFB52B56),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               children: [
-                                const Text(
-                                  'Интеллектуальная очистка',
-                                  style: TextStyle(
-                                    color: Color(0xFFFECDD3),
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.2,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'Сканирование памяти',
+                                        style: TextStyle(
+                                          color: Color(0xFFF6DCE4),
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.1,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Text(
+                                        _isScanning
+                                            ? 'Сканируем...'
+                                            : _cleanupCandidates.isNotEmpty
+                                                ? formatBytes(totalAvailable)
+                                                : 'Память чиста!',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 28,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: -0.4,
+                                          height: 1.05,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  _isScanning
-                                      ? 'Сканируем...'
-                                      : _cleanupCandidates.isNotEmpty
-                                          ? formatBytes(totalAvailable)
-                                          : 'Память чиста!',
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w900,
+                                const SizedBox(width: 10),
+                                Container(
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(999),
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        const Color(0xFF8B5867).withAlpha(155),
+                                        const Color(0xFF4B212F).withAlpha(195),
+                                      ],
+                                    ),
+                                    border: Border.all(
+                                      color: Colors.white.withAlpha(175),
+                                      width: 1.2,
+                                    ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withAlpha(65),
+                                        blurRadius: 12,
+                                        offset: const Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: _isScanning
+                                          ? null
+                                          : () async {
+                                              await _scanAllVolumes(showFeedback: true);
+                                              await _scanSafeMemoryJunk();
+                                            },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 18,
+                                          vertical: 11,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            _isScanning
+                                                ? const SizedBox(
+                                                    width: 16,
+                                                    height: 16,
+                                                    child: CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                      color: Colors.white,
+                                                    ),
+                                                  )
+                                                : const Icon(
+                                                    Icons.refresh_rounded,
+                                                    color: Colors.white,
+                                                    size: 18,
+                                                  ),
+                                            const SizedBox(width: 8),
+                                            Text(
+                                              _isScanning ? 'Поиск...' : 'Сканировать',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 14.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                          FilledButton.tonalIcon(
-                            onPressed: _isScanning
-                                ? null
-                                : () async {
-                                    await _scanAllVolumes(showFeedback: true);
-                                    await _scanSafeMemoryJunk();
-                                  },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: Colors.white.withAlpha(46),
-                              disabledBackgroundColor: Colors.white.withAlpha(28),
-                              foregroundColor: Colors.white,
-                              disabledForegroundColor: Colors.white70,
-                            ),
-                            icon: _isScanning
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: Colors.white,
+                            if (_isScanning ||
+                                _cleanupCandidates.isEmpty ||
+                                _cleanupWhitelist.isNotEmpty ||
+                                _visualIndexing) ...[
+                              const SizedBox(height: 10),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      _isScanning
+                                          ? 'Проверено объектов: $_scannedEntriesCount...'
+                                          : _visualIndexing
+                                              ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
+                                              : _cleanupCandidates.isEmpty
+                                                  ? (_totalFreedBytesSession > 0
+                                                      ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
+                                                      : 'Давно неиспользуемых и временных файлов не найдено.')
+                                                  : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
+                                      style: TextStyle(
+                                        color: Colors.white.withAlpha(225),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
                                     ),
-                                  )
-                                : const Icon(Icons.refresh_rounded, size: 18),
-                            label: Text(_isScanning ? 'Поиск...' : 'Сканировать'),
-                          ),
-                        ],
-                      ),
-                      if (_isScanning ||
-                          _cleanupCandidates.isEmpty ||
-                          _cleanupWhitelist.isNotEmpty ||
-                          _visualIndexing) ...[
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                _isScanning
-                                    ? 'Проверено объектов: $_scannedEntriesCount...'
-                                    : _visualIndexing
-                                        ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
-                                        : _cleanupCandidates.isEmpty
-                                            ? (_totalFreedBytesSession > 0
-                                                ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
-                                                : 'Давно неиспользуемых и временных файлов не найдено.')
-                                            : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
-                                style: TextStyle(
-                                  color: Colors.white.withAlpha(235),
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            if (_cleanupWhitelist.isNotEmpty)
-                              TextButton(
-                                onPressed: _clearCleanupWhitelist,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: const Color(0xFFFECDD3),
-                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                  minimumSize: const Size(0, 26),
-                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text(
-                                  'Сбросить нужные',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
                                   ),
-                                ),
+                                  if (_cleanupWhitelist.isNotEmpty)
+                                    TextButton(
+                                      onPressed: _clearCleanupWhitelist,
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: const Color(0xFFFECDD3),
+                                        padding:
+                                            const EdgeInsets.symmetric(horizontal: 8),
+                                        minimumSize: const Size(0, 26),
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                      ),
+                                      child: const Text(
+                                        'Сбросить нужные',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
+                            ],
                           ],
                         ),
-                      ],
-                    ],
+                      ),
+                    ),
                   ),
                 ),
 
