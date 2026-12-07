@@ -17621,67 +17621,167 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
           const SizedBox(height: 12),
         ],
+        // Карточка «Корзина» — насыщенный ало-красный глянец с диагональным бликом в стиле «Сканирование памяти»
         Container(
-          padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF475569), Color(0xFF1E293B)],
-            ),
             borderRadius: BorderRadius.circular(24),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Корзина',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          sortedTrash.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 24,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                        if (sortedTrash.isNotEmpty) ...[
-                          const SizedBox(height: 3),
-                          Text(
-                            'Нажмите на файл для просмотра или прослушивания',
-                            style: TextStyle(
-                              color: Colors.white.withAlpha(185),
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (sortedTrash.isNotEmpty)
-                    FilledButton.tonalIcon(
-                      onPressed: _emptyTrash,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFE11D48),
-                        foregroundColor: Colors.white,
-                      ),
-                      icon: const Icon(Icons.delete_forever_rounded, size: 18),
-                      label: const Text('Очистить'),
-                    ),
-                ],
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color(0xFFB91C1C),
+                Color(0xFF88111D),
+                Color(0xFF4A0810),
+              ],
+              stops: [0.0, 0.52, 1.0],
+            ),
+            border: Border.all(
+              color: const Color(0xFFFCA5A5).withAlpha(118),
+              width: 1.15,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF991B1B).withAlpha(isDark ? 150 : 95),
+                blurRadius: 20,
+                offset: const Offset(0, 8),
               ),
             ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(23),
+            child: CustomPaint(
+              painter: const _DiagonalSheenPainter(
+                sheenColor: Color(0xFFEF4444),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEF4444).withAlpha(78),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: const Color(0xFFFECACA).withAlpha(145),
+                                    width: 1,
+                                  ),
+                                ),
+                                child: const Icon(
+                                  Icons.delete_rounded,
+                                  size: 15,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Корзина',
+                                style: TextStyle(
+                                  color: Color(0xFFFEE2E2),
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            sortedTrash.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 27,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.4,
+                              height: 1.05,
+                            ),
+                          ),
+                          if (sortedTrash.isNotEmpty) ...[
+                            const SizedBox(height: 5),
+                            Text(
+                              'Нажмите на файл для просмотра или прослушивания',
+                              style: TextStyle(
+                                color: const Color(0xFFFEE2E2).withAlpha(205),
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (sortedTrash.isNotEmpty) ...[
+                      const SizedBox(width: 10),
+                      Container(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(999),
+                          gradient: const LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Color(0xFFEF4444),
+                              Color(0xFFDC2626),
+                              Color(0xFFB91C1C),
+                            ],
+                          ),
+                          border: Border.all(
+                            color: const Color(0xFFFECACA).withAlpha(195),
+                            width: 1.2,
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(0xFF7F1D1D).withAlpha(145),
+                              blurRadius: 12,
+                              offset: const Offset(0, 4),
+                            ),
+                          ],
+                        ),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: _emptyTrash,
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 11,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.delete_forever_rounded,
+                                    size: 18,
+                                    color: Colors.white,
+                                  ),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Очистить',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -17737,7 +17837,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
             child: Column(
               children: [
-                Icon(Icons.restore_from_trash_rounded, size: 52, color: Colors.grey.shade400),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEF4444).withAlpha(isDark ? 36 : 24),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xFFEF4444).withAlpha(85),
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.restore_from_trash_rounded,
+                    size: 40,
+                    color: Color(0xFFEF4444),
+                  ),
+                ),
                 const SizedBox(height: 10),
                 const Text(
                   'Удалённых файлов нет',
