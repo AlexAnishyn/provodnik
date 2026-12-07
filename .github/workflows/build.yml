@@ -21,6 +21,42 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Кэш ключа подписи APK (для обновления поверх без сброса настроек)
+        uses: actions/cache@v4
+        with:
+          path: .signing
+          key: provodnik-release-keystore-v1
+
+      - name: Подготовка постоянной подписи APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          mkdir -p .signing
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > .signing/provodnik-release.jks
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-provodnik}"
+            KEY_PASS="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=provodnik-release.jks\n' \
+              "$ANDROID_KEYSTORE_PASSWORD" "$KEY_PASS" "$KEY_ALIAS" > .signing/key.properties
+            echo "Использован пользовательский ключ подписи из GitHub Secrets."
+          elif [ ! -f .signing/provodnik-release.jks ] || [ ! -f .signing/key.properties ]; then
+            PASS=$(openssl rand -hex 16)
+            keytool -genkeypair -v \
+              -keystore .signing/provodnik-release.jks \
+              -alias provodnik \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=Provodnik, OU=Mobile, O=Provodnik, L=Moscow, C=RU"
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=provodnik\nstoreFile=provodnik-release.jks\n' \
+              "$PASS" "$PASS" > .signing/key.properties
+            echo "Создан постоянный ключ подписи (сохранён в кэш GitHub Actions)."
+          else
+            echo "Восстановлен постоянный ключ подписи из кэша — APK обновится поверх без сброса настроек."
+          fi
+
       - name: Установка Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -159,12 +195,51 @@ jobs:
           manifest = manifest.replace("</application>", provider, 1)
           manifest_path.write_text(manifest, encoding="utf-8")
 
-          # 4. Оптимизируем сборку для быстрой установки APK (useLegacyPackaging = false —
-          #    Android не распаковывает нативные библиотеки при установке, + сборка без R8-сбоев)
+          # 4. Подключаем постоянный релизный ключ подписи (чтобы APK всегда обновлялся поверх
+          #    установленного без сброса настроек) и оптимизируем сборку Gradle
+          signing_jks = Path(".signing/provodnik-release.jks")
+          signing_props = Path(".signing/key.properties")
+          has_release_signing = signing_jks.is_file() and signing_props.is_file()
+          if has_release_signing:
+              shutil.copy2(signing_jks, Path("app/android/app/provodnik-release.jks"))
+              shutil.copy2(signing_props, Path("app/android/key.properties"))
+
           gradle_kts = Path("app/android/app/build.gradle.kts")
           gradle_groovy = Path("app/android/app/build.gradle")
           if gradle_kts.exists():
               g = gradle_kts.read_text(encoding="utf-8")
+              if has_release_signing:
+                  if "import java.util.Properties" not in g:
+                      g = "import java.util.Properties\nimport java.io.FileInputStream\n\n" + g
+                  if 'create("release")' not in g:
+                      signing_block_kts = (
+                          '\n    signingConfigs {\n'
+                          '        create("release") {\n'
+                          '            val propsFile = rootProject.file("key.properties")\n'
+                          '            if (propsFile.exists()) {\n'
+                          '                val props = Properties()\n'
+                          '                FileInputStream(propsFile).use { props.load(it) }\n'
+                          '                keyAlias = props.getProperty("keyAlias")\n'
+                          '                keyPassword = props.getProperty("keyPassword")\n'
+                          '                storeFile = file(props.getProperty("storeFile"))\n'
+                          '                storePassword = props.getProperty("storePassword")\n'
+                          '            }\n'
+                          '        }\n'
+                          '    }'
+                      )
+                      g = re.sub(r'(android\s*\{)', r'\1' + signing_block_kts, g, count=1)
+                  g = re.sub(
+                      r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                      'signingConfig = signingConfigs.getByName("release")',
+                      g,
+                  )
+                  if 'signingConfigs.getByName("release")' not in g:
+                      g, _ = re.subn(
+                          r'(buildTypes\s*\{[\s\S]*?(?:release|getByName\("release"\))\s*\{)',
+                          r'\1\n            signingConfig = signingConfigs.getByName("release")',
+                          g,
+                          count=1,
+                      )
               g = re.sub(r'isMinifyEnabled\s*=\s*true', 'isMinifyEnabled = false', g)
               g = re.sub(r'isShrinkResources\s*=\s*true', 'isShrinkResources = false', g)
               if "isMinifyEnabled" not in g:
@@ -204,6 +279,44 @@ jobs:
               gradle_kts.write_text(g, encoding="utf-8")
           elif gradle_groovy.exists():
               g = gradle_groovy.read_text(encoding="utf-8")
+              if has_release_signing:
+                  if "provodnikKeystoreProps" not in g:
+                      groovy_props_header = (
+                          "def provodnikKeystoreProps = new Properties()\n"
+                          "def provodnikKeystoreFile = rootProject.file('key.properties')\n"
+                          "if (provodnikKeystoreFile.exists()) {\n"
+                          "    provodnikKeystoreFile.withReader('UTF-8') { reader ->\n"
+                          "        provodnikKeystoreProps.load(reader)\n"
+                          "    }\n"
+                          "}\n\n"
+                      )
+                      g = re.sub(r'(android\s*\{)', groovy_props_header + r'\1', g, count=1)
+                  if "provodnikKeystoreProps['keyAlias']" not in g:
+                      signing_block_groovy = (
+                          "\n    signingConfigs {\n"
+                          "        release {\n"
+                          "            if (provodnikKeystoreFile.exists()) {\n"
+                          "                keyAlias provodnikKeystoreProps['keyAlias']\n"
+                          "                keyPassword provodnikKeystoreProps['keyPassword']\n"
+                          "                storeFile file(provodnikKeystoreProps['storeFile'])\n"
+                          "                storePassword provodnikKeystoreProps['storePassword']\n"
+                          "            }\n"
+                          "        }\n"
+                          "    }"
+                      )
+                      g = re.sub(r'(android\s*\{)', r'\1' + signing_block_groovy, g, count=1)
+                  g = re.sub(
+                      r'signingConfig\s*=?\s*signingConfigs\.debug',
+                      'signingConfig signingConfigs.release',
+                      g,
+                  )
+                  if "signingConfigs.release" not in g:
+                      g, _ = re.subn(
+                          r'(buildTypes\s*\{[\s\S]*?release\s*\{)',
+                          r'\1\n            signingConfig signingConfigs.release',
+                          g,
+                          count=1,
+                      )
               g = re.sub(r'minifyEnabled\s+true', 'minifyEnabled false', g)
               g = re.sub(r'shrinkResources\s+true', 'shrinkResources false', g)
               if "minifyEnabled" not in g:
@@ -563,7 +676,38 @@ jobs:
                               }
 
                               "getConfigDir" -> {
-                                  result.success(filesDir.absolutePath)
+                                  val hasExt = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                      Environment.isExternalStorageManager()
+                                  } else {
+                                      ContextCompat.checkSelfPermission(
+                                          this,
+                                          Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                      ) == PackageManager.PERMISSION_GRANTED
+                                  }
+                                  var chosenDir = filesDir.absolutePath
+                                  if (hasExt) {
+                                      try {
+                                          val extRoot = Environment.getExternalStorageDirectory()
+                                          val extCfg = File(extRoot, ".ProvodnikConfig")
+                                          if (!extCfg.exists()) extCfg.mkdirs()
+                                          if (extCfg.exists() && extCfg.isDirectory && extCfg.canWrite()) {
+                                              val nomedia = File(extCfg, ".nomedia")
+                                              if (!nomedia.exists()) {
+                                                  try { nomedia.createNewFile() } catch (_: Exception) {}
+                                              }
+                                              filesDir.listFiles()?.forEach { f ->
+                                                  if (f.isFile && f.name.endsWith(".json")) {
+                                                      val dst = File(extCfg, f.name)
+                                                      if (!dst.exists()) {
+                                                          try { f.copyTo(dst, overwrite = false) } catch (_: Exception) {}
+                                                      }
+                                                  }
+                                              }
+                                              chosenDir = extCfg.absolutePath
+                                          }
+                                      } catch (_: Exception) {}
+                                  }
+                                  result.success(chosenDir)
                               }
 
                               "notifyMediaScanner" -> {
@@ -1270,10 +1414,46 @@ jobs:
                       }
                       if (mlImageLabeler == null) {
                           val labelOpts = ImageLabelerOptions.Builder()
-                              .setConfidenceThreshold(0.52f)
+                              .setConfidenceThreshold(0.36f)
                               .build()
                           mlImageLabeler = ImageLabeling.getClient(labelOpts)
                       }
+                  }
+
+                  private fun extractSceneTagsFromBitmap(bmp: Bitmap): List<String> {
+                      val tags = ArrayList<String>(3)
+                      try {
+                          val w = bmp.width
+                          val h = bmp.height
+                          if (w > 0 && h > 0) {
+                              if (h > (w * 1.18f)) tags.add("portrait_orient")
+                              else if (w > (h * 1.18f)) tags.add("landscape_orient")
+                              val stepX = (w / 10).coerceAtLeast(1)
+                              val stepY = (h / 10).coerceAtLeast(1)
+                              var lumaSum = 0.0
+                              var count = 0
+                              var y = stepY / 2
+                              while (y < h) {
+                                  var x = stepX / 2
+                                  while (x < w) {
+                                      val px = bmp.getPixel(x, y)
+                                      val r = Color.red(px)
+                                      val g = Color.green(px)
+                                      val b = Color.blue(px)
+                                      lumaSum += (0.299 * r + 0.587 * g + 0.114 * b)
+                                      count++
+                                      x += stepX
+                                  }
+                                  y += stepY
+                              }
+                              if (count > 0) {
+                                  val avg = lumaSum / count.toDouble()
+                                  if (avg < 56.0) tags.add("dark")
+                                  else if (avg > 202.0) tags.add("bright")
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return tags
                   }
 
                   private fun decodeScaledBitmapForVision(path: String, maxEdge: Int = 640): Bitmap? {
@@ -1311,7 +1491,7 @@ jobs:
                               if (visionGeneration.get() != startGen) return@Callable Unit
                               var bmp: Bitmap? = null
                               try {
-                                  bmp = decodeScaledBitmapForVision(path, 256) ?: return@Callable Unit
+                                  bmp = decodeScaledBitmapForVision(path, 320) ?: return@Callable Unit
                                   if (visionGeneration.get() != startGen) return@Callable Unit
                                   val image = InputImage.fromBitmap(bmp, 0)
                                   val faceTask = detector.process(image)
@@ -1321,18 +1501,20 @@ jobs:
                                   } catch (_: Throwable) {
                                       0
                                   }
-                                  val labels = try {
+                                  val rawLabels = try {
                                       Tasks.await(labelTask, 4, TimeUnit.SECONDS)
                                           .sortedByDescending { it.confidence }
-                                          .take(8)
+                                          .take(14)
                                           .map { it.text }
                                   } catch (_: Throwable) {
                                       emptyList<String>()
                                   }
+                                  val merged = LinkedHashSet<String>(rawLabels)
+                                  merged.addAll(extractSceneTagsFromBitmap(bmp))
                                   if (visionGeneration.get() == startGen) {
                                       out[path] = mapOf(
                                           "faces" to faces,
-                                          "labels" to labels
+                                          "labels" to merged.toList()
                                       )
                                   }
                               } catch (_: Throwable) {
@@ -1366,8 +1548,6 @@ jobs:
                           Callable {
                               if (visionGeneration.get() != startGen) return@Callable Unit
                               val retriever = MediaMetadataRetriever()
-                              var frame: Bitmap? = null
-                              var scaled: Bitmap? = null
                               try {
                                   try {
                                       retriever.setDataSource(path)
@@ -1378,63 +1558,95 @@ jobs:
                                   }
                                   if (visionGeneration.get() != startGen) return@Callable Unit
                                   val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                                  val targetUs = if (durMs > 1500L) (durMs * 250L) else 0L
-                                  frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                                      retriever.getScaledFrameAtTime(
-                                          targetUs,
-                                          MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                          256,
-                                          256
-                                      ) ?: retriever.getScaledFrameAtTime(
-                                          0L,
-                                          MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                          256,
-                                          256
-                                      )
+                                  val sampleTimesUs = if (durMs > 2500L) {
+                                      listOf(durMs * 150L, durMs * 500L, durMs * 820L)
                                   } else {
-                                      retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                          ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                      listOf(0L)
                                   }
-                                  val rawFrame = frame
-                                  if (rawFrame == null || visionGeneration.get() != startGen) return@Callable Unit
-                                  val maxSide = maxOf(rawFrame.width, rawFrame.height)
-                                  val readyBmp = if (maxSide > 256) {
-                                      val ratio = 256f / maxSide.toFloat()
-                                      Bitmap.createScaledBitmap(
-                                          rawFrame,
-                                          (rawFrame.width * ratio).toInt().coerceAtLeast(1),
-                                          (rawFrame.height * ratio).toInt().coerceAtLeast(1),
-                                          true
+                                  var maxFaces = 0
+                                  val labelScores = HashMap<String, Float>()
+                                  val sceneTags = LinkedHashSet<String>()
+                                  var decodedAny = false
+                                  for (targetUs in sampleTimesUs) {
+                                      if (visionGeneration.get() != startGen) break
+                                      var frame: Bitmap? = null
+                                      var scaled: Bitmap? = null
+                                      try {
+                                          frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                              retriever.getScaledFrameAtTime(
+                                                  targetUs,
+                                                  MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                                  320,
+                                                  320
+                                              ) ?: retriever.getScaledFrameAtTime(
+                                                  0L,
+                                                  MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                                  320,
+                                                  320
+                                              )
+                                          } else {
+                                              retriever.getFrameAtTime(targetUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                                  ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                          }
+                                          val rawFrame = frame ?: continue
+                                          if (visionGeneration.get() != startGen) break
+                                          val maxSide = maxOf(rawFrame.width, rawFrame.height)
+                                          val readyBmp = if (maxSide > 320) {
+                                              val ratio = 320f / maxSide.toFloat()
+                                              Bitmap.createScaledBitmap(
+                                                  rawFrame,
+                                                  (rawFrame.width * ratio).toInt().coerceAtLeast(1),
+                                                  (rawFrame.height * ratio).toInt().coerceAtLeast(1),
+                                                  true
+                                              )
+                                          } else {
+                                              rawFrame
+                                          }
+                                          scaled = readyBmp
+                                          if (!decodedAny) {
+                                              sceneTags.addAll(extractSceneTagsFromBitmap(readyBmp))
+                                              decodedAny = true
+                                          }
+                                          val img = InputImage.fromBitmap(readyBmp, 0)
+                                          val faceTask = detector.process(img)
+                                          val labelTask = labeler.process(img)
+                                          val fCount = try {
+                                              Tasks.await(faceTask, 4, TimeUnit.SECONDS).size
+                                          } catch (_: Throwable) { 0 }
+                                          if (fCount > maxFaces) maxFaces = fCount
+                                          try {
+                                              val frameLabels = Tasks.await(labelTask, 4, TimeUnit.SECONDS)
+                                              for (lbl in frameLabels) {
+                                                  val prev = labelScores[lbl.text] ?: 0f
+                                                  if (lbl.confidence > prev) {
+                                                      labelScores[lbl.text] = lbl.confidence
+                                                  }
+                                              }
+                                          } catch (_: Throwable) {}
+                                      } catch (_: Throwable) {
+                                      } finally {
+                                          if (scaled != null && scaled !== frame) {
+                                              try { scaled.recycle() } catch (_: Exception) {}
+                                          }
+                                          try { frame?.recycle() } catch (_: Exception) {}
+                                      }
+                                  }
+                                  if (decodedAny && visionGeneration.get() == startGen) {
+                                      val topLabels = LinkedHashSet<String>(
+                                          labelScores.entries
+                                              .sortedByDescending { it.value }
+                                              .take(14)
+                                              .map { it.key }
                                       )
-                                  } else {
-                                      rawFrame
-                                  }
-                                  scaled = readyBmp
-                                  val img = InputImage.fromBitmap(readyBmp, 0)
-                                  val faceTask = detector.process(img)
-                                  val labelTask = labeler.process(img)
-                                  val fCount = try {
-                                      Tasks.await(faceTask, 4, TimeUnit.SECONDS).size
-                                  } catch (_: Throwable) { 0 }
-                                  val topLabels = try {
-                                      Tasks.await(labelTask, 4, TimeUnit.SECONDS)
-                                          .sortedByDescending { it.confidence }
-                                          .take(8)
-                                          .map { it.text }
-                                  } catch (_: Throwable) { emptyList<String>() }
-                                  if (visionGeneration.get() == startGen) {
+                                      topLabels.addAll(sceneTags)
                                       out[path] = mapOf(
-                                          "faces" to fCount,
-                                          "labels" to topLabels,
+                                          "faces" to maxFaces,
+                                          "labels" to topLabels.toList(),
                                           "durationMs" to durMs
                                       )
                                   }
                               } catch (_: Throwable) {
                               } finally {
-                                  if (scaled != null && scaled !== frame) {
-                                      try { scaled.recycle() } catch (_: Exception) {}
-                                  }
-                                  try { frame?.recycle() } catch (_: Exception) {}
                                   try { retriever.release() } catch (_: Exception) {}
                               }
                               Unit
@@ -1444,7 +1656,7 @@ jobs:
                           val futures = visionWorkerPool.invokeAll(tasks)
                           for (f in futures) {
                               if (visionGeneration.get() != startGen) break
-                              try { f.get(6, TimeUnit.SECONDS) } catch (_: Throwable) {}
+                              try { f.get(8, TimeUnit.SECONDS) } catch (_: Throwable) {}
                           }
                       } catch (_: Throwable) {}
                       return HashMap(out)
@@ -4668,7 +4880,7 @@ jobs:
         run: |
           flutter pub get
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
-          flutter build apk --release --split-per-abi
+          flutter build apk --release --split-per-abi --build-name=1.8.${{ github.run_number }} --build-number=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../Provodnik.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../Provodnik-32bit.apk
 
@@ -4685,9 +4897,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.7.${{ github.run_number }}"
-          TITLE="Проводник v1.7.${{ github.run_number }}"
-          NOTES="Готовый установочный файл **Provodnik.apk** v1.7 (компактный arm64 + Provodnik-32bit.apk): офлайн-режим «Точка доступа» для обмена с ПК и телефонами без интернета и серверов; мгновенное удаление навсегда и перенос в Корзину без 10-секундных зависаний; системная интеграция «Открыть с помощью» и «Поделиться в Проводник»; автообновление файлов; наглядный прогресс распаковки ZIP; просмотр PDF/DOC/DOCX/RTF/ODT; точное сохранение формата при Wi-Fi обмене; увеличенные шрифты без увеличения фреймов; контрастное чередование цветов папок и оттенки зелёного для аудио; поиск по трекам, видео и исполнителям."
+          TAG="v1.8.${{ github.run_number }}"
+          TITLE="Проводник v1.8.${{ github.run_number }}"
+          NOTES="Готовый установочный файл **Provodnik.apk** v1.8 (arm64 + Provodnik-32bit.apk): постоянная подпись релизов и сохранение настроек в .ProvodnikConfig для обновлений поверх без потери данных; сочный логотип без рамки; название и переименование прямо внутри просмотра PDF/документов/таблиц/презентаций; очищенное меню ⋮ без дублей; удаление листов Excel по долгому нажатию; усиленный умный поиск по фото (сцены, 14 тегов), 3-кадровому анализу видео, датам и размерам; сортировка Хронологии по дате и размеру; передача по Интернету строго по коду + поиск и фильтры при выборе файлов; безопасная «Умная очистка памяти» по 4 категориям."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Provodnik.apk Provodnik-32bit.apk --clobber
           else
