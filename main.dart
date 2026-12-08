@@ -7537,6 +7537,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final extractedItem = ExplorerItem(
       path: extractedPath,
       name: extractedName,
+      parentPath: File(extractedPath).parent.path,
       sizeBytes: extractedSize,
       isDirectory: false,
       modified: archiveItem.modified,
@@ -20931,7 +20932,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   bool _dirty = false;
   bool _saving = false;
   bool _mono = false;
-  double _fontSize = 14.5;
+  final double _fontSize = 14.5;
   final TransformationController _pageZoomCtrl = TransformationController();
   double _pageScale = 1.0;
   String? _error;
