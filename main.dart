@@ -3924,12 +3924,14 @@ class _OptimizationTachometerPainter extends CustomPainter {
   final double percent;
   final int segments;
   final bool isScanning;
+  final bool isCleaning;
   final double scanPhase; // 0.0..1.0 плавное вращение (60 FPS)
 
   const _OptimizationTachometerPainter({
     required this.percent,
     this.segments = 48,
     this.isScanning = false,
+    this.isCleaning = false,
     this.scanPhase = 0.0,
   });
 
@@ -3937,17 +3939,23 @@ class _OptimizationTachometerPainter extends CustomPainter {
   static const Color kScanningYellow = Color(0xFFE0B84C);
   static const Color kScanningYellowBright = Color(0xFFF0D57A);
 
+  /// Непрерывный плавный градиент без скачков:
+  /// Красный (0..35%) -> Тёплый кораллово-янтарный -> Мягкий жёлтый (62%) -> Изумрудно-зелёный (92..100%)
   static Color colorForPercent(double p) {
     final clamped = p.clamp(0.0, 100.0);
-    if (clamped >= 85.0) {
+    if (clamped >= 92.0) {
       return const Color(0xFF34F29B);
     }
-    if (clamped >= 50.0) {
-      final t = ((clamped - 50.0) / 35.0).clamp(0.0, 1.0);
-      return Color.lerp(const Color(0xFFD9AE48), const Color(0xFF34F29B), t * 0.22)!;
+    if (clamped >= 62.0) {
+      final t = ((clamped - 62.0) / 30.0).clamp(0.0, 1.0);
+      return Color.lerp(const Color(0xFFD9AE48), const Color(0xFF34F29B), t)!;
     }
-    final t = (clamped / 50.0).clamp(0.0, 1.0);
-    return Color.lerp(const Color(0xFFFF4D6D), const Color(0xFFFF8C42), t * 0.45)!;
+    if (clamped >= 35.0) {
+      final t = ((clamped - 35.0) / 27.0).clamp(0.0, 1.0);
+      return Color.lerp(const Color(0xFFF26457), const Color(0xFFD9AE48), t)!;
+    }
+    final t = (clamped / 35.0).clamp(0.0, 1.0);
+    return Color.lerp(const Color(0xFFFF4D6D), const Color(0xFFF26457), t)!;
   }
 
   @override
@@ -4153,12 +4161,55 @@ class _OptimizationTachometerPainter extends CustomPainter {
         } else {
           canvas.drawLine(p1, p2, inactivePaint);
         }
+      } else if (i < activeFloat) {
+        final double fracFill = (activeFloat - i).clamp(0.0, 1.0);
+        final double distFromHead = (activeFloat - i).clamp(0.0, 8.0);
+        final bool isWaveCrest = isCleaning && distFromHead < 6.0;
+        final double crest = isWaveCrest ? (1.0 - distFromHead / 6.0) : 0.0;
+        final Color segColor = isWaveCrest
+            ? Color.lerp(activeColor, Colors.white, crest * 0.44)!
+            : activeColor;
+
+        if (isQuarter) {
+          canvas.drawLine(p1, p2, majorTickGlowPaint);
+          canvas.drawLine(
+            p1,
+            p2,
+            isCleaning
+                ? (Paint()
+                  ..color = Color.lerp(Colors.white, segColor, 0.35)!
+                  ..strokeWidth = 3.2
+                  ..strokeCap = StrokeCap.round
+                  ..style = PaintingStyle.stroke)
+                : majorTickPaint,
+          );
+        } else if (fracFill >= 0.99 && !isWaveCrest) {
+          canvas.drawLine(p1, p2, glowPaint);
+          canvas.drawLine(p1, p2, activePaint);
+        } else {
+          // Плавное загорание текущего деления + мягкая световая волна при подъёме до 100%
+          canvas.drawLine(
+            p1,
+            p2,
+            Paint()
+              ..color = segColor.withAlpha(((66 + crest * 64) * fracFill).round().clamp(16, 145))
+              ..strokeWidth = 5.4 + crest * 1.4
+              ..strokeCap = StrokeCap.round
+              ..style = PaintingStyle.stroke,
+          );
+          canvas.drawLine(
+            p1,
+            p2,
+            Paint()
+              ..color = segColor.withAlpha((fracFill * 255).round().clamp(36, 255))
+              ..strokeWidth = 2.85 + crest * 0.85
+              ..strokeCap = StrokeCap.round
+              ..style = PaintingStyle.stroke,
+          );
+        }
       } else if (isQuarter) {
         canvas.drawLine(p1, p2, majorTickGlowPaint);
         canvas.drawLine(p1, p2, majorTickPaint);
-      } else if (i < activeCount) {
-        canvas.drawLine(p1, p2, glowPaint);
-        canvas.drawLine(p1, p2, activePaint);
       } else {
         canvas.drawLine(p1, p2, inactivePaint);
       }
@@ -4174,17 +4225,17 @@ class _OptimizationTachometerPainter extends CustomPainter {
     );
     canvas.drawCircle(
       tipCenter,
-      6.8,
-      Paint()..color = activeColor.withAlpha(68),
+      isCleaning ? 8.2 : 6.8,
+      Paint()..color = activeColor.withAlpha(isCleaning ? 95 : 68),
     );
     canvas.drawCircle(
       tipCenter,
-      4.4,
-      Paint()..color = activeColor.withAlpha(155),
+      isCleaning ? 5.0 : 4.4,
+      Paint()..color = activeColor.withAlpha(175),
     );
     canvas.drawCircle(
       tipCenter,
-      2.7,
+      isCleaning ? 3.1 : 2.7,
       Paint()..color = Colors.white,
     );
   }
@@ -4194,6 +4245,7 @@ class _OptimizationTachometerPainter extends CustomPainter {
     return (oldDelegate.percent - percent).abs() > 0.05 ||
         oldDelegate.segments != segments ||
         oldDelegate.isScanning != isScanning ||
+        oldDelegate.isCleaning != isCleaning ||
         (isScanning && (oldDelegate.scanPhase - scanPhase).abs() > 0.002);
   }
 }
@@ -16215,7 +16267,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final nowMs = sw.elapsedMilliseconds;
       if (mounted && (nowMs - lastUiMs >= 75 || processed >= filesFirst.length)) {
         lastUiMs = nowMs;
-        final ratio = (processed / totalSteps).clamp(0.06, 0.85);
+        // Во время фактического удаления плавно доходим максимум до 38%, чтобы основная красивая
+        // анимация подъёма делений (красный -> жёлтый -> зелёный) прошла плавно и без рывка
+        final ratio = (processed / totalSteps * 0.36).clamp(0.06, 0.38);
         setState(() {
           _safeCleanDone = processed;
           _safeCleanProgress = ratio;
@@ -16259,7 +16313,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final nowMs = sw.elapsedMilliseconds;
         if (mounted && (nowMs - lastUiMs >= 75 || processed >= totalSteps)) {
           lastUiMs = nowMs;
-          final ratio = (processed / totalSteps).clamp(0.06, 0.90);
+          final ratio = (0.36 + (processed / totalSteps) * 0.14).clamp(0.06, 0.48);
           setState(() {
             _safeCleanDone = processed;
             _safeCleanProgress = ratio;
@@ -16292,14 +16346,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       processed = totalSteps;
     }
 
-    // Короткая плавная доводка тахометра до финальной отметки
-    if (sw.elapsedMilliseconds < 420 && mounted) {
-      setState(() {
-        _safeCleanDone = totalSteps;
-        _safeCleanProgress = 1.0;
-        _safeHealthDisplayScore = targetScore;
-      });
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+    // 4) Плавная красивая анимация подъёма делений тахометра до 100% (красный -> жёлтый -> зелёный)
+    if (mounted) {
+      final double animFromScore = _safeHealthDisplayScore;
+      final double animFromProgress = _safeCleanProgress.clamp(0.06, 0.92);
+      final double scoreDelta = (targetScore - animFromScore).abs();
+      final int animDurationMs = scoreDelta >= 45.0
+          ? 1550
+          : scoreDelta >= 20.0
+              ? 1250
+              : 900;
+      final animSw = Stopwatch()..start();
+      while (mounted) {
+        final double rawT = (animSw.elapsedMilliseconds / animDurationMs).clamp(0.0, 1.0);
+        final double eased = Curves.easeInOutCubic.transform(rawT);
+        final double nextScore = animFromScore + (targetScore - animFromScore) * eased;
+        final double nextProgress = animFromProgress + (1.0 - animFromProgress) * eased;
+        setState(() {
+          _safeCleanDone = (totalSteps * nextProgress).round().clamp(0, totalSteps);
+          _safeCleanProgress = nextProgress;
+          _safeHealthDisplayScore = nextScore;
+        });
+        if (rawT >= 1.0) break;
+        await Future<void>.delayed(const Duration(milliseconds: 22));
+      }
+      if (mounted) {
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+      }
     }
 
     if (!mounted) return;
@@ -16524,9 +16597,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   duration: Duration(
                                     milliseconds: _isScanningSafeJunk
                                         ? 120
-                                        : (_isCleaningSafeJunk ? 240 : 760),
+                                        : (_isCleaningSafeJunk ? 55 : 760),
                                   ),
-                                  curve: Curves.easeOutCubic,
+                                  curve: _isCleaningSafeJunk
+                                      ? Curves.linear
+                                      : Curves.easeOutCubic,
                                   builder: (_, animatedVal, _) {
                                     final dialColor = _isScanningSafeJunk
                                         ? _OptimizationTachometerPainter.kScanningYellow
@@ -16538,6 +16613,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                         percent: animatedVal,
                                         segments: 48,
                                         isScanning: _isScanningSafeJunk,
+                                        isCleaning: _isCleaningSafeJunk,
                                         scanPhase: _safeScanRotationCtrl.value,
                                       ),
                                       child: Center(
@@ -16563,16 +16639,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                             Text(
                                               _isScanningSafeJunk
                                                   ? 'АНАЛИЗ'
-                                                  : animatedVal >= 85
-                                                      ? 'НОРМА'
-                                                      : animatedVal >= 50
-                                                          ? 'СРЕДНЕ'
-                                                          : 'ЗАСОР',
+                                                  : _isCleaningSafeJunk
+                                                      ? 'ОЧИСТКА'
+                                                      : animatedVal >= 85
+                                                          ? 'НОРМА'
+                                                          : animatedVal >= 50
+                                                              ? 'СРЕДНЕ'
+                                                              : 'ЗАСОР',
                                               style: TextStyle(
                                                 color: _isScanningSafeJunk
                                                     ? _OptimizationTachometerPainter
                                                         .kScanningYellowBright
-                                                    : const Color(0xFFD6DEF8),
+                                                    : _isCleaningSafeJunk
+                                                        ? dialColor.withAlpha(235)
+                                                        : const Color(0xFFD6DEF8),
                                                 fontSize: 10.0,
                                                 fontWeight: FontWeight.w800,
                                                 letterSpacing: 1.0,
@@ -16922,7 +17002,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                           gradient: LinearGradient(
                                             colors: [
                                               scoreColor.withAlpha(225),
-                                              const Color(0xFF34F29B),
+                                              _OptimizationTachometerPainter.colorForPercent(
+                                                (displayScore + 14.0).clamp(0.0, 100.0),
+                                              ).withAlpha(240),
                                             ],
                                           ),
                                         ),
