@@ -1444,14 +1444,10 @@ jobs:
                   }
 
                   private fun measureAppProcessMemoryBytes(): Long {
+                      // Измеряем ТОЛЬКО Java/JVM кучу (нативная C++/Dart/GPU куча не освобождается через JVM GC
+                      // и раньше вызывала ложные 768+ МБ и 72%)
                       val rt = Runtime.getRuntime()
-                      val jvmUsed = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
-                      val nativeUsed = try {
-                          Debug.getNativeHeapAllocatedSize().coerceAtLeast(0L)
-                      } catch (_: Throwable) {
-                          0L
-                      }
-                      return jvmUsed + nativeUsed
+                      return (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
                   }
 
                   private fun safeFileLockKey(f: File, apparentLen: Long): String {
@@ -1727,15 +1723,26 @@ jobs:
                                   }
                               }
 
-                              // Измеряем ТОЛЬКО реально освобождаемую оперативную память процесса (без фиктивных процентов ОЗУ ОС)
-                              val currentProcessMem = measureAppProcessMemoryBytes()
+                              // Измеряем ТОЛЬКО реально освобождаемую JVM-память процесса и PDF-буфер (без нативной кучи и фиктивных % ОС)
+                              val currentJvmMem = measureAppProcessMemoryBytes()
                               if (ramBaselineProcessMem <= 0L) {
-                                  ramBaselineProcessMem = currentProcessMem
+                                  ramBaselineProcessMem = currentJvmMem
                               }
-                              val excessProcessMem = (currentProcessMem - ramBaselineProcessMem).coerceAtLeast(0L)
-                              val noiseFloorBytes = 6L * 1024L * 1024L
+                              val recentlyCleaned = lastRamCleanElapsedMs > 0L &&
+                                  (SystemClock.elapsedRealtime() - lastRamCleanElapsedMs) < 90_000L
+                              val excessJvm = if (recentlyCleaned) {
+                                  0L
+                              } else {
+                                  (currentJvmMem - ramBaselineProcessMem).coerceAtLeast(0L)
+                              }
+                              val noiseFloorBytes = 8L * 1024L * 1024L
+                              val maxJvmReclaimBytes = 32L * 1024L * 1024L
                               val pdfBufferBytes = if (cachedPdfRenderer != null) 4L * 1024L * 1024L else 0L
-                              reclaimableRam = (if (excessProcessMem >= noiseFloorBytes) excessProcessMem else 0L) + pdfBufferBytes
+                              reclaimableRam = (if (excessJvm >= noiseFloorBytes) {
+                                  excessJvm.coerceAtMost(maxJvmReclaimBytes)
+                              } else {
+                                  0L
+                              }) + pdfBufferBytes
                           }
                       } catch (_: Throwable) {}
 
@@ -1749,6 +1756,7 @@ jobs:
                           "availRamBytes" to availRam,
                           "usedRamBytes" to usedRam,
                           "reclaimableRamBytes" to reclaimableRam,
+                          "ramModelVersion" to 2,
                           "backgroundProcessCount" to bgCount,
                           "appCacheBytes" to appCacheBytes,
                           "appCacheCount" to appCacheCount,
@@ -1942,6 +1950,7 @@ jobs:
 
                       if (cleanRam && am != null) {
                           try {
+                              val hadPdfBuffer = cachedPdfRenderer != null
                               val procBefore = measureAppProcessMemoryBytes()
                               try {
                                   pdfExecutor.submit { closeCachedPdfOnExecutor() }.get(500, TimeUnit.MILLISECONDS)
@@ -1970,18 +1979,18 @@ jobs:
                               } catch (_: Throwable) {}
                               try { System.runFinalization() } catch (_: Throwable) {}
                               try { Runtime.getRuntime().gc() } catch (_: Throwable) {}
-                              try { Thread.sleep(160) } catch (_: Throwable) {}
+                              try { Thread.sleep(140) } catch (_: Throwable) {}
                               val procAfter = measureAppProcessMemoryBytes()
                               val procDelta = (procBefore - procAfter).coerceAtLeast(0L)
+                              val pdfFreed = if (hadPdfBuffer && cachedPdfRenderer == null) 4L * 1024L * 1024L else 0L
                               val afterMi = ActivityManager.MemoryInfo()
                               am.getMemoryInfo(afterMi)
                               availAfter = afterMi.availMem.coerceAtLeast(0L)
-                              val sysDelta = (availAfter - availBefore).coerceAtLeast(0L)
-                              // Фиксируем фактическую базу процесса после реальной сборки мусора,
+                              // Фиксируем фактическую JVM-базу и окно охлаждения (90с),
                               // чтобы повторный свайп не возвращал фиктивные мегабайты
                               ramBaselineProcessMem = procAfter
                               lastRamCleanElapsedMs = SystemClock.elapsedRealtime()
-                              freedRamBytes = maxOf(procDelta, sysDelta.coerceAtMost(procBefore))
+                              freedRamBytes = procDelta + pdfFreed
                           } catch (_: Throwable) {}
                       }
 
