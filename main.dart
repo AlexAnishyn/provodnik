@@ -4967,6 +4967,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _nativeCookieCacheBytes = 0;
   int _nativeCookieCacheCount = 0;
   final Set<String> _safeLockedFileKeys = {};
+  DateTime? _lastSafeRamCleanAt;
   FileCategory? _downloadsCategoryFilter;
   FileCategory? _cleanupCategoryFilter;
   FileCategory? _dupCategoryFilter;
@@ -16795,12 +16796,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         return;
       }
 
-      final nativeRamReclaimable = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
-      final flutterImageCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
-      final thumbRamBytes = ThumbnailCache.estimatedBytes();
-      final dartRamCacheBytes = flutterImageCacheBytes + thumbRamBytes;
+      final bool hasNewRamModel = (nativeInfo['ramModelVersion'] as num?)?.toInt() == 2;
+      final bool inRamCooldown = _lastSafeRamCleanAt != null &&
+          DateTime.now().difference(_lastSafeRamCleanAt!) < const Duration(seconds: 90);
+      final int rawNativeRam = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
+      final int nativeRamReclaimable = (hasNewRamModel && !inRamCooldown)
+          ? math.min(math.max(0, rawNativeRam), 32 * 1024 * 1024)
+          : 0;
+      final int flutterImageCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+      final int thumbRamBytes = ThumbnailCache.estimatedBytes();
+      final int dartRamCacheBytes = flutterImageCacheBytes + thumbRamBytes;
+      final int dartRamThreshold = inRamCooldown ? 8 * 1024 * 1024 : 4 * 1024 * 1024;
       ramReclaimable =
-          nativeRamReclaimable + (dartRamCacheBytes >= 1024 * 1024 ? dartRamCacheBytes : 0);
+          nativeRamReclaimable + (dartRamCacheBytes >= dartRamThreshold ? dartRamCacheBytes : 0);
       ramTotal = (nativeInfo['totalRamBytes'] as num?)?.toInt() ?? 0;
       ramBgProcs = (nativeInfo['backgroundProcessCount'] as num?)?.toInt() ?? 0;
       nativeCacheBytes = (nativeInfo['appCacheBytes'] as num?)?.toInt() ?? 0;
@@ -17204,6 +17212,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _ramReclaimableBytes = 0;
       _ramBgProcesses = 0;
       _safeJunkBuckets['ram_memory'] = const [];
+      _lastSafeRamCleanAt = DateTime.now();
     }
 
     final realFinalScore = _computeSafeHealthScore();
@@ -17348,16 +17357,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ? 'Можно ускорить'
                         : 'Нужна очистка';
 
+    final int totalStorageJunkBytes = math.max(0, totalFoundBytes - _ramReclaimableBytes);
+
     final statusSub = _isScanningSafeJunk
         ? 'Сканируем кэш приложений, пакетов и ОЗУ...'
         : _isCleaningSafeJunk
             ? 'Обработано $_safeCleanDone из $_safeCleanTotal'
             : !_hasScannedSafeJunk
                 ? 'Нажмите «Очистить» для проверки и ускорения'
-                : totalFoundBytes <= 0
+                : (totalStorageJunkBytes <= 0 && _ramReclaimableBytes <= 0)
                     ? 'Кэш и ОЗУ в порядке • Личные файлы защищены'
-                    : 'Кэш и мусор: ${formatBytes(totalFoundBytes)}'
-                        '${_ramReclaimableBytes > 0 ? ' • ОЗУ: ${formatBytes(_ramReclaimableBytes)}' : ''}';
+                    : (totalStorageJunkBytes > 0 && _ramReclaimableBytes > 0)
+                        ? 'Кэш и мусор: ${formatBytes(totalStorageJunkBytes)} • ОЗУ: ${formatBytes(_ramReclaimableBytes)}'
+                        : totalStorageJunkBytes > 0
+                            ? 'Кэш и мусор: ${formatBytes(totalStorageJunkBytes)}'
+                            : 'Буфер ОЗУ: ${formatBytes(_ramReclaimableBytes)} • Диск чист';
 
     return RepaintBoundary(
       child: Container(
