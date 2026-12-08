@@ -161,6 +161,20 @@ class NativeBridge {
     return {'ok': false, 'error': 'Не удалось распаковать архив'};
   }
 
+  static Future<Map<String, dynamic>> extractArchiveEntry(
+    String path,
+    String entryName,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('extractArchiveEntry', {
+        'path': path,
+        'entryName': entryName,
+      });
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось извлечь файл для предпросмотра'};
+  }
+
   static Future<Map<String, dynamic>> getExtractProgress() async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getExtractProgress');
@@ -1230,13 +1244,44 @@ class TreemapRectItem {
 
 const int kTreemapMinVisualBytes = 1024 * 1024; // 1 МБ
 
+/// Адаптивный отбор плиток для Карты (Treemap):
+/// - Если файлов >= 1 МБ нет, мелкие файлы (< 1 МБ) отображаются плитками.
+/// - Если элементы >= 1 МБ есть, мелкие скрываются ТОЛЬКО когда крупные
+///   реально затмевают их по площади. Иначе мелкие тоже отображаются.
+List<TreemapNode> selectTreemapVisualNodes(
+  List<TreemapNode> allNodes, {
+  int maxTiles = 18,
+}) {
+  final positive = allNodes.where((n) => n.sizeBytes > 0).toList()
+    ..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+  if (positive.isEmpty) return [];
+
+  final large = positive.where((n) => n.sizeBytes >= kTreemapMinVisualBytes).toList();
+  final small = positive.where((n) => n.sizeBytes < kTreemapMinVisualBytes).toList();
+
+  if (large.isEmpty) return positive.take(maxTiles).toList();
+  if (small.isEmpty) return large.take(maxTiles).toList();
+
+  final totalBytes = positive.fold<int>(0, (s, n) => s + n.sizeBytes);
+  final smallTotalBytes = small.fold<int>(0, (s, n) => s + n.sizeBytes);
+  final maxLargeBytes = large.first.sizeBytes;
+  final largestSmallBytes = small.first.sizeBytes;
+  final smallShare = totalBytes > 0 ? smallTotalBytes / totalBytes : 0.0;
+
+  final overshadowed = large.length >= maxTiles ||
+      (smallShare < 0.12 && maxLargeBytes >= largestSmallBytes * 10) ||
+      (maxLargeBytes >= 50 * 1024 * 1024 && smallShare < 0.18);
+
+  return (overshadowed ? large : positive).take(maxTiles).toList();
+}
+
 List<TreemapRectItem> computeSquarifiedTreemap(
   List<TreemapNode> rawNodes,
   double width,
   double height, {
   int? totalReferenceBytes,
 }) {
-  final positive = rawNodes.where((n) => n.sizeBytes >= kTreemapMinVisualBytes).toList()
+  final positive = rawNodes.where((n) => n.sizeBytes > 0).toList()
     ..sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
   if (positive.isEmpty || width <= 0 || height <= 0) return [];
 
@@ -1624,7 +1669,7 @@ FileCategory detectCategory(String fileName, bool isDirectory) {
     'txt', 'rtf', 'csv', 'md', 'epub', 'fb2', 'djvu', 'mobi', 'azw', 'azw3',
     'cbz', 'cbr', 'odt', 'json', 'xml',
   };
-  const archives = {'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz'};
+  const archives = {'zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz', 'jar'};
   const apks = {'apk', 'apks', 'xapk', 'aab'};
   const junk = {'tmp', 'temp', 'log', 'bak', 'old', 'cache', 'dmp', 'part', 'crdownload'};
 
@@ -6172,7 +6217,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           await _openPdfViewer(item);
         } else if (isDocumentReadable(item.extension) || isTextPreviewable(item.extension)) {
           await _openDocumentViewer(item);
-        } else if (item.extension == 'zip') {
+        } else if (item.category == FileCategory.archive) {
           await _showZipInspectorSheet(item);
         } else if (item.category == FileCategory.image) {
           await _openPhotoGallery(item, [item]);
@@ -7467,6 +7512,64 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  Future<void> _previewArchiveEntry(
+    ExplorerItem archiveItem,
+    ZipEntryInfo entry,
+  ) async {
+    if (entry.isDirectory) return;
+    final res = await NativeBridge.extractArchiveEntry(archiveItem.path, entry.name);
+    if (!mounted) return;
+    if (res['ok'] != true) {
+      _showSnack(
+        (res['error'] as String?) ?? 'Не удалось открыть файл из архива',
+        isError: true,
+      );
+      return;
+    }
+    final extractedPath = (res['path'] as String?) ?? '';
+    final extractedName = (res['name'] as String?) ??
+        entry.name.split('/').where((s) => s.isNotEmpty).last;
+    final extractedSize = (res['size'] as num?)?.toInt() ?? entry.size;
+    if (extractedPath.isEmpty) {
+      _showSnack('Не удалось подготовить файл для предпросмотра', isError: true);
+      return;
+    }
+    final extractedItem = ExplorerItem(
+      path: extractedPath,
+      name: extractedName,
+      sizeBytes: extractedSize,
+      isDirectory: false,
+      modified: archiveItem.modified,
+      category: detectCategory(extractedName, false),
+    );
+    final ext = extractedItem.extension.toLowerCase();
+    if (extractedItem.category == FileCategory.image) {
+      await _openPhotoGallery(extractedItem, [extractedItem]);
+      return;
+    }
+    if (extractedItem.category == FileCategory.audio) {
+      await _playAudioItem(extractedItem, playlist: [extractedItem]);
+      return;
+    }
+    if (ext == 'pdf') {
+      await _openPdfViewer(extractedItem);
+      return;
+    }
+    if (isDocumentReadable(ext)) {
+      await _openDocumentViewer(extractedItem);
+      return;
+    }
+    if (extractedItem.category == FileCategory.archive) {
+      await _showZipInspectorSheet(extractedItem, readOnlyPreview: true);
+      return;
+    }
+    if (isTextPreviewable(ext)) {
+      await _openTextEditor(extractedItem);
+      return;
+    }
+    await _showPreviewSheet(extractedItem);
+  }
+
   Future<void> _showZipInspectorSheet(
     ExplorerItem zipItem, {
     bool readOnlyPreview = false,
@@ -7484,7 +7587,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) {
-        return SafeArea(
+        String? openingEntryName;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
                 child: Column(
@@ -7533,17 +7639,41 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    if (fileCount > 0) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.touch_app_rounded,
+                            size: 14,
+                            color: Colors.amber.shade700,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Нажмите на любой файл, чтобы визуально посмотреть его содержимое',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
                     ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxHeight: MediaQuery.of(ctx).size.height * 0.45,
+                        maxHeight: MediaQuery.of(ctx).size.height * 0.48,
                       ),
                       child: entries.isEmpty
                           ? Padding(
                               padding: const EdgeInsets.symmetric(vertical: 28),
                               child: Center(
                                 child: Text(
-                                  'Архив пуст или защищён паролем',
+                                  'Архив пуст, защищён паролем или неподдерживаемого формата',
+                                  textAlign: TextAlign.center,
                                   style: TextStyle(color: Colors.grey.shade500),
                                 ),
                               ),
@@ -7559,34 +7689,95 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     .where((s) => s.isNotEmpty)
                                     .toList();
                                 final entryLeaf = parts.isNotEmpty ? parts.last : e.name;
+                                final entryDir = parts.length > 1
+                                    ? parts.sublist(0, parts.length - 1).join('/')
+                                    : null;
                                 final cat = detectCategory(
                                   entryLeaf,
                                   e.isDirectory,
                                 );
                                 final pal = kPalette[defaultColorKeyForCategory(cat, entryLeaf)]!;
+                                final isOpening = openingEntryName == e.name;
                                 return ListTile(
                                   dense: true,
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                                  leading: Icon(
-                                    e.isDirectory ? Icons.folder_rounded : iconForCategory(cat),
-                                    color: pal.primary,
-                                    size: 22,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                                  leading: Container(
+                                    width: 34,
+                                    height: 34,
+                                    decoration: BoxDecoration(
+                                      color: pal.primary.withAlpha(28),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Icon(
+                                      e.isDirectory ? Icons.folder_rounded : iconForCategory(cat),
+                                      color: pal.primary,
+                                      size: 20,
+                                    ),
                                   ),
                                   title: Text(
-                                    e.name,
+                                    entryLeaf,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                                   ),
-                                  trailing: e.isDirectory
-                                      ? const Text('Папка', style: TextStyle(fontSize: 11))
-                                      : Text(
-                                          formatBytes(e.size),
-                                          style: const TextStyle(
-                                            fontSize: 11.5,
-                                            fontWeight: FontWeight.w700,
+                                  subtitle: entryDir != null
+                                      ? Text(
+                                          entryDir,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey.shade500,
                                           ),
-                                        ),
+                                        )
+                                      : null,
+                                  trailing: e.isDirectory
+                                      ? Text(
+                                          'Папка',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey.shade500,
+                                          ),
+                                        )
+                                      : isOpening
+                                          ? const SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(strokeWidth: 2),
+                                            )
+                                          : Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Text(
+                                                  formatBytes(e.size),
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Icon(
+                                                  Icons.visibility_rounded,
+                                                  size: 16,
+                                                  color: pal.primary.withAlpha(190),
+                                                ),
+                                              ],
+                                            ),
+                                  onTap: e.isDirectory || openingEntryName != null
+                                      ? null
+                                      : () async {
+                                          setSheetState(() => openingEntryName = e.name);
+                                          try {
+                                            await _previewArchiveEntry(zipItem, e);
+                                          } finally {
+                                            if (ctx.mounted) {
+                                              setSheetState(() => openingEntryName = null);
+                                            }
+                                          }
+                                        },
                                 );
                               },
                             ),
@@ -7616,7 +7807,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Предпросмотр архива из корзины (без распаковки)',
+                                    'Просмотр содержимого архива (без полной распаковки)',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -7627,17 +7818,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               ],
                             ),
                           ),
-                          FilledButton(
-                            onPressed: () => Navigator.pop(ctx),
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 13),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
+                          SizedBox(
+                            height: 46,
+                            child: FilledButton(
+                              onPressed: () => Navigator.pop(ctx),
+                              style: FilledButton.styleFrom(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
                               ),
-                            ),
-                            child: const Text(
-                              'Закрыть просмотр',
-                              style: TextStyle(fontWeight: FontWeight.w800),
+                              child: const Text(
+                                'Закрыть просмотр',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontWeight: FontWeight.w800),
+                              ),
                             ),
                           ),
                         ],
@@ -7646,42 +7841,56 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Row(
                         children: [
                           Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _shareItem(zipItem);
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
+                            child: SizedBox(
+                              height: 46,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _shareItem(zipItem);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.share_rounded, size: 17),
+                                label: const Text(
+                                  'Поделиться',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                                 ),
                               ),
-                              icon: const Icon(Icons.share_rounded, size: 18),
-                              label: const Text('Поделиться'),
                             ),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
-                            flex: 2,
-                            child: FilledButton.icon(
-                              onPressed: entries.isEmpty
-                                  ? null
-                                  : () {
-                                      Navigator.pop(ctx);
-                                      _extractZipWithProgressDialog(zipItem);
-                                    },
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFFF59E0B),
-                                padding: const EdgeInsets.symmetric(vertical: 13),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
+                            child: SizedBox(
+                              height: 46,
+                              child: FilledButton.icon(
+                                onPressed: entries.isEmpty
+                                    ? null
+                                    : () {
+                                        Navigator.pop(ctx);
+                                        _extractZipWithProgressDialog(zipItem);
+                                      },
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFFF59E0B),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
                                 ),
-                              ),
-                              icon: const Icon(Icons.unarchive_rounded, size: 19),
-                              label: const Text(
-                                'Распаковать в 1 клик',
-                                style: TextStyle(fontWeight: FontWeight.w800),
+                                icon: const Icon(Icons.unarchive_rounded, size: 18),
+                                label: const Text(
+                                  'Распаковать',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+                                ),
                               ),
                             ),
                           ),
@@ -7691,6 +7900,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
               ),
             );
+          },
+        );
       },
     );
   }
@@ -9166,7 +9377,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _openDocumentViewer(item);
       return;
     }
-    if (item.extension == 'zip') {
+    if (item.category == FileCategory.archive) {
       await _showZipInspectorSheet(item);
       return;
     }
@@ -10565,11 +10776,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _playAudioItem(item, playlist: _currentEntries);
                       },
                     ),
-                  if (!item.isDirectory && item.extension == 'zip')
+                  if (!item.isDirectory && item.category == FileCategory.archive)
                     actionTile(
                       icon: Icons.folder_zip_rounded,
                       color: const Color(0xFFF59E0B),
-                      title: 'Содержимое ZIP-архива',
+                      title: 'Содержимое',
                       onTap: () {
                         Navigator.pop(ctx);
                         _showZipInspectorSheet(item);
@@ -11038,336 +11249,483 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       const SizedBox(height: 14),
                       previewBox,
                       const SizedBox(height: 14),
+                      if (fromCleanup) ...[
+                        Row(
+                          children: [
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.of(ctx).pop();
+                                    _markFilesAsNeeded([item]);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0F766E),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.verified_rounded, size: 18),
+                                  label: const Text(
+                                    'Нужный',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    setState(() {
+                                      if (isMarked) {
+                                        _selectedCleanupPaths.remove(item.path);
+                                      } else {
+                                        _selectedCleanupPaths.add(item.path);
+                                      }
+                                    });
+                                    setModalState(() {});
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: isMarked
+                                        ? const Color(0xFF475569)
+                                        : const Color(0xFFE11D48),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: Icon(
+                                    isMarked
+                                        ? Icons.remove_done_rounded
+                                        : Icons.check_circle_outline_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    isMarked ? 'Снять отметку' : 'В очистку',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       Row(
                         children: [
-                          if (fromCleanup) ...[
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.of(ctx).pop();
-                                  _markFilesAsNeeded([item]);
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0F766E),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.verified_rounded, size: 18),
-                                label: const Text('Нужный'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  setState(() {
-                                    if (isMarked) {
-                                      _selectedCleanupPaths.remove(item.path);
-                                    } else {
-                                      _selectedCleanupPaths.add(item.path);
-                                    }
-                                  });
-                                  setModalState(() {});
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: isMarked
-                                      ? const Color(0xFF475569)
-                                      : const Color(0xFFE11D48),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                icon: Icon(
-                                  isMarked
-                                      ? Icons.remove_done_rounded
-                                      : Icons.check_circle_outline_rounded,
-                                  size: 18,
-                                ),
-                                label: Text(isMarked ? 'Снять' : 'Удалить'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
                           if (item.category == FileCategory.video) ...[
                             Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  if (playingVideoInline) {
-                                    setModalState(() => playingVideoInline = false);
-                                  } else {
-                                    startInlineVideo();
-                                  }
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: playingVideoInline
-                                      ? const Color(0xFF475569)
-                                      : const Color(0xFF8B5CF6),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    if (playingVideoInline) {
+                                      setModalState(() => playingVideoInline = false);
+                                    } else {
+                                      startInlineVideo();
+                                    }
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: playingVideoInline
+                                        ? const Color(0xFF475569)
+                                        : const Color(0xFF8B5CF6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: Icon(
+                                    playingVideoInline
+                                        ? Icons.stop_rounded
+                                        : Icons.play_arrow_rounded,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    playingVideoInline ? 'Остановить' : 'Смотреть',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                                   ),
                                 ),
-                                icon: Icon(
-                                  playingVideoInline
-                                      ? Icons.stop_rounded
-                                      : Icons.play_arrow_rounded,
-                                  size: 19,
-                                ),
-                                label: Text(playingVideoInline ? 'Остановить' : 'Смотреть'),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 10),
                           ] else if (item.category == FileCategory.image) ...[
                             Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _openPhotoGallery(item, [item]);
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF6366F1),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openPhotoGallery(item, [item]);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF6366F1),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.fullscreen_rounded, size: 18),
+                                  label: const Text(
+                                    'На весь экран',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                                   ),
                                 ),
-                                icon: const Icon(Icons.fullscreen_rounded, size: 18),
-                                label: const Text('Во весь экран'),
                               ),
                             ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 10),
                           ] else if (item.category == FileCategory.audio) ...[
                             Expanded(
-                              child: FilledButton.icon(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _playAudioItem(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF14B8A6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                                  label: const Text(
+                                    'Слушать',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else if (item.extension == 'pdf') ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openPdfViewer(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFE11D48),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.menu_book_rounded, size: 18),
+                                  label: const Text(
+                                    'Читать PDF',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else if (isDocumentReadable(item.extension)) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openDocumentViewer(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF3B82F6),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.menu_book_rounded, size: 18),
+                                  label: const Text(
+                                    'Читать',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else if (item.category == FileCategory.archive) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _showZipInspectorSheet(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFFF59E0B),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.folder_zip_rounded, size: 18),
+                                  label: const Text(
+                                    'Содержимое',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else if (isTextPreviewable(item.extension)) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _openTextEditor(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF0EA5E9),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.edit_note_rounded, size: 18),
+                                  label: const Text(
+                                    'Редактор',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: SizedBox(
+                              height: 46,
+                              child: FilledButton.tonalIcon(
                                 onPressed: () {
                                   Navigator.pop(ctx);
-                                  _playAudioItem(item);
+                                  _openItem(item);
                                 },
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF14B8A6),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(14),
                                   ),
                                 ),
-                                icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                                label: const Text('Слушать'),
+                                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                                label: const Text(
+                                  'Открыть',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 8),
-                          ] else if (item.extension == 'pdf') ...[
-                            Expanded(
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _shareItem(item);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.share_rounded, size: 15, color: Color(0xFF10B981)),
+                                label: const Text(
+                                  'Поделиться',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _startMoveItem(item);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.drive_file_move_rounded, size: 15, color: Color(0xFF3B82F6)),
+                                label: const Text(
+                                  'Перенести',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _openWifiTransfer([item]);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.wifi_tethering_rounded, size: 15, color: Color(0xFF0EA5E9)),
+                                label: const Text(
+                                  'Wi-Fi',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
+                              child: OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _showTagPickerSheet(item);
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.label_rounded, size: 15, color: Color(0xFFF59E0B)),
+                                label: const Text(
+                                  'Теги',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
+                              child: OutlinedButton.icon(
+                                onPressed: () async {
+                                  Navigator.pop(ctx);
+                                  final ok = await _moveItemToVault(item);
+                                  if (ok) {
+                                    _applyFastRemoveFromState(
+                                      [item.path],
+                                      hadDirectory: false,
+                                      notifyMedia: false,
+                                    );
+                                    _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                                  }
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(13),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.lock_rounded, size: 15, color: Color(0xFF7C3AED)),
+                                label: const Text(
+                                  'В Сейф',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: SizedBox(
+                              height: 42,
                               child: FilledButton.icon(
                                 onPressed: () {
                                   Navigator.pop(ctx);
-                                  _openPdfViewer(item);
+                                  _confirmDeleteSingle(item);
                                 },
                                 style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFFE11D48),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
                                   shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
+                                    borderRadius: BorderRadius.circular(13),
                                   ),
                                 ),
-                                icon: const Icon(Icons.menu_book_rounded, size: 18),
-                                label: const Text('Читать PDF'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ] else if (isDocumentReadable(item.extension)) ...[
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _openDocumentViewer(item);
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF3B82F6),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
+                                icon: const Icon(Icons.delete_outline_rounded, size: 15),
+                                label: const Text(
+                                  'Удалить',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                                 ),
-                                icon: const Icon(Icons.menu_book_rounded, size: 18),
-                                label: const Text('Читать'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ] else if (item.extension == 'zip') ...[
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _showZipInspectorSheet(item);
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFFF59E0B),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.folder_zip_rounded, size: 18),
-                                label: const Text('Содержимое ZIP'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ] else if (isTextPreviewable(item.extension)) ...[
-                            Expanded(
-                              child: FilledButton.icon(
-                                onPressed: () {
-                                  Navigator.pop(ctx);
-                                  _openTextEditor(item);
-                                },
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF0EA5E9),
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                ),
-                                icon: const Icon(Icons.edit_note_rounded, size: 18),
-                                label: const Text('Редактировать'),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Expanded(
-                            child: FilledButton.tonalIcon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _openItem(item);
-                              },
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 12),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                              label: const Text('Открыть'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _shareItem(item);
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.share_rounded, size: 16, color: Color(0xFF10B981)),
-                              label: const Text('Поделиться', style: TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _startMoveItem(item);
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.drive_file_move_rounded, size: 16, color: Color(0xFF3B82F6)),
-                              label: const Text('Переместить', style: TextStyle(fontSize: 12)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              _openWifiTransfer([item]);
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 10),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            icon: const Icon(Icons.wifi_tethering_rounded, size: 16, color: Color(0xFF0EA5E9)),
-                            label: const Text('Wi-Fi', style: TextStyle(fontSize: 12)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _showTagPickerSheet(item);
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.label_rounded, size: 17, color: Color(0xFFF59E0B)),
-                              label: const Text('Теги', style: TextStyle(fontSize: 12.5)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                Navigator.pop(ctx);
-                                final ok = await _moveItemToVault(item);
-                                if (ok) {
-                                  _applyFastRemoveFromState(
-                                    [item.path],
-                                    hadDirectory: false,
-                                    notifyMedia: false,
-                                  );
-                                  _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
-                                }
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.lock_rounded, size: 17, color: Color(0xFF7C3AED)),
-                              label: const Text('В Сейф', style: TextStyle(fontSize: 12.5)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                _confirmDeleteSingle(item);
-                              },
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xFFE11D48),
-                                padding: const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              icon: const Icon(Icons.delete_outline_rounded, size: 17),
-                              label: const Text(
-                                'Удалить',
-                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                               ),
                             ),
                           ),
@@ -16083,7 +16441,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ('all', 'Все (${categoryFiltered.length})'),
                 ('unused', 'Давно не открывались'),
                 ('junk', 'Кэш и логи'),
-                ('apk', 'Старые APK'),
                 ('large', 'Крупные'),
               ].map((tab) {
                 final active = _cleanupFilter == tab.$1;
@@ -16855,7 +17212,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ),
           )
-        else if (_treemapNodes.where((n) => n.sizeBytes >= kTreemapMinVisualBytes).isEmpty)
+        else if (selectTreemapVisualNodes(_treemapNodes, maxTiles: 18).isEmpty)
           Container(
             height: 180,
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -16865,9 +17222,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
             child: Center(
               child: Text(
-                _treemapNodes.isEmpty
-                    ? 'В этой папке нет файлов для карты'
-                    : 'Элементов крупнее 1 МБ нет (мелкие файлы показаны в списке ниже)',
+                'В этой папке нет файлов для карты',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.w600),
               ),
@@ -16880,10 +17235,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               height: 330,
               child: LayoutBuilder(
                 builder: (ctx, constraints) {
-                  final visualNodes = _treemapNodes
-                      .where((n) => n.sizeBytes >= kTreemapMinVisualBytes)
-                      .take(18)
-                      .toList();
+                  final visualNodes = selectTreemapVisualNodes(
+                    _treemapNodes,
+                    maxTiles: 18,
+                  );
                   final rects = computeSquarifiedTreemap(
                     visualNodes,
                     constraints.maxWidth,
@@ -17073,7 +17428,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _openDocumentViewer(explorer);
       return;
     }
-    if (ext == 'zip') {
+    if (explorer.category == FileCategory.archive) {
       await _showZipInspectorSheet(explorer, readOnlyPreview: true);
       return;
     }
@@ -20577,7 +20932,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   bool _saving = false;
   bool _mono = false;
   double _fontSize = 14.5;
-  double _basePinchFont = 14.5;
+  final TransformationController _pageZoomCtrl = TransformationController();
+  double _pageScale = 1.0;
   String? _error;
 
   @override
@@ -20589,6 +20945,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   @override
   void dispose() {
     _ctrl.dispose();
+    _pageZoomCtrl.dispose();
     super.dispose();
   }
 
@@ -20695,37 +21052,103 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
                     child: Text(_error!, textAlign: TextAlign.center),
                   ),
                 )
-              : _PinchZoomListener(
-                  onPinchStart: () => _basePinchFont = _fontSize,
-                  onPinchUpdate: (scale) {
-                    final next = (_basePinchFont * scale).clamp(10.0, 36.0);
-                    if ((next - _fontSize).abs() > 0.35) {
-                      setState(() => _fontSize = next);
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: TextField(
-                      controller: _ctrl,
-                      maxLines: null,
-                      expands: true,
-                      textAlignVertical: TextAlignVertical.top,
-                      onChanged: (_) {
-                        if (!_dirty) setState(() => _dirty = true);
-                      },
-                      style: TextStyle(
-                        fontFamily: _mono ? 'monospace' : null,
-                        fontSize: _fontSize,
-                        height: 1.5,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Введите текст заметки...',
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(16),
+              : LayoutBuilder(
+                  builder: (ctx, box) {
+                    final pageWidth = math.max(300.0, box.maxWidth);
+                    return Stack(
+                      children: [
+                        InteractiveViewer(
+                          transformationController: _pageZoomCtrl,
+                          constrained: false,
+                          minScale: 0.75,
+                          maxScale: 3.5,
+                          boundaryMargin: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 32,
+                          ),
+                          panEnabled: true,
+                          scaleEnabled: true,
+                          onInteractionEnd: (_) {
+                            final s = _pageZoomCtrl.value.getMaxScaleOnAxis();
+                            if ((s - _pageScale).abs() > 0.01) {
+                              setState(() => _pageScale = s);
+                            }
+                          },
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minWidth: pageWidth,
+                              maxWidth: pageWidth,
+                              minHeight: box.maxHeight,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(14),
+                              child: TextField(
+                                controller: _ctrl,
+                                maxLines: null,
+                                minLines: 24,
+                                textAlignVertical: TextAlignVertical.top,
+                                onChanged: (_) {
+                                  if (!_dirty) setState(() => _dirty = true);
+                                },
+                                style: TextStyle(
+                                  fontFamily: _mono ? 'monospace' : null,
+                                  fontSize: _fontSize,
+                                  height: 1.5,
+                                ),
+                                decoration: InputDecoration(
+                                  hintText: 'Введите текст заметки...',
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ),
+                        if ((_pageScale - 1.0).abs() > 0.03)
+                          Positioned(
+                            right: 16,
+                            bottom: 16,
+                            child: Material(
+                              color: const Color(0xFF0F172A).withAlpha(215),
+                              borderRadius: BorderRadius.circular(20),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(20),
+                                onTap: () {
+                                  _pageZoomCtrl.value = Matrix4.identity();
+                                  setState(() => _pageScale = 1.0);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 7,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.zoom_in_rounded,
+                                        size: 15,
+                                        color: Colors.white,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        '${(_pageScale * 100).round()}%',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    );
+                  },
                 ),
     );
   }
@@ -23063,7 +23486,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   final List<_DocSnapshot> _undoStack = [];
   final List<_DocSnapshot> _redoStack = [];
   double _fontSize = 16.5;
-  double _basePinchFont = 16.5;
+  final TransformationController _pageZoomCtrl = TransformationController();
+  double _pageScale = 1.0;
   String? _docFontFamily;
   String _readerTheme = 'auto'; // auto | light | sepia | dark
   bool _searchVisible = false;
@@ -23107,6 +23531,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     _searchCtrl.dispose();
     _fullDocCtrl.dispose();
     _fullDocFocus.dispose();
+    _pageZoomCtrl.dispose();
     super.dispose();
   }
 
@@ -24215,105 +24640,134 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           ),
                         ),
                       // Полноэкранный редактор с точечным форматированием выделенного текста ИЛИ режим чтения
+                      // Масштабирование двумя пальцами приближает экран к странице документа без переноса строк
                       Expanded(
-                        child: _PinchZoomListener(
-                          onPinchStart: () => _basePinchFont = _fontSize,
-                          onPinchUpdate: (scale) {
-                            final next = (_basePinchFont * scale).clamp(10.0, 36.0);
-                            if ((next - _fontSize).abs() > 0.25) {
-                              setState(() => _fontSize = next);
-                            }
-                          },
-                          child: _editMode
-                              ? Container(
-                                  margin: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-                                  decoration: BoxDecoration(
-                                    color: paperColor,
-                                    borderRadius: BorderRadius.circular(18),
-                                    border: Border.all(
-                                      color: const Color(0xFF3B82F6).withAlpha(65),
-                                    ),
-                                  ),
-                                  child: SingleChildScrollView(
-                                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 48),
-                                    child: TextField(
-                                      controller: _fullDocCtrl,
-                                      focusNode: _fullDocFocus,
-                                      maxLines: null,
-                                      minLines: 18,
-                                      keyboardType: TextInputType.multiline,
-                                      textInputAction: TextInputAction.newline,
-                                      textAlign: activeAlign,
-                                      style: TextStyle(
-                                        fontFamily: _docFontFamily,
-                                        fontSize: _fontSize,
-                                        height: 1.58,
-                                        color: textColor,
-                                      ),
-                                      decoration: const InputDecoration(
-                                        border: InputBorder.none,
-                                        hintText: 'Введите текст документа...',
-                                        isCollapsed: true,
-                                      ),
-                                      onChanged: (val) {
-                                        if (!_dirty || _undoStack.isEmpty) {
-                                          _pushUndo();
-                                        }
-                                        _fullDocCtrl.handleTextEdited(val);
-                                        setState(() {
-                                          _syncParagraphsFromFullDoc(val);
-                                          _dirty = true;
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                )
-                              : ListView.builder(
-                                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 24),
-                                  itemCount: visibleIndices.length,
-                                  itemBuilder: (_, idxPos) {
-                                    final paraIdx = visibleIndices[idxPos];
-                                    final p = _paragraphs[paraIdx];
-                                    final (lineStart, lineEnd) = _lineBounds(paraIdx);
-                                    final textAlign = p.align == 'center'
-                                        ? TextAlign.center
-                                        : (p.align == 'right'
-                                            ? TextAlign.right
-                                            : TextAlign.left);
-                                    final baseStyle = TextStyle(
-                                      fontFamily: _docFontFamily,
-                                      fontSize: _fontSize,
-                                      height: 1.55,
-                                      color: textColor,
-                                    );
-                                    final span = lineEnd > lineStart
-                                        ? _fullDocCtrl.buildSpansForSlice(
-                                            lineStart,
-                                            lineEnd,
-                                            baseStyle,
-                                            headingLevel: p.isHeading
-                                                ? (p.level > 0 ? p.level : 1)
-                                                : 0,
-                                          )
-                                        : TextSpan(text: ' ', style: baseStyle);
-                                    return Container(
-                                      margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 16, vertical: 10),
-                                      decoration: BoxDecoration(
-                                        color: paperColor,
-                                        borderRadius: BorderRadius.circular(14),
-                                      ),
-                                      child: SelectableText.rich(
-                                        span,
-                                        textAlign: textAlign,
-                                      ),
-                                    );
-                                  },
+                        child: LayoutBuilder(
+                          builder: (ctx, box) {
+                            final pageWidth = math.max(300.0, box.maxWidth);
+                            return InteractiveViewer(
+                              transformationController: _pageZoomCtrl,
+                              constrained: false,
+                              minScale: 0.75,
+                              maxScale: 3.5,
+                              boundaryMargin: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                                vertical: 36,
+                              ),
+                              panEnabled: true,
+                              scaleEnabled: true,
+                              onInteractionEnd: (_) {
+                                final s = _pageZoomCtrl.value.getMaxScaleOnAxis();
+                                if ((s - _pageScale).abs() > 0.01) {
+                                  setState(() => _pageScale = s);
+                                }
+                              },
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: pageWidth,
+                                  maxWidth: pageWidth,
+                                  minHeight: box.maxHeight,
                                 ),
+                                child: _editMode
+                                    ? Container(
+                                        margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 48),
+                                        decoration: BoxDecoration(
+                                          color: paperColor,
+                                          borderRadius: BorderRadius.circular(18),
+                                          border: Border.all(
+                                            color: const Color(0xFF3B82F6).withAlpha(65),
+                                          ),
+                                        ),
+                                        child: TextField(
+                                          controller: _fullDocCtrl,
+                                          focusNode: _fullDocFocus,
+                                          maxLines: null,
+                                          minLines: 22,
+                                          keyboardType: TextInputType.multiline,
+                                          textInputAction: TextInputAction.newline,
+                                          textAlign: activeAlign,
+                                          style: TextStyle(
+                                            fontFamily: _docFontFamily,
+                                            fontSize: _fontSize,
+                                            height: 1.58,
+                                            color: textColor,
+                                          ),
+                                          decoration: const InputDecoration(
+                                            border: InputBorder.none,
+                                            hintText: 'Введите текст документа...',
+                                            isCollapsed: true,
+                                          ),
+                                          onChanged: (val) {
+                                            if (!_dirty || _undoStack.isEmpty) {
+                                              _pushUndo();
+                                            }
+                                            _fullDocCtrl.handleTextEdited(val);
+                                            setState(() {
+                                              _syncParagraphsFromFullDoc(val);
+                                              _dirty = true;
+                                            });
+                                          },
+                                        ),
+                                      )
+                                    : Padding(
+                                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (final paraIdx in visibleIndices)
+                                              Builder(
+                                                builder: (_) {
+                                                  final p = _paragraphs[paraIdx];
+                                                  final (lineStart, lineEnd) = _lineBounds(paraIdx);
+                                                  final textAlign = p.align == 'center'
+                                                      ? TextAlign.center
+                                                      : (p.align == 'right'
+                                                          ? TextAlign.right
+                                                          : TextAlign.left);
+                                                  final baseStyle = TextStyle(
+                                                    fontFamily: _docFontFamily,
+                                                    fontSize: _fontSize,
+                                                    height: 1.55,
+                                                    color: textColor,
+                                                  );
+                                                  final span = lineEnd > lineStart
+                                                      ? _fullDocCtrl.buildSpansForSlice(
+                                                          lineStart,
+                                                          lineEnd,
+                                                          baseStyle,
+                                                          headingLevel: p.isHeading
+                                                              ? (p.level > 0 ? p.level : 1)
+                                                              : 0,
+                                                        )
+                                                      : TextSpan(text: ' ', style: baseStyle);
+                                                  return Container(
+                                                    margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 16,
+                                                      vertical: 10,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: paperColor,
+                                                      borderRadius: BorderRadius.circular(14),
+                                                    ),
+                                                    child: SelectableText.rich(
+                                                      span,
+                                                      textAlign: textAlign,
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                      // Панель управления масштабом текста
+                      // Панель управления масштабом страницы и размером шрифта
                       SafeArea(
                         top: false,
                         child: Container(
@@ -24332,19 +24786,58 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           ),
                           child: Row(
                             children: [
-                              Text(
-                                _editMode && _hasSelection
-                                    ? 'Выделено: ${selEnd - selStart} симв.'
-                                    : 'Абзацев: ${visibleIndices.length} • $_wordCount слов',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: _editMode && _hasSelection
-                                      ? const Color(0xFF3B82F6)
-                                      : Colors.grey.shade500,
+                              Expanded(
+                                child: Text(
+                                  _editMode && _hasSelection
+                                      ? 'Выделено: ${selEnd - selStart} симв.'
+                                      : 'Абзацев: ${visibleIndices.length} • $_wordCount слов',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: _editMode && _hasSelection
+                                        ? const Color(0xFF3B82F6)
+                                        : Colors.grey.shade500,
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
+                              if ((_pageScale - 1.0).abs() > 0.03) ...[
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () {
+                                    _pageZoomCtrl.value = Matrix4.identity();
+                                    setState(() => _pageScale = 1.0);
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFF3B82F6).withAlpha(28),
+                                      borderRadius: BorderRadius.circular(10),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.zoom_in_rounded,
+                                          size: 14,
+                                          color: Color(0xFF3B82F6),
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          '${(_pageScale * 100).round()}%',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 11.5,
+                                            color: Color(0xFF3B82F6),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                              ],
                               IconButton(
                                 onPressed: _fontSize > 10.5
                                     ? () => setState(() =>
@@ -24606,6 +25099,9 @@ class _OfficeSpreadsheetEditorScreenState
   int _selEndRow = 0;
   int _selEndCol = 0;
   bool _rangeSelectMode = false;
+  double _gridScale = 1.0;
+  double _baseGridScale = 1.0;
+  final Set<int> _gridPointers = <int>{};
   final List<List<List<String>>> _undoStack = [];
   final TextEditingController _formulaCtrl = TextEditingController();
   final FocusNode _formulaFocus = FocusNode();
@@ -25794,177 +26290,275 @@ class _OfficeSpreadsheetEditorScreenState
                       ),
                     ),
                   ),
-                  // Прокручиваемая 2D-сетка ячеек
+                  // Прокручиваемая 2D-сетка ячеек с плавным масштабированием двумя пальцами
                   Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: SizedBox(
-                        width: 44.0 + (_sheet.rows.first.length * 112.0),
-                        child: ListView.builder(
-                          itemCount: _sheet.rows.length + 1,
-                          itemBuilder: (_, idx) {
-                            final cols = _sheet.rows.first.length;
-                            if (idx == 0) {
-                              return Row(
-                                children: [
-                                  Container(
-                                    width: 44,
-                                    height: 34,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      color: isDark
-                                          ? const Color(0xFF1E293B)
-                                          : const Color(0xFFE2E8F0),
-                                      border: Border.all(
-                                        color: Colors.grey.withAlpha(55),
-                                        width: 0.6,
-                                      ),
-                                    ),
-                                    child: const Icon(Icons.table_chart_rounded,
-                                        size: 16, color: Color(0xFF16A34A)),
-                                  ),
-                                  for (int c = 0; c < cols; c++)
-                                    Container(
-                                      width: 112,
-                                      height: 34,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: (c >= _minC && c <= _maxC)
-                                            ? const Color(0xFF16A34A).withAlpha(45)
-                                            : (isDark
-                                                ? const Color(0xFF1E293B)
-                                                : const Color(0xFFE2E8F0)),
-                                        border: Border.all(
-                                          color: Colors.grey.withAlpha(55),
-                                          width: 0.6,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        _colName(c),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12.5,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              );
-                            }
-                            final r = idx - 1;
-                            return Row(
-                              children: [
-                                Container(
-                                  width: 44,
-                                  height: 40,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: (r >= _minR && r <= _maxR)
-                                        ? const Color(0xFF16A34A).withAlpha(45)
-                                        : (isDark
-                                            ? const Color(0xFF161E2C)
-                                            : const Color(0xFFF1F5F9)),
-                                    border: Border.all(
-                                      color: Colors.grey.withAlpha(55),
-                                      width: 0.6,
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '${r + 1}',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 12,
+                    child: Builder(
+                      builder: (_) {
+                        final rowNumW = 44.0 * _gridScale;
+                        final colW = 112.0 * _gridScale;
+                        final headerH = 34.0 * _gridScale;
+                        final rowH = 40.0 * _gridScale;
+                        final headerFontSize = (12.5 * _gridScale).clamp(8.0, 24.0);
+                        final rowNumFontSize = (12.0 * _gridScale).clamp(7.5, 22.0);
+                        final cellFontSize = (13.0 * _gridScale).clamp(8.0, 26.0);
+                        final cellPadH = (7.0 * _gridScale).clamp(3.0, 14.0);
+                        final cornerIconSize = (16.0 * _gridScale).clamp(10.0, 28.0);
+                        final gridLockPhysics = _gridPointers.length >= 2
+                            ? const NeverScrollableScrollPhysics()
+                            : null;
+
+                        return Stack(
+                          children: [
+                            Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (e) {
+                                final wasMulti = _gridPointers.length >= 2;
+                                _gridPointers.add(e.pointer);
+                                if (!wasMulti && _gridPointers.length >= 2) {
+                                  setState(() {});
+                                }
+                              },
+                              onPointerUp: (e) {
+                                final wasMulti = _gridPointers.length >= 2;
+                                _gridPointers.remove(e.pointer);
+                                if (wasMulti && _gridPointers.length < 2) {
+                                  setState(() {});
+                                }
+                              },
+                              onPointerCancel: (e) {
+                                final wasMulti = _gridPointers.length >= 2;
+                                _gridPointers.remove(e.pointer);
+                                if (wasMulti && _gridPointers.length < 2) {
+                                  setState(() {});
+                                }
+                              },
+                              child: _PinchZoomListener(
+                                onPinchStart: () => _baseGridScale = _gridScale,
+                                onPinchUpdate: (scale) {
+                                  final next = (_baseGridScale * scale).clamp(0.55, 2.60);
+                                  if ((next - _gridScale).abs() > 0.015) {
+                                    setState(() => _gridScale = next);
+                                  }
+                                },
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  physics: gridLockPhysics,
+                                  child: SizedBox(
+                                    width: rowNumW + (_sheet.rows.first.length * colW),
+                                    child: ListView.builder(
+                                      physics: gridLockPhysics,
+                                      itemCount: _sheet.rows.length + 1,
+                                      itemBuilder: (_, idx) {
+                                        final cols = _sheet.rows.first.length;
+                                        if (idx == 0) {
+                                          return Row(
+                                            children: [
+                                              Container(
+                                                width: rowNumW,
+                                                height: headerH,
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: isDark
+                                                      ? const Color(0xFF1E293B)
+                                                      : const Color(0xFFE2E8F0),
+                                                  border: Border.all(
+                                                    color: Colors.grey.withAlpha(55),
+                                                    width: 0.6,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.table_chart_rounded,
+                                                  size: cornerIconSize,
+                                                  color: const Color(0xFF16A34A),
+                                                ),
+                                              ),
+                                              for (int c = 0; c < cols; c++)
+                                                Container(
+                                                  width: colW,
+                                                  height: headerH,
+                                                  alignment: Alignment.center,
+                                                  decoration: BoxDecoration(
+                                                    color: (c >= _minC && c <= _maxC)
+                                                        ? const Color(0xFF16A34A).withAlpha(45)
+                                                        : (isDark
+                                                            ? const Color(0xFF1E293B)
+                                                            : const Color(0xFFE2E8F0)),
+                                                    border: Border.all(
+                                                      color: Colors.grey.withAlpha(55),
+                                                      width: 0.6,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    _colName(c),
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.w800,
+                                                      fontSize: headerFontSize,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          );
+                                        }
+                                        final r = idx - 1;
+                                        return Row(
+                                          children: [
+                                            Container(
+                                              width: rowNumW,
+                                              height: rowH,
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: (r >= _minR && r <= _maxR)
+                                                    ? const Color(0xFF16A34A).withAlpha(45)
+                                                    : (isDark
+                                                        ? const Color(0xFF161E2C)
+                                                        : const Color(0xFFF1F5F9)),
+                                                border: Border.all(
+                                                  color: Colors.grey.withAlpha(55),
+                                                  width: 0.6,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                '${r + 1}',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: rowNumFontSize,
+                                                ),
+                                              ),
+                                            ),
+                                            for (int c = 0; c < cols; c++)
+                                              Builder(
+                                                builder: (_) {
+                                                  final st = _styleFor(r, c);
+                                                  final isAnchor = r == _selRow && c == _selCol;
+                                                  final inSel = _isInSelection(r, c);
+                                                  final align = st.align == 'center'
+                                                      ? Alignment.center
+                                                      : (st.align == 'right'
+                                                          ? Alignment.centerRight
+                                                          : Alignment.centerLeft);
+                                                  final cellBg = st.bgColor ??
+                                                      (isAnchor
+                                                          ? const Color(0xFF16A34A).withAlpha(40)
+                                                          : (inSel
+                                                              ? const Color(0xFF16A34A).withAlpha(24)
+                                                              : (isDark
+                                                                  ? const Color(0xFF0E1420)
+                                                                  : Colors.white)));
+                                                  final cellTextColor = st.textColor ??
+                                                      (st.bgColor != null
+                                                          ? const Color(0xFF0F172A)
+                                                          : null);
+
+                                                  BorderSide sideFor(bool customBorder, bool selEdge) {
+                                                    if (selEdge) {
+                                                      return const BorderSide(
+                                                        color: Color(0xFF16A34A),
+                                                        width: 2.0,
+                                                      );
+                                                    }
+                                                    if (customBorder) {
+                                                      return BorderSide(
+                                                        color: tableBorderColor,
+                                                        width: 1.6,
+                                                      );
+                                                    }
+                                                    return BorderSide(color: gridLineColor, width: 0.6);
+                                                  }
+
+                                                  return GestureDetector(
+                                                    onTap: () => _selectCell(r, c),
+                                                    onDoubleTap: () =>
+                                                        _selectCell(r, c, focusInput: true),
+                                                    onLongPress: () {
+                                                      HapticFeedback.selectionClick();
+                                                      _selectCell(r, c, extendRange: true);
+                                                    },
+                                                    child: Container(
+                                                      width: colW,
+                                                      height: rowH,
+                                                      padding: EdgeInsets.symmetric(horizontal: cellPadH),
+                                                      alignment: align,
+                                                      decoration: BoxDecoration(
+                                                        color: cellBg,
+                                                        border: Border(
+                                                          top: sideFor(st.borderTop, inSel && r == _minR),
+                                                          bottom: sideFor(st.borderBottom, inSel && r == _maxR),
+                                                          left: sideFor(st.borderLeft, inSel && c == _minC),
+                                                          right: sideFor(st.borderRight, inSel && c == _maxC),
+                                                        ),
+                                                      ),
+                                                      child: Text(
+                                                        _displayCell(r, c),
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: TextStyle(
+                                                          fontSize: cellFontSize,
+                                                          fontWeight: st.bold
+                                                              ? FontWeight.w800
+                                                              : FontWeight.w500,
+                                                          fontStyle: st.italic
+                                                              ? FontStyle.italic
+                                                              : FontStyle.normal,
+                                                          decoration: st.underline
+                                                              ? TextDecoration.underline
+                                                              : TextDecoration.none,
+                                                          color: cellTextColor,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                   ),
                                 ),
-                                for (int c = 0; c < cols; c++)
-                                  Builder(
-                                    builder: (_) {
-                                      final st = _styleFor(r, c);
-                                      final isAnchor = r == _selRow && c == _selCol;
-                                      final inSel = _isInSelection(r, c);
-                                      final align = st.align == 'center'
-                                          ? Alignment.center
-                                          : (st.align == 'right'
-                                              ? Alignment.centerRight
-                                              : Alignment.centerLeft);
-                                      final cellBg = st.bgColor ??
-                                          (isAnchor
-                                              ? const Color(0xFF16A34A).withAlpha(40)
-                                              : (inSel
-                                                  ? const Color(0xFF16A34A).withAlpha(24)
-                                                  : (isDark
-                                                      ? const Color(0xFF0E1420)
-                                                      : Colors.white)));
-                                      final cellTextColor = st.textColor ??
-                                          (st.bgColor != null
-                                              ? const Color(0xFF0F172A)
-                                              : null);
-
-                                      BorderSide sideFor(bool customBorder, bool selEdge) {
-                                        if (selEdge) {
-                                          return const BorderSide(
-                                            color: Color(0xFF16A34A),
-                                            width: 2.0,
-                                          );
-                                        }
-                                        if (customBorder) {
-                                          return BorderSide(
-                                            color: tableBorderColor,
-                                            width: 1.6,
-                                          );
-                                        }
-                                        return BorderSide(color: gridLineColor, width: 0.6);
-                                      }
-
-                                      return GestureDetector(
-                                        onTap: () => _selectCell(r, c),
-                                        onDoubleTap: () =>
-                                            _selectCell(r, c, focusInput: true),
-                                        onLongPress: () {
-                                          HapticFeedback.selectionClick();
-                                          _selectCell(r, c, extendRange: true);
-                                        },
-                                        child: Container(
-                                          width: 112,
-                                          height: 40,
-                                          padding: const EdgeInsets.symmetric(horizontal: 7),
-                                          alignment: align,
-                                          decoration: BoxDecoration(
-                                            color: cellBg,
-                                            border: Border(
-                                              top: sideFor(st.borderTop, inSel && r == _minR),
-                                              bottom: sideFor(st.borderBottom, inSel && r == _maxR),
-                                              left: sideFor(st.borderLeft, inSel && c == _minC),
-                                              right: sideFor(st.borderRight, inSel && c == _maxC),
+                              ),
+                            ),
+                            if ((_gridScale - 1.0).abs() > 0.03)
+                              Positioned(
+                                right: 12,
+                                bottom: 12,
+                                child: Material(
+                                  color: const Color(0xFF16A34A).withAlpha(230),
+                                  borderRadius: BorderRadius.circular(18),
+                                  elevation: 3,
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(18),
+                                    onTap: () => setState(() => _gridScale = 1.0),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 11,
+                                        vertical: 6,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.zoom_in_rounded,
+                                            size: 15,
+                                            color: Colors.white,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '${(_gridScale * 100).round()}%',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w800,
                                             ),
                                           ),
-                                          child: Text(
-                                            _displayCell(r, c),
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: st.bold
-                                                  ? FontWeight.w800
-                                                  : FontWeight.w500,
-                                              fontStyle: st.italic
-                                                  ? FontStyle.italic
-                                                  : FontStyle.normal,
-                                              decoration: st.underline
-                                                  ? TextDecoration.underline
-                                                  : TextDecoration.none,
-                                              color: cellTextColor,
-                                            ),
-                                          ),
-                                        ),
-                                      );
-                                    },
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                              ],
-                            );
-                          },
-                        ),
-                      ),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
                     ),
                   ),
                   // Вкладки листов внизу (с возможностью удаления листа)
