@@ -690,6 +690,7 @@ class NativeBridge {
     bool cleanRam = true,
     bool cleanAppCache = true,
     bool cleanPackageCache = true,
+    bool cleanCookies = true,
   }) async {
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -698,6 +699,7 @@ class NativeBridge {
           'cleanRam': cleanRam,
           'cleanAppCache': cleanAppCache,
           'cleanPackageCache': cleanPackageCache,
+          'cleanCookies': cleanCookies,
         },
       );
       if (raw == null) return const {'ok': false};
@@ -1782,7 +1784,10 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   }
 
   // Явные незавершённые временные хвосты установщика (например, *.apk.tmp) допустимы
-  if (lowerName.endsWith('.apk.tmp') || lowerName.endsWith('.apk.part')) {
+  if (lowerName.endsWith('.apk.tmp') ||
+      lowerName.endsWith('.apk.part') ||
+      lowerName.endsWith('.apks.tmp') ||
+      lowerName.endsWith('.xapk.tmp')) {
     return false;
   }
 
@@ -1814,13 +1819,31 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   };
   if (protectedUserExts.contains(ext)) return true;
 
-  // Пользовательские папки никогда не зачищаются умной очисткой (кроме явных .cache / .thumbnails)
+  // Явные временные файлы, кэши и системный мусор допустимы для безопасной очистки
+  const explicitSafeJunkExts = {
+    'tmp', 'temp', 'cache', 'dmp', 'log', 'crash', 'chk', 'part', 'crdownload', 'exo',
+  };
+  if (explicitSafeJunkExts.contains(ext) ||
+      lowerName == 'thumbs.db' ||
+      lowerName == '.ds_store' ||
+      lowerName == 'desktop.ini') {
+    return false;
+  }
+
+  // Пользовательские папки никогда не зачищаются умной очисткой (кроме явных .cache / .tmp / .thumbnails / debug_log)
   final insideTransientCache =
       lowerPath.contains('/.cache/') ||
       lowerPath.contains('/cache/') ||
       lowerPath.contains('/code_cache/') ||
       lowerPath.contains('/.thumbnails/') ||
-      lowerPath.contains('/debug_log/');
+      lowerPath.contains('/.tmp/') ||
+      lowerPath.contains('/tmp/') ||
+      lowerPath.contains('/temp/') ||
+      lowerPath.contains('/debug_log/') ||
+      lowerPath.contains('/.debug_log/') ||
+      lowerPath.contains('/telegram cache/') ||
+      lowerPath.contains('/.shared/') ||
+      lowerPath.contains('/.trash/');
   if (!insideTransientCache) {
     const userRoots = [
       '/download/',
@@ -1842,17 +1865,73 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   return false;
 }
 
-bool isSafeCleanupProtectedPathTopLevel(String path) {
-  final lower = path.toLowerCase();
+/// Разрешённые временные кэш-каталоги для умной очистки (даже если лежат внутри MIUI/WhatsApp),
+/// при жёстком запрете баз данных, конфигов, бэкапов и служебных папок Проводника.
+bool isSmartCleanAllowedTransientPath(String lowerPath) {
+  if (lowerPath.startsWith('/system/') ||
+      lowerPath.startsWith('/vendor/') ||
+      lowerPath.startsWith('/product/') ||
+      lowerPath.startsWith('/oem/') ||
+      lowerPath.startsWith('/odm/') ||
+      lowerPath.startsWith('/apex/') ||
+      lowerPath.startsWith('/proc/') ||
+      lowerPath.startsWith('/sys/') ||
+      lowerPath.startsWith('/dev/') ||
+      lowerPath.startsWith('/etc/') ||
+      lowerPath.startsWith('/sbin/') ||
+      lowerPath.startsWith('/root/') ||
+      lowerPath.startsWith('/boot/') ||
+      lowerPath.startsWith('/recovery/') ||
+      lowerPath.startsWith('/efs/') ||
+      lowerPath.startsWith('/persist/') ||
+      lowerPath.contains('/.provodnikconfig') ||
+      lowerPath.contains('/.provodnikvault') ||
+      lowerPath.contains('/.provodniktrash') ||
+      lowerPath.contains('/databases/') ||
+      lowerPath.contains('/shared_prefs/') ||
+      lowerPath.contains('/no_backup/') ||
+      lowerPath.contains('/oat/') ||
+      lowerPath.contains('/android/obb') ||
+      lowerPath.contains('/whatsapp/databases/') ||
+      lowerPath.contains('/whatsapp/backups/') ||
+      lowerPath.contains('/telegram/telegram databases/') ||
+      lowerPath.contains('/miui/backup/')) {
+    return false;
+  }
+  return lowerPath.contains('/miui/debug_log') ||
+      lowerPath.contains('/miui/.debug_log') ||
+      lowerPath.contains('/telegram/telegram cache') ||
+      lowerPath.contains('/whatsapp/.shared') ||
+      lowerPath.contains('/whatsapp/.trash') ||
+      lowerPath.contains('/lost+found') ||
+      lowerPath.contains('/.cache') ||
+      lowerPath.contains('/cache/') ||
+      lowerPath.endsWith('/cache') ||
+      lowerPath.contains('/.tmp') ||
+      lowerPath.contains('/tmp/') ||
+      lowerPath.endsWith('/tmp') ||
+      lowerPath.contains('/temp/') ||
+      lowerPath.endsWith('/temp') ||
+      lowerPath.contains('/.thumbnails');
+}
+
+bool isSafeCleanupProtectedPathTopLevel(String path, {bool isDirectory = false}) {
+  final lower = path.replaceAll('\\', '/').toLowerCase();
   if (lower.contains('/.provodnikconfig') ||
       lower.contains('/.provodnikvault') ||
       lower.contains('/.provodniktrash')) {
     return true;
   }
   final name = lower.split('/').last;
-  if (isUserPhysicalFileProtectedFromSmartClean(path, name)) return true;
-  if (isProtectedEbookOrReadingFile(path, name)) return true;
-  return isSystemOrAppCriticalPath(path, name);
+  if (isSystemCriticalFileName(lower, name)) return true;
+  if (!isDirectory) {
+    if (isUserPhysicalFileProtectedFromSmartClean(path, name)) return true;
+    if (isProtectedEbookOrReadingFile(path, name)) return true;
+  }
+  if (isSmartCleanAllowedTransientPath(lower)) {
+    return false;
+  }
+  return isSystemOrAppCriticalPath(path, name, isDirectory: isDirectory);
 }
 
 /// Критичные системные файлы, базы данных, библиотеки и ключи приложений,
@@ -2000,6 +2079,17 @@ bool isInsideProvodnikVaultPath(String path) {
       .where((s) => s.isNotEmpty)
       .toList();
   final idx = segs.indexOf('.provodnikvault');
+  return idx >= 0 && idx < segs.length - 1;
+}
+
+bool isInsideProvodnikTrashPath(String path) {
+  final segs = path
+      .replaceAll('\\', '/')
+      .toLowerCase()
+      .split('/')
+      .where((s) => s.isNotEmpty)
+      .toList();
+  final idx = segs.indexOf('.provodniktrash');
   return idx >= 0 && idx < segs.length - 1;
 }
 
@@ -2241,17 +2331,39 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
   );
 }
 
-/// Фоновый воркер безопасного анализа кэша, остатков и пустых папок в отдельном изоляте.
+/// Фоновый воркер безопасного анализа кэша, остатков и временных папок в отдельном изоляте.
 ({
   List<({String path, int size, bool isDir})> dataCache,
   List<({String path, int size, bool isDir})> uselessCookies,
   List<({String path, int size, bool isDir})> remnants,
-}) _scanSafeJunkDirsIsolate(({List<String> roots, List<String> whitelist}) args) {
+}) _scanSafeJunkDirsIsolate(
+  ({
+    List<String> roots,
+    List<String> whitelist,
+    List<String> lockedKeys,
+    bool skipThumbData,
+  }) args,
+) {
   final dataCache = <({String path, int size, bool isDir})>[];
   final uselessCookies = <({String path, int size, bool isDir})>[];
   final remnants = <({String path, int size, bool isDir})>[];
   final whitelistSet = args.whitelist.toSet();
+  final lockedKeySet = args.lockedKeys.toSet();
   final seen = <String>{};
+
+  bool isDirWritableSync(Directory dir) {
+    try {
+      if (!dir.existsSync()) return false;
+      final probe = File(
+        '${dir.path}/.provodnik_wprobe_${DateTime.now().microsecondsSinceEpoch}',
+      );
+      probe.createSync(exclusive: true);
+      probe.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   void addSafe(
     List<({String path, int size, bool isDir})> target,
@@ -2259,7 +2371,9 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     int size,
     bool isDir,
   ) {
-    if (path.isEmpty || isSafeCleanupProtectedPathTopLevel(path)) return;
+    if (path.isEmpty || isSafeCleanupProtectedPathTopLevel(path, isDirectory: isDir)) {
+      return;
+    }
     if (whitelistSet.contains(path)) return;
     if (seen.add(path)) {
       target.add((path: path, size: size, isDir: isDir));
@@ -2271,14 +2385,17 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     List<({String path, int size, bool isDir})> bucket, {
     int maxDepth = 3,
     bool thumbDataOnly = false,
+    bool isRootTarget = true,
   }) {
     if (maxDepth < 0 || !dir.existsSync()) return;
-    if (isSafeCleanupProtectedPathTopLevel(dir.path)) return;
+    if (isSafeCleanupProtectedPathTopLevel(dir.path, isDirectory: true)) return;
+    if (isRootTarget && !isDirWritableSync(dir)) return;
     try {
       for (final entity in dir.listSync(followLinks: false)) {
         final baseName = entity.path.split('/').last;
-        if (isSafeCleanupProtectedPathTopLevel(entity.path)) continue;
+        if (baseName.startsWith('.provodnik_wprobe_')) continue;
         if (entity is File) {
+          if (isSafeCleanupProtectedPathTopLevel(entity.path)) continue;
           if (isUserPhysicalFileProtectedFromSmartClean(entity.path, baseName)) {
             continue;
           }
@@ -2287,44 +2404,76 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
           }
           try {
             final st = entity.statSync();
+            final lockKey = '${entity.path}|${st.size}';
+            if (lockedKeySet.contains(lockKey)) continue;
             addSafe(bucket, entity.path, st.size, false);
           } catch (_) {}
-        } else if (entity is Directory && maxDepth > 0) {
-          collectDir(
-            entity,
-            bucket,
-            maxDepth: maxDepth - 1,
-            thumbDataOnly: thumbDataOnly,
-          );
+        } else if (entity is Directory) {
+          if (isSafeCleanupProtectedPathTopLevel(entity.path, isDirectory: true)) {
+            continue;
+          }
+          if (maxDepth > 0) {
+            collectDir(
+              entity,
+              bucket,
+              maxDepth: maxDepth - 1,
+              thumbDataOnly: thumbDataOnly,
+              isRootTarget: false,
+            );
+          }
+          // Подпапки внутри кэш-директорий отмечаем к удалению после очистки файлов внутри них
+          if (!thumbDataOnly) {
+            addSafe(bucket, entity.path, 0, true);
+          }
         }
       }
     } catch (_) {}
   }
 
   for (final root in args.roots) {
-    // 1) Только бинарные индексные кэши миниатюр (.thumbdata*) — фото пользователя не трогаем
-    for (final p in [
-      '$root/DCIM/.thumbnails',
-      '$root/Pictures/.thumbnails',
-      '$root/Movies/.thumbnails',
-      '$root/.thumbnails',
-    ]) {
-      collectDir(Directory(p), dataCache, maxDepth: 2, thumbDataOnly: true);
+    // 1) Индексные кэши миниатюр (.thumbdata*) — если нативный слой их уже не считает через Os.stat
+    if (!args.skipThumbData) {
+      for (final p in [
+        '$root/DCIM/.thumbnails',
+        '$root/Pictures/.thumbnails',
+        '$root/Movies/.thumbnails',
+        '$root/.thumbnails',
+      ]) {
+        collectDir(Directory(p), dataCache, maxDepth: 2, thumbDataOnly: true);
+      }
     }
 
     // 2) Явные кэш-директории (все физические файлы пользователя и APK дополнительно отсеиваются)
     for (final p in [
       '$root/.cache',
       '$root/cache',
+      '$root/Pictures/.cache',
+      '$root/Documents/.cache',
     ]) {
       collectDir(Directory(p), dataCache, maxDepth: 3);
     }
 
-    // 3) Служебные логи отладки и временный кэш мессенджеров (без статусов и пользовательских медиа)
+    // 3) Временные папки загрузок и куки-хвосты
+    for (final p in [
+      '$root/.tmp',
+      '$root/tmp',
+      '$root/temp',
+      '$root/Download/.tmp',
+      '$root/Downloads/.tmp',
+    ]) {
+      collectDir(Directory(p), uselessCookies, maxDepth: 3);
+    }
+
+    // 4) Служебные логи отладки и временный кэш мессенджеров (без пользовательских медиа и бэкапов)
     for (final p in [
       '$root/MIUI/debug_log',
+      '$root/MIUI/.debug_log',
       '$root/lost+found',
       '$root/Telegram/Telegram Cache',
+      '$root/WhatsApp/.Shared',
+      '$root/WhatsApp/.Trash',
+      '$root/Android/media/com.whatsapp/WhatsApp/.Shared',
+      '$root/Android/media/com.whatsapp/WhatsApp/.Trash',
     ]) {
       collectDir(Directory(p), remnants, maxDepth: 3);
     }
@@ -4815,6 +4964,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _nativeAppCacheCount = 0;
   int _nativePackageCacheBytes = 0;
   int _nativePackageCacheCount = 0;
+  int _nativeCookieCacheBytes = 0;
+  int _nativeCookieCacheCount = 0;
+  final Set<String> _safeLockedFileKeys = {};
   FileCategory? _downloadsCategoryFilter;
   FileCategory? _cleanupCategoryFilter;
   FileCategory? _dupCategoryFilter;
@@ -9276,6 +9428,30 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {}
   }
 
+  Future<void> _refreshTrashFileSize(String trashPath) async {
+    final idx = _trashItems.indexWhere((t) => t.trashPath == trashPath);
+    if (idx < 0) return;
+    try {
+      final f = File(trashPath);
+      if (!await f.exists()) return;
+      final stat = await f.stat();
+      final old = _trashItems[idx];
+      _trashItems[idx] = TrashItem(
+        id: old.id,
+        trashPath: old.trashPath,
+        originalPath: old.originalPath,
+        originalParent: old.originalParent,
+        name: old.name,
+        isDirectory: old.isDirectory,
+        sizeBytes: stat.size,
+        deletedAt: old.deletedAt,
+        category: old.category,
+      );
+      await _saveTrashIndex();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
   Future<bool> _renameVaultItem(VaultItem item) async {
     final ctrl = TextEditingController(text: item.name);
     final newName = await showDialog<String>(
@@ -10093,10 +10269,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ExplorerItem item, {
     bool allowVaultFile = false,
     Future<void> Function()? onVaultSaved,
+    bool allowTrashFile = false,
+    Future<void> Function()? onTrashSaved,
   }) async {
     final canEditVaultFile =
         allowVaultFile && isInsideProvodnikVaultPath(item.path);
-    if (isSystemProtectedItem(item) && !canEditVaultFile) {
+    final canEditTrashFile =
+        allowTrashFile && isInsideProvodnikTrashPath(item.path);
+    if (isSystemProtectedItem(item) && !canEditVaultFile && !canEditTrashFile) {
       _showSnack(
         'Системный файл защищён от редактирования — открыт только просмотр',
         isError: true,
@@ -10113,6 +10293,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             if (canEditVaultFile) {
               await _refreshVaultFileSize(item.path);
               if (onVaultSaved != null) await onVaultSaved();
+            } else if (canEditTrashFile) {
+              await _refreshTrashFileSize(item.path);
+              if (onTrashSaved != null) await onTrashSaved();
             } else {
               await _loadAllData();
             }
@@ -11850,7 +12033,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     Future<void> Function()? onVaultDelete,
     Future<void> Function()? onVaultMove,
     Future<void> Function()? onVaultChanged,
+    bool isTrash = false,
+    Future<void> Function()? onTrashRestore,
+    Future<void> Function()? onTrashDelete,
+    Future<void> Function()? onTrashChanged,
   }) async {
+    final effectiveIsTrash = isTrash || isInsideProvodnikTrashPath(item.path);
     final pal = _colorForItem(item);
     Uint8List? largeThumb;
     String? largeText;
@@ -12026,7 +12214,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               previewBox = GestureDetector(
                 onTap: () {
                   Navigator.pop(ctx);
-                  _openPdfViewer(item, isVault: isVault);
+                  _openPdfViewer(item, isVault: isVault, isTrash: effectiveIsTrash);
                 },
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
@@ -12351,7 +12539,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _openPdfViewer(item, isVault: isVault);
+                                    _openPdfViewer(item, isVault: isVault, isTrash: effectiveIsTrash);
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFFE11D48),
@@ -12383,6 +12571,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       item,
                                       allowVaultFile: isVault,
                                       onVaultSaved: onVaultChanged,
+                                      allowTrashFile: effectiveIsTrash,
+                                      onTrashSaved: onTrashChanged,
                                     );
                                   },
                                   style: FilledButton.styleFrom(
@@ -12411,7 +12601,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _showZipInspectorSheet(item);
+                                    _showZipInspectorSheet(item, readOnlyPreview: effectiveIsTrash);
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFFF59E0B),
@@ -12443,6 +12633,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       item,
                                       allowVaultFile: isVault,
                                       onVaultSaved: onVaultChanged,
+                                      allowTrashFile: effectiveIsTrash,
+                                      onTrashSaved: onTrashChanged,
                                     );
                                   },
                                   style: FilledButton.styleFrom(
@@ -12525,9 +12717,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             child: SizedBox(
                               height: 42,
                               child: OutlinedButton.icon(
-                                onPressed: () {
+                                onPressed: () async {
                                   Navigator.pop(ctx);
-                                  if (isVault) {
+                                  if (effectiveIsTrash) {
+                                    if (onTrashRestore != null) {
+                                      await onTrashRestore();
+                                    } else {
+                                      final found = _trashItems
+                                          .where((t) => t.trashPath == item.path)
+                                          .toList();
+                                      if (found.isNotEmpty) {
+                                        await _restoreTrashItem(found.first);
+                                      }
+                                    }
+                                  } else if (isVault) {
                                     onVaultMove?.call();
                                   } else {
                                     _startMoveItem(item);
@@ -12539,13 +12742,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     borderRadius: BorderRadius.circular(13),
                                   ),
                                 ),
-                                icon: const Icon(Icons.drive_file_move_rounded, size: 15, color: Color(0xFF3B82F6)),
-                                label: const Text(
-                                  'Перенести',
+                                icon: Icon(
+                                  effectiveIsTrash
+                                      ? Icons.restore_rounded
+                                      : Icons.drive_file_move_rounded,
+                                  size: 15,
+                                  color: effectiveIsTrash
+                                      ? const Color(0xFF10B981)
+                                      : const Color(0xFF3B82F6),
+                                ),
+                                label: Text(
+                                  effectiveIsTrash ? 'Восстановить' : 'Перенести',
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                                 ),
                               ),
                             ),
@@ -12581,82 +12792,95 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: 42,
-                              child: OutlinedButton.icon(
-                                onPressed: () async {
-                                  Navigator.pop(ctx);
-                                  await _showTagPickerSheet(item);
-                                  if (isVault) await onVaultChanged?.call();
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(13),
+                          if (!effectiveIsTrash) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 42,
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    await _showTagPickerSheet(item);
+                                    if (isVault) await onVaultChanged?.call();
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(13),
+                                    ),
                                   ),
-                                ),
-                                icon: const Icon(Icons.label_rounded, size: 15, color: Color(0xFFF59E0B)),
-                                label: const Text(
-                                  'Теги',
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  icon: const Icon(Icons.label_rounded, size: 15, color: Color(0xFFF59E0B)),
+                                  label: const Text(
+                                    'Теги',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: SizedBox(
-                              height: 42,
-                              child: OutlinedButton.icon(
-                                onPressed: () async {
-                                  Navigator.pop(ctx);
-                                  if (isVault) {
-                                    await onVaultRestore?.call();
-                                    return;
-                                  }
-                                  final ok = await _moveItemToVault(item);
-                                  if (ok) {
-                                    _applyFastRemoveFromState(
-                                      [item.path],
-                                      hadDirectory: false,
-                                      notifyMedia: false,
-                                    );
-                                    _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
-                                  }
-                                },
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(13),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                height: 42,
+                                child: OutlinedButton.icon(
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    if (isVault) {
+                                      await onVaultRestore?.call();
+                                      return;
+                                    }
+                                    final ok = await _moveItemToVault(item);
+                                    if (ok) {
+                                      _applyFastRemoveFromState(
+                                        [item.path],
+                                        hadDirectory: false,
+                                        notifyMedia: false,
+                                      );
+                                      _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                                    }
+                                  },
+                                  style: OutlinedButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(13),
+                                    ),
                                   ),
-                                ),
-                                icon: Icon(
-                                  isVault ? Icons.lock_open_rounded : Icons.lock_rounded,
-                                  size: 15,
-                                  color: const Color(0xFF7C3AED),
-                                ),
-                                label: Text(
-                                  isVault ? 'Из Сейфа' : 'В Сейф',
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  icon: Icon(
+                                    isVault ? Icons.lock_open_rounded : Icons.lock_rounded,
+                                    size: 15,
+                                    color: const Color(0xFF7C3AED),
+                                  ),
+                                  label: Text(
+                                    isVault ? 'Из Сейфа' : 'В Сейф',
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
+                            const SizedBox(width: 8),
+                          ],
                           Expanded(
                             child: SizedBox(
                               height: 42,
                               child: FilledButton.icon(
                                 onPressed: () async {
                                   Navigator.pop(ctx);
-                                  if (isVault) {
+                                  if (effectiveIsTrash) {
+                                    if (onTrashDelete != null) {
+                                      await onTrashDelete();
+                                    } else {
+                                      final found = _trashItems
+                                          .where((t) => t.trashPath == item.path)
+                                          .toList();
+                                      if (found.isNotEmpty) {
+                                        await _deleteTrashItemPermanently(found.first);
+                                      }
+                                    }
+                                  } else if (isVault) {
                                     await onVaultDelete?.call();
                                   } else {
                                     _confirmDeleteSingle(item);
@@ -12669,13 +12893,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     borderRadius: BorderRadius.circular(13),
                                   ),
                                 ),
-                                icon: const Icon(Icons.delete_outline_rounded, size: 15),
-                                label: const Text(
-                                  'Удалить',
+                                icon: Icon(
+                                  effectiveIsTrash
+                                      ? Icons.delete_forever_rounded
+                                      : Icons.delete_outline_rounded,
+                                  size: 15,
+                                ),
+                                label: Text(
+                                  effectiveIsTrash ? 'Удалить навсегда' : 'Удалить',
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                                 ),
                               ),
                             ),
@@ -16220,8 +16449,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _openPdfViewer(
     ExplorerItem item, {
     bool isVault = false,
+    bool isTrash = false,
   }) async {
-    if (!isVault) _recordRecentOpenedFile(item);
+    if (!isVault && !isTrash) _recordRecentOpenedFile(item);
     var activeItem = item;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -16242,14 +16472,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ExplorerItem item, {
     bool allowVaultFile = false,
     Future<void> Function()? onVaultSaved,
+    bool allowTrashFile = false,
+    Future<void> Function()? onTrashSaved,
   }) async {
-    if (!allowVaultFile) _recordRecentOpenedFile(item);
+    if (!allowVaultFile && !allowTrashFile) _recordRecentOpenedFile(item);
     var activeItem = item;
     final ext = item.extension.toLowerCase();
     Future<void> handleDocSaved() async {
       if (allowVaultFile && isInsideProvodnikVaultPath(activeItem.path)) {
         await _refreshVaultFileSize(activeItem.path);
         if (onVaultSaved != null) await onVaultSaved();
+      } else if (allowTrashFile && isInsideProvodnikTrashPath(activeItem.path)) {
+        await _refreshTrashFileSize(activeItem.path);
+        if (onTrashSaved != null) await onTrashSaved();
       } else {
         await _loadDirectory(_currentPath);
       }
@@ -16301,6 +16536,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     activeItem,
                     allowVaultFile: allowVaultFile,
                     onVaultSaved: onVaultSaved,
+                    allowTrashFile: allowTrashFile,
+                    onTrashSaved: onTrashSaved,
                   )
               : null,
           onSaved: handleDocSaved,
@@ -16403,8 +16640,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  bool _isSafeCleanupProtectedPath(String path) =>
-      isSafeCleanupProtectedPathTopLevel(path);
+  bool _isSafeCleanupProtectedPath(String path, {bool isDirectory = false}) =>
+      isSafeCleanupProtectedPathTopLevel(path, isDirectory: isDirectory);
 
   double _computeSafeHealthScore({Set<String>? excludeCategories}) {
     int totalBytes = 0;
@@ -16421,6 +16658,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     final includeDataCache =
         excludeCategories == null || !excludeCategories.contains('data_cache');
+    final includeCookies =
+        excludeCategories == null || !excludeCategories.contains('useless_cookies');
     final includePackageCache =
         excludeCategories == null || !excludeCategories.contains('packages_apk');
     final includeRam =
@@ -16428,6 +16667,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (includeDataCache && _nativeAppCacheBytes > 0) {
       totalBytes += _nativeAppCacheBytes;
       totalCount += _nativeAppCacheCount;
+    }
+    if (includeCookies && _nativeCookieCacheBytes > 0) {
+      totalBytes += _nativeCookieCacheBytes;
+      totalCount += _nativeCookieCacheCount;
     }
     if (includePackageCache && _nativePackageCacheBytes > 0) {
       totalBytes += _nativePackageCacheBytes;
@@ -16485,6 +16728,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int nativeCacheCount = 0;
     int nativePkgCacheBytes = 0;
     int nativePkgCacheCount = 0;
+    int nativeCookieBytes = 0;
+    int nativeCookieCount = 0;
+    bool nativeThumbDataHandled = false;
     final installedPkgs = <String>{};
 
     void addSafe(
@@ -16493,10 +16739,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       int size,
       bool isDir,
     ) {
-      if (path.isEmpty || _isSafeCleanupProtectedPath(path)) return;
-      final baseName = path.split('/').last;
-      if (isUserPhysicalFileProtectedFromSmartClean(path, baseName)) return;
-      if (isSystemOrAppCriticalPath(path, baseName, isDirectory: isDir)) return;
+      if (path.isEmpty || _isSafeCleanupProtectedPath(path, isDirectory: isDir)) return;
+      if (!isDir) {
+        final baseName = path.split('/').last;
+        if (isUserPhysicalFileProtectedFromSmartClean(path, baseName)) return;
+        if (_safeLockedFileKeys.contains('$path|$size')) return;
+      }
       if (_cleanupWhitelist.contains(path)) return;
       if (seenPaths.add(path)) {
         target.add((path: path, size: size, isDir: isDir));
@@ -16518,12 +16766,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ? _volumes.map((v) => v.path).toList()
           : <String>['/storage/emulated/0'];
       final whitelistSnapshot = _cleanupWhitelist.toList();
+      final lockedSnapshot = _safeLockedFileKeys.toList();
 
-      // 1) Параллельно: нативный анализ ОЗУ/кэша приложений и пакетов + изолят обхода кэш-папок
-      final nativeFuture = NativeBridge.analyzeSystemMemoryAndJunk();
-      final dirFuture = _runIsolateWorker(
+      // 1) Нативный анализ (проверяет реальную запись + Os.stat для sparse .thumbdata + WebView/куки/ОЗУ)
+      final nativeInfo = await NativeBridge.analyzeSystemMemoryAndJunk();
+      nativeThumbDataHandled = nativeInfo['nativeThumbDataHandled'] == true;
+
+      final dirScan = await _runIsolateWorker(
         _scanSafeJunkDirsIsolate,
-        (roots: roots, whitelist: whitelistSnapshot),
+        (
+          roots: roots,
+          whitelist: whitelistSnapshot,
+          lockedKeys: lockedSnapshot,
+          skipThumbData: nativeThumbDataHandled,
+        ),
       ).catchError(
         (_) => (
           dataCache: <({String path, int size, bool isDir})>[],
@@ -16531,9 +16787,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           remnants: <({String path, int size, bool isDir})>[],
         ),
       );
-
-      final nativeInfo = await nativeFuture;
-      final dirScan = await dirFuture;
 
       if (!mounted) {
         _safeScanAnimTimer?.cancel();
@@ -16554,6 +16807,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       nativeCacheCount = (nativeInfo['appCacheCount'] as num?)?.toInt() ?? 0;
       nativePkgCacheBytes = (nativeInfo['packageCacheBytes'] as num?)?.toInt() ?? 0;
       nativePkgCacheCount = (nativeInfo['packageCacheCount'] as num?)?.toInt() ?? 0;
+      nativeCookieBytes = (nativeInfo['cookieCacheBytes'] as num?)?.toInt() ?? 0;
+      nativeCookieCount = (nativeInfo['cookieCacheCount'] as num?)?.toInt() ?? 0;
       final rawPkgs = nativeInfo['installedPackages'];
       if (rawPkgs is List) {
         for (final p in rawPkgs) {
@@ -16571,53 +16826,50 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         addSafe(remnants, e.path, e.size, e.isDir);
       }
 
-      // 2) Строгий проход: ТОЛЬКО временный кэш и системный мусор.
-      // Физические файлы пользователя (включая .apk/.apks/.xapk, фото, видео, документы, архивы)
+      // 2) Строгий проход по проиндексированным файлам: ТОЛЬКО временный кэш, логи и мусор.
+      // Физические файлы пользователя (включая .apk/.apks/.xapk, фото, видео, документы, книги, архивы)
       // НИКОГДА не попадают в умную очистку!
-      const cacheExts = {'tmp', 'temp', 'cache', 'dmp'};
-      const uselessExts = {'log', 'crash', 'chk'};
+      const cacheExts = {'tmp', 'temp', 'cache', 'dmp', 'exo'};
+      const uselessExts = {'log', 'crash', 'chk', 'part', 'crdownload'};
 
       for (final f in _indexedFiles) {
         if (f.isDirectory) continue;
         if (_isSafeCleanupProtectedPath(f.path)) continue;
         if (isUserPhysicalFileProtectedFromSmartClean(f.path, f.name)) continue;
-        if (isSystemProtectedItem(f)) continue;
         if (isProtectedEbookOrReadingFile(f.path, f.name)) continue;
         if (_cleanupWhitelist.contains(f.path)) continue;
+        if (_safeLockedFileKeys.contains('${f.path}|${f.sizeBytes}')) continue;
         final lowerName = f.name.toLowerCase();
         final lowerPath = f.path.toLowerCase();
         final ext = f.extension.toLowerCase();
 
+        // Если .thumbdata* уже учтены нативно через Os.stat (реальные блоки диска), не дублируем
+        if (nativeThumbDataHandled &&
+            lowerPath.contains('/.thumbnails/') &&
+            lowerName.startsWith('.thumbdata')) {
+          continue;
+        }
+
         if (lowerName.endsWith('.apk.tmp') ||
             lowerName.endsWith('.apk.part') ||
-            lowerPath.contains('/code_cache/')) {
+            lowerName.endsWith('.apks.tmp') ||
+            lowerName.endsWith('.xapk.tmp')) {
           addSafe(packagesApk, f.path, f.sizeBytes, false);
         } else if (cacheExts.contains(ext) ||
-            (lowerPath.contains('/.thumbnails/') && lowerName.startsWith('.thumbdata')) ||
+            (!nativeThumbDataHandled &&
+                lowerPath.contains('/.thumbnails/') &&
+                lowerName.startsWith('.thumbdata')) ||
             lowerPath.contains('/.cache/')) {
           addSafe(dataCache, f.path, f.sizeBytes, false);
         } else if (uselessExts.contains(ext) ||
             lowerName == 'thumbs.db' ||
-            lowerName == '.ds_store') {
+            lowerName == '.ds_store' ||
+            lowerName == 'desktop.ini') {
           addSafe(uselessCookies, f.path, f.sizeBytes, false);
         } else if (lowerPath.contains('/debug_log/') ||
+            lowerPath.contains('/.debug_log/') ||
             lowerPath.contains('/lost+found/')) {
           addSafe(remnants, f.path, f.sizeBytes, false);
-        } else if (installedPkgs.isNotEmpty &&
-            lowerPath.contains('/android/data/') &&
-            lowerPath.contains('/cache/')) {
-          // Проверяем только кэш-хвосты удалённых приложений строго внутри Android/data/<pkg>/cache/
-          final segs = lowerPath.split('/android/data/');
-          if (segs.length > 1) {
-            final afterData = segs[1];
-            final pkg = afterData.split('/').first;
-            if (pkg.contains('.') &&
-                !installedPkgs.contains(pkg) &&
-                !pkg.startsWith('com.android.') &&
-                !pkg.startsWith('com.google.android.')) {
-              addSafe(remnants, f.path, f.sizeBytes, false);
-            }
-          }
         }
       }
     } catch (_) {}
@@ -16650,6 +16902,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _nativeAppCacheCount = nativeCacheCount;
     _nativePackageCacheBytes = nativePkgCacheBytes;
     _nativePackageCacheCount = nativePkgCacheCount;
+    _nativeCookieCacheBytes = nativeCookieBytes;
+    _nativeCookieCacheCount = nativeCookieCount;
 
     final newScore = _computeSafeHealthScore();
 
@@ -16681,6 +16935,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final list = _safeJunkBuckets[key] ?? const [];
     final fileBytes = list.fold<int>(0, (s, e) => s + e.size);
     if (key == 'data_cache') return fileBytes + _nativeAppCacheBytes;
+    if (key == 'useless_cookies') return fileBytes + _nativeCookieCacheBytes;
     if (key == 'packages_apk') return fileBytes + _nativePackageCacheBytes;
     return fileBytes;
   }
@@ -16688,9 +16943,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _safeCategoryCount(String key) {
     if (key == 'ram_memory') return _ramBgProcesses;
     final list = _safeJunkBuckets[key] ?? const [];
-    if (key == 'data_cache') return list.length + _nativeAppCacheCount;
-    if (key == 'packages_apk') return list.length + _nativePackageCacheCount;
-    return list.length;
+    final fileCount = list.where((e) => !e.isDir).length;
+    if (key == 'data_cache') return fileCount + _nativeAppCacheCount;
+    if (key == 'useless_cookies') return fileCount + _nativeCookieCacheCount;
+    if (key == 'packages_apk') return fileCount + _nativePackageCacheCount;
+    return fileCount;
   }
 
   int _totalSafeJunkBytesAll() {
@@ -16715,9 +16972,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (!mounted) return;
     }
 
-    final cleanRam = _selectedSafeJunkCats.contains('ram_memory') && _ramReclaimableBytes > 0;
+    final cleanRam = _selectedSafeJunkCats.contains('ram_memory') &&
+        (_ramReclaimableBytes > 0 || _ramBgProcesses > 0);
     final cleanAppCache =
         _selectedSafeJunkCats.contains('data_cache') && _nativeAppCacheBytes > 0;
+    final cleanCookies =
+        _selectedSafeJunkCats.contains('useless_cookies') && _nativeCookieCacheBytes > 0;
     final cleanPackageCache =
         _selectedSafeJunkCats.contains('packages_apk') && _nativePackageCacheBytes > 0;
 
@@ -16726,7 +16986,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (cat == 'ram_memory') continue;
       toDelete.addAll(_safeJunkBuckets[cat] ?? const []);
     }
-    if (toDelete.isEmpty && !cleanRam && !cleanAppCache && !cleanPackageCache) {
+    if (toDelete.isEmpty && !cleanRam && !cleanAppCache && !cleanCookies && !cleanPackageCache) {
       setState(() => _safeHealthDisplayScore = _computeSafeHealthScore());
       _showDoneBanner('Память уже оптимизирована на 100%');
       return;
@@ -16736,7 +16996,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final targetScore = _computeSafeHealthScore(excludeCategories: _selectedSafeJunkCats);
     final totalSteps = math.max(
       1,
-      toDelete.length + (cleanRam ? 1 : 0) + (cleanAppCache ? 1 : 0) + (cleanPackageCache ? 1 : 0),
+      toDelete.length +
+          (cleanRam ? 1 : 0) +
+          (cleanAppCache ? 1 : 0) +
+          (cleanCookies ? 1 : 0) +
+          (cleanPackageCache ? 1 : 0),
     );
 
     setState(() {
@@ -16751,47 +17015,65 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int freedStorageBytes = 0;
     int freedRamBytes = 0;
     int killedProcesses = 0;
+    int lockedFailedCount = 0;
     int processed = 0;
     final removedPaths = <String>[];
+    final cleanedOrLockedPaths = <String>{};
 
     final filesFirst = toDelete.where((e) => !e.isDir).toList();
-    final dirsAfter = toDelete.where((e) => e.isDir).toList();
+    // Подпапки кэша сортируем от самых глубоких к верхним, чтобы корректно удалить пустые
+    final dirsAfter = toDelete.where((e) => e.isDir).toList()
+      ..sort((a, b) => b.path.split('/').length.compareTo(a.path.split('/').length));
     final sw = Stopwatch()..start();
     int lastUiMs = 0;
 
-    // 1) Удаляем ТОЛЬКО временный кэш батчами (с жёсткой защитой системных путей и ВСЕХ физических файлов / APK)
+    // 1) Реальное удаление ТОЛЬКО временного кэша батчами с проверкой фактического удаления
     const batchSize = 40;
     for (int i = 0; i < filesFirst.length; i += batchSize) {
       final slice = filesFirst.sublist(i, math.min(i + batchSize, filesFirst.length));
       final results = await Future.wait(
         slice.map((entry) async {
-          if (_isSafeCleanupProtectedPath(entry.path)) return null;
+          if (_isSafeCleanupProtectedPath(entry.path)) {
+            return (entry: entry, status: 'skipped');
+          }
           final baseName = entry.path.split('/').last;
-          if (isUserPhysicalFileProtectedFromSmartClean(entry.path, baseName)) return null;
-          if (isSystemOrAppCriticalPath(entry.path, baseName)) return null;
+          if (isUserPhysicalFileProtectedFromSmartClean(entry.path, baseName)) {
+            return (entry: entry, status: 'skipped');
+          }
           try {
             final f = File(entry.path);
-            if (await f.exists()) {
-              await f.delete();
-              return entry;
+            if (!await f.exists()) {
+              return (entry: entry, status: 'gone');
             }
-          } catch (_) {}
-          return null;
+            await f.delete();
+            final stillThere = await f.exists();
+            if (!stillThere) {
+              return (entry: entry, status: 'deleted');
+            }
+            return (entry: entry, status: 'locked');
+          } catch (_) {
+            return (entry: entry, status: 'locked');
+          }
         }),
       );
-      for (final deleted in results) {
-        if (deleted != null) {
+      for (final res in results) {
+        if (res.status == 'deleted') {
           deletedCount++;
-          freedStorageBytes += deleted.size;
-          removedPaths.add(deleted.path);
+          freedStorageBytes += res.entry.size;
+          removedPaths.add(res.entry.path);
+          cleanedOrLockedPaths.add(res.entry.path);
+        } else if (res.status == 'gone') {
+          cleanedOrLockedPaths.add(res.entry.path);
+        } else if (res.status == 'locked') {
+          lockedFailedCount++;
+          _safeLockedFileKeys.add('${res.entry.path}|${res.entry.size}');
+          cleanedOrLockedPaths.add(res.entry.path);
         }
       }
       processed += slice.length;
       final nowMs = sw.elapsedMilliseconds;
       if (mounted && (nowMs - lastUiMs >= 75 || processed >= filesFirst.length)) {
         lastUiMs = nowMs;
-        // Во время фактического удаления плавно доходим максимум до 38%, чтобы основная красивая
-        // анимация подъёма делений (красный -> жёлтый -> зелёный) прошла плавно и без рывка
         final ratio = (processed / totalSteps * 0.36).clamp(0.06, 0.38);
         setState(() {
           _safeCleanDone = processed;
@@ -16802,17 +17084,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 2) Удаляем только пустые служебные кэш-папки (пользовательские папки не затрагиваются)
+    // 2) Удаляем только пустые служебные кэш-подпапки (пользовательские папки не затрагиваются)
     if (dirsAfter.isNotEmpty) {
       for (int i = 0; i < dirsAfter.length; i += batchSize) {
         final slice = dirsAfter.sublist(i, math.min(i + batchSize, dirsAfter.length));
         final results = await Future.wait(
           slice.map((entry) async {
-            if (_isSafeCleanupProtectedPath(entry.path)) return null;
-            final baseName = entry.path.split('/').last;
-            if (isSystemOrAppCriticalPath(entry.path, baseName, isDirectory: true)) {
-              return null;
-            }
+            if (_isSafeCleanupProtectedPath(entry.path, isDirectory: true)) return null;
             try {
               final d = Directory(entry.path);
               if (await d.exists()) {
@@ -16830,6 +17108,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           if (deleted != null) {
             deletedCount++;
             removedPaths.add(deleted.path);
+            cleanedOrLockedPaths.add(deleted.path);
           }
         }
         processed += slice.length;
@@ -16847,7 +17126,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 3) Сброс внутреннего кэша изображений/миниатюр в ОЗУ + нативная очистка кэша и ОЗУ
+    // 3) Сброс внутреннего кэша изображений/миниатюр в ОЗУ + нативная очистка кэша, куки и ОЗУ
     int dartFreedRamBytes = 0;
     if (cleanAppCache || cleanRam) {
       try {
@@ -16861,39 +17140,89 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             math.max(0, beforeImgBytes - afterImgBytes) + beforeThumbBytes;
       } catch (_) {}
     }
-    if (cleanRam || cleanAppCache || cleanPackageCache) {
+
+    int remNativeAppBytes = _nativeAppCacheBytes;
+    int remNativeAppCount = _nativeAppCacheCount;
+    int remNativePkgBytes = _nativePackageCacheBytes;
+    int remNativePkgCount = _nativePackageCacheCount;
+    int remNativeCookieBytes = _nativeCookieCacheBytes;
+    int remNativeCookieCount = _nativeCookieCacheCount;
+
+    if (cleanRam || cleanAppCache || cleanCookies || cleanPackageCache) {
       try {
         final nativeRes = await NativeBridge.cleanSystemMemoryAndCache(
           cleanRam: cleanRam,
           cleanAppCache: cleanAppCache,
           cleanPackageCache: cleanPackageCache,
+          cleanCookies: cleanCookies,
         );
         freedStorageBytes += (nativeRes['freedCacheBytes'] as num?)?.toInt() ?? 0;
         deletedCount += (nativeRes['deletedCacheFiles'] as num?)?.toInt() ?? 0;
+        lockedFailedCount += (nativeRes['lockedFailedFiles'] as num?)?.toInt() ?? 0;
         final nativeFreedRam = (nativeRes['freedRamBytes'] as num?)?.toInt() ?? 0;
         freedRamBytes = nativeFreedRam + (cleanRam ? dartFreedRamBytes : 0);
         killedProcesses = (nativeRes['killedProcesses'] as num?)?.toInt() ?? 0;
+
+        if (cleanAppCache) {
+          remNativeAppBytes = (nativeRes['remainingAppCacheBytes'] as num?)?.toInt() ?? 0;
+          remNativeAppCount = (nativeRes['remainingAppCacheCount'] as num?)?.toInt() ?? 0;
+        }
+        if (cleanPackageCache) {
+          remNativePkgBytes = (nativeRes['remainingPackageCacheBytes'] as num?)?.toInt() ?? 0;
+          remNativePkgCount = (nativeRes['remainingPackageCacheCount'] as num?)?.toInt() ?? 0;
+        }
+        if (cleanCookies) {
+          remNativeCookieBytes = (nativeRes['remainingCookieCacheBytes'] as num?)?.toInt() ?? 0;
+          remNativeCookieCount = (nativeRes['remainingCookieCacheCount'] as num?)?.toInt() ?? 0;
+        }
       } catch (_) {
         if (cleanRam) freedRamBytes = dartFreedRamBytes;
       }
       processed = totalSteps;
     }
 
-    // 4) Плавная красивая анимация подъёма делений тахометра до 100% (красный -> жёлтый -> зелёный)
+    // Обновляем реальные остатки ДО финальной анимации тахометра, чтобы целевой процент был на 100% честным
+    for (final cat in _selectedSafeJunkCats) {
+      if (cat == 'ram_memory') continue;
+      final existing = _safeJunkBuckets[cat] ?? const [];
+      _safeJunkBuckets[cat] =
+          existing.where((e) => !cleanedOrLockedPaths.contains(e.path) && !e.isDir).toList();
+    }
+    if (cleanAppCache) {
+      _nativeAppCacheBytes = remNativeAppBytes;
+      _nativeAppCacheCount = remNativeAppCount;
+    }
+    if (cleanPackageCache) {
+      _nativePackageCacheBytes = remNativePkgBytes;
+      _nativePackageCacheCount = remNativePkgCount;
+    }
+    if (cleanCookies) {
+      _nativeCookieCacheBytes = remNativeCookieBytes;
+      _nativeCookieCacheCount = remNativeCookieCount;
+    }
+    if (cleanRam) {
+      _ramReclaimableBytes = 0;
+      _ramBgProcesses = 0;
+      _safeJunkBuckets['ram_memory'] = const [];
+    }
+
+    final realFinalScore = _computeSafeHealthScore();
+
+    // 4) Плавная красивая анимация подъёма делений тахометра до фактического результата
     if (mounted) {
       final double animFromScore = _safeHealthDisplayScore;
       final double animFromProgress = _safeCleanProgress.clamp(0.06, 0.92);
-      final double scoreDelta = (targetScore - animFromScore).abs();
+      final double scoreDelta = (realFinalScore - animFromScore).abs();
       final int animDurationMs = scoreDelta >= 45.0
-          ? 1550
+          ? 1450
           : scoreDelta >= 20.0
-              ? 1250
-              : 900;
+              ? 1150
+              : 850;
       final animSw = Stopwatch()..start();
       while (mounted) {
         final double rawT = (animSw.elapsedMilliseconds / animDurationMs).clamp(0.0, 1.0);
         final double eased = Curves.easeInOutCubic.transform(rawT);
-        final double nextScore = animFromScore + (targetScore - animFromScore) * eased;
+        final double nextScore = animFromScore + (realFinalScore - animFromScore) * eased;
         final double nextProgress = animFromProgress + (1.0 - animFromProgress) * eased;
         setState(() {
           _safeCleanDone = (totalSteps * nextProgress).round().clamp(0, totalSteps);
@@ -16904,32 +17233,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         await Future<void>.delayed(const Duration(milliseconds: 22));
       }
       if (mounted) {
-        await Future<void>.delayed(const Duration(milliseconds: 160));
+        await Future<void>.delayed(const Duration(milliseconds: 140));
       }
     }
 
     if (!mounted) return;
-    for (final cat in _selectedSafeJunkCats) {
-      _safeJunkBuckets[cat] = [];
-    }
-    if (cleanAppCache) {
-      _nativeAppCacheBytes = 0;
-      _nativeAppCacheCount = 0;
-    }
-    if (cleanPackageCache) {
-      _nativePackageCacheBytes = 0;
-      _nativePackageCacheCount = 0;
-    }
-    if (cleanRam) {
-      _ramReclaimableBytes = 0;
-      _ramBgProcesses = 0;
-    }
-    final finalScore = _computeSafeHealthScore();
     final totalFreedAll = freedStorageBytes + freedRamBytes;
     setState(() {
       _isCleaningSafeJunk = false;
       _safeCleanProgress = 1.0;
-      _safeHealthDisplayScore = finalScore;
+      _safeHealthDisplayScore = realFinalScore;
       _lastSafeCheckAt = DateTime.now();
       _totalFreedBytesSession += totalFreedAll;
     });
@@ -16955,7 +17268,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     _showDoneBanner(
       parts.isEmpty
-          ? 'Память оптимизирована (${finalScore.round()}%)'
+          ? (lockedFailedCount > 0
+              ? 'Доступный кэш очищен (${realFinalScore.round()}% • защищённые ОС файлы пропущены)'
+              : 'Память оптимизирована (${realFinalScore.round()}%)')
           : 'Очищено • ${parts.join(' • ')}',
       title: 'Оптимизация завершена',
     );
@@ -18866,8 +19181,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _openTrashExplorerPreview(
     ExplorerItem explorer,
-    List<ExplorerItem> contextItems,
-  ) async {
+    List<ExplorerItem> contextItems, {
+    TrashItem? trashItem,
+  }) async {
     if (FileSystemEntity.typeSync(explorer.path) == FileSystemEntityType.notFound) {
       _showSnack('Файл в корзине уже недоступен', isError: true);
       return;
@@ -18876,6 +19192,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _showTrashFolderContentsSheet(explorer.path, explorer.name);
       return;
     }
+    final resolvedTrash = trashItem ??
+        _trashItems.cast<TrashItem?>().firstWhere(
+              (t) => t != null && t.trashPath == explorer.path,
+              orElse: () => null,
+            );
     final ext = explorer.extension.toLowerCase();
     if (explorer.category == FileCategory.image) {
       await _openPhotoGallery(explorer, contextItems);
@@ -18886,11 +19207,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
     if (ext == 'pdf') {
-      await _openPdfViewer(explorer);
+      await _openPdfViewer(explorer, isTrash: true);
       return;
     }
     if (isDocumentReadable(ext)) {
-      await _openDocumentViewer(explorer);
+      await _openDocumentViewer(explorer, allowTrashFile: true);
       return;
     }
     if (explorer.category == FileCategory.archive) {
@@ -18898,10 +19219,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
     if (isTextPreviewable(ext)) {
-      await _openTextEditor(explorer);
+      await _openTextEditor(explorer, allowTrashFile: true);
       return;
     }
-    await _showPreviewSheet(explorer);
+    await _showPreviewSheet(
+      explorer,
+      isTrash: true,
+      onTrashRestore: resolvedTrash != null
+          ? () => _restoreTrashItem(resolvedTrash)
+          : null,
+      onTrashDelete: resolvedTrash != null
+          ? () => _deleteTrashItemPermanently(resolvedTrash)
+          : null,
+    );
   }
 
   Future<void> _showTrashFolderContentsSheet(String dirPath, String folderName) async {
@@ -19499,7 +19829,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           onLongPress: toggleTrashSelect,
           onTap: _isTrashSelectionMode
               ? toggleTrashSelect
-              : () => _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
+              : () => _openTrashExplorerPreview(
+                    fakeExplorer,
+                    allTrashExplorers,
+                    trashItem: item,
+                  ),
           child: Container(
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
@@ -19586,8 +19920,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       )
                     else
                       IconButton(
-                        onPressed: () =>
-                            _openTrashExplorerPreview(fakeExplorer, allTrashExplorers),
+                        onPressed: () => _openTrashExplorerPreview(
+                          fakeExplorer,
+                          allTrashExplorers,
+                          trashItem: item,
+                        ),
                         icon: Icon(
                           previewIcon,
                           color: pal.primary,
@@ -19671,46 +20008,62 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     itemCount: matchedTrash.length,
                     itemBuilder: (_, idx) {
                       final t = matchedTrash[idx];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: cardColor,
-                          borderRadius: BorderRadius.circular(18),
+                      final searchExplorer = ExplorerItem(
+                        path: t.trashPath,
+                        name: t.name,
+                        parentPath: t.originalParent,
+                        isDirectory: t.isDirectory,
+                        sizeBytes: t.sizeBytes,
+                        modified: t.deletedAt,
+                        category: t.category,
+                      );
+                      return GestureDetector(
+                        onTap: () => _openTrashExplorerPreview(
+                          searchExplorer,
+                          [searchExplorer],
+                          trashItem: t,
                         ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    t.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontWeight: FontWeight.w700),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${formatBytes(t.sizeBytes)} • ${_formatReadablePath(t.originalParent)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
-                                  ),
-                                ],
+                        child: Container(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: cardColor,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      t.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w700),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${formatBytes(t.sizeBytes)} • ${_formatReadablePath(t.originalParent)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Восстановить',
-                              onPressed: () => _restoreTrashItem(t),
-                              icon: const Icon(Icons.restore_rounded, color: Color(0xFF10B981)),
-                            ),
-                            IconButton(
-                              tooltip: 'Удалить навсегда',
-                              onPressed: () => _deleteTrashItemPermanently(t),
-                              icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFEF4444)),
-                            ),
-                          ],
+                              IconButton(
+                                tooltip: 'Восстановить',
+                                onPressed: () => _restoreTrashItem(t),
+                                icon: const Icon(Icons.restore_rounded, color: Color(0xFF10B981)),
+                              ),
+                              IconButton(
+                                tooltip: 'Удалить навсегда',
+                                onPressed: () => _deleteTrashItemPermanently(t),
+                                icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFEF4444)),
+                              ),
+                            ],
+                          ),
                         ),
                       );
                     },
