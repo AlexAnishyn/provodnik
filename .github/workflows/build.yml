@@ -211,11 +211,23 @@ jobs:
 
           proguard_path = Path("app/android/app/proguard-rules.pro")
           proguard_path.write_text(textwrap.dedent("""\
-              # Сохраняем классы Проводника, Flutter, ML Kit, архиваторов и биометрии
+              # Не прерываем сборку R8 из-за опциональных классов (Play Core, кодеки архиваторов и т.п.)
+              -ignorewarnings
+
+              # Сохраняем классы Проводника, Flutter (без deferredcomponents), ML Kit, архиваторов и биометрии
               -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
               -keep class com.provodnik.app.** { *; }
-              -keep class io.flutter.** { *; }
+              -keep class io.flutter.app.** { *; }
+              -keep class io.flutter.plugin.** { *; }
               -keep class io.flutter.plugins.** { *; }
+              -keep class io.flutter.util.** { *; }
+              -keep class io.flutter.view.** { *; }
+              -keep class io.flutter.embedding.android.** { *; }
+              -keep class io.flutter.embedding.engine.FlutterJNI { *; }
+              -keep class io.flutter.embedding.engine.plugins.** { *; }
+              -keep class io.flutter.embedding.engine.mutatorsstack.** { *; }
+              -keep class io.flutter.embedding.engine.renderer.** { *; }
+              -keep class io.flutter.embedding.engine.systemchannels.** { *; }
               -keep class com.google.mlkit.** { *; }
               -keep class com.google.android.gms.** { *; }
               -keep class com.google.android.odml.** { *; }
@@ -226,25 +238,44 @@ jobs:
               -keep class androidx.biometric.** { *; }
               -keep class androidx.core.content.FileProvider { *; }
 
-              # Опциональные транзитивные зависимости архиваторов и ML Kit
+              # Опциональные транзитивные зависимости Flutter Play Core, архиваторов и ML Kit
+              -dontwarn com.google.android.play.core.**
+              -dontwarn io.flutter.**
               -dontwarn org.apache.commons.compress.**
               -dontwarn org.brotli.**
               -dontwarn com.github.luben.**
               -dontwarn org.tukaani.xz.**
               -dontwarn com.github.junrar.**
               -dontwarn org.slf4j.**
+              -dontwarn org.apache.logging.**
+              -dontwarn org.apache.log4j.**
+              -dontwarn ch.qos.logback.**
+              -dontwarn org.objectweb.asm.**
               -dontwarn com.google.mlkit.**
               -dontwarn com.google.android.gms.**
               -dontwarn com.google.android.odml.**
+              -dontwarn com.google.android.datatransport.**
+              -dontwarn com.google.firebase.**
               -dontwarn com.google.errorprone.**
               -dontwarn com.google.j2objc.**
+              -dontwarn com.google.auto.**
               -dontwarn javax.annotation.**
+              -dontwarn javax.crypto.**
+              -dontwarn javax.inject.**
               -dontwarn javax.naming.**
               -dontwarn javax.xml.**
+              -dontwarn java.awt.**
+              -dontwarn java.beans.**
+              -dontwarn java.lang.invoke.**
               -dontwarn java.lang.management.**
+              -dontwarn java.nio.file.**
               -dontwarn org.checkerframework.**
               -dontwarn org.codehaus.mojo.animal_sniffer.**
+              -dontwarn org.jspecify.**
+              -dontwarn org.jetbrains.**
               -dontwarn sun.misc.**
+              -dontwarn androidx.**
+              -dontwarn android.**
               -dontwarn kotlin.**
               -dontwarn kotlinx.**
           """), encoding="utf-8")
