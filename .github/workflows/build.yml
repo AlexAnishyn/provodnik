@@ -1424,7 +1424,7 @@ jobs:
                   }
 
                   private fun isProtectedSystemPathNative(path: String): Boolean {
-                      val low = path.lowercase(Locale.ROOT)
+                      val low = path.replace('\\', '/').lowercase(Locale.ROOT)
                       val name = low.substringAfterLast('/')
                       if (low.startsWith("/system/") ||
                           low.startsWith("/vendor/") ||
@@ -1445,6 +1445,13 @@ jobs:
                           low.contains("/.provodnikvault") ||
                           low.contains("/.provodniktrash") ||
                           low.contains("/.android_secure") ||
+                          low.contains("/lost.dir") ||
+                          low.contains("/miui/") ||
+                          low.endsWith("/miui") ||
+                          low.contains("/hyperos/") ||
+                          low.endsWith("/hyperos") ||
+                          low.contains("/android/obb") ||
+                          low.contains("/android/media") ||
                           low.contains("/databases/") ||
                           low.contains("/shared_prefs/") ||
                           low.contains("/no_backup/") ||
