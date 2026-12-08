@@ -138,7 +138,6 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
               <queries>
                   <intent>
                       <action android:name="android.speech.RecognitionService" />
@@ -1954,28 +1953,6 @@ jobs:
                               val procBefore = measureAppProcessMemoryBytes()
                               try {
                                   pdfExecutor.submit { closeCachedPdfOnExecutor() }.get(500, TimeUnit.MILLISECONDS)
-                              } catch (_: Throwable) {}
-                              try {
-                                  val running = am.runningAppProcesses
-                                  val killedSet = HashSet<String>()
-                                  if (running != null) {
-                                      for (proc in running) {
-                                          if (proc.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
-                                              proc.pkgList?.forEach { pkg ->
-                                                  if (pkg != packageName &&
-                                                      pkg != "android" &&
-                                                      !pkg.startsWith("com.android.") &&
-                                                      !pkg.startsWith("com.google.android.") &&
-                                                      killedSet.add(pkg)) {
-                                                      try {
-                                                          am.killBackgroundProcesses(pkg)
-                                                          killedProcesses++
-                                                      } catch (_: Throwable) {}
-                                                  }
-                                              }
-                                          }
-                                      }
-                                  }
                               } catch (_: Throwable) {}
                               try { System.runFinalization() } catch (_: Throwable) {}
                               try { Runtime.getRuntime().gc() } catch (_: Throwable) {}
