@@ -56,6 +56,9 @@ jobs:
           else
             echo "Восстановлен постоянный ключ подписи из кэша — APK обновится поверх без сброса настроек."
           fi
+          STORE_PASS=$(grep '^storePassword=' .signing/key.properties | cut -d'=' -f2-)
+          KEY_ALIAS_VAL=$(grep '^keyAlias=' .signing/key.properties | cut -d'=' -f2-)
+          keytool -list -v -keystore .signing/provodnik-release.jks -alias "$KEY_ALIAS_VAL" -storepass "$STORE_PASS" 2>/dev/null | grep -E 'Owner:|SHA256:' || true
 
       - name: Установка Flutter
         uses: subosito/flutter-action@v2
@@ -200,9 +203,12 @@ jobs:
           signing_jks = Path(".signing/provodnik-release.jks")
           signing_props = Path(".signing/key.properties")
           has_release_signing = signing_jks.is_file() and signing_props.is_file()
-          if has_release_signing:
-              shutil.copy2(signing_jks, Path("app/android/app/provodnik-release.jks"))
-              shutil.copy2(signing_props, Path("app/android/key.properties"))
+          if not has_release_signing:
+              raise SystemExit(
+                  "ОШИБКА: отсутствует постоянный релизный ключ подписи .signing/provodnik-release.jks!"
+              )
+          shutil.copy2(signing_jks, Path("app/android/app/provodnik-release.jks"))
+          shutil.copy2(signing_props, Path("app/android/key.properties"))
 
           proguard_path = Path("app/android/app/proguard-rules.pro")
           proguard_path.write_text(textwrap.dedent("""\
@@ -288,20 +294,28 @@ jobs:
                           '\n    signingConfigs {\n'
                           '        create("release") {\n'
                           '            val propsFile = rootProject.file("key.properties")\n'
-                          '            if (propsFile.exists()) {\n'
-                          '                val props = Properties()\n'
-                          '                FileInputStream(propsFile).use { props.load(it) }\n'
-                          '                keyAlias = props.getProperty("keyAlias")\n'
-                          '                keyPassword = props.getProperty("keyPassword")\n'
-                          '                storeFile = file(props.getProperty("storeFile"))\n'
-                          '                storePassword = props.getProperty("storePassword")\n'
+                          '            if (!propsFile.exists()) {\n'
+                          '                error("Missing key.properties for release signing")\n'
                           '            }\n'
+                          '            val props = Properties()\n'
+                          '            FileInputStream(propsFile).use { props.load(it) }\n'
+                          '            val ksFile = file(props.getProperty("storeFile"))\n'
+                          '            if (!ksFile.exists()) {\n'
+                          '                error("Missing keystore file: " + ksFile.absolutePath)\n'
+                          '            }\n'
+                          '            keyAlias = props.getProperty("keyAlias")\n'
+                          '            keyPassword = props.getProperty("keyPassword")\n'
+                          '            storeFile = ksFile\n'
+                          '            storePassword = props.getProperty("storePassword")\n'
+                          '            enableV1Signing = true\n'
+                          '            enableV2Signing = true\n'
+                          '            enableV3Signing = true\n'
                           '        }\n'
                           '    }'
                       )
                       g = re.sub(r'(android\s*\{)', r'\1' + signing_block_kts, g, count=1)
                   g = re.sub(
-                      r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
+                      r'signingConfig\s*=\s*signingConfigs\.(?:getByName\("debug"\)|named\("debug"\)|get\("debug"\))|signingConfig\s*=\s*signingConfigs\["debug"\]',
                       'signingConfig = signingConfigs.getByName("release")',
                       g,
                   )
@@ -312,6 +326,8 @@ jobs:
                           g,
                           count=1,
                       )
+                  if 'signingConfigs.getByName("release")' not in g:
+                      raise SystemExit("ОШИБКА: не удалось подключить release signingConfig в build.gradle.kts!")
               g = re.sub(r'isMinifyEnabled\s*=\s*false', 'isMinifyEnabled = true', g)
               g = re.sub(r'isShrinkResources\s*=\s*false', 'isShrinkResources = true', g)
               if "isMinifyEnabled" not in g:
@@ -346,7 +362,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module", "META-INF/maven/**", "DebugProbesKt.bin")\n        }\n    }',
+                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/maven/**", "DebugProbesKt.bin")\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -385,12 +401,15 @@ jobs:
                       signing_block_groovy = (
                           "\n    signingConfigs {\n"
                           "        release {\n"
-                          "            if (provodnikKeystoreFile.exists()) {\n"
-                          "                keyAlias provodnikKeystoreProps['keyAlias']\n"
-                          "                keyPassword provodnikKeystoreProps['keyPassword']\n"
-                          "                storeFile file(provodnikKeystoreProps['storeFile'])\n"
-                          "                storePassword provodnikKeystoreProps['storePassword']\n"
+                          "            if (!provodnikKeystoreFile.exists()) {\n"
+                          "                throw new IllegalStateException('Missing key.properties for release signing')\n"
                           "            }\n"
+                          "            keyAlias provodnikKeystoreProps['keyAlias']\n"
+                          "            keyPassword provodnikKeystoreProps['keyPassword']\n"
+                          "            storeFile file(provodnikKeystoreProps['storeFile'])\n"
+                          "            storePassword provodnikKeystoreProps['storePassword']\n"
+                          "            v1SigningEnabled true\n"
+                          "            v2SigningEnabled true\n"
                           "        }\n"
                           "    }"
                       )
@@ -407,6 +426,8 @@ jobs:
                           g,
                           count=1,
                       )
+                  if "signingConfigs.release" not in g:
+                      raise SystemExit("ОШИБКА: не удалось подключить release signingConfig в build.gradle!")
               g = re.sub(r'minifyEnabled\s+false', 'minifyEnabled true', g)
               g = re.sub(r'shrinkResources\s+false', 'shrinkResources true', g)
               if "minifyEnabled" not in g:
@@ -441,7 +462,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module", "META-INF/maven/**", "DebugProbesKt.bin"]\n        }\n    }',
+                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/maven/**", "DebugProbesKt.bin"]\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -499,11 +520,13 @@ jobs:
           kotlin_body = textwrap.dedent(r"""
               import android.Manifest
               import android.app.ActivityManager
+              import android.app.PendingIntent
               import android.content.ClipData
               import android.content.ComponentName
               import android.content.Context
               import android.content.Intent
               import android.content.pm.ApplicationInfo
+              import android.content.pm.PackageInstaller
               import android.content.pm.PackageManager
               import android.graphics.Bitmap
               import android.graphics.BitmapFactory
@@ -547,6 +570,7 @@ jobs:
               import android.view.View
               import android.webkit.MimeTypeMap
               import android.widget.FrameLayout
+              import android.widget.Toast
               import androidx.core.app.ActivityCompat
               import androidx.core.content.ContextCompat
               import androidx.core.content.FileProvider
@@ -666,10 +690,14 @@ jobs:
                   @Volatile private var cachedConfigDirPath: String? = null
                   private val configDirLock = Any()
 
+                  private val ACTION_SELF_UPDATE_STATUS = "com.provodnik.app.provodnik_app.SELF_UPDATE_STATUS"
+
                   override fun onCreate(savedInstanceState: Bundle?) {
                       super.onCreate(savedInstanceState)
                       try {
-                          handleIncomingIntent(intent, notifyFlutter = false)
+                          if (!handleSelfUpdateStatusIntent(intent)) {
+                              handleIncomingIntent(intent, notifyFlutter = false)
+                          }
                       } catch (_: Throwable) {}
                   }
 
@@ -677,7 +705,9 @@ jobs:
                       super.onNewIntent(intent)
                       try {
                           setIntent(intent)
-                          handleIncomingIntent(intent, notifyFlutter = true)
+                          if (!handleSelfUpdateStatusIntent(intent)) {
+                              handleIncomingIntent(intent, notifyFlutter = true)
+                          }
                       } catch (_: Throwable) {}
                   }
 
@@ -879,6 +909,10 @@ jobs:
                                       val file = File(path)
                                       if (!file.exists()) {
                                           result.success(false)
+                                          return@setMethodCallHandler
+                                      }
+                                      if (file.extension.equals("apk", ignoreCase = true)) {
+                                          installApkFile(file, result)
                                           return@setMethodCallHandler
                                       }
                                       val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
@@ -3599,6 +3633,196 @@ jobs:
                   }
 
                   /* =========================================================================
+                     БЕЗОПАСНАЯ УСТАНОВКА И САМООБНОВЛЕНИЕ APK (БЕЗ ЗАВИСАНИЯ НА MIUI/HYPEROS)
+                     ========================================================================= */
+
+                  @Suppress("DEPRECATION")
+                  private fun installApkFile(file: File, result: MethodChannel.Result) {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                          val canInstall = try {
+                              packageManager.canRequestPackageInstalls()
+                          } catch (_: Throwable) {
+                              true
+                          }
+                          if (!canInstall) {
+                              try {
+                                  val permIntent = Intent(
+                                      Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                      Uri.parse("package:$packageName")
+                                  ).apply {
+                                      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                  }
+                                  startActivity(permIntent)
+                                  Toast.makeText(
+                                      this,
+                                      "Разрешите установку приложений из «Проводника» и повторите",
+                                      Toast.LENGTH_LONG
+                                  ).show()
+                                  result.success(true)
+                                  return
+                              } catch (_: Throwable) {}
+                          }
+                      }
+
+                      val apkPkgName: String? = try {
+                          packageManager.getPackageArchiveInfo(file.absolutePath, 0)?.packageName
+                      } catch (_: Throwable) {
+                          null
+                      }
+
+                      if (apkPkgName != null && apkPkgName == packageName) {
+                          ioExecutor.execute {
+                              val staged = commitSelfUpdateSession(file)
+                              runOnUiThread {
+                                  if (staged) {
+                                      try { result.success(true) } catch (_: Throwable) {}
+                                  } else {
+                                      val ok = launchDirectApkInstallIntent(file)
+                                      try { result.success(ok) } catch (_: Throwable) {}
+                                  }
+                              }
+                          }
+                          return
+                      }
+
+                      result.success(launchDirectApkInstallIntent(file))
+                  }
+
+                  private fun commitSelfUpdateSession(file: File): Boolean {
+                      val pi = packageManager.packageInstaller
+                      try {
+                          for (info in pi.mySessions) {
+                              try { pi.abandonSession(info.sessionId) } catch (_: Throwable) {}
+                          }
+                      } catch (_: Throwable) {}
+
+                      var session: PackageInstaller.Session? = null
+                      var sessionId = -1
+                      return try {
+                          val params = PackageInstaller.SessionParams(
+                              PackageInstaller.SessionParams.MODE_FULL_INSTALL
+                          ).apply {
+                              setSize(file.length())
+                              setAppPackageName(packageName)
+                          }
+                          sessionId = pi.createSession(params)
+                          session = pi.openSession(sessionId)
+                          val out = session.openWrite("base.apk", 0L, file.length())
+                          try {
+                              FileInputStream(file).use { fis ->
+                                  val buf = ByteArray(64 * 1024)
+                                  while (true) {
+                                      val n = fis.read(buf)
+                                      if (n <= 0) break
+                                      out.write(buf, 0, n)
+                                  }
+                              }
+                              out.flush()
+                              session.fsync(out)
+                          } finally {
+                              try { out.close() } catch (_: Throwable) {}
+                          }
+
+                          val statusIntent = Intent(this, MainActivity::class.java).apply {
+                              action = ACTION_SELF_UPDATE_STATUS
+                          }
+                          val piFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+                          } else {
+                              PendingIntent.FLAG_UPDATE_CURRENT
+                          }
+                          val pendingIntent = PendingIntent.getActivity(this, sessionId, statusIntent, piFlags)
+                          session.commit(pendingIntent.intentSender)
+                          try { session.close() } catch (_: Throwable) {}
+                          true
+                      } catch (_: Throwable) {
+                          try { session?.abandon() } catch (_: Throwable) {}
+                          try { session?.close() } catch (_: Throwable) {}
+                          if (sessionId >= 0) {
+                              try { pi.abandonSession(sessionId) } catch (_: Throwable) {}
+                          }
+                          false
+                      }
+                  }
+
+                  private fun launchDirectApkInstallIntent(file: File): Boolean {
+                      return try {
+                          val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+                          val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                              setDataAndType(uri, "application/vnd.android.package-archive")
+                              clipData = ClipData.newRawUri("apk", uri)
+                              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                          }
+                          startActivity(installIntent)
+                          true
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  @Suppress("DEPRECATION")
+                  private fun handleSelfUpdateStatusIntent(intent: Intent?): Boolean {
+                      if (intent == null || intent.action != ACTION_SELF_UPDATE_STATUS) return false
+                      intent.action = null
+                      val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
+                      val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
+                      when (status) {
+                          PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                              val confirmIntent: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                  intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+                              } else {
+                                  intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+                              }
+                              if (confirmIntent != null) {
+                                  try {
+                                      confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                      startActivity(confirmIntent)
+                                  } catch (_: Throwable) {
+                                      Toast.makeText(
+                                          this,
+                                          "Не удалось открыть системное окно обновления",
+                                          Toast.LENGTH_LONG
+                                      ).show()
+                                  }
+                              }
+                          }
+                          PackageInstaller.STATUS_SUCCESS -> {
+                              Toast.makeText(this, "Обновление установлено", Toast.LENGTH_SHORT).show()
+                          }
+                          PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                              // Пользователь отменил установку
+                          }
+                          PackageInstaller.STATUS_FAILURE_CONFLICT -> {
+                              Toast.makeText(
+                                  this,
+                                  "Конфликт подписи APK — установите сборку с тем же ключом",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                          }
+                          PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> {
+                              Toast.makeText(
+                                  this,
+                                  "Несовместимая версия APK (возможно, версия ниже установленной)",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                          }
+                          PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                              Toast.makeText(
+                                  this,
+                                  "Недостаточно свободной памяти для установки обновления",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                          }
+                          else -> {
+                              val suffix = if (message.isNotBlank()) ": $message" else ""
+                              Toast.makeText(this, "Ошибка установки APK$suffix", Toast.LENGTH_LONG).show()
+                          }
+                      }
+                      return true
+                  }
+
+                  /* =========================================================================
                      СИСТЕМНАЯ ИНТЕГРАЦИЯ: ПРИЁМ ФАЙЛОВ ИЗ «ОТКРЫТЬ С ПОМОЩЬЮ» И «ПОДЕЛИТЬСЯ»
                      ========================================================================= */
 
@@ -6020,13 +6244,27 @@ jobs:
         run: |
           flutter pub get
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
-          flutter build apk --release --split-per-abi --split-debug-info=build/app/outputs/symbols --build-name=1.8.${{ github.run_number }} --build-number=${{ github.run_number }}
+          BUILD_NUM=$(( $(date -u +%s) / 10 ))
+          echo "Сборка v1.8.${{ github.run_number }} (versionCode=$BUILD_NUM)"
+          flutter build apk --release --split-per-abi --split-debug-info=build/app/outputs/symbols --build-name=1.8.${{ github.run_number }} --build-number="$BUILD_NUM"
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../Provodnik.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../Provodnik-32bit.apk
           ls -lh ../Provodnik.apk ../Provodnik-32bit.apk
+          AAPT2=$(find "$ANDROID_SDK_ROOT/build-tools" -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$AAPT2" ]; then
+            "$AAPT2" dump badging ../Provodnik.apk | head -n 3 || true
+          fi
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs ../Provodnik.apk || true
+            for APK in ../Provodnik.apk ../Provodnik-32bit.apk; do
+              SIGN_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK")
+              echo "=== Подпись $APK ==="
+              echo "$SIGN_OUT"
+              if echo "$SIGN_OUT" | grep -qi "Android Debug"; then
+                echo "ОШИБКА: $APK подписан временным debug-ключом! Обновление поверх будет невозможно."
+                exit 1
+              fi
+            done
           fi
 
       - name: Сохранение Provodnik.apk в артефакты сборки
