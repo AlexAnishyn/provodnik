@@ -1992,6 +1992,17 @@ bool isSystemProtectedItem(ExplorerItem item) {
   );
 }
 
+bool isInsideProvodnikVaultPath(String path) {
+  final segs = path
+      .replaceAll('\\', '/')
+      .toLowerCase()
+      .split('/')
+      .where((s) => s.isNotEmpty)
+      .toList();
+  final idx = segs.indexOf('.provodnikvault');
+  return idx >= 0 && idx < segs.length - 1;
+}
+
 String systemProtectionReason(ExplorerItem item) {
   final low = item.path.replaceAll('\\', '/').toLowerCase();
   final segs = low.split('/').where((s) => s.isNotEmpty).toList();
@@ -3084,6 +3095,17 @@ class ThumbnailCache {
     }
     _textCache[key] = snippet;
     return snippet;
+  }
+
+  static int estimatedBytes() {
+    int sum = 0;
+    for (final v in _bytesCache.values) {
+      if (v != null) sum += v.lengthInBytes;
+    }
+    for (final s in _textCache.values) {
+      if (s != null) sum += s.length * 2;
+    }
+    return sum;
   }
 
   static void clear() {
@@ -4777,7 +4799,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _isScanningSafeJunk = false;
   bool _isCleaningSafeJunk = false;
   bool _hasScannedSafeJunk = false;
-  bool _safeDetailsExpanded = true;
+  bool _safeDetailsExpanded = false;
   DateTime? _lastSafeCheckAt;
   Timer? _safeScanAnimTimer;
   late final AnimationController _safeScanRotationCtrl;
@@ -4835,6 +4857,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   // Режим перемещения (один или несколько объектов)
   List<ExplorerItem> _pendingMoveItems = [];
+  bool _pendingMoveFromVault = false;
   bool _isMoving = false;
 
   // Множественный выбор (мультивыбор) + ZIP «на лету» + наглядная панель распаковки
@@ -7410,6 +7433,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     setState(() {
       _pendingMoveItems = allowed;
+      _pendingMoveFromVault = false;
       _selectedPaths.clear();
       _tabIndex = 1;
       _activeCategoryFilter = null;
@@ -7427,9 +7451,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  void _startMoveVaultItems(List<VaultItem> vItems) {
+    if (vItems.isEmpty) return;
+    final items = vItems.map(_vaultItemToExplorer).toList();
+    final preferredDir = Directory(vItems.first.originalParent).existsSync()
+        ? vItems.first.originalParent
+        : _resolveDownloadsDirPath();
+    setState(() {
+      _pendingMoveItems = items;
+      _pendingMoveFromVault = true;
+      _selectedPaths.clear();
+      _selectedItemsByPath.clear();
+      _tabIndex = 1;
+      _activeCategoryFilter = null;
+      _activeTagFilterId = null;
+      _searchQuery = '';
+      _searchController.clear();
+    });
+    _loadDirectory(preferredDir);
+    _showSnack(
+      items.length == 1
+          ? 'Перемещение из Сейфа: откройте папку и нажмите «Переместить сюда»'
+          : 'Перемещение из Сейфа (${pluralize(items.length, 'файл', 'файла', 'файлов')}): откройте папку назначения',
+    );
+  }
+
   void _cancelMoveItem() {
     if (_isMoving) return;
-    setState(() => _pendingMoveItems = []);
+    setState(() {
+      _pendingMoveItems = [];
+      _pendingMoveFromVault = false;
+    });
   }
 
   String _resolveUniquePath(String destDirPath, String originalName, bool isDir) {
@@ -7572,8 +7624,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _executeMoveToCurrentFolder() async {
+    final fromVault = _pendingMoveFromVault;
     final items = List<ExplorerItem>.from(_pendingMoveItems)
-        .where((e) => !isSystemProtectedItem(e))
+        .where((e) => !isSystemProtectedItem(e) || (fromVault && isInsideProvodnikVaultPath(e.path)))
         .toList();
     if (items.isEmpty || _isMoving) {
       if (_pendingMoveItems.isNotEmpty) {
@@ -7587,7 +7640,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _showSnack('Нельзя перемещать файлы в системную папку', isError: true);
       return;
     }
-    if (items.length == 1) {
+    if (items.length == 1 && !fromVault) {
       final item = items.first;
       if (destDir == item.parentPath) {
         _showSnack('Объект уже находится в этой папке');
@@ -7604,8 +7657,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int movedCount = 0;
     String lastMovedName = '';
     final scanNotifyPaths = <String>[];
+    final movedVaultPaths = <String>{};
     _beginOpProgress(
-      'Перемещение объектов...',
+      fromVault ? 'Перемещение из Сейфа...' : 'Перемещение объектов...',
       total: items.length,
       subtitle: items.first.name,
     );
@@ -7615,8 +7669,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       for (final item in items) {
         idx++;
         _updateOpProgress(idx - 1, items.length, subtitle: item.name);
-        if (isSystemProtectedItem(item)) continue;
-        if (destDir == item.parentPath) continue;
+        if (isSystemProtectedItem(item) && !(fromVault && isInsideProvodnikVaultPath(item.path))) {
+          continue;
+        }
+        if (!fromVault && destDir == item.parentPath) continue;
         if (item.isDirectory &&
             (destDir == item.path || destDir.startsWith('${item.path}/'))) {
           continue;
@@ -7673,6 +7729,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           }
         }
         _remapMetadataOnMove(item.path, targetPath, item.isDirectory);
+        if (fromVault) {
+          movedVaultPaths.add(item.path);
+        }
         scanNotifyPaths.add(item.path);
         scanNotifyPaths.add(targetPath);
         movedCount++;
@@ -7680,10 +7739,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _updateOpProgress(idx, items.length, subtitle: lastMovedName);
       }
 
+      if (movedVaultPaths.isNotEmpty) {
+        _vaultItems.removeWhere((v) => movedVaultPaths.contains(v.vaultPath));
+        await _saveVaultIndex();
+      }
+
       _endOpProgress();
       if (!mounted) return;
       setState(() {
         _pendingMoveItems = [];
+        _pendingMoveFromVault = false;
         _isMoving = false;
         _folderSizeCache.clear();
         _folderSizePending.clear();
@@ -7693,10 +7758,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _loadDirectory(_currentPath);
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       if (movedCount == 1) {
-        _showDoneBanner('Перемещено: $lastMovedName');
+        _showDoneBanner(
+          fromVault ? 'Перенесено из Сейфа: $lastMovedName' : 'Перемещено: $lastMovedName',
+        );
       } else if (movedCount > 1) {
         _showDoneBanner(
-          'Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}',
+          fromVault
+              ? 'Перенесено из Сейфа: ${pluralize(movedCount, 'файл', 'файла', 'файлов')}'
+              : 'Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}',
         );
       } else {
         _showSnack('Объекты уже находятся в этой папке');
@@ -7894,7 +7963,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  Future<void> _zipSelectedItems(List<ExplorerItem> selected) async {
+  Future<void> _zipSelectedItems(
+    List<ExplorerItem> selected, {
+    String? targetDirOverride,
+  }) async {
     if (selected.isEmpty || _isWorkingZip) return;
     final now = DateTime.now();
     final defName = selected.length == 1
@@ -7943,12 +8015,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final safeName = archiveName.toLowerCase().endsWith('.zip')
         ? archiveName
         : '$archiveName.zip';
-    final targetDir = (_tabIndex == 1 &&
-            _activeCategoryFilter == null &&
-            _activeTagFilterId == null &&
-            _searchQuery.isEmpty)
-        ? _currentPath
-        : selected.first.parentPath;
+    final rawTargetDir = targetDirOverride ??
+        ((_tabIndex == 1 &&
+                _activeCategoryFilter == null &&
+                _activeTagFilterId == null &&
+                _searchQuery.isEmpty)
+            ? _currentPath
+            : selected.first.parentPath);
+    final targetDir = (!isSystemProtectedDirPath(rawTargetDir) &&
+            Directory(rawTargetDir).existsSync())
+        ? rawTargetDir
+        : _resolveDownloadsDirPath();
     final outPath = _resolveUniquePath(targetDir, safeName, false);
 
     setState(() => _isWorkingZip = true);
@@ -7975,7 +8052,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       final outName = outPath.split('/').last;
       final outSize = (res['sizeBytes'] as num?)?.toInt() ?? 0;
-      _showDoneBanner('Создан архив $outName (${formatBytes(outSize)})');
+      if (targetDirOverride != null) {
+        _showSnack(
+          'Создан архив $outName (${formatBytes(outSize)}) в ${_formatReadablePath(targetDir)}',
+          isSuccess: true,
+        );
+      } else {
+        _showDoneBanner('Создан архив $outName (${formatBytes(outSize)})');
+      }
     } else {
       _showSnack(
         (res['error'] as String?) ?? 'Ошибка при создании ZIP',
@@ -9145,6 +9229,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final f = File(item.vaultPath);
       if (await f.exists()) await f.delete();
       _vaultItems.removeWhere((v) => v.id == item.id);
+      if (_fileTags.remove(item.vaultPath) != null) {
+        unawaited(_saveTags());
+      }
       await _saveVaultIndex();
       if (mounted) setState(() {});
       unawaited(_refreshStorageVolumesFast());
@@ -9152,6 +9239,180 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {
       return false;
     }
+  }
+
+  ExplorerItem _vaultItemToExplorer(VaultItem v) {
+    return ExplorerItem(
+      path: v.vaultPath,
+      name: v.name,
+      parentPath: v.originalParent,
+      isDirectory: false,
+      sizeBytes: v.sizeBytes,
+      modified: v.movedAt,
+      category: v.category,
+    );
+  }
+
+  Future<void> _refreshVaultFileSize(String vaultPath) async {
+    final idx = _vaultItems.indexWhere((v) => v.vaultPath == vaultPath);
+    if (idx < 0) return;
+    try {
+      final f = File(vaultPath);
+      if (!await f.exists()) return;
+      final stat = await f.stat();
+      final old = _vaultItems[idx];
+      _vaultItems[idx] = VaultItem(
+        id: old.id,
+        vaultPath: old.vaultPath,
+        originalPath: old.originalPath,
+        originalParent: old.originalParent,
+        name: old.name,
+        sizeBytes: stat.size,
+        movedAt: stat.modified,
+        category: old.category,
+      );
+      await _saveVaultIndex();
+      if (mounted) setState(() {});
+    } catch (_) {}
+  }
+
+  Future<bool> _renameVaultItem(VaultItem item) async {
+    final ctrl = TextEditingController(text: item.name);
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Переименовать файл в Сейфе'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Новое имя',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Сохранить'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (newName == null || newName.isEmpty || newName == item.name) return false;
+    if (newName.contains('/') || newName.contains('\\')) {
+      _showSnack('Имя файла не должно содержать слэши', isError: true);
+      return false;
+    }
+    try {
+      final oldFile = File(item.vaultPath);
+      final vaultDir = oldFile.parent.path;
+      final newVaultPath = '$vaultDir/${item.id}_$newName';
+      if (await File(newVaultPath).exists()) {
+        _showSnack('Файл с таким именем уже существует в Сейфе', isError: true);
+        return false;
+      }
+      await oldFile.rename(newVaultPath);
+      final stat = await File(newVaultPath).stat();
+      final idx = _vaultItems.indexWhere((v) => v.id == item.id);
+      if (idx >= 0) {
+        _vaultItems[idx] = VaultItem(
+          id: item.id,
+          vaultPath: newVaultPath,
+          originalPath: '${item.originalParent}/$newName',
+          originalParent: item.originalParent,
+          name: newName,
+          sizeBytes: stat.size,
+          movedAt: item.movedAt,
+          category: detectCategory(newName),
+        );
+      }
+      _remapMetadataOnMove(item.vaultPath, newVaultPath, false);
+      await _saveVaultIndex();
+      ThumbnailCache.clear();
+      if (mounted) setState(() {});
+      _showSnack('Переименовано: $newName', isSuccess: true);
+      return true;
+    } catch (_) {
+      _showSnack('Не удалось переименовать файл в Сейфе', isError: true);
+      return false;
+    }
+  }
+
+  Future<int> _restoreMultipleFromVault(List<VaultItem> vItems) async {
+    if (vItems.isEmpty) return 0;
+    int restored = 0;
+    final restoredTargets = <String>[];
+    for (final v in vItems) {
+      try {
+        final parent = Directory(v.originalParent);
+        if (!await parent.exists()) {
+          await parent.create(recursive: true);
+        }
+        final targetPath = _resolveUniquePath(v.originalParent, v.name, false);
+        try {
+          await File(v.vaultPath).rename(targetPath);
+        } catch (_) {
+          await File(v.vaultPath).copy(targetPath);
+          await File(v.vaultPath).delete();
+        }
+        _remapMetadataOnMove(v.vaultPath, targetPath, false);
+        _vaultItems.removeWhere((e) => e.id == v.id);
+        restoredTargets.add(targetPath);
+        restored++;
+      } catch (_) {}
+    }
+    if (restored > 0) {
+      await _saveVaultIndex();
+      if (mounted) setState(() {});
+      if (vItems.any((e) => e.originalParent == _currentPath)) {
+        await _loadDirectory(_currentPath);
+      }
+      unawaited(NativeBridge.notifyMediaScanner(restoredTargets));
+      unawaited(_refreshStorageVolumesFast());
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+      _showSnack(
+        restored == 1
+            ? 'Возвращено из Сейфа: ${vItems.first.name}'
+            : 'Возвращено из Сейфа: ${pluralize(restored, 'файл', 'файла', 'файлов')}',
+        isSuccess: true,
+      );
+    }
+    return restored;
+  }
+
+  Future<int> _deleteMultipleFromVault(List<VaultItem> vItems) async {
+    if (vItems.isEmpty) return 0;
+    int deleted = 0;
+    bool tagsChanged = false;
+    for (final v in vItems) {
+      try {
+        final f = File(v.vaultPath);
+        if (await f.exists()) await f.delete();
+        _vaultItems.removeWhere((e) => e.id == v.id);
+        if (_fileTags.remove(v.vaultPath) != null) {
+          tagsChanged = true;
+        }
+        deleted++;
+      } catch (_) {}
+    }
+    if (deleted > 0) {
+      if (tagsChanged) unawaited(_saveTags());
+      await _saveVaultIndex();
+      if (mounted) setState(() {});
+      unawaited(_refreshStorageVolumesFast());
+      _showSnack(
+        deleted == 1
+            ? 'Удалено из Сейфа: ${vItems.first.name}'
+            : 'Удалено из Сейфа: ${pluralize(deleted, 'файл', 'файла', 'файлов')}',
+        isSuccess: true,
+      );
+    }
+    return deleted;
   }
 
   Future<String?> _showPinDialog({required bool isSetup}) async {
@@ -9541,25 +9802,80 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => VaultScreen(
+        builder: (vaultCtx) => VaultScreen(
           items: _vaultItems,
           colorForItem: _colorForItem,
+          tagsForPath: _tagsForPath,
+          formatReadablePath: _formatReadablePath,
           onOpenPhoto: (item, all) => _openPhotoGallery(item, all, isVault: true),
           onPlayAudio: (item, all) => _playAudioItem(item, playlist: all),
-          onEditText: _openTextEditor,
+          onOpenPdf: (item) => _openPdfViewer(item, isVault: true),
+          onOpenDocument: (item, onSaved) => _openDocumentViewer(
+            item,
+            allowVaultFile: true,
+            onVaultSaved: onSaved,
+          ),
+          onOpenArchive: (item) => _showZipInspectorSheet(item),
+          onEditText: (item, onSaved) => _openTextEditor(
+            item,
+            allowVaultFile: true,
+            onVaultSaved: onSaved,
+          ),
+          onPreview: (
+            vItem, {
+            required Future<void> Function() onRestorePressed,
+            required Future<void> Function() onDeletePressed,
+            required Future<void> Function() onMovePressed,
+            required Future<void> Function() onChanged,
+          }) =>
+              _showPreviewSheet(
+            _vaultItemToExplorer(vItem),
+            isVault: true,
+            onVaultRestore: onRestorePressed,
+            onVaultDelete: onDeletePressed,
+            onVaultMove: onMovePressed,
+            onVaultChanged: onChanged,
+          ),
           onOpenExternal: _openItem,
+          onShareMultiple: _shareSelectedItems,
+          onSendWifi: _openWifiTransfer,
+          onTagSingle: _showTagPickerSheet,
+          onTagMultiple: _showBatchTagPickerSheet,
+          onZipMultiple: (vItems) async {
+            if (vItems.isEmpty) return;
+            final targetDir = Directory(vItems.first.originalParent).existsSync()
+                ? vItems.first.originalParent
+                : _resolveDownloadsDirPath();
+            await _zipSelectedItems(
+              vItems.map(_vaultItemToExplorer).toList(),
+              targetDirOverride: targetDir,
+            );
+          },
+          onRename: _renameVaultItem,
           onRestore: (vItem) async {
             final ok = await _restoreFromVault(vItem);
             if (ok) {
-              _showSnack('Возвращено в ${_formatReadablePath(vItem.originalParent)}', isSuccess: true);
+              _showSnack(
+                'Возвращено в ${_formatReadablePath(vItem.originalParent)}',
+                isSuccess: true,
+              );
             }
             return ok;
           },
+          onRestoreMultiple: _restoreMultipleFromVault,
           onDelete: (vItem) async {
             final ok = await _deleteFromVault(vItem);
             if (ok) _showSnack('Удалено из Сейфа: ${vItem.name}', isSuccess: true);
             return ok;
           },
+          onDeleteMultiple: _deleteMultipleFromVault,
+          onMoveMultiple: (vItems) {
+            if (Navigator.of(vaultCtx).canPop()) {
+              Navigator.of(vaultCtx).pop();
+            }
+            _startMoveVaultItems(vItems);
+          },
+          onShowBatchProperties: _showBatchPropertiesSheet,
           getHasPin: () => _vaultPinHash != null,
           onManageAuth: _showVaultAuthSettings,
           getLatestItems: () => _vaultItems,
@@ -9773,8 +10089,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (mounted) setState(() {});
   }
 
-  Future<void> _openTextEditor(ExplorerItem item) async {
-    if (isSystemProtectedItem(item)) {
+  Future<void> _openTextEditor(
+    ExplorerItem item, {
+    bool allowVaultFile = false,
+    Future<void> Function()? onVaultSaved,
+  }) async {
+    final canEditVaultFile =
+        allowVaultFile && isInsideProvodnikVaultPath(item.path);
+    if (isSystemProtectedItem(item) && !canEditVaultFile) {
       _showSnack(
         'Системный файл защищён от редактирования — открыт только просмотр',
         isError: true,
@@ -9788,7 +10110,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           item: item,
           onSaved: () async {
             ThumbnailCache.clear();
-            await _loadAllData();
+            if (canEditVaultFile) {
+              await _refreshVaultFileSize(item.path);
+              if (onVaultSaved != null) await onVaultSaved();
+            } else {
+              await _loadAllData();
+            }
           },
         ),
       ),
@@ -11515,7 +11842,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      УВЕЛИЧЕННЫЙ ПРЕДПРОСМОТР ФАЙЛА ВНУТРИ ПРИЛОЖЕНИЯ
      ========================================================================= */
 
-  Future<void> _showPreviewSheet(ExplorerItem item, {bool fromCleanup = false}) async {
+  Future<void> _showPreviewSheet(
+    ExplorerItem item, {
+    bool fromCleanup = false,
+    bool isVault = false,
+    Future<void> Function()? onVaultRestore,
+    Future<void> Function()? onVaultDelete,
+    Future<void> Function()? onVaultMove,
+    Future<void> Function()? onVaultChanged,
+  }) async {
     final pal = _colorForItem(item);
     Uint8List? largeThumb;
     String? largeText;
@@ -11691,7 +12026,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               previewBox = GestureDetector(
                 onTap: () {
                   Navigator.pop(ctx);
-                  _openPdfViewer(item);
+                  _openPdfViewer(item, isVault: isVault);
                 },
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(20),
@@ -11960,7 +12295,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _openPhotoGallery(item, [item]);
+                                    _openPhotoGallery(item, [item], isVault: isVault);
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFF6366F1),
@@ -12016,7 +12351,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _openPdfViewer(item);
+                                    _openPdfViewer(item, isVault: isVault);
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFFE11D48),
@@ -12044,7 +12379,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _openDocumentViewer(item);
+                                    _openDocumentViewer(
+                                      item,
+                                      allowVaultFile: isVault,
+                                      onVaultSaved: onVaultChanged,
+                                    );
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFF3B82F6),
@@ -12100,7 +12439,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () {
                                     Navigator.pop(ctx);
-                                    _openTextEditor(item);
+                                    _openTextEditor(
+                                      item,
+                                      allowVaultFile: isVault,
+                                      onVaultSaved: onVaultChanged,
+                                    );
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFF0EA5E9),
@@ -12184,7 +12527,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               child: OutlinedButton.icon(
                                 onPressed: () {
                                   Navigator.pop(ctx);
-                                  _startMoveItem(item);
+                                  if (isVault) {
+                                    onVaultMove?.call();
+                                  } else {
+                                    _startMoveItem(item);
+                                  }
                                 },
                                 style: OutlinedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -12238,9 +12585,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             child: SizedBox(
                               height: 42,
                               child: OutlinedButton.icon(
-                                onPressed: () {
+                                onPressed: () async {
                                   Navigator.pop(ctx);
-                                  _showTagPickerSheet(item);
+                                  await _showTagPickerSheet(item);
+                                  if (isVault) await onVaultChanged?.call();
                                 },
                                 style: OutlinedButton.styleFrom(
                                   padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -12266,6 +12614,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               child: OutlinedButton.icon(
                                 onPressed: () async {
                                   Navigator.pop(ctx);
+                                  if (isVault) {
+                                    await onVaultRestore?.call();
+                                    return;
+                                  }
                                   final ok = await _moveItemToVault(item);
                                   if (ok) {
                                     _applyFastRemoveFromState(
@@ -12282,13 +12634,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     borderRadius: BorderRadius.circular(13),
                                   ),
                                 ),
-                                icon: const Icon(Icons.lock_rounded, size: 15, color: Color(0xFF7C3AED)),
-                                label: const Text(
-                                  'В Сейф',
+                                icon: Icon(
+                                  isVault ? Icons.lock_open_rounded : Icons.lock_rounded,
+                                  size: 15,
+                                  color: const Color(0xFF7C3AED),
+                                ),
+                                label: Text(
+                                  isVault ? 'Из Сейфа' : 'В Сейф',
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                                  style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
                                 ),
                               ),
                             ),
@@ -12298,9 +12654,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             child: SizedBox(
                               height: 42,
                               child: FilledButton.icon(
-                                onPressed: () {
+                                onPressed: () async {
                                   Navigator.pop(ctx);
-                                  _confirmDeleteSingle(item);
+                                  if (isVault) {
+                                    await onVaultDelete?.call();
+                                  } else {
+                                    _confirmDeleteSingle(item);
+                                  }
                                 },
                                 style: FilledButton.styleFrom(
                                   backgroundColor: const Color(0xFFE11D48),
@@ -13052,6 +13412,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return RefreshIndicator(
       onRefresh: () => _loadAllData(forceScan: true),
       child: ListView(
+        key: const PageStorageKey<String>('overview_list'),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         children: [
           // Карточки накопителей (Внутренняя память + SD-карта — открываются тапом по всей карточке)
@@ -13999,9 +14360,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     return Column(
       children: [
-        // Баннер мультивыбора
-        if (_isSelectionMode)
-          Padding(
+        // Верхний заголовок в стабильном слоте, чтобы список ниже не пересоздавался и не прыгал вверх при выборе файла
+        Column(
+          key: const ValueKey('files_top_header_slot'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Баннер мультивыбора
+            if (_isSelectionMode)
+              Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -14175,9 +14541,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
           _buildBreadcrumbs(isDark),
         ],
+          ],
+        ),
 
         // Панель сортировки с крупными чёткими стрелками ↑/↓ и Сетка/Список
         Padding(
+          key: const ValueKey('files_sort_bar'),
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: Row(
             children: [
@@ -14326,6 +14695,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ),
 
         Expanded(
+          key: const ValueKey('files_body_expanded'),
           child: items.isEmpty
               ? Center(
                   child: Column(
@@ -14362,6 +14732,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   onRefresh: () => _loadDirectory(_currentPath),
                   child: _isGridView
                       ? GridView.builder(
+                          key: PageStorageKey<String>(
+                            'files_grid_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}',
+                          ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
@@ -14380,6 +14753,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         )
                       : ListView.builder(
+                          key: PageStorageKey<String>(
+                            'files_list_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}',
+                          ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           itemCount: items.length,
                           itemBuilder: (_, i) => _buildFileListTile(
@@ -15218,6 +15594,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return RefreshIndicator(
       onRefresh: () => _loadAllData(forceScan: true),
       child: ListView.builder(
+        key: const PageStorageKey<String>('downloads_list'),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
         itemCount: filteredDownloads.isEmpty ? 2 : (1 + listRows.length),
         itemBuilder: (_, idx) {
@@ -15767,8 +16144,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final allFiles = _indexedFiles.where((e) => !e.isDirectory).toList();
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => TimelineScreen(
+        builder: (timelineCtx) => TimelineScreen(
           files: allFiles,
+          getLatestFiles: () => _indexedFiles.where((e) => !e.isDirectory).toList(),
           colorForItem: _colorForItem,
           formatReadablePath: _formatReadablePath,
           onTapItem: (item, ctxItems) => _handlePrimaryTap(item, ctxItems),
@@ -15779,6 +16157,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             await _deleteSelectedItems(selectedFiles);
             return true;
           },
+          onTagMultiple: (selectedFiles) => _showBatchTagPickerSheet(selectedFiles),
+          onMoveToVaultMultiple: (selectedFiles) => _moveSelectedToVault(selectedFiles),
+          onMoveMultiple: (selectedFiles) {
+            if (Navigator.of(timelineCtx).canPop()) {
+              Navigator.of(timelineCtx).pop();
+            }
+            _startMoveItems(selectedFiles);
+          },
+          onZipMultiple: (selectedFiles) => _zipSelectedItems(selectedFiles),
+          onMoreMultiple: (selectedFiles, onAfterMutate) => _showMultiSelectMoreSheet(
+            selectedFiles,
+            onBeforeNavigate: () {
+              if (Navigator.of(timelineCtx).canPop()) {
+                Navigator.of(timelineCtx).pop();
+              }
+            },
+            onAfterMutate: onAfterMutate,
+          ),
         ),
       ),
     );
@@ -15789,6 +16185,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     String newPath,
     String newName,
   ) {
+    if (isInsideProvodnikVaultPath(currentItem.path)) {
+      final idx = _vaultItems.indexWhere((v) => v.vaultPath == currentItem.path);
+      if (idx >= 0) {
+        final old = _vaultItems[idx];
+        final cleanDisplayName = newName.startsWith('${old.id}_')
+            ? newName.substring('${old.id}_'.length)
+            : newName;
+        _vaultItems[idx] = VaultItem(
+          id: old.id,
+          vaultPath: newPath,
+          originalPath: '${old.originalParent}/$cleanDisplayName',
+          originalParent: old.originalParent,
+          name: cleanDisplayName,
+          sizeBytes: old.sizeBytes,
+          movedAt: old.movedAt,
+          category: detectCategory(cleanDisplayName),
+        );
+        _remapMetadataOnMove(old.vaultPath, newPath, false);
+        unawaited(_saveVaultIndex());
+        if (mounted) setState(() {});
+        return _vaultItemToExplorer(_vaultItems[idx]);
+      }
+    }
     return _applyRenameInMemory(
       currentItem.path,
       newPath,
@@ -15798,8 +16217,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Future<void> _openPdfViewer(ExplorerItem item) async {
-    _recordRecentOpenedFile(item);
+  Future<void> _openPdfViewer(
+    ExplorerItem item, {
+    bool isVault = false,
+  }) async {
+    if (!isVault) _recordRecentOpenedFile(item);
     var activeItem = item;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -15816,10 +16238,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Future<void> _openDocumentViewer(ExplorerItem item) async {
-    _recordRecentOpenedFile(item);
+  Future<void> _openDocumentViewer(
+    ExplorerItem item, {
+    bool allowVaultFile = false,
+    Future<void> Function()? onVaultSaved,
+  }) async {
+    if (!allowVaultFile) _recordRecentOpenedFile(item);
     var activeItem = item;
     final ext = item.extension.toLowerCase();
+    Future<void> handleDocSaved() async {
+      if (allowVaultFile && isInsideProvodnikVaultPath(activeItem.path)) {
+        await _refreshVaultFileSize(activeItem.path);
+        if (onVaultSaved != null) await onVaultSaved();
+      } else {
+        await _loadDirectory(_currentPath);
+      }
+    }
+
     if (isSpreadsheetExt(ext)) {
       await Navigator.of(context).push(
         MaterialPageRoute(
@@ -15828,7 +16263,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             onShare: () => _shareItem(activeItem),
             onSendWifi: () => _openWifiTransfer([activeItem]),
             onOpenExternal: () => _openItem(activeItem),
-            onSaved: () => _loadDirectory(_currentPath),
+            onSaved: handleDocSaved,
             onRenamed: (newPath, newName) {
               activeItem = _handleViewerRenamed(activeItem, newPath, newName);
             },
@@ -15845,7 +16280,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             onShare: () => _shareItem(activeItem),
             onSendWifi: () => _openWifiTransfer([activeItem]),
             onOpenExternal: () => _openItem(activeItem),
-            onSaved: () => _loadDirectory(_currentPath),
+            onSaved: handleDocSaved,
             onRenamed: (newPath, newName) {
               activeItem = _handleViewerRenamed(activeItem, newPath, newName);
             },
@@ -15862,9 +16297,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           onSendWifi: () => _openWifiTransfer([activeItem]),
           onOpenExternal: () => _openItem(activeItem),
           onEdit: isTextPreviewable(item.extension)
-              ? () => _openTextEditor(activeItem)
+              ? () => _openTextEditor(
+                    activeItem,
+                    allowVaultFile: allowVaultFile,
+                    onVaultSaved: onVaultSaved,
+                  )
               : null,
-          onSaved: () => _loadDirectory(_currentPath),
+          onSaved: handleDocSaved,
           onRenamed: (newPath, newName) {
             activeItem = _handleViewerRenamed(activeItem, newPath, newName);
           },
@@ -15995,13 +16434,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       totalCount += _nativePackageCacheCount;
     }
     final ramMb = includeRam ? (_ramReclaimableBytes / (1024.0 * 1024.0)) : 0.0;
-    if (totalCount == 0 && totalBytes == 0 && ramMb < 1.0) return 100.0;
-
     final storageMb = totalBytes / (1024.0 * 1024.0);
+    if ((totalCount == 0 && totalBytes == 0 && ramMb < 1.0) ||
+        (storageMb < 0.25 && ramMb < 1.0 && totalCount < 5)) {
+      return 100.0;
+    }
+
     final storagePenalty = (storageMb / 10.0).clamp(0.0, 56.0);
-    final ramPenalty = (ramMb / 36.0).clamp(0.0, 24.0);
+    final ramPenalty = (ramMb / 12.0).clamp(0.0, 28.0);
     final countPenalty = (totalCount / 50.0).clamp(0.0, 10.0);
-    final penalty = (storagePenalty + ramPenalty + countPenalty).clamp(2.0, 88.0);
+    final rawPenalty = storagePenalty + ramPenalty + countPenalty;
+    if (rawPenalty < 0.8) return 100.0;
+    final penalty = rawPenalty.clamp(1.0, 88.0);
     return (100.0 - penalty).clamp(12.0, 99.0);
   }
 
@@ -16098,7 +16542,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         return;
       }
 
-      ramReclaimable = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
+      final nativeRamReclaimable = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
+      final flutterImageCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+      final thumbRamBytes = ThumbnailCache.estimatedBytes();
+      final dartRamCacheBytes = flutterImageCacheBytes + thumbRamBytes;
+      ramReclaimable =
+          nativeRamReclaimable + (dartRamCacheBytes >= 1024 * 1024 ? dartRamCacheBytes : 0);
       ramTotal = (nativeInfo['totalRamBytes'] as num?)?.toInt() ?? 0;
       ramBgProcs = (nativeInfo['backgroundProcessCount'] as num?)?.toInt() ?? 0;
       nativeCacheBytes = (nativeInfo['appCacheBytes'] as num?)?.toInt() ?? 0;
@@ -16398,11 +16847,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 3) Сброс внутреннего кэша изображений в памяти + нативная очистка кэша приложений, кэша пакетов и ОЗУ
+    // 3) Сброс внутреннего кэша изображений/миниатюр в ОЗУ + нативная очистка кэша и ОЗУ
+    int dartFreedRamBytes = 0;
     if (cleanAppCache || cleanRam) {
       try {
+        final beforeImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+        final beforeThumbBytes = ThumbnailCache.estimatedBytes();
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
+        ThumbnailCache.clear();
+        final afterImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
+        dartFreedRamBytes =
+            math.max(0, beforeImgBytes - afterImgBytes) + beforeThumbBytes;
       } catch (_) {}
     }
     if (cleanRam || cleanAppCache || cleanPackageCache) {
@@ -16414,9 +16870,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
         freedStorageBytes += (nativeRes['freedCacheBytes'] as num?)?.toInt() ?? 0;
         deletedCount += (nativeRes['deletedCacheFiles'] as num?)?.toInt() ?? 0;
-        freedRamBytes = (nativeRes['freedRamBytes'] as num?)?.toInt() ?? 0;
+        final nativeFreedRam = (nativeRes['freedRamBytes'] as num?)?.toInt() ?? 0;
+        freedRamBytes = nativeFreedRam + (cleanRam ? dartFreedRamBytes : 0);
         killedProcesses = (nativeRes['killedProcesses'] as num?)?.toInt() ?? 0;
-      } catch (_) {}
+      } catch (_) {
+        if (cleanRam) freedRamBytes = dartFreedRamBytes;
+      }
       processed = totalSteps;
     }
 
@@ -16561,21 +17020,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         : _OptimizationTachometerPainter.colorForPercent(displayScore);
     final cleanPct = (_safeCleanProgress * 100).round().clamp(0, 100);
     final scanPct = _safeScanAnimPercent.round().clamp(0, 100);
-
-    // Палитра главной кнопки очистки: спокойный тёплый жёлтый без кислотного свечения
-    final bool isSoftYellowState = _isScanningSafeJunk || (displayScore >= 50.0 && displayScore < 85.0);
-    final List<Color> btnGradientColors = _isScanningSafeJunk
-        ? const [Color(0xFFD9B45A), Color(0xFFC49A3D), Color(0xFFA67F2E)]
-        : displayScore >= 85.0
-            ? const [Color(0xFF6EF7B8), Color(0xFF28DE8C), Color(0xFF12A978)]
-            : displayScore >= 50.0
-                ? const [Color(0xFFD9B45A), Color(0xFFC49A3D), Color(0xFFA67F2E)]
-                : const [Color(0xFFFF8A5B), Color(0xFFFF5A26), Color(0xFFDC2626)];
-    final Color btnTextColor = isSoftYellowState
-        ? const Color(0xFF1B1406)
-        : displayScore >= 85.0
-            ? const Color(0xFF0A1914)
-            : Colors.white;
 
     final statusTitle = _isScanningSafeJunk
         ? 'Анализ $scanPct%'
@@ -16891,7 +17335,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             final subText = cat.key == 'ram_memory'
                                 ? (_hasScannedSafeJunk
                                     ? (_ramTotalBytes > 0
-                                        ? 'ОЗУ • ${count > 0 ? "$count фон. проц. • " : ""}всего ${formatBytes(_ramTotalBytes)}'
+                                        ? (bytes > 0
+                                            ? 'Кэш ОЗУ приложения • всего ${formatBytes(_ramTotalBytes)}'
+                                            : 'ОЗУ в порядке • всего ${formatBytes(_ramTotalBytes)}')
                                         : cat.subtitle)
                                     : cat.subtitle)
                                 : (_hasScannedSafeJunk
@@ -17021,138 +17467,144 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
                     const SizedBox(height: 14),
 
-                    // Главная кнопка «Очистить X,XX ГБ»
-                    Container(
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(18),
-                        gradient: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                            ? const LinearGradient(
-                                colors: [Color(0xFF0E1633), Color(0xFF152047)],
-                              )
-                            : LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: btnGradientColors,
-                              ),
-                        border: Border.all(
-                          color: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                              ? scoreColor.withAlpha(130)
-                              : Colors.white.withAlpha(isSoftYellowState ? 90 : 125),
-                          width: 1.1,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: scoreColor.withAlpha(
-                              (_isScanningSafeJunk || _isCleaningSafeJunk)
-                                  ? 45
-                                  : (isSoftYellowState ? 68 : 110),
-                            ),
-                            blurRadius: 18,
-                            spreadRadius: 0.5,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
+                    // Главная кнопка «Очистить ...»: цвет синхронно повторяет живой цвет тахометра
+                    TweenAnimationBuilder<double>(
+                      tween: Tween<double>(end: displayScore),
+                      duration: Duration(
+                        milliseconds: _isScanningSafeJunk
+                            ? 120
+                            : (_isCleaningSafeJunk ? 55 : 760),
                       ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(17),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                                ? null
-                                : _runSafeMemoryCleanup,
-                            child: SizedBox(
-                              height: 50,
-                              width: double.infinity,
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  if (_isCleaningSafeJunk)
-                                    FractionallySizedBox(
-                                      alignment: Alignment.centerLeft,
-                                      widthFactor: _safeCleanProgress.clamp(0.05, 1.0),
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              scoreColor.withAlpha(225),
-                                              _OptimizationTachometerPainter.colorForPercent(
-                                                (displayScore + 14.0).clamp(0.0, 100.0),
-                                              ).withAlpha(240),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    )
-                                  else if (_isScanningSafeJunk)
-                                    FractionallySizedBox(
-                                      alignment: Alignment.centerLeft,
-                                      widthFactor:
-                                          (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
-                                      child: Container(
-                                        decoration: const BoxDecoration(
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              Color(0xFFA67F2E),
-                                              Color(0xFFD9B45A),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  Center(
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(horizontal: 14),
-                                      child: Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            _isScanningSafeJunk
-                                                ? Icons.radar_rounded
-                                                : _isCleaningSafeJunk
-                                                    ? Icons.bolt_rounded
-                                                    : Icons.auto_fix_high_rounded,
-                                            color: (_isScanningSafeJunk ||
-                                                    _isCleaningSafeJunk)
-                                                ? Colors.white
-                                                : btnTextColor,
-                                            size: 20,
-                                          ),
-                                          const SizedBox(width: 9),
-                                          Flexible(
-                                            child: Text(
-                                              _isScanningSafeJunk
-                                                  ? 'Анализ памяти $scanPct%'
-                                                  : _isCleaningSafeJunk
-                                                      ? 'Очистка $cleanPct%'
-                                                      : _hasScannedSafeJunk
-                                                          ? (totalSelectedBytes > 0
-                                                              ? 'Очистить ${formatBytes(totalSelectedBytes)}'
-                                                              : 'Оптимизировано')
-                                                          : 'Очистить и ускорить',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: (_isScanningSafeJunk ||
-                                                        _isCleaningSafeJunk)
-                                                    ? Colors.white
-                                                    : btnTextColor,
-                                                fontWeight: FontWeight.w900,
-                                                fontSize: 15,
+                      curve: _isCleaningSafeJunk
+                          ? Curves.linear
+                          : Curves.easeOutCubic,
+                      builder: (_, animatedBtnVal, _) {
+                        final liveBtnColor = _isScanningSafeJunk
+                            ? _OptimizationTachometerPainter.kScanningYellow
+                            : _OptimizationTachometerPainter.colorForPercent(
+                                animatedBtnVal,
+                              );
+                        final btnTop = Color.lerp(liveBtnColor, Colors.white, 0.18)!;
+                        final btnMid = liveBtnColor;
+                        final btnBottom = Color.lerp(liveBtnColor, Colors.black, 0.24)!;
+                        final liveBtnTextColor = liveBtnColor.computeLuminance() > 0.36
+                            ? const Color(0xFF0E1512)
+                            : Colors.white;
+                        return Container(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(18),
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [btnTop, btnMid, btnBottom],
+                            ),
+                            border: Border.all(
+                              color: Colors.white.withAlpha(115),
+                              width: 1.1,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: liveBtnColor.withAlpha(92),
+                                blurRadius: 18,
+                                spreadRadius: 0.5,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(17),
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                                    ? null
+                                    : _runSafeMemoryCleanup,
+                                child: SizedBox(
+                                  height: 50,
+                                  width: double.infinity,
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      if (_isCleaningSafeJunk)
+                                        FractionallySizedBox(
+                                          alignment: Alignment.centerLeft,
+                                          widthFactor: _safeCleanProgress.clamp(0.05, 1.0),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                colors: [
+                                                  Colors.white.withAlpha(34),
+                                                  Colors.white.withAlpha(82),
+                                                ],
                                               ),
                                             ),
                                           ),
-                                        ],
+                                        )
+                                      else if (_isScanningSafeJunk)
+                                        FractionallySizedBox(
+                                          alignment: Alignment.centerLeft,
+                                          widthFactor:
+                                              (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                colors: [
+                                                  Colors.white.withAlpha(28),
+                                                  Colors.white.withAlpha(76),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      Center(
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                                          child: Row(
+                                            mainAxisAlignment: MainAxisAlignment.center,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                _isScanningSafeJunk
+                                                    ? Icons.radar_rounded
+                                                    : _isCleaningSafeJunk
+                                                        ? Icons.bolt_rounded
+                                                        : Icons.auto_fix_high_rounded,
+                                                color: liveBtnTextColor,
+                                                size: 20,
+                                              ),
+                                              const SizedBox(width: 9),
+                                              Flexible(
+                                                child: Text(
+                                                  _isScanningSafeJunk
+                                                      ? 'Анализ памяти $scanPct%'
+                                                      : _isCleaningSafeJunk
+                                                          ? 'Очистка $cleanPct%'
+                                                          : _hasScannedSafeJunk
+                                                              ? (totalSelectedBytes > 0
+                                                                  ? 'Очистить ${formatBytes(totalSelectedBytes)}'
+                                                                  : 'Оптимизировано')
+                                                              : 'Очистить и ускорить',
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: liveBtnTextColor,
+                                                    fontWeight: FontWeight.w900,
+                                                    fontSize: 15,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                    ],
                                   ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -17489,6 +17941,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return Column(
       children: [
         Expanded(
+          key: const ValueKey('cleanup_body_expanded'),
           child: RefreshIndicator(
             onRefresh: () async {
               await _scanAllVolumes(showFeedback: true);
@@ -17496,6 +17949,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             },
             // Ленивый ListView.builder без лишних перерисовок и с RepaintBoundary: 60 FPS даже при 1500+ файлах
             child: ListView.builder(
+              key: const PageStorageKey<String>('cleanup_candidates_list'),
               physics: const AlwaysScrollableScrollPhysics(),
               addAutomaticKeepAlives: false,
               addRepaintBoundaries: true,
@@ -17637,71 +18091,75 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
 
-        if (_cleanupCandidates.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Row(
-              children: [
-                if (selectedItems.isNotEmpty) ...[
-                  FilledButton.tonalIcon(
-                    onPressed: () => _markFilesAsNeeded(selectedItems),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF0F766E).withAlpha(isDark ? 70 : 35),
-                      foregroundColor:
-                          isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
-                      padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+        if (_cleanupCandidates.isNotEmpty && selectedItems.isNotEmpty)
+          Column(
+            key: const ValueKey('cleanup_universal_actions'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Выбрано: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12.5,
+                        ),
                       ),
                     ),
-                    icon: const Icon(Icons.verified_rounded, size: 18),
-                    label: Text(
-                      'Нужные (${selectedItems.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: FilledButton(
-                    onPressed: selectedItems.isEmpty ? null : _showCleanupConfirmSheet,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFBE123C),
-                      padding: const EdgeInsets.symmetric(vertical: 15, horizontal: 16),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
+                    FilledButton.tonalIcon(
+                      onPressed: () => _markFilesAsNeeded(selectedItems),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0F766E).withAlpha(isDark ? 70 : 35),
+                        foregroundColor:
+                            isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
+                        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 11),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.verified_rounded, size: 15),
+                      label: Text(
+                        'Нужные (${selectedItems.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                       ),
                     ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            selectedItems.isEmpty
-                                ? 'Выберите файлы'
-                                : 'В корзину (${selectedItems.length})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13.5,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          formatBytes(selectedBytes),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 13.5,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              UniversalMultiSelectBar(
+                isDark: isDark,
+                selected: selectedItems,
+                isWorkingZip: _isWorkingZip,
+                onDelete: _showCleanupConfirmSheet,
+                onShare: () => _shareSelectedItems(selectedItems),
+                onWifi: () {
+                  final files = selectedItems.where((e) => !e.isDirectory).toList();
+                  if (files.isEmpty) return;
+                  setState(() => _selectedCleanupPaths.clear());
+                  _openWifiTransfer(files);
+                },
+                onTags: () => _showBatchTagPickerSheet(selectedItems),
+                onVault: () async {
+                  await _moveSelectedToVault(selectedItems);
+                  if (mounted) {
+                    setState(() => _selectedCleanupPaths.removeWhere((p) => !File(p).existsSync()));
+                  }
+                },
+                onMove: () {
+                  setState(() => _selectedCleanupPaths.clear());
+                  _startMoveItems(selectedItems);
+                },
+                onZip: () => _zipSelectedItems(selectedItems),
+                onMore: () => _showMultiSelectMoreSheet(selectedItems),
+              ),
+            ],
           ),
       ],
     );
@@ -17733,7 +18191,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return Column(
       children: [
         Expanded(
+          key: const ValueKey('duplicates_body_expanded'),
           child: ListView(
+            key: const PageStorageKey<String>('duplicates_list'),
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
             children: [
               Container(
@@ -18056,32 +18516,61 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
         if (selectedItems.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: () => _deleteDuplicates(keepOneOriginal: false),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFE11D48),
-                  padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 18),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                ),
+          Column(
+            key: const ValueKey('duplicates_universal_actions'),
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Удалить выбранные копии (${selectedItems.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      'Выбрано копий: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
                     ),
-                    Text(
-                      formatBytes(selectedBytes),
-                      style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 13.5),
+                    TextButton(
+                      onPressed: () => setState(() => _selectedDuplicatePaths.clear()),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Снять',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                      ),
                     ),
                   ],
                 ),
               ),
-            ),
+              UniversalMultiSelectBar(
+                isDark: isDark,
+                selected: selectedItems,
+                isWorkingZip: _isWorkingZip,
+                onDelete: () => _deleteDuplicates(keepOneOriginal: false),
+                onShare: () => _shareSelectedItems(selectedItems),
+                onWifi: () {
+                  final files = selectedItems.where((e) => !e.isDirectory).toList();
+                  if (files.isEmpty) return;
+                  setState(() => _selectedDuplicatePaths.clear());
+                  _openWifiTransfer(files);
+                },
+                onTags: () => _showBatchTagPickerSheet(selectedItems),
+                onVault: () async {
+                  await _moveSelectedToVault(selectedItems);
+                  if (mounted) {
+                    setState(() => _selectedDuplicatePaths.removeWhere((p) => !File(p).existsSync()));
+                  }
+                },
+                onMove: () {
+                  setState(() => _selectedDuplicatePaths.clear());
+                  _startMoveItems(selectedItems);
+                },
+                onZip: () => _zipSelectedItems(selectedItems),
+                onMore: () => _showMultiSelectMoreSheet(selectedItems),
+              ),
+            ],
           ),
       ],
     );
@@ -18926,6 +19415,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
 
     return ListView.builder(
+      key: const PageStorageKey<String>('trash_list'),
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
       itemCount: sortedTrash.isEmpty ? 2 : (1 + sortedTrash.length),
       itemBuilder: (_, rowIdx) {
@@ -19612,6 +20102,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ],
         const SizedBox(height: 6),
         Expanded(
+          key: const ValueKey('search_results_expanded'),
           child: results.isEmpty
               ? Center(
                   child: Padding(
@@ -19641,6 +20132,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 )
               : ListView.builder(
+                  key: const PageStorageKey<String>('search_results_list'),
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                   itemCount: results.length,
                   itemBuilder: (_, i) {
@@ -20101,7 +20593,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
-  Future<void> _showMultiSelectMoreSheet(List<ExplorerItem> selected) async {
+  Future<void> _showMultiSelectMoreSheet(
+    List<ExplorerItem> selected, {
+    VoidCallback? onBeforeNavigate,
+    VoidCallback? onAfterMutate,
+  }) async {
     if (selected.isEmpty) return;
     final single = selected.length == 1 ? selected.first : null;
     await showModalBottomSheet(
@@ -20157,18 +20653,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   icon: Icons.folder_zip_rounded,
                   color: const Color(0xFFD97706),
                   title: 'Заархивировать в ZIP',
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(ctx);
-                    _zipSelectedItems(selected);
+                    await _zipSelectedItems(selected);
+                    onAfterMutate?.call();
                   },
                 ),
                 tile(
                   icon: Icons.label_rounded,
                   color: const Color(0xFFF59E0B),
                   title: 'Теги и Избранное',
-                  onTap: () {
+                  onTap: () async {
                     Navigator.pop(ctx);
-                    _showBatchTagPickerSheet(selected);
+                    await _showBatchTagPickerSheet(selected);
+                    onAfterMutate?.call();
                   },
                 ),
                 tile(
@@ -20198,10 +20696,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     icon: Icons.drive_file_rename_outline_rounded,
                     color: const Color(0xFFF59E0B),
                     title: 'Переименовать',
-                    onTap: () {
+                    onTap: () async {
                       Navigator.pop(ctx);
                       _clearSelection();
-                      _showRenameDialog(single);
+                      await _showRenameDialog(single);
+                      onAfterMutate?.call();
                     },
                   ),
                   if (!single.isDirectory)
@@ -20234,6 +20733,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       onTap: () {
                         Navigator.pop(ctx);
                         _clearSelection();
+                        onBeforeNavigate?.call();
                         _jumpToFolder(single.parentPath);
                       },
                     ),
@@ -20249,7 +20749,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Widget _buildGlobalSelectionBanner() {
     final visibleSelectable = _tabIndex == 3 && _cleanupSubTab == 'treemap'
         ? _treemapNodes.take(30).map(_treemapNodeToExplorerItem).toList()
-        : (_tabIndex == 2 ? _recentDownloads : _currentEntries);
+        : (_tabIndex == 2
+            ? _recentDownloads
+            : (_tabIndex == 0 ? _recentOpenedFiles.take(5).toList() : _currentEntries));
     final allSelected = visibleSelectable.isNotEmpty &&
         visibleSelectable.every((e) => _selectedPaths.contains(e.path));
 
@@ -20292,6 +20794,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       }
                     } else {
                       for (final e in visibleSelectable) {
+                        if (isSystemProtectedItem(e)) continue;
                         _selectedPaths.add(e.path);
                         _selectedItemsByPath[e.path] = e;
                       }
@@ -20312,136 +20815,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Widget _buildMultiSelectBar(bool isDark) {
     final selected = _resolveSelectedItems(_currentEntries);
-
-    Widget btn({
-      required double width,
-      required IconData icon,
-      required String label,
-      required Color color,
-      required VoidCallback? onTap,
-    }) {
-      return SizedBox(
-        width: width,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, color: onTap == null ? color.withAlpha(90) : color, size: 21),
-                const SizedBox(height: 3),
-                Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10.0,
-                    fontWeight: FontWeight.w800,
-                    color: onTap == null ? color.withAlpha(90) : color,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    return Container(
-      margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1B2333) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0xFF6366F1).withAlpha(120), width: 1.4),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF6366F1).withAlpha(35),
-            blurRadius: 14,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: LayoutBuilder(
-        builder: (_, constraints) {
-          // Первые 5 кнопок (Удалить, Поделиться, Wi-Fi, Теги, В Сейф) всегда целиком
-          // помещаются на ширине экрана; остальные (Перенести, В ZIP, Ещё) открываются свайпом.
-          final slotW = (constraints.maxWidth / 5.0).clamp(58.0, 74.0);
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                btn(
-                  width: slotW,
-                  icon: Icons.delete_outline_rounded,
-                  label: 'Удалить',
-                  color: const Color(0xFFE11D48),
-                  onTap: selected.isEmpty ? null : () => _deleteSelectedItems(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.share_rounded,
-                  label: 'Поделиться',
-                  color: const Color(0xFF10B981),
-                  onTap: selected.isEmpty ? null : () => _shareSelectedItems(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.wifi_tethering_rounded,
-                  label: 'Wi-Fi',
-                  color: const Color(0xFF0EA5E9),
-                  onTap: selected.every((e) => e.isDirectory)
-                      ? null
-                      : () {
-                          final files = selected.where((e) => !e.isDirectory).toList();
-                          _clearSelection();
-                          _openWifiTransfer(files);
-                        },
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.label_rounded,
-                  label: 'Теги',
-                  color: const Color(0xFFD97706),
-                  onTap: selected.isEmpty ? null : () => _showBatchTagPickerSheet(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.lock_rounded,
-                  label: 'В Сейф',
-                  color: const Color(0xFF7C3AED),
-                  onTap: selected.every((e) => e.isDirectory)
-                      ? null
-                      : () => _moveSelectedToVault(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.drive_file_move_rounded,
-                  label: 'Перенести',
-                  color: const Color(0xFF3B82F6),
-                  onTap: selected.isEmpty ? null : () => _startMoveItems(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.folder_zip_rounded,
-                  label: _isWorkingZip ? 'ZIP...' : 'В ZIP',
-                  color: const Color(0xFFF59E0B),
-                  onTap: selected.isEmpty || _isWorkingZip ? null : () => _zipSelectedItems(selected),
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.more_horiz_rounded,
-                  label: 'Ещё',
-                  color: isDark ? Colors.white70 : const Color(0xFF475569),
-                  onTap: selected.isEmpty ? null : () => _showMultiSelectMoreSheet(selected),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
+    return UniversalMultiSelectBar(
+      isDark: isDark,
+      selected: selected,
+      isWorkingZip: _isWorkingZip,
+      onDelete: selected.isEmpty ? null : () => _deleteSelectedItems(selected),
+      onShare: selected.isEmpty ? null : () => _shareSelectedItems(selected),
+      onWifi: selected.every((e) => e.isDirectory)
+          ? null
+          : () {
+              final files = selected.where((e) => !e.isDirectory).toList();
+              _clearSelection();
+              _openWifiTransfer(files);
+            },
+      onTags: selected.isEmpty ? null : () => _showBatchTagPickerSheet(selected),
+      onVault: selected.every((e) => e.isDirectory)
+          ? null
+          : () => _moveSelectedToVault(selected),
+      onMove: selected.isEmpty ? null : () => _startMoveItems(selected),
+      onZip: selected.isEmpty || _isWorkingZip ? null : () => _zipSelectedItems(selected),
+      onMore: selected.isEmpty ? null : () => _showMultiSelectMoreSheet(selected),
     );
   }
 
@@ -20947,13 +21340,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             SafeArea(
               child: Column(
                 children: [
-                  _buildHeader(isDark),
+                  KeyedSubtree(
+                    key: const ValueKey('main_header'),
+                    child: _buildHeader(isDark),
+                  ),
                   if (_hasPermission &&
                       _isSelectionMode &&
                       (_tabIndex != 1 || _searchQuery.isNotEmpty))
-                    _buildGlobalSelectionBanner(),
-                  if (_extractPanelVisible) _buildExtractProgressPanel(isDark),
+                    KeyedSubtree(
+                      key: const ValueKey('global_selection_banner'),
+                      child: _buildGlobalSelectionBanner(),
+                    ),
+                  if (_extractPanelVisible)
+                    KeyedSubtree(
+                      key: const ValueKey('extract_progress_panel'),
+                      child: _buildExtractProgressPanel(isDark),
+                    ),
                   Expanded(
+                    key: const ValueKey('main_body_expanded'),
                     child: _isLoading
                         ? const Center(child: CircularProgressIndicator())
                         : !_hasPermission
@@ -20962,10 +21366,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ? _buildSearchView(isDark)
                                 : _buildActiveTab(isDark),
                   ),
-                  if (_hasPermission && _audioItem != null) _buildAudioMiniBar(isDark),
-                  if (_hasPermission && _isSelectionMode) _buildMultiSelectBar(isDark),
+                  if (_hasPermission && _audioItem != null)
+                    KeyedSubtree(
+                      key: const ValueKey('audio_mini_bar'),
+                      child: _buildAudioMiniBar(isDark),
+                    ),
+                  if (_hasPermission && _isSelectionMode)
+                    KeyedSubtree(
+                      key: const ValueKey('multi_select_bar'),
+                      child: _buildMultiSelectBar(isDark),
+                    ),
                   if (_hasPermission && _pendingMoveItems.isNotEmpty)
-                    _buildMoveBanner(isDark),
+                    KeyedSubtree(
+                      key: const ValueKey('move_banner'),
+                      child: _buildMoveBanner(isDark),
+                    ),
                 ],
               ),
             ),
@@ -21063,12 +21478,40 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 class VaultScreen extends StatefulWidget {
   final List<VaultItem> items;
   final FolderColorPalette Function(ExplorerItem item) colorForItem;
+  final List<FileTag> Function(String path) tagsForPath;
+  final String Function(String path) formatReadablePath;
   final Future<void> Function(ExplorerItem item, List<ExplorerItem> all) onOpenPhoto;
   final Future<void> Function(ExplorerItem item, List<ExplorerItem> all) onPlayAudio;
-  final Future<void> Function(ExplorerItem item) onEditText;
+  final Future<void> Function(ExplorerItem item) onOpenPdf;
+  final Future<void> Function(
+    ExplorerItem item,
+    Future<void> Function() onSaved,
+  ) onOpenDocument;
+  final Future<void> Function(ExplorerItem item) onOpenArchive;
+  final Future<void> Function(
+    ExplorerItem item,
+    Future<void> Function() onSaved,
+  ) onEditText;
+  final Future<void> Function(
+    VaultItem item, {
+    required Future<void> Function() onRestorePressed,
+    required Future<void> Function() onDeletePressed,
+    required Future<void> Function() onMovePressed,
+    required Future<void> Function() onChanged,
+  }) onPreview;
   final Future<void> Function(ExplorerItem item) onOpenExternal;
+  final Future<void> Function(List<ExplorerItem> items) onShareMultiple;
+  final Future<void> Function(List<ExplorerItem> items) onSendWifi;
+  final Future<void> Function(ExplorerItem item) onTagSingle;
+  final Future<void> Function(List<ExplorerItem> items) onTagMultiple;
+  final Future<void> Function(List<VaultItem> items) onZipMultiple;
+  final Future<bool> Function(VaultItem item) onRename;
   final Future<bool> Function(VaultItem item) onRestore;
+  final Future<int> Function(List<VaultItem> items) onRestoreMultiple;
   final Future<bool> Function(VaultItem item) onDelete;
+  final Future<int> Function(List<VaultItem> items) onDeleteMultiple;
+  final void Function(List<VaultItem> items) onMoveMultiple;
+  final Future<void> Function(List<ExplorerItem> items) onShowBatchProperties;
   final bool Function() getHasPin;
   final Future<bool> Function() onManageAuth;
   final List<VaultItem> Function() getLatestItems;
@@ -21077,12 +21520,28 @@ class VaultScreen extends StatefulWidget {
     super.key,
     required this.items,
     required this.colorForItem,
+    required this.tagsForPath,
+    required this.formatReadablePath,
     required this.onOpenPhoto,
     required this.onPlayAudio,
+    required this.onOpenPdf,
+    required this.onOpenDocument,
+    required this.onOpenArchive,
     required this.onEditText,
+    required this.onPreview,
     required this.onOpenExternal,
+    required this.onShareMultiple,
+    required this.onSendWifi,
+    required this.onTagSingle,
+    required this.onTagMultiple,
+    required this.onZipMultiple,
+    required this.onRename,
     required this.onRestore,
+    required this.onRestoreMultiple,
     required this.onDelete,
+    required this.onDeleteMultiple,
+    required this.onMoveMultiple,
+    required this.onShowBatchProperties,
     required this.getHasPin,
     required this.onManageAuth,
     required this.getLatestItems,
@@ -21094,9 +21553,14 @@ class VaultScreen extends StatefulWidget {
 
 class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   late List<VaultItem> _items;
+  final Set<String> _selectedIds = {};
   bool _poppingForLock = false;
+  bool _isGridView = true;
+  bool _isWorkingZip = false;
   String _vaultSortBy = 'date';
   bool _vaultSortAsc = false;
+
+  bool get _isSelecting => _selectedIds.isNotEmpty;
 
   @override
   void initState() {
@@ -21119,10 +21583,36 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     }
   }
 
-  void _refresh() {
-    if (mounted) {
-      setState(() => _items = List<VaultItem>.from(widget.getLatestItems()));
-    }
+  void _refresh({bool clearSel = false}) {
+    if (!mounted) return;
+    setState(() {
+      _items = List<VaultItem>.from(widget.getLatestItems());
+      if (clearSel) {
+        _selectedIds.clear();
+      } else {
+        final validIds = _items.map((e) => e.id).toSet();
+        _selectedIds.removeWhere((id) => !validIds.contains(id));
+      }
+    });
+  }
+
+  void _toggleSelect(VaultItem v) {
+    setState(() {
+      if (_selectedIds.contains(v.id)) {
+        _selectedIds.remove(v.id);
+      } else {
+        _selectedIds.add(v.id);
+      }
+    });
+  }
+
+  void _clearSelection() {
+    if (_selectedIds.isEmpty) return;
+    setState(() => _selectedIds.clear());
+  }
+
+  List<VaultItem> _selectedVaultItems() {
+    return _sortedVaultItems().where((e) => _selectedIds.contains(e.id)).toList();
   }
 
   List<VaultItem> _sortedVaultItems() {
@@ -21163,11 +21653,771 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       await widget.onOpenPhoto(cur, allExplorer);
     } else if (cur.category == FileCategory.audio) {
       await widget.onPlayAudio(cur, allExplorer);
+    } else if (cur.extension == 'pdf') {
+      await widget.onOpenPdf(cur);
+    } else if (isDocumentReadable(cur.extension)) {
+      await widget.onOpenDocument(cur, () async => _refresh());
+    } else if (cur.category == FileCategory.archive) {
+      await widget.onOpenArchive(cur);
     } else if (isTextPreviewable(cur.extension)) {
-      await widget.onEditText(cur);
+      await widget.onEditText(cur, () async => _refresh());
     } else {
-      await widget.onOpenExternal(cur);
+      await _openVaultPreview(v);
     }
+    _refresh();
+  }
+
+  Future<void> _openVaultPreview(VaultItem v) async {
+    await widget.onPreview(
+      v,
+      onRestorePressed: () async {
+        await widget.onRestore(v);
+        _refresh();
+      },
+      onDeletePressed: () async {
+        await _confirmAndDeleteVaultItems([v]);
+      },
+      onMovePressed: () async {
+        widget.onMoveMultiple([v]);
+      },
+      onChanged: () async {
+        _refresh();
+      },
+    );
+    _refresh();
+  }
+
+  Future<void> _confirmAndDeleteVaultItems(List<VaultItem> targets) async {
+    if (targets.isEmpty) return;
+    final single = targets.length == 1 ? targets.first : null;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          single != null
+              ? 'Удалить из Сейфа навсегда?'
+              : 'Удалить ${pluralize(targets.length, 'файл', 'файла', 'файлов')} из Сейфа навсегда?',
+        ),
+        content: Text(
+          single != null
+              ? 'Файл «${single.name}» будет удалён без возможности восстановления.'
+              : 'Выбранные файлы (${targets.length}) будут удалены без возможности восстановления.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (single != null) {
+      await widget.onDelete(single);
+    } else {
+      await widget.onDeleteMultiple(targets);
+    }
+    _refresh(clearSel: true);
+  }
+
+  Future<void> _runZipForVault(List<VaultItem> targets) async {
+    if (targets.isEmpty || _isWorkingZip) return;
+    setState(() => _isWorkingZip = true);
+    try {
+      await widget.onZipMultiple(targets);
+    } finally {
+      if (mounted) {
+        setState(() => _isWorkingZip = false);
+      }
+      _refresh(clearSel: true);
+    }
+  }
+
+  Future<void> _showVaultItemMenu(VaultItem v) async {
+    final ex = _toExplorer(v);
+    final pal = widget.colorForItem(ex);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        final maxH = MediaQuery.of(ctx).size.height * 0.88;
+        Widget actionTile({
+          required IconData icon,
+          required Color color,
+          required String title,
+          required VoidCallback onTap,
+          bool isDestructive = false,
+        }) {
+          return ListTile(
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -2.4),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 1),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            leading: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: color.withAlpha(28),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            title: Text(
+              title,
+              style: TextStyle(
+                fontSize: 16.2,
+                fontWeight: isDestructive ? FontWeight.w800 : FontWeight.w600,
+                color: isDestructive ? color : null,
+              ),
+            ),
+            onTap: onTap,
+          );
+        }
+
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      FileThumbnailWidget(item: ex, palette: pal, size: 44, borderRadius: 12),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              v.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${formatBytes(v.sizeBytes)} • ${formatDateRu(v.movedAt)} • Из ${widget.formatReadablePath(v.originalParent)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 14),
+                  if (ex.category == FileCategory.audio)
+                    actionTile(
+                      icon: Icons.play_circle_filled_rounded,
+                      color: const Color(0xFF14B8A6),
+                      title: 'Слушать в мини-плеере',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onPlayAudio(ex, _sortedVaultItems().map(_toExplorer).toList());
+                      },
+                    ),
+                  if (ex.extension == 'pdf')
+                    actionTile(
+                      icon: Icons.menu_book_rounded,
+                      color: const Color(0xFFE11D48),
+                      title: 'Читать PDF',
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await widget.onOpenPdf(ex);
+                        _refresh();
+                      },
+                    ),
+                  if (isDocumentReadable(ex.extension))
+                    actionTile(
+                      icon: Icons.menu_book_rounded,
+                      color: const Color(0xFF3B82F6),
+                      title: 'Открыть документ',
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await widget.onOpenDocument(ex, () async => _refresh());
+                        _refresh();
+                      },
+                    ),
+                  if (ex.category == FileCategory.archive)
+                    actionTile(
+                      icon: Icons.folder_zip_rounded,
+                      color: const Color(0xFFF59E0B),
+                      title: 'Содержимое архива',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        widget.onOpenArchive(ex);
+                      },
+                    ),
+                  if (isTextPreviewable(ex.extension))
+                    actionTile(
+                      icon: Icons.edit_note_rounded,
+                      color: const Color(0xFF0EA5E9),
+                      title: 'Редактор',
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await widget.onEditText(ex, () async => _refresh());
+                        _refresh();
+                      },
+                    ),
+                  actionTile(
+                    icon: Icons.visibility_rounded,
+                    color: const Color(0xFF6366F1),
+                    title: 'Предпросмотр и свойства',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openVaultPreview(v);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.label_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: 'Теги и Избранное',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.onTagSingle(ex);
+                      _refresh();
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.lock_open_rounded,
+                    color: const Color(0xFF7C3AED),
+                    title: 'Вернуть из Сейфа',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.onRestore(v);
+                      _refresh();
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.share_rounded,
+                    color: const Color(0xFF10B981),
+                    title: 'Поделиться',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onShareMultiple([ex]);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.wifi_tethering_rounded,
+                    color: const Color(0xFF0EA5E9),
+                    title: 'Отправить по Wi-Fi (QR)',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onSendWifi([ex]);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.folder_zip_outlined,
+                    color: const Color(0xFFD97706),
+                    title: 'Упаковать в ZIP',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _runZipForVault([v]);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.drive_file_move_rounded,
+                    color: const Color(0xFF3B82F6),
+                    title: 'Перенести в другую папку',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onMoveMultiple([v]);
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.drive_file_rename_outline_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: 'Переименовать',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await widget.onRename(v);
+                      _refresh();
+                    },
+                  ),
+                  actionTile(
+                    icon: Icons.open_in_new_rounded,
+                    color: const Color(0xFF64748B),
+                    title: 'Открыть в другом приложении',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onOpenExternal(ex);
+                    },
+                  ),
+                  const Divider(height: 10),
+                  actionTile(
+                    icon: Icons.delete_forever_rounded,
+                    color: const Color(0xFFE11D48),
+                    title: 'Удалить из Сейфа навсегда',
+                    isDestructive: true,
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _confirmAndDeleteVaultItems([v]);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showVaultMoreSheet(List<VaultItem> selectedVault) async {
+    if (selectedVault.isEmpty) return;
+    final selectedExplorer = selectedVault.map(_toExplorer).toList();
+    final single = selectedVault.length == 1 ? selectedVault.first : null;
+    final singleExplorer = single != null ? _toExplorer(single) : null;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) {
+        Widget tile({
+          required IconData icon,
+          required Color color,
+          required String title,
+          required VoidCallback onTap,
+        }) {
+          return ListTile(
+            dense: true,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            leading: Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: color.withAlpha(28),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            title: Text(
+              title,
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+            ),
+            onTap: onTap,
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withAlpha(90),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                tile(
+                  icon: Icons.folder_zip_rounded,
+                  color: const Color(0xFFD97706),
+                  title: 'Заархивировать в ZIP',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _runZipForVault(selectedVault);
+                  },
+                ),
+                tile(
+                  icon: Icons.label_rounded,
+                  color: const Color(0xFFF59E0B),
+                  title: 'Теги и Избранное',
+                  onTap: () async {
+                    Navigator.pop(ctx);
+                    await widget.onTagMultiple(selectedExplorer);
+                    _refresh();
+                  },
+                ),
+                tile(
+                  icon: Icons.copy_rounded,
+                  color: const Color(0xFF06B6D4),
+                  title: 'Копировать имена (${selectedVault.length})',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Clipboard.setData(
+                      ClipboardData(text: selectedVault.map((e) => e.name).join('\n')),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text('Скопировано имён: ${selectedVault.length}'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
+                tile(
+                  icon: Icons.info_outline_rounded,
+                  color: const Color(0xFF6366F1),
+                  title: 'Свойства (${selectedVault.length})',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    widget.onShowBatchProperties(selectedExplorer);
+                  },
+                ),
+                if (single != null && singleExplorer != null) ...[
+                  const Divider(height: 12),
+                  if (isTextPreviewable(singleExplorer.extension))
+                    tile(
+                      icon: Icons.edit_note_rounded,
+                      color: const Color(0xFF0EA5E9),
+                      title: 'Редактор',
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        _clearSelection();
+                        await widget.onEditText(singleExplorer, () async => _refresh());
+                        _refresh();
+                      },
+                    ),
+                  tile(
+                    icon: Icons.drive_file_rename_outline_rounded,
+                    color: const Color(0xFFF59E0B),
+                    title: 'Переименовать',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      _clearSelection();
+                      await widget.onRename(single);
+                      _refresh();
+                    },
+                  ),
+                  tile(
+                    icon: Icons.visibility_rounded,
+                    color: const Color(0xFF6366F1),
+                    title: 'Предпросмотр и свойства',
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _clearSelection();
+                      _openVaultPreview(single);
+                    },
+                  ),
+                  tile(
+                    icon: Icons.lock_open_rounded,
+                    color: const Color(0xFF7C3AED),
+                    title: 'Вернуть в ${widget.formatReadablePath(single.originalParent)}',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      _clearSelection();
+                      await widget.onRestore(single);
+                      _refresh();
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildVaultGridTile(VaultItem v, bool isDark) {
+    final ex = _toExplorer(v);
+    final pal = widget.colorForItem(ex);
+    final isSelected = _selectedIds.contains(v.id);
+    final itemTags = widget.tagsForPath(v.vaultPath);
+
+    return GestureDetector(
+      onTap: () {
+        if (_isSelecting) {
+          _toggleSelect(v);
+        } else {
+          _openVaultItem(v);
+        }
+      },
+      onLongPress: () => _toggleSelect(v),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 26)
+              : (isDark ? const Color(0xFF161B26) : Colors.white),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF6366F1)
+                : const Color(0xFF7C3AED).withAlpha(65),
+            width: isSelected ? 2.2 : 1,
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(isDark ? 30 : 8),
+              blurRadius: 10,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    FileThumbnailWidget(
+                      item: ex,
+                      palette: pal,
+                      borderRadius: 15,
+                      fill: true,
+                    ),
+                    if (_isSelecting)
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? const Color(0xFF6366F1)
+                                : Colors.black.withAlpha(120),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                          ),
+                          child: isSelected
+                              ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+                              : null,
+                        ),
+                      )
+                    else
+                      Positioned(
+                        top: 5,
+                        right: 5,
+                        child: Material(
+                          color: Colors.black.withAlpha(125),
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () => _showVaultItemMenu(v),
+                            child: const Padding(
+                              padding: EdgeInsets.all(5),
+                              child: Icon(
+                                Icons.more_vert_rounded,
+                                color: Colors.white,
+                                size: 17,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (!_isSelecting && itemTags.isNotEmpty)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withAlpha(145),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: itemTags.take(3).map((t) {
+                              return Padding(
+                                padding: const EdgeInsets.only(right: 3),
+                                child: t.isFavorite
+                                    ? const Icon(Icons.star_rounded, color: Color(0xFFFBBF24), size: 12)
+                                    : Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: t.palette.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                              );
+                            }).toList(),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 7, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    v.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 12.8,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${formatBytes(v.sizeBytes)} • ${formatDateRu(v.movedAt)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 10.8, color: Colors.grey.shade500),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVaultListTile(VaultItem v, bool isDark) {
+    final ex = _toExplorer(v);
+    final pal = widget.colorForItem(ex);
+    final isSelected = _selectedIds.contains(v.id);
+    final itemTags = widget.tagsForPath(v.vaultPath);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: isSelected
+            ? const Color(0xFF6366F1).withAlpha(isDark ? 55 : 24)
+            : (isDark ? const Color(0xFF161B26) : Colors.white),
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: () {
+            if (_isSelecting) {
+              _toggleSelect(v);
+            } else {
+              _openVaultItem(v);
+            }
+          },
+          onLongPress: () => _toggleSelect(v),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isSelected
+                    ? const Color(0xFF6366F1)
+                    : const Color(0xFF7C3AED).withAlpha(55),
+                width: isSelected ? 2 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                FileThumbnailWidget(
+                  item: ex,
+                  palette: pal,
+                  size: 48,
+                  borderRadius: 13,
+                ),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        v.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${formatBytes(v.sizeBytes)} • ${formatDateRu(v.movedAt)} • ${widget.formatReadablePath(v.originalParent)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                            ),
+                          ),
+                          if (itemTags.isNotEmpty) ...[
+                            const SizedBox(width: 6),
+                            ...itemTags.take(3).map(
+                              (t) => Padding(
+                                padding: const EdgeInsets.only(left: 3),
+                                child: t.isFavorite
+                                    ? const Icon(Icons.star_rounded, color: Color(0xFFFBBF24), size: 13)
+                                    : Container(
+                                        width: 8,
+                                        height: 8,
+                                        decoration: BoxDecoration(
+                                          color: t.palette.primary,
+                                          shape: BoxShape.circle,
+                                        ),
+                                      ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                if (_isSelecting)
+                  Container(
+                    width: 26,
+                    height: 26,
+                    margin: const EdgeInsets.only(left: 6),
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? const Color(0xFF6366F1)
+                          : Colors.grey.withAlpha(70),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isSelected ? Colors.white : Colors.grey.shade400,
+                        width: 1.8,
+                      ),
+                    ),
+                    child: isSelected
+                        ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
+                        : null,
+                  )
+                else
+                  IconButton(
+                    onPressed: () => _showVaultItemMenu(v),
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.more_vert_rounded, size: 20),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -21176,316 +22426,310 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     final sortedItems = _sortedVaultItems();
     final totalBytes = sortedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
     final hasPin = widget.getHasPin();
+    final selectedVault = _selectedVaultItems();
+    final selectedExplorer = selectedVault.map(_toExplorer).toList();
+    final allSelected =
+        sortedItems.isNotEmpty && sortedItems.every((e) => _selectedIds.contains(e.id));
 
-    return Scaffold(
-      appBar: AppBar(
-        title: const Row(
-          children: [
-            Icon(Icons.lock_open_rounded, size: 20, color: Color(0xFF7C3AED)),
-            SizedBox(width: 8),
-            Text('Личный Сейф', style: TextStyle(fontWeight: FontWeight.w900)),
-          ],
-        ),
-        actions: [
-          IconButton(
-            onPressed: () async {
-              final changed = await widget.onManageAuth();
-              if (changed && mounted) setState(() {});
-            },
-            icon: Icon(hasPin ? Icons.pin_rounded : Icons.fingerprint_rounded),
-            tooltip: 'Способ входа (Отпечаток / PIN)',
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Container(
-            margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              gradient: kPalette['violet']!.gradient,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              children: [
-                Icon(
-                  hasPin ? Icons.pin_rounded : Icons.fingerprint_rounded,
-                  color: Colors.white,
-                  size: 28,
+    return PopScope(
+      canPop: !_isSelecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _isSelecting) {
+          _clearSelection();
+        }
+      },
+      child: Scaffold(
+        appBar: _isSelecting
+            ? AppBar(
+                leading: IconButton(
+                  onPressed: _clearSelection,
+                  icon: const Icon(Icons.close_rounded),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        sortedItems.isEmpty
-                            ? 'Сейф пуст'
-                            : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14.5,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        hasPin
-                            ? 'Вход: только PIN-код • Скрыто от Галереи (.nomedia)'
-                            : 'Вход: только отпечаток пальца • Скрыто от Галереи (.nomedia)',
-                        style: TextStyle(color: Colors.white.withAlpha(230), fontSize: 11.5),
-                      ),
-                    ],
-                  ),
+                title: Text(
+                  'Выбрано: ${_selectedIds.length}',
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
                 ),
-                TextButton(
-                  onPressed: () async {
-                    final changed = await widget.onManageAuth();
-                    if (changed && mounted) setState(() {});
-                  },
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: Colors.white.withAlpha(32),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                actions: [
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        if (allSelected) {
+                          _selectedIds.clear();
+                        } else {
+                          _selectedIds
+                            ..clear()
+                            ..addAll(sortedItems.map((e) => e.id));
+                        }
+                      });
+                    },
+                    child: Text(
+                      allSelected ? 'Снять всё' : 'Выбрать всё',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
-                  child: const Text(
-                    'Защита',
-                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                  ),
+                ],
+              )
+            : AppBar(
+                title: const Row(
+                  children: [
+                    Icon(Icons.lock_open_rounded, size: 20, color: Color(0xFF7C3AED)),
+                    SizedBox(width: 8),
+                    Text('Личный Сейф', style: TextStyle(fontWeight: FontWeight.w900)),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          if (sortedItems.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [('name', 'Имя'), ('date', 'Дата'), ('size', 'Размер')].map((s) {
-                      final active = _vaultSortBy == s.$1;
-                      final nameOrder = _vaultSortAsc ? ' Я–А' : ' А–Я';
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          selected: active,
-                          showCheckmark: false,
-                          selectedColor: const Color(0xFF4F46E5),
-                          backgroundColor:
-                              isDark ? const Color(0xFF1A2234) : const Color(0xFFEDF1F9),
-                          side: BorderSide(
-                            color: active
-                                ? const Color(0xFF6366F1)
-                                : Colors.grey.withAlpha(55),
+                actions: [
+                  if (sortedItems.isNotEmpty)
+                    IconButton(
+                      onPressed: () => setState(() => _isGridView = !_isGridView),
+                      icon: Icon(
+                        _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
+                      ),
+                      tooltip: _isGridView ? 'Вид: список' : 'Вид: плитка',
+                    ),
+                  IconButton(
+                    onPressed: () async {
+                      final changed = await widget.onManageAuth();
+                      if (changed && mounted) setState(() {});
+                    },
+                    icon: Icon(hasPin ? Icons.pin_rounded : Icons.fingerprint_rounded),
+                    tooltip: 'Способ входа (Отпечаток / PIN)',
+                  ),
+                ],
+              ),
+        body: Column(
+          children: [
+            Container(
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                gradient: kPalette['violet']!.gradient,
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    hasPin ? Icons.pin_rounded : Icons.fingerprint_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          sortedItems.isEmpty
+                              ? 'Сейф пуст'
+                              : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 14.5,
                           ),
-                          label: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                active && s.$1 == 'name' ? '${s.$2}$nameOrder' : s.$2,
-                                style: TextStyle(
-                                  fontSize: 12.2,
-                                  fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-                                  color: active ? Colors.white : null,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Container(
-                                padding: const EdgeInsets.all(1.5),
-                                decoration: active
-                                    ? BoxDecoration(
-                                        color: Colors.white.withAlpha(48),
-                                        borderRadius: BorderRadius.circular(6),
-                                      )
-                                    : null,
-                                child: Icon(
-                                  active
-                                      ? (_vaultSortAsc
-                                          ? Icons.arrow_upward_rounded
-                                          : Icons.arrow_downward_rounded)
-                                      : Icons.swap_vert_rounded,
-                                  size: active ? 16 : 14.5,
-                                  color: active
-                                      ? Colors.white
-                                      : (isDark
-                                          ? Colors.grey.shade400
-                                          : Colors.grey.shade600),
-                                ),
-                              ),
-                            ],
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          onSelected: (_) {
-                            setState(() {
-                              if (_vaultSortBy == s.$1) {
-                                _vaultSortAsc = !_vaultSortAsc;
-                              } else {
-                                _vaultSortBy = s.$1;
-                                _vaultSortAsc = false;
-                              }
-                            });
-                          },
                         ),
-                      );
-                    }).toList(),
+                        const SizedBox(height: 2),
+                        Text(
+                          hasPin
+                              ? 'Вход: только PIN-код • Скрыто от Галереи (.nomedia)'
+                              : 'Вход: только отпечаток пальца • Скрыто от Галереи (.nomedia)',
+                          style: TextStyle(color: Colors.white.withAlpha(230), fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      final changed = await widget.onManageAuth();
+                      if (changed && mounted) setState(() {});
+                    },
+                    style: TextButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: Colors.white.withAlpha(32),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    child: const Text(
+                      'Защита',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (sortedItems.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [('name', 'Имя'), ('date', 'Дата'), ('size', 'Размер')].map((s) {
+                        final active = _vaultSortBy == s.$1;
+                        final nameOrder = _vaultSortAsc ? ' Я–А' : ' А–Я';
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            selected: active,
+                            showCheckmark: false,
+                            selectedColor: const Color(0xFF4F46E5),
+                            backgroundColor:
+                                isDark ? const Color(0xFF1A2234) : const Color(0xFFEDF1F9),
+                            side: BorderSide(
+                              color: active
+                                  ? const Color(0xFF6366F1)
+                                  : Colors.grey.withAlpha(55),
+                            ),
+                            label: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  active && s.$1 == 'name' ? '${s.$2}$nameOrder' : s.$2,
+                                  style: TextStyle(
+                                    fontSize: 12.2,
+                                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                                    color: active ? Colors.white : null,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Container(
+                                  padding: const EdgeInsets.all(1.5),
+                                  decoration: active
+                                      ? BoxDecoration(
+                                          color: Colors.white.withAlpha(48),
+                                          borderRadius: BorderRadius.circular(6),
+                                        )
+                                      : null,
+                                  child: Icon(
+                                    active
+                                        ? (_vaultSortAsc
+                                            ? Icons.arrow_upward_rounded
+                                            : Icons.arrow_downward_rounded)
+                                        : Icons.swap_vert_rounded,
+                                    size: active ? 16 : 14.5,
+                                    color: active
+                                        ? Colors.white
+                                        : (isDark
+                                            ? Colors.grey.shade400
+                                            : Colors.grey.shade600),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (_) {
+                              setState(() {
+                                if (_vaultSortBy == s.$1) {
+                                  _vaultSortAsc = !_vaultSortAsc;
+                                } else {
+                                  _vaultSortBy = s.$1;
+                                  _vaultSortAsc = false;
+                                }
+                              });
+                            },
+                          ),
+                        );
+                      }).toList(),
+                    ),
                   ),
                 ),
               ),
-            ),
-          Expanded(
-            child: sortedItems.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.lock_outline_rounded, size: 58, color: Colors.grey.shade400),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Личных файлов пока нет',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : GridView.builder(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 24),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 10,
-                      crossAxisSpacing: 10,
-                      childAspectRatio: 0.74,
-                    ),
-                    itemCount: sortedItems.length,
-                    itemBuilder: (_, idx) {
-                      final v = sortedItems[idx];
-                      final ex = _toExplorer(v);
-                      final pal = widget.colorForItem(ex);
-                      return Container(
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF161B26) : Colors.white,
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: const Color(0xFF7C3AED).withAlpha(60),
-                          ),
-                        ),
+            Expanded(
+              child: sortedItems.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(
-                              child: GestureDetector(
-                                onTap: () => _openVaultItem(v),
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(6, 6, 6, 0),
-                                  child: FileThumbnailWidget(
-                                    item: ex,
-                                    palette: pal,
-                                    borderRadius: 15,
-                                    fill: true,
-                                  ),
-                                ),
-                              ),
+                            Icon(Icons.lock_outline_rounded, size: 58, color: Colors.grey.shade400),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Личных файлов пока нет',
+                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                             ),
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    v.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                  Text(
-                                    formatBytes(v.sizeBytes),
-                                    style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: OutlinedButton(
-                                          onPressed: () async {
-                                            await widget.onRestore(v);
-                                            _refresh();
-                                          },
-                                          style: OutlinedButton.styleFrom(
-                                            padding: const EdgeInsets.symmetric(vertical: 4),
-                                            minimumSize: const Size(0, 30),
-                                            shape: RoundedRectangleBorder(
-                                              borderRadius: BorderRadius.circular(10),
-                                            ),
-                                          ),
-                                          child: const Text(
-                                            'Вернуть',
-                                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      IconButton(
-                                        onPressed: () async {
-                                          final ok = await showDialog<bool>(
-                                            context: context,
-                                            builder: (ctx) => AlertDialog(
-                                              title: const Text('Удалить из Сейфа навсегда?'),
-                                              content: Text('Файл «${v.name}» будет удалён без возможности восстановления.'),
-                                              actions: [
-                                                TextButton(
-                                                  onPressed: () => Navigator.pop(ctx, false),
-                                                  child: const Text('Отмена'),
-                                                ),
-                                                FilledButton(
-                                                  style: FilledButton.styleFrom(
-                                                    backgroundColor: const Color(0xFFE11D48),
-                                                  ),
-                                                  onPressed: () => Navigator.pop(ctx, true),
-                                                  child: const Text('Удалить'),
-                                                ),
-                                              ],
-                                            ),
-                                          );
-                                          if (ok == true) {
-                                            await widget.onDelete(v);
-                                            _refresh();
-                                          }
-                                        },
-                                        visualDensity: VisualDensity.compact,
-                                        icon: const Icon(
-                                          Icons.delete_forever_rounded,
-                                          color: Color(0xFFE11D48),
-                                          size: 20,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                             ),
                           ],
                         ),
-                      );
-                    },
-                  ),
-          ),
-        ],
+                      ),
+                    )
+                  : _isGridView
+                      ? GridView.builder(
+                          padding: EdgeInsets.fromLTRB(14, 0, 14, _isSelecting ? 96 : 24),
+                          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 10,
+                            crossAxisSpacing: 10,
+                            childAspectRatio: 0.86,
+                          ),
+                          itemCount: sortedItems.length,
+                          itemBuilder: (_, idx) =>
+                              _buildVaultGridTile(sortedItems[idx], isDark),
+                        )
+                      : ListView.builder(
+                          padding: EdgeInsets.fromLTRB(14, 0, 14, _isSelecting ? 96 : 24),
+                          itemCount: sortedItems.length,
+                          itemBuilder: (_, idx) =>
+                              _buildVaultListTile(sortedItems[idx], isDark),
+                        ),
+            ),
+          ],
+        ),
+        bottomNavigationBar: _isSelecting
+            ? SafeArea(
+                child: UniversalMultiSelectBar(
+                  isDark: isDark,
+                  selected: selectedExplorer,
+                  isWorkingZip: _isWorkingZip,
+                  vaultLabel: 'Из Сейфа',
+                  vaultIcon: Icons.lock_open_rounded,
+                  onDelete: selectedVault.isEmpty
+                      ? null
+                      : () => _confirmAndDeleteVaultItems(selectedVault),
+                  onShare: selectedExplorer.isEmpty
+                      ? null
+                      : () => widget.onShareMultiple(selectedExplorer),
+                  onWifi: selectedExplorer.isEmpty
+                      ? null
+                      : () async {
+                          await widget.onSendWifi(selectedExplorer);
+                          if (mounted) _clearSelection();
+                        },
+                  onTags: selectedExplorer.isEmpty
+                      ? null
+                      : () async {
+                          await widget.onTagMultiple(selectedExplorer);
+                          _refresh();
+                        },
+                  onVault: selectedVault.isEmpty
+                      ? null
+                      : () async {
+                          await widget.onRestoreMultiple(selectedVault);
+                          _refresh(clearSel: true);
+                        },
+                  onMove: selectedVault.isEmpty
+                      ? null
+                      : () {
+                          final toMove = List<VaultItem>.from(selectedVault);
+                          _clearSelection();
+                          widget.onMoveMultiple(toMove);
+                        },
+                  onZip: selectedVault.isEmpty || _isWorkingZip
+                      ? null
+                      : () => _runZipForVault(selectedVault),
+                  onMore: selectedVault.isEmpty
+                      ? null
+                      : () => _showVaultMoreSheet(selectedVault),
+                ),
+              )
+            : null,
       ),
     );
   }
@@ -34941,8 +36185,171 @@ class _SmoothCalendarScrollPhysics extends PageScrollPhysics {
       );
 }
 
+class UniversalMultiSelectBar extends StatelessWidget {
+  final bool isDark;
+  final List<ExplorerItem> selected;
+  final bool isWorkingZip;
+  final String vaultLabel;
+  final IconData vaultIcon;
+  final VoidCallback? onDelete;
+  final VoidCallback? onShare;
+  final VoidCallback? onWifi;
+  final VoidCallback? onTags;
+  final VoidCallback? onVault;
+  final VoidCallback? onMove;
+  final VoidCallback? onZip;
+  final VoidCallback? onMore;
+
+  const UniversalMultiSelectBar({
+    super.key,
+    required this.isDark,
+    required this.selected,
+    this.isWorkingZip = false,
+    this.vaultLabel = 'В Сейф',
+    this.vaultIcon = Icons.lock_rounded,
+    this.onDelete,
+    this.onShare,
+    this.onWifi,
+    this.onTags,
+    this.onVault,
+    this.onMove,
+    this.onZip,
+    this.onMore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasAny = selected.isNotEmpty;
+    final hasFiles = selected.any((e) => !e.isDirectory);
+
+    Widget btn({
+      required double width,
+      required IconData icon,
+      required String label,
+      required Color color,
+      required VoidCallback? onTap,
+    }) {
+      return SizedBox(
+        width: width,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, color: onTap == null ? color.withAlpha(90) : color, size: 21),
+                const SizedBox(height: 3),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.0,
+                    fontWeight: FontWeight.w800,
+                    color: onTap == null ? color.withAlpha(90) : color,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF1B2333) : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFF6366F1).withAlpha(120), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF6366F1).withAlpha(35),
+            blurRadius: 14,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          // Первые 5 кнопок (Удалить, Поделиться, Wi-Fi, Теги, В Сейф / Из Сейфа) всегда целиком
+          // помещаются на ширине экрана; остальные (Перенести, В ZIP, Ещё) открываются свайпом.
+          final slotW = (constraints.maxWidth / 5.0).clamp(58.0, 74.0);
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                btn(
+                  width: slotW,
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Удалить',
+                  color: const Color(0xFFE11D48),
+                  onTap: hasAny ? onDelete : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.share_rounded,
+                  label: 'Поделиться',
+                  color: const Color(0xFF10B981),
+                  onTap: hasAny ? onShare : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.wifi_tethering_rounded,
+                  label: 'Wi-Fi',
+                  color: const Color(0xFF0EA5E9),
+                  onTap: hasFiles ? onWifi : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.label_rounded,
+                  label: 'Теги',
+                  color: const Color(0xFFD97706),
+                  onTap: hasAny ? onTags : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: vaultIcon,
+                  label: vaultLabel,
+                  color: const Color(0xFF7C3AED),
+                  onTap: hasFiles ? onVault : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.drive_file_move_rounded,
+                  label: 'Перенести',
+                  color: const Color(0xFF3B82F6),
+                  onTap: hasAny ? onMove : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.folder_zip_rounded,
+                  label: isWorkingZip ? 'ZIP...' : 'В ZIP',
+                  color: const Color(0xFFF59E0B),
+                  onTap: hasAny && !isWorkingZip ? onZip : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.more_horiz_rounded,
+                  label: 'Ещё',
+                  color: isDark ? Colors.white70 : const Color(0xFF475569),
+                  onTap: hasAny ? onMore : null,
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class TimelineScreen extends StatefulWidget {
   final List<ExplorerItem> files;
+  final List<ExplorerItem> Function()? getLatestFiles;
   final FolderColorPalette Function(ExplorerItem item) colorForItem;
   final String Function(String path) formatReadablePath;
   final Future<void> Function(ExplorerItem item, List<ExplorerItem> contextItems)
@@ -34951,10 +36358,17 @@ class TimelineScreen extends StatefulWidget {
   final Future<void> Function(List<ExplorerItem> items)? onSendWifi;
   final Future<void> Function(List<ExplorerItem> items)? onShareMultiple;
   final Future<bool> Function(List<ExplorerItem> items)? onDeleteMultiple;
+  final Future<void> Function(List<ExplorerItem> items)? onTagMultiple;
+  final Future<void> Function(List<ExplorerItem> items)? onMoveToVaultMultiple;
+  final void Function(List<ExplorerItem> items)? onMoveMultiple;
+  final Future<void> Function(List<ExplorerItem> items)? onZipMultiple;
+  final Future<void> Function(List<ExplorerItem> items, VoidCallback onAfterMutate)?
+      onMoreMultiple;
 
   const TimelineScreen({
     super.key,
     required this.files,
+    this.getLatestFiles,
     required this.colorForItem,
     required this.formatReadablePath,
     required this.onTapItem,
@@ -34962,6 +36376,11 @@ class TimelineScreen extends StatefulWidget {
     this.onSendWifi,
     this.onShareMultiple,
     this.onDeleteMultiple,
+    this.onTagMultiple,
+    this.onMoveToVaultMultiple,
+    this.onMoveMultiple,
+    this.onZipMultiple,
+    this.onMoreMultiple,
   });
 
   @override
@@ -35139,7 +36558,32 @@ class _TimelineScreenState extends State<TimelineScreen> {
     return _allFiles.where((f) => _selectedPaths.contains(f.path)).toList();
   }
 
+  void _syncLatestFiles({bool clearSel = false}) {
+    if (!mounted) return;
+    setState(() {
+      if (widget.getLatestFiles != null) {
+        _allFiles = List<ExplorerItem>.from(widget.getLatestFiles!());
+        final valid = _allFiles.map((f) => f.path).toSet();
+        _selectedPaths.removeWhere((p) => !valid.contains(p));
+      } else {
+        _allFiles.removeWhere((f) => !File(f.path).existsSync());
+        _selectedPaths.removeWhere((p) => !File(p).existsSync());
+      }
+      if (clearSel) _selectedPaths.clear();
+    });
+  }
+
   void _toggleSelect(ExplorerItem item) {
+    if (!_selectedPaths.contains(item.path) && isSystemProtectedItem(item)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(systemProtectionReason(item)),
+          backgroundColor: const Color(0xFFE11D48),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
     setState(() {
       if (_selectedPaths.contains(item.path)) {
         _selectedPaths.remove(item.path);
@@ -36500,6 +37944,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 ),
               ),
             Expanded(
+              key: const ValueKey('timeline_body_expanded'),
               child: items.isEmpty
                   ? Center(
                       child: Padding(
@@ -36539,6 +37984,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     )
                   : _sortBy == 'size'
                       ? GridView.builder(
+                          key: PageStorageKey<String>('timeline_grid_${_filter}_$_sortBy'),
                           padding: EdgeInsets.fromLTRB(
                             14,
                             8,
@@ -36556,6 +38002,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                           itemBuilder: (_, i) => buildTimelineTile(items[i], items),
                         )
                       : ListView.builder(
+                          key: PageStorageKey<String>('timeline_days_${_filter}_$_sortBy'),
                           padding: EdgeInsets.fromLTRB(
                             14,
                             6,
@@ -36621,109 +38068,74 @@ class _TimelineScreenState extends State<TimelineScreen> {
         ),
         bottomNavigationBar: _isSelecting
             ? SafeArea(
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1B2333) : Colors.white,
-                    borderRadius: BorderRadius.circular(22),
-                    border: Border.all(
-                      color: const Color(0xFF6366F1).withAlpha(110),
-                      width: 1.4,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: const Color(0xFF6366F1).withAlpha(40),
-                        blurRadius: 16,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    children: [
-                      if (widget.onSendWifi != null)
-                        Expanded(
-                          flex: 2,
-                          child: FilledButton.icon(
-                            onPressed: () async {
-                              final selected = _selectedItems();
-                              if (selected.isEmpty) return;
-                              await widget.onSendWifi!(selected);
-                              if (mounted) _clearSelection();
-                            },
-                            style: FilledButton.styleFrom(
-                              backgroundColor: const Color(0xFF0EA5E9),
-                              padding: const EdgeInsets.symmetric(vertical: 11),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            icon: const Icon(Icons.wifi_tethering_rounded, size: 19),
-                            label: const Text(
-                              'По Wi-Fi',
-                              style: TextStyle(fontWeight: FontWeight.w800),
-                            ),
-                          ),
-                        ),
-                      if (widget.onShareMultiple != null) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () async {
-                              final selected = _selectedItems();
-                              if (selected.isEmpty) return;
-                              await widget.onShareMultiple!(selected);
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 11),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.share_rounded,
-                              color: Color(0xFF10B981),
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                      ],
-                      if (widget.onDeleteMultiple != null) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () async {
-                              final selected = _selectedItems();
-                              if (selected.isEmpty) return;
-                              final deletedPaths =
-                                  selected.map((e) => e.path).toSet();
-                              await widget.onDeleteMultiple!(selected);
-                              if (!mounted) return;
-                              setState(() {
-                                _allFiles.removeWhere(
-                                  (f) =>
-                                      deletedPaths.contains(f.path) &&
-                                      !File(f.path).existsSync(),
-                                );
-                                _selectedPaths.clear();
-                              });
-                            },
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 11),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.delete_outline_rounded,
-                              color: Color(0xFFE11D48),
-                              size: 20,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                child: UniversalMultiSelectBar(
+                  isDark: isDark,
+                  selected: _selectedItems(),
+                  onDelete: widget.onDeleteMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onDeleteMultiple!(selected);
+                          _syncLatestFiles(clearSel: true);
+                        },
+                  onShare: widget.onShareMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onShareMultiple!(selected);
+                        },
+                  onWifi: widget.onSendWifi == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onSendWifi!(selected);
+                          if (mounted) _clearSelection();
+                        },
+                  onTags: widget.onTagMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onTagMultiple!(selected);
+                          _syncLatestFiles();
+                        },
+                  onVault: widget.onMoveToVaultMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onMoveToVaultMultiple!(selected);
+                          _syncLatestFiles(clearSel: true);
+                        },
+                  onMove: widget.onMoveMultiple == null
+                      ? null
+                      : () {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          _clearSelection();
+                          widget.onMoveMultiple!(selected);
+                        },
+                  onZip: widget.onZipMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onZipMultiple!(selected);
+                          _syncLatestFiles(clearSel: true);
+                        },
+                  onMore: widget.onMoreMultiple == null
+                      ? null
+                      : () async {
+                          final selected = _selectedItems();
+                          if (selected.isEmpty) return;
+                          await widget.onMoreMultiple!(
+                            selected,
+                            () => _syncLatestFiles(clearSel: true),
+                          );
+                        },
                 ),
               )
             : null,
