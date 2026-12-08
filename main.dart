@@ -689,11 +689,16 @@ class NativeBridge {
   static Future<Map<String, dynamic>> cleanSystemMemoryAndCache({
     bool cleanRam = true,
     bool cleanAppCache = true,
+    bool cleanPackageCache = true,
   }) async {
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'cleanSystemMemoryAndCache',
-        {'cleanRam': cleanRam, 'cleanAppCache': cleanAppCache},
+        {
+          'cleanRam': cleanRam,
+          'cleanAppCache': cleanAppCache,
+          'cleanPackageCache': cleanPackageCache,
+        },
       );
       if (raw == null) return const {'ok': false};
       return Map<String, dynamic>.from(raw);
@@ -1764,6 +1769,79 @@ FileCategory detectCategory(String fileName, bool isDirectory) {
   return FileCategory.other;
 }
 
+/// Жёсткий щит умной очистки: НИКОГДА не удалять физические файлы пользователя
+/// (пакеты APK/APKS/XAPK, фото, видео, аудио, документы, книги, архивы и т.д.).
+/// Умная очистка работает ТОЛЬКО с кэшем приложений/пакетов, временными файлами и ОЗУ.
+bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
+  final lowerPath = path.toLowerCase();
+  final lowerName = name.toLowerCase();
+
+  // Бинарные индексные кэши миниатюр (.thumbdata*) внутри .thumbnails можно безопасно очищать
+  if (lowerPath.contains('/.thumbnails/') && lowerName.startsWith('.thumbdata')) {
+    return false;
+  }
+
+  // Явные незавершённые временные хвосты установщика (например, *.apk.tmp) допустимы
+  if (lowerName.endsWith('.apk.tmp') || lowerName.endsWith('.apk.part')) {
+    return false;
+  }
+
+  final dot = lowerName.lastIndexOf('.');
+  final ext = (dot > 0 && dot < lowerName.length - 1)
+      ? lowerName.substring(dot + 1)
+      : '';
+  const protectedUserExts = {
+    // Пакеты и установщики приложений — НИКОГДА не удаляются умной очисткой!
+    'apk', 'apks', 'xapk', 'aab', 'obb', 'ipa', 'exe', 'msi',
+    // Фото и изображения
+    'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'raw', 'dng',
+    'svg', 'tiff', 'tif', 'ico', 'avif',
+    // Видео
+    'mp4', 'mkv', 'avi', 'mov', 'webm', '3gp', 'flv', 'wmv', 'm4v', 'ts',
+    'mpg', 'mpeg',
+    // Аудио
+    'mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus', 'wma', 'amr', 'mid',
+    'midi',
+    // Документы и книги
+    'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'odt',
+    'ods', 'odp', 'csv', 'tsv', 'md', 'epub', 'fb2', 'mobi', 'azw', 'azw3',
+    'djvu', 'cbz', 'cbr',
+    // Архивы
+    'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz', 'iso',
+    // Контакты, бэкапы, конфиги и веб-файлы
+    'vcf', 'ics', 'json', 'xml', 'yaml', 'yml', 'html', 'htm', 'bak', 'old',
+    'bkp',
+  };
+  if (protectedUserExts.contains(ext)) return true;
+
+  // Пользовательские папки никогда не зачищаются умной очисткой (кроме явных .cache / .thumbnails)
+  final insideTransientCache =
+      lowerPath.contains('/.cache/') ||
+      lowerPath.contains('/cache/') ||
+      lowerPath.contains('/code_cache/') ||
+      lowerPath.contains('/.thumbnails/') ||
+      lowerPath.contains('/debug_log/');
+  if (!insideTransientCache) {
+    const userRoots = [
+      '/download/',
+      '/downloads/',
+      '/documents/',
+      '/dcim/camera/',
+      '/pictures/',
+      '/movies/',
+      '/music/',
+      '/books/',
+      '/podcasts/',
+      '/recordings/',
+      '/audiobooks/',
+    ];
+    for (final root in userRoots) {
+      if (lowerPath.contains(root)) return true;
+    }
+  }
+  return false;
+}
+
 bool isSafeCleanupProtectedPathTopLevel(String path) {
   final lower = path.toLowerCase();
   if (lower.contains('/.provodnikconfig') ||
@@ -1772,6 +1850,7 @@ bool isSafeCleanupProtectedPathTopLevel(String path) {
     return true;
   }
   final name = lower.split('/').last;
+  if (isUserPhysicalFileProtectedFromSmartClean(path, name)) return true;
   if (isProtectedEbookOrReadingFile(path, name)) return true;
   return isSystemOrAppCriticalPath(path, name);
 }
@@ -2142,73 +2221,66 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     Directory dir,
     List<({String path, int size, bool isDir})> bucket, {
     int maxDepth = 3,
+    bool thumbDataOnly = false,
   }) {
     if (maxDepth < 0 || !dir.existsSync()) return;
     if (isSafeCleanupProtectedPathTopLevel(dir.path)) return;
     try {
       for (final entity in dir.listSync(followLinks: false)) {
+        final baseName = entity.path.split('/').last;
         if (isSafeCleanupProtectedPathTopLevel(entity.path)) continue;
         if (entity is File) {
+          if (isUserPhysicalFileProtectedFromSmartClean(entity.path, baseName)) {
+            continue;
+          }
+          if (thumbDataOnly && !baseName.toLowerCase().startsWith('.thumbdata')) {
+            continue;
+          }
           try {
             final st = entity.statSync();
             addSafe(bucket, entity.path, st.size, false);
           } catch (_) {}
         } else if (entity is Directory && maxDepth > 0) {
-          collectDir(entity, bucket, maxDepth: maxDepth - 1);
+          collectDir(
+            entity,
+            bucket,
+            maxDepth: maxDepth - 1,
+            thumbDataOnly: thumbDataOnly,
+          );
         }
       }
     } catch (_) {}
   }
 
-  const protectedFolderNames = {
-    'dcim', 'camera', 'pictures', 'movies', 'music', 'documents',
-    'download', 'downloads', 'android', 'alarms', 'notifications',
-    'ringtones', 'podcasts', 'audiobooks', 'recordings',
-  };
-
   for (final root in args.roots) {
+    // 1) Только бинарные индексные кэши миниатюр (.thumbdata*) — фото пользователя не трогаем
     for (final p in [
       '$root/DCIM/.thumbnails',
       '$root/Pictures/.thumbnails',
       '$root/Movies/.thumbnails',
       '$root/.thumbnails',
+    ]) {
+      collectDir(Directory(p), dataCache, maxDepth: 2, thumbDataOnly: true);
+    }
+
+    // 2) Явные кэш-директории (все физические файлы пользователя и APK дополнительно отсеиваются)
+    for (final p in [
       '$root/.cache',
       '$root/cache',
-      '$root/tmp',
-      '$root/temp',
     ]) {
       collectDir(Directory(p), dataCache, maxDepth: 3);
     }
 
+    // 3) Служебные логи отладки и временный кэш мессенджеров (без статусов и пользовательских медиа)
     for (final p in [
       '$root/MIUI/debug_log',
       '$root/lost+found',
-      '$root/WhatsApp/.Shared',
-      '$root/WhatsApp/Media/.Statuses',
       '$root/Telegram/Telegram Cache',
-      '$root/.Trash',
     ]) {
       collectDir(Directory(p), remnants, maxDepth: 3);
     }
-    // Каталоги Android/data, Android/obb и Android/media намеренно не затрагиваются,
-    // чтобы ни при каких условиях не повредить рабочие данные и код-кэш приложений.
-
-    for (final rel in const ['Download', 'Documents', 'Pictures', 'Movies', 'Music']) {
-      final parentDir = Directory('$root/$rel');
-      if (!parentDir.existsSync()) continue;
-      try {
-        for (final entity in parentDir.listSync(followLinks: false)) {
-          if (entity is! Directory) continue;
-          final name = entity.path.split('/').last.toLowerCase();
-          if (name.startsWith('.') || protectedFolderNames.contains(name)) continue;
-          try {
-            if (entity.listSync(followLinks: false).isEmpty) {
-              addSafe(uselessCookies, entity.path, 0, true);
-            }
-          } catch (_) {}
-        }
-      } catch (_) {}
-    }
+    // Пользовательские папки (Download, Documents, Pictures, Movies, Music) и системные каталоги
+    // Android/obb и Android/media намеренно не затрагиваются умной очисткой.
   }
 
   return (
@@ -3861,8 +3933,9 @@ class _OptimizationTachometerPainter extends CustomPainter {
     this.scanPhase = 0.0,
   });
 
-  static const Color kScanningYellow = Color(0xFFFACC15);
-  static const Color kScanningYellowBright = Color(0xFFFEF08A);
+  // Спокойный мягкий золотисто-жёлтый без режущего глаза неона
+  static const Color kScanningYellow = Color(0xFFE0B84C);
+  static const Color kScanningYellowBright = Color(0xFFF0D57A);
 
   static Color colorForPercent(double p) {
     final clamped = p.clamp(0.0, 100.0);
@@ -3871,7 +3944,7 @@ class _OptimizationTachometerPainter extends CustomPainter {
     }
     if (clamped >= 50.0) {
       final t = ((clamped - 50.0) / 35.0).clamp(0.0, 1.0);
-      return Color.lerp(const Color(0xFFFFC83D), const Color(0xFF34F29B), t * 0.25)!;
+      return Color.lerp(const Color(0xFFD9AE48), const Color(0xFF34F29B), t * 0.22)!;
     }
     final t = (clamped / 50.0).clamp(0.0, 1.0);
     return Color.lerp(const Color(0xFFFF4D6D), const Color(0xFFFF8C42), t * 0.45)!;
@@ -4628,6 +4701,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _ramBgProcesses = 0;
   int _nativeAppCacheBytes = 0;
   int _nativeAppCacheCount = 0;
+  int _nativePackageCacheBytes = 0;
+  int _nativePackageCacheCount = 0;
   FileCategory? _downloadsCategoryFilter;
   FileCategory? _cleanupCategoryFilter;
   FileCategory? _dupCategoryFilter;
@@ -15781,11 +15856,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     final includeDataCache =
         excludeCategories == null || !excludeCategories.contains('data_cache');
+    final includePackageCache =
+        excludeCategories == null || !excludeCategories.contains('packages_apk');
     final includeRam =
         excludeCategories == null || !excludeCategories.contains('ram_memory');
     if (includeDataCache && _nativeAppCacheBytes > 0) {
       totalBytes += _nativeAppCacheBytes;
       totalCount += _nativeAppCacheCount;
+    }
+    if (includePackageCache && _nativePackageCacheBytes > 0) {
+      totalBytes += _nativePackageCacheBytes;
+      totalCount += _nativePackageCacheCount;
     }
     final ramMb = includeRam ? (_ramReclaimableBytes / (1024.0 * 1024.0)) : 0.0;
     if (totalCount == 0 && totalBytes == 0 && ramMb < 1.0) return 100.0;
@@ -15832,6 +15913,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int ramBgProcs = 0;
     int nativeCacheBytes = 0;
     int nativeCacheCount = 0;
+    int nativePkgCacheBytes = 0;
+    int nativePkgCacheCount = 0;
     final installedPkgs = <String>{};
 
     void addSafe(
@@ -15842,6 +15925,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ) {
       if (path.isEmpty || _isSafeCleanupProtectedPath(path)) return;
       final baseName = path.split('/').last;
+      if (isUserPhysicalFileProtectedFromSmartClean(path, baseName)) return;
       if (isSystemOrAppCriticalPath(path, baseName, isDirectory: isDir)) return;
       if (_cleanupWhitelist.contains(path)) return;
       if (seenPaths.add(path)) {
@@ -15865,7 +15949,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           : <String>['/storage/emulated/0'];
       final whitelistSnapshot = _cleanupWhitelist.toList();
 
-      // 1) Параллельно: нативный анализ ОЗУ/кэша приложений + изолят обхода директорий
+      // 1) Параллельно: нативный анализ ОЗУ/кэша приложений и пакетов + изолят обхода кэш-папок
       final nativeFuture = NativeBridge.analyzeSystemMemoryAndJunk();
       final dirFuture = _runIsolateWorker(
         _scanSafeJunkDirsIsolate,
@@ -15893,6 +15977,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ramBgProcs = (nativeInfo['backgroundProcessCount'] as num?)?.toInt() ?? 0;
       nativeCacheBytes = (nativeInfo['appCacheBytes'] as num?)?.toInt() ?? 0;
       nativeCacheCount = (nativeInfo['appCacheCount'] as num?)?.toInt() ?? 0;
+      nativePkgCacheBytes = (nativeInfo['packageCacheBytes'] as num?)?.toInt() ?? 0;
+      nativePkgCacheCount = (nativeInfo['packageCacheCount'] as num?)?.toInt() ?? 0;
       final rawPkgs = nativeInfo['installedPackages'];
       if (rawPkgs is List) {
         for (final p in rawPkgs) {
@@ -15910,14 +15996,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         addSafe(remnants, e.path, e.size, e.isDir);
       }
 
-      // 2) Проход по проиндексированным файлам: кэш, бесполезные, пакеты APK, остатки (системные файлы и книги строго защищены)
-      const cacheExts = {'tmp', 'temp', 'cache', 'dmp', 'thumb'};
-      const uselessExts = {'log', 'old', 'part', 'crdownload', 'chk'};
-      const apkExts = {'apk', 'apks', 'xapk'};
+      // 2) Строгий проход: ТОЛЬКО временный кэш и системный мусор.
+      // Физические файлы пользователя (включая .apk/.apks/.xapk, фото, видео, документы, архивы)
+      // НИКОГДА не попадают в умную очистку!
+      const cacheExts = {'tmp', 'temp', 'cache', 'dmp'};
+      const uselessExts = {'log', 'crash', 'chk'};
 
       for (final f in _indexedFiles) {
         if (f.isDirectory) continue;
         if (_isSafeCleanupProtectedPath(f.path)) continue;
+        if (isUserPhysicalFileProtectedFromSmartClean(f.path, f.name)) continue;
         if (isSystemProtectedItem(f)) continue;
         if (isProtectedEbookOrReadingFile(f.path, f.name)) continue;
         if (_cleanupWhitelist.contains(f.path)) continue;
@@ -15925,26 +16013,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final lowerPath = f.path.toLowerCase();
         final ext = f.extension.toLowerCase();
 
-        if (apkExts.contains(ext)) {
+        if (lowerName.endsWith('.apk.tmp') ||
+            lowerName.endsWith('.apk.part') ||
+            lowerPath.contains('/code_cache/')) {
           addSafe(packagesApk, f.path, f.sizeBytes, false);
         } else if (cacheExts.contains(ext) ||
-            lowerPath.contains('/.thumbnails/') ||
-            lowerPath.contains('/.cache/') ||
-            lowerName.startsWith('.thumbdata')) {
+            (lowerPath.contains('/.thumbnails/') && lowerName.startsWith('.thumbdata')) ||
+            lowerPath.contains('/.cache/')) {
           addSafe(dataCache, f.path, f.sizeBytes, false);
         } else if (uselessExts.contains(ext) ||
-            lowerName.contains('cookie') ||
             lowerName == 'thumbs.db' ||
-            lowerName == '.ds_store' ||
-            (f.sizeBytes == 0 && !lowerName.startsWith('.'))) {
+            lowerName == '.ds_store') {
           addSafe(uselessCookies, f.path, f.sizeBytes, false);
         } else if (lowerPath.contains('/debug_log/') ||
-            lowerPath.contains('/.statuses/') ||
-            lowerPath.contains('/.shared/') ||
             lowerPath.contains('/lost+found/')) {
           addSafe(remnants, f.path, f.sizeBytes, false);
-        } else if (installedPkgs.isNotEmpty && lowerPath.contains('/android/data/')) {
-          // Проверяем остатки удалённых приложений внутри Android/data/<pkg>/cache
+        } else if (installedPkgs.isNotEmpty &&
+            lowerPath.contains('/android/data/') &&
+            lowerPath.contains('/cache/')) {
+          // Проверяем только кэш-хвосты удалённых приложений строго внутри Android/data/<pkg>/cache/
           final segs = lowerPath.split('/android/data/');
           if (segs.length > 1) {
             final afterData = segs[1];
@@ -15986,6 +16073,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _ramBgProcesses = ramBgProcs;
     _nativeAppCacheBytes = nativeCacheBytes;
     _nativeAppCacheCount = nativeCacheCount;
+    _nativePackageCacheBytes = nativePkgCacheBytes;
+    _nativePackageCacheCount = nativePkgCacheCount;
 
     final newScore = _computeSafeHealthScore();
 
@@ -16017,6 +16106,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final list = _safeJunkBuckets[key] ?? const [];
     final fileBytes = list.fold<int>(0, (s, e) => s + e.size);
     if (key == 'data_cache') return fileBytes + _nativeAppCacheBytes;
+    if (key == 'packages_apk') return fileBytes + _nativePackageCacheBytes;
     return fileBytes;
   }
 
@@ -16024,6 +16114,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (key == 'ram_memory') return _ramBgProcesses;
     final list = _safeJunkBuckets[key] ?? const [];
     if (key == 'data_cache') return list.length + _nativeAppCacheCount;
+    if (key == 'packages_apk') return list.length + _nativePackageCacheCount;
     return list.length;
   }
 
@@ -16052,13 +16143,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final cleanRam = _selectedSafeJunkCats.contains('ram_memory') && _ramReclaimableBytes > 0;
     final cleanAppCache =
         _selectedSafeJunkCats.contains('data_cache') && _nativeAppCacheBytes > 0;
+    final cleanPackageCache =
+        _selectedSafeJunkCats.contains('packages_apk') && _nativePackageCacheBytes > 0;
 
     final toDelete = <({String path, int size, bool isDir})>[];
     for (final cat in _selectedSafeJunkCats) {
       if (cat == 'ram_memory') continue;
       toDelete.addAll(_safeJunkBuckets[cat] ?? const []);
     }
-    if (toDelete.isEmpty && !cleanRam && !cleanAppCache) {
+    if (toDelete.isEmpty && !cleanRam && !cleanAppCache && !cleanPackageCache) {
       setState(() => _safeHealthDisplayScore = _computeSafeHealthScore());
       _showDoneBanner('Память уже оптимизирована на 100%');
       return;
@@ -16066,7 +16159,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final startScore = _computeSafeHealthScore();
     final targetScore = _computeSafeHealthScore(excludeCategories: _selectedSafeJunkCats);
-    final totalSteps = math.max(1, toDelete.length + (cleanRam ? 1 : 0) + (cleanAppCache ? 1 : 0));
+    final totalSteps = math.max(
+      1,
+      toDelete.length + (cleanRam ? 1 : 0) + (cleanAppCache ? 1 : 0) + (cleanPackageCache ? 1 : 0),
+    );
 
     setState(() {
       _isCleaningSafeJunk = true;
@@ -16088,7 +16184,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final sw = Stopwatch()..start();
     int lastUiMs = 0;
 
-    // 1) Удаляем безопасные файлы батчами (с жёсткой защитой системных путей)
+    // 1) Удаляем ТОЛЬКО временный кэш батчами (с жёсткой защитой системных путей и ВСЕХ физических файлов / APK)
     const batchSize = 40;
     for (int i = 0; i < filesFirst.length; i += batchSize) {
       final slice = filesFirst.sublist(i, math.min(i + batchSize, filesFirst.length));
@@ -16096,6 +16192,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         slice.map((entry) async {
           if (_isSafeCleanupProtectedPath(entry.path)) return null;
           final baseName = entry.path.split('/').last;
+          if (isUserPhysicalFileProtectedFromSmartClean(entry.path, baseName)) return null;
           if (isSystemOrAppCriticalPath(entry.path, baseName)) return null;
           try {
             final f = File(entry.path);
@@ -16128,7 +16225,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 2) Удаляем пустые папки
+    // 2) Удаляем только пустые служебные кэш-папки (пользовательские папки не затрагиваются)
     if (dirsAfter.isNotEmpty) {
       for (int i = 0; i < dirsAfter.length; i += batchSize) {
         final slice = dirsAfter.sublist(i, math.min(i + batchSize, dirsAfter.length));
@@ -16173,12 +16270,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 3) Нативная очистка кэша приложений и безопасная оптимизация ОЗУ (ActivityManager)
-    if (cleanRam || cleanAppCache) {
+    // 3) Сброс внутреннего кэша изображений в памяти + нативная очистка кэша приложений, кэша пакетов и ОЗУ
+    if (cleanAppCache || cleanRam) {
+      try {
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      } catch (_) {}
+    }
+    if (cleanRam || cleanAppCache || cleanPackageCache) {
       try {
         final nativeRes = await NativeBridge.cleanSystemMemoryAndCache(
           cleanRam: cleanRam,
           cleanAppCache: cleanAppCache,
+          cleanPackageCache: cleanPackageCache,
         );
         freedStorageBytes += (nativeRes['freedCacheBytes'] as num?)?.toInt() ?? 0;
         deletedCount += (nativeRes['deletedCacheFiles'] as num?)?.toInt() ?? 0;
@@ -16206,6 +16310,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _nativeAppCacheBytes = 0;
       _nativeAppCacheCount = 0;
     }
+    if (cleanPackageCache) {
+      _nativePackageCacheBytes = 0;
+      _nativePackageCacheCount = 0;
+    }
     if (cleanRam) {
       _ramReclaimableBytes = 0;
       _ramBgProcesses = 0;
@@ -16229,8 +16337,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (freedStorageBytes > 0 || deletedCount > 0) {
       parts.add(
         deletedCount > 0
-            ? 'Память: ${formatBytes(freedStorageBytes)} ($deletedCount шт.)'
-            : 'Память: ${formatBytes(freedStorageBytes)}',
+            ? 'Кэш: ${formatBytes(freedStorageBytes)} ($deletedCount шт.)'
+            : 'Кэш: ${formatBytes(freedStorageBytes)}',
       );
     }
     if (freedRamBytes > 0 || killedProcesses > 0) {
@@ -16252,28 +16360,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       (
         key: 'data_cache',
         title: 'Файлы данных',
-        subtitle: 'Кэш приложений, миниатюры, .tmp / .temp',
+        subtitle: 'Кэш приложений, WebView и миниатюр',
         icon: Icons.cached_rounded,
         color: Color(0xFF38BDF8),
       ),
       (
         key: 'useless_cookies',
         title: 'Бесполезные файлы',
-        subtitle: 'Логи, куки, 0-байт и пустые папки',
+        subtitle: 'Временные .tmp / .log, куки и журналы',
         icon: Icons.cleaning_services_rounded,
-        color: Color(0xFFFBBF24),
+        color: Color(0xFFDCB458),
       ),
       (
         key: 'packages_apk',
-        title: 'Пакеты',
-        subtitle: 'Установщики .apk / .apks / .xapk',
+        title: 'Кэш пакетов',
+        subtitle: 'Кэш установщиков и APK (файлы .apk не удаляются)',
         icon: Icons.android_rounded,
         color: Color(0xFFFB923C),
       ),
       (
         key: 'remnants',
         title: 'Остатки данных',
-        subtitle: 'Следы удалённых приложений и отладки',
+        subtitle: 'Логи отладки и кэш удалённых программ',
         icon: Icons.auto_delete_rounded,
         color: Color(0xFFA78BFA),
       ),
@@ -16307,16 +16415,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final cleanPct = (_safeCleanProgress * 100).round().clamp(0, 100);
     final scanPct = _safeScanAnimPercent.round().clamp(0, 100);
 
-    // Палитра главной кнопки очистки в цвет текущего состояния тахометра
+    // Палитра главной кнопки очистки: спокойный тёплый жёлтый без кислотного свечения
+    final bool isSoftYellowState = _isScanningSafeJunk || (displayScore >= 50.0 && displayScore < 85.0);
     final List<Color> btnGradientColors = _isScanningSafeJunk
-        ? const [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706)]
+        ? const [Color(0xFFD9B45A), Color(0xFFC49A3D), Color(0xFFA67F2E)]
         : displayScore >= 85.0
             ? const [Color(0xFF6EF7B8), Color(0xFF28DE8C), Color(0xFF12A978)]
             : displayScore >= 50.0
-                ? const [Color(0xFFFFE58F), Color(0xFFFFBC30), Color(0xFFD9820B)]
+                ? const [Color(0xFFD9B45A), Color(0xFFC49A3D), Color(0xFFA67F2E)]
                 : const [Color(0xFFFF8A5B), Color(0xFFFF5A26), Color(0xFFDC2626)];
-    final Color btnTextColor =
-        displayScore >= 50.0 || _isScanningSafeJunk ? const Color(0xFF0A1914) : Colors.white;
+    final Color btnTextColor = isSoftYellowState
+        ? const Color(0xFF1B1406)
+        : displayScore >= 85.0
+            ? const Color(0xFF0A1914)
+            : Colors.white;
 
     final statusTitle = _isScanningSafeJunk
         ? 'Анализ $scanPct%'
@@ -16331,14 +16443,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         : 'Нужна очистка';
 
     final statusSub = _isScanningSafeJunk
-        ? 'Сканируем кэш, пакеты, остатки и ОЗУ...'
+        ? 'Сканируем кэш приложений, пакетов и ОЗУ...'
         : _isCleaningSafeJunk
             ? 'Обработано $_safeCleanDone из $_safeCleanTotal'
             : !_hasScannedSafeJunk
                 ? 'Нажмите «Очистить» для проверки и ускорения'
                 : totalFoundBytes <= 0
-                    ? 'Размер мусора: 0 Б • Система в порядке'
-                    : 'Размер мусора: ${formatBytes(totalFoundBytes)}'
+                    ? 'Кэш и ОЗУ в порядке • Личные файлы защищены'
+                    : 'Кэш и мусор: ${formatBytes(totalFoundBytes)}'
                         '${_ramReclaimableBytes > 0 ? ' • ОЗУ: ${formatBytes(_ramReclaimableBytes)}' : ''}';
 
     return RepaintBoundary(
@@ -16617,7 +16729,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         child: Column(
-                          children: categories.map((cat) {
+                          children: [
+                            ...categories.map((cat) {
                             final bytes = _safeCategoryBytes(cat.key);
                             final count = _safeCategoryCount(cat.key);
                             final checked = _selectedSafeJunkCats.contains(cat.key);
@@ -16723,7 +16836,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                               ),
                             );
-                          }).toList(),
+                            }),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(4, 6, 4, 2),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    Icons.verified_user_rounded,
+                                    size: 13,
+                                    color: Color(0xFF34D399),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      'Физические файлы и .apk защищены — очищаются только кэш и ОЗУ',
+                                      style: TextStyle(
+                                        fontSize: 10.3,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white.withAlpha(185),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -16745,17 +16882,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               ),
                         border: Border.all(
                           color: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                              ? scoreColor.withAlpha(140)
-                              : Colors.white.withAlpha(125),
+                              ? scoreColor.withAlpha(130)
+                              : Colors.white.withAlpha(isSoftYellowState ? 90 : 125),
                           width: 1.1,
                         ),
                         boxShadow: [
                           BoxShadow(
                             color: scoreColor.withAlpha(
-                              (_isScanningSafeJunk || _isCleaningSafeJunk) ? 55 : 120,
+                              (_isScanningSafeJunk || _isCleaningSafeJunk)
+                                  ? 45
+                                  : (isSoftYellowState ? 68 : 110),
                             ),
-                            blurRadius: 22,
-                            spreadRadius: 1,
+                            blurRadius: 18,
+                            spreadRadius: 0.5,
                             offset: const Offset(0, 4),
                           ),
                         ],
@@ -16798,8 +16937,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                         decoration: const BoxDecoration(
                                           gradient: LinearGradient(
                                             colors: [
-                                              Color(0xFFD97706),
-                                              Color(0xFFFACC15),
+                                              Color(0xFFA67F2E),
+                                              Color(0xFFD9B45A),
                                             ],
                                           ),
                                         ),
