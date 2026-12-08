@@ -1257,8 +1257,9 @@ jobs:
                               "cleanSystemMemoryAndCache" -> {
                                   val cleanRam = call.argument<Boolean>("cleanRam") ?: true
                                   val cleanAppCache = call.argument<Boolean>("cleanAppCache") ?: true
+                                  val cleanPackageCache = call.argument<Boolean>("cleanPackageCache") ?: true
                                   ioExecutor.execute {
-                                      val res = cleanSystemMemoryAndCacheInternal(cleanRam, cleanAppCache)
+                                      val res = cleanSystemMemoryAndCacheInternal(cleanRam, cleanAppCache, cleanPackageCache)
                                       runOnUiThread {
                                           try { result.success(res) } catch (_: Throwable) {}
                                       }
@@ -1362,6 +1363,31 @@ jobs:
                       )
                   }
 
+                  // Жёсткий запрет для умной очистки: НИКОГДА не удалять физические файлы пользователя и пакеты APK
+                  private fun isUserPhysicalFileProtectedNative(path: String): Boolean {
+                      val low = path.lowercase()
+                      val name = low.substringAfterLast('/')
+                      val ext = name.substringAfterLast('.', "")
+                      if (ext.isEmpty()) return false
+                      return ext in setOf(
+                          // Пакеты и установщики приложений — НИКОГДА не удаляются умной очисткой!
+                          "apk", "apks", "xapk", "aab", "obb", "ipa", "exe", "msi",
+                          // Фото и графика
+                          "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "raw", "dng", "svg", "tiff", "tif", "ico", "avif",
+                          // Видео
+                          "mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "wmv", "m4v", "ts", "mpg", "mpeg",
+                          // Аудио
+                          "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "amr", "mid", "midi",
+                          // Документы и книги
+                          "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "tsv", "md",
+                          "epub", "fb2", "mobi", "azw", "azw3", "djvu", "cbz", "cbr",
+                          // Архивы
+                          "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso",
+                          // Контакты, бэкапы и настройки
+                          "vcf", "ics", "json", "xml", "yaml", "yml", "html", "htm", "bak", "old", "bkp"
+                      )
+                  }
+
                   private fun collectSafeAppCacheFiles(): Pair<Long, Int> {
                       var totalBytes = 0L
                       var totalCount = 0
@@ -1397,6 +1423,55 @@ jobs:
                                   if (f.isDirectory) {
                                       if (depth < 3) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
+                                      if (isUserPhysicalFileProtectedNative(abs)) continue
+                                      val len = try { f.length() } catch (_: Throwable) { 0L }
+                                      if (len > 0L) {
+                                          totalBytes += len
+                                          totalCount++
+                                      }
+                                  }
+                              }
+                          }
+                      }
+                      return Pair(totalBytes, totalCount)
+                  }
+
+                  // Кэш пакетов и установщиков (code_cache / shader / временный кэш без удаления физических APK!)
+                  private fun collectSafePackageCacheFiles(): Pair<Long, Int> {
+                      var totalBytes = 0L
+                      var totalCount = 0
+                      val pkgCacheRoots = ArrayList<File>()
+                      try { codeCacheDir?.let { pkgCacheRoots.add(it) } } catch (_: Throwable) {}
+                      try {
+                          val ext = Environment.getExternalStorageDirectory()
+                          val androidData = File(ext, "Android/data")
+                          if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
+                              androidData.listFiles()?.forEach { pkgDir ->
+                                  if (pkgDir.isDirectory) {
+                                      val ccDir = File(pkgDir, "code_cache")
+                                      if (ccDir.exists() && ccDir.isDirectory && ccDir.canRead()) {
+                                          pkgCacheRoots.add(ccDir)
+                                      }
+                                  }
+                              }
+                          }
+                      } catch (_: Throwable) {}
+
+                      val visited = HashSet<String>()
+                      for (root in pkgCacheRoots) {
+                          val stack = ArrayDeque<Pair<File, Int>>()
+                          stack.addLast(Pair(root, 0))
+                          while (stack.isNotEmpty()) {
+                              val (dir, depth) = stack.removeLast()
+                              val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
+                              for (f in children) {
+                                  val abs = f.absolutePath
+                                  if (!visited.add(abs)) continue
+                                  if (isProtectedSystemPathNative(abs)) continue
+                                  if (f.isDirectory) {
+                                      if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                  } else if (f.isFile) {
+                                      if (isUserPhysicalFileProtectedNative(abs)) continue
                                       val len = try { f.length() } catch (_: Throwable) { 0L }
                                       if (len > 0L) {
                                           totalBytes += len
@@ -1451,6 +1526,7 @@ jobs:
                       } catch (_: Throwable) {}
 
                       val (appCacheBytes, appCacheCount) = collectSafeAppCacheFiles()
+                      val (packageCacheBytes, packageCacheCount) = collectSafePackageCacheFiles()
 
                       val installedPackages = ArrayList<String>()
                       try {
@@ -1468,6 +1544,8 @@ jobs:
                           "backgroundProcessCount" to bgCount,
                           "appCacheBytes" to appCacheBytes,
                           "appCacheCount" to appCacheCount,
+                          "packageCacheBytes" to packageCacheBytes,
+                          "packageCacheCount" to packageCacheCount,
                           "installedPackages" to installedPackages
                       )
                   }
@@ -1475,7 +1553,8 @@ jobs:
                   @Suppress("DEPRECATION")
                   private fun cleanSystemMemoryAndCacheInternal(
                       cleanRam: Boolean,
-                      cleanAppCache: Boolean
+                      cleanAppCache: Boolean,
+                      cleanPackageCache: Boolean
                   ): Map<String, Any> {
                       var freedCacheBytes = 0L
                       var deletedCacheFiles = 0
@@ -1498,8 +1577,8 @@ jobs:
                           } catch (_: Throwable) {}
                       }
 
+                      val cacheRoots = ArrayList<File>()
                       if (cleanAppCache) {
-                          val cacheRoots = ArrayList<File>()
                           try { cacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
                           try { externalCacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
                           try {
@@ -1516,27 +1595,46 @@ jobs:
                                   }
                               }
                           } catch (_: Throwable) {}
+                      }
 
-                          for (root in cacheRoots) {
-                              val stack = ArrayDeque<Pair<File, Int>>()
-                              stack.addLast(Pair(root, 0))
-                              while (stack.isNotEmpty()) {
-                                  val (dir, depth) = stack.removeLast()
-                                  val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
-                                  for (f in children) {
-                                      val abs = f.absolutePath
-                                      if (isProtectedSystemPathNative(abs)) continue
-                                      if (f.isDirectory) {
-                                          if (depth < 3) stack.addLast(Pair(f, depth + 1))
-                                      } else if (f.isFile) {
-                                          val len = try { f.length() } catch (_: Throwable) { 0L }
-                                          try {
-                                              if (f.delete()) {
-                                                  freedCacheBytes += len
-                                                  deletedCacheFiles++
-                                              }
-                                          } catch (_: Throwable) {}
+                      if (cleanPackageCache) {
+                          try { codeCacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
+                          try {
+                              val ext = Environment.getExternalStorageDirectory()
+                              val androidData = File(ext, "Android/data")
+                              if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
+                                  androidData.listFiles()?.forEach { pkgDir ->
+                                      if (pkgDir.isDirectory) {
+                                          val ccDir = File(pkgDir, "code_cache")
+                                          if (ccDir.exists() && ccDir.isDirectory && ccDir.canWrite()) {
+                                              cacheRoots.add(ccDir)
+                                          }
                                       }
+                                  }
+                              }
+                          } catch (_: Throwable) {}
+                      }
+
+                      for (root in cacheRoots) {
+                          val stack = ArrayDeque<Pair<File, Int>>()
+                          stack.addLast(Pair(root, 0))
+                          while (stack.isNotEmpty()) {
+                              val (dir, depth) = stack.removeLast()
+                              val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
+                              for (f in children) {
+                                  val abs = f.absolutePath
+                                  if (isProtectedSystemPathNative(abs)) continue
+                                  if (f.isDirectory) {
+                                      if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                  } else if (f.isFile) {
+                                      if (isUserPhysicalFileProtectedNative(abs)) continue
+                                      val len = try { f.length() } catch (_: Throwable) { 0L }
+                                      try {
+                                          if (f.delete()) {
+                                              freedCacheBytes += len
+                                              deletedCacheFiles++
+                                          }
+                                      } catch (_: Throwable) {}
                                   }
                               }
                           }
