@@ -1892,9 +1892,34 @@ bool isSystemCriticalFileName(String lowerPath, String lowerName) {
   return false;
 }
 
-/// Полная проверка критичности системных/служебных путей (для «Очистки», «Загрузок» и защиты файлов).
+/// Список имён системных каталогов, защита которых автоматически наследуется
+/// НА ВСЕ вложенные папки и файлы внутри них на любой глубине.
+const Set<String> kProtectedSystemDirSegments = {
+  'android',
+  'lost.dir',
+  '.android_secure',
+  '.provodnikconfig',
+  '.provodnikvault',
+  '.provodniktrash',
+  'databases',
+  'shared_prefs',
+  'no_backup',
+  'oat',
+  'system',
+  'vendor',
+  'miui',
+  'hyperos',
+  'app_webview',
+  'code_cache',
+};
+
+/// Полная рекурсивная проверка критичности системных/служебных путей.
+/// Если любой родительский каталог в пути является системным, то КАЖДАЯ
+/// вложенная папка и КАЖДЫЙ файл внутри него также считаются системными
+/// и защищены от изменения, перемещения и удаления.
 bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = false}) {
-  final lowerPath = path.toLowerCase();
+  final normalized = path.replaceAll('\\', '/');
+  final lowerPath = normalized.toLowerCase();
   final lowerName = name.toLowerCase();
   if (lowerPath.startsWith('/system/') ||
       lowerPath == '/system' ||
@@ -1903,52 +1928,60 @@ bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = fal
       lowerPath.startsWith('/product/') ||
       lowerPath == '/product' ||
       lowerPath.startsWith('/oem/') ||
+      lowerPath == '/oem' ||
       lowerPath.startsWith('/odm/') ||
+      lowerPath == '/odm' ||
       lowerPath.startsWith('/apex/') ||
+      lowerPath == '/apex' ||
       lowerPath.startsWith('/data/') ||
+      lowerPath == '/data' ||
       lowerPath.startsWith('/proc/') ||
+      lowerPath == '/proc' ||
       lowerPath.startsWith('/sys/') ||
+      lowerPath == '/sys' ||
       lowerPath.startsWith('/dev/') ||
+      lowerPath == '/dev' ||
       lowerPath.startsWith('/etc/') ||
+      lowerPath == '/etc' ||
       lowerPath.startsWith('/sbin/') ||
+      lowerPath == '/sbin' ||
       lowerPath.startsWith('/root/') ||
+      lowerPath == '/root' ||
       lowerPath.startsWith('/boot/') ||
+      lowerPath == '/boot' ||
       lowerPath.startsWith('/recovery/') ||
+      lowerPath == '/recovery' ||
       lowerPath.startsWith('/efs/') ||
+      lowerPath == '/efs' ||
       lowerPath.startsWith('/persist/') ||
+      lowerPath == '/persist' ||
       lowerPath.startsWith('/mnt/') ||
-      lowerPath.endsWith('/android') ||
-      lowerPath.contains('/android/data') ||
-      lowerPath.contains('/android/obb') ||
-      lowerPath.contains('/android/media') ||
-      lowerPath.contains('/.provodnikconfig') ||
-      lowerPath.contains('/.provodnikvault') ||
-      lowerPath.contains('/.provodniktrash') ||
-      lowerPath.contains('/app_webview/') ||
-      lowerPath.contains('/code_cache/') ||
-      lowerPath.contains('/lost.dir') ||
-      lowerPath.contains('/.android_secure')) {
+      lowerPath == '/mnt') {
     return true;
   }
-  if (isDirectory) {
-    const protectedSystemDirNames = {
-      'android',
-      'lost.dir',
-      '.android_secure',
-      '.provodnikconfig',
-      '.provodnikvault',
-      '.provodniktrash',
-      'databases',
-      'shared_prefs',
-      'no_backup',
-      'oat',
-      'system',
-      'vendor',
-      'miui',
-    };
-    if (protectedSystemDirNames.contains(lowerName)) return true;
+
+  // Рекурсивное наследование: проверяем каждый сегмент пути (для папок — включая саму папку,
+  // для файлов — все родительские каталоги, в которых лежит файл).
+  final segments = lowerPath.split('/').where((s) => s.isNotEmpty).toList();
+  final dirSegmentCount = isDirectory ? segments.length : (segments.length > 1 ? segments.length - 1 : 0);
+  for (int i = 0; i < dirSegmentCount; i++) {
+    if (kProtectedSystemDirSegments.contains(segments[i])) {
+      return true;
+    }
   }
+  if (isDirectory && kProtectedSystemDirSegments.contains(lowerName)) {
+    return true;
+  }
+
   return isSystemCriticalFileName(lowerPath, lowerName);
+}
+
+bool isSystemProtectedDirPath(String dirPath) {
+  final clean = dirPath.endsWith('/') && dirPath.length > 1
+      ? dirPath.substring(0, dirPath.length - 1)
+      : dirPath;
+  final name = clean.split('/').last;
+  return isSystemOrAppCriticalPath(clean, name, isDirectory: true);
 }
 
 bool isSystemProtectedItem(ExplorerItem item) {
@@ -1960,30 +1993,35 @@ bool isSystemProtectedItem(ExplorerItem item) {
 }
 
 String systemProtectionReason(ExplorerItem item) {
-  final low = item.path.toLowerCase();
-  if (low.contains('/.provodnikconfig') ||
-      low.contains('/.provodnikvault') ||
-      low.contains('/.provodniktrash')) {
-    return 'Служебные данные «Проводника» — нельзя изменить или удалить';
+  final low = item.path.replaceAll('\\', '/').toLowerCase();
+  final segs = low.split('/').where((s) => s.isNotEmpty).toList();
+  if (segs.contains('.provodnikconfig') ||
+      segs.contains('.provodnikvault') ||
+      segs.contains('.provodniktrash')) {
+    return 'Служебные данные «Проводника» — нельзя изменить, переместить или удалить';
   }
-  if (low.contains('/android/data') ||
-      low.contains('/android/obb') ||
-      low.contains('/android/media') ||
-      low.endsWith('/android')) {
-    return 'Системный каталог Android — нельзя изменить или удалить';
+  if (segs.contains('miui') || segs.contains('hyperos')) {
+    return item.isDirectory
+        ? 'Системный каталог MIUI/HyperOS — нельзя изменить, переместить или удалить'
+        : 'Файл внутри системной папки MIUI/HyperOS — нельзя изменить, переместить или удалить';
   }
-  if (low.contains('/databases/') ||
+  if (segs.contains('android')) {
+    return item.isDirectory
+        ? 'Системный каталог Android — нельзя изменить, переместить или удалить'
+        : 'Файл внутри системного каталога Android — нельзя изменить, переместить или удалить';
+  }
+  if (segs.contains('databases') ||
       low.contains('/whatsapp/databases/') ||
       low.contains('/telegram/telegram databases/') ||
       low.endsWith('.db') ||
       low.endsWith('.sqlite') ||
       low.endsWith('.crypt14') ||
       low.endsWith('.crypt15')) {
-    return 'Системная база данных приложения — защищена от изменений';
+    return 'Системная база данных приложения — нельзя изменить, переместить или удалить';
   }
   return item.isDirectory
-      ? 'Системная папка — нельзя изменить или удалить'
-      : 'Системный файл — нельзя изменить или удалить';
+      ? 'Системная папка — нельзя изменить, переместить или удалить'
+      : 'Системный файл — нельзя изменить, переместить или удалить';
 }
 
 /// Защита электронных книг и папок чтения — книги в очереди на чтение не предлагаются к удалению.
@@ -7534,10 +7572,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _executeMoveToCurrentFolder() async {
-    final items = List<ExplorerItem>.from(_pendingMoveItems);
-    if (items.isEmpty || _isMoving) return;
+    final items = List<ExplorerItem>.from(_pendingMoveItems)
+        .where((e) => !isSystemProtectedItem(e))
+        .toList();
+    if (items.isEmpty || _isMoving) {
+      if (_pendingMoveItems.isNotEmpty) {
+        _showSnack('Системные объекты защищены: перемещение запрещено', isError: true);
+      }
+      return;
+    }
 
     final destDir = _currentPath;
+    if (isSystemProtectedDirPath(destDir)) {
+      _showSnack('Нельзя перемещать файлы в системную папку', isError: true);
+      return;
+    }
     if (items.length == 1) {
       final item = items.first;
       if (destDir == item.parentPath) {
@@ -7566,6 +7615,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       for (final item in items) {
         idx++;
         _updateOpProgress(idx - 1, items.length, subtitle: item.name);
+        if (isSystemProtectedItem(item)) continue;
         if (destDir == item.parentPath) continue;
         if (item.isDirectory &&
             (destDir == item.path || destDir.startsWith('${item.path}/'))) {
@@ -7664,6 +7714,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      ========================================================================= */
 
   void _toggleSelectItem(ExplorerItem item) {
+    if (!_selectedPaths.contains(item.path) && isSystemProtectedItem(item)) {
+      _showSnack(
+        '${systemProtectionReason(item)}',
+        isError: true,
+      );
+      return;
+    }
     setState(() {
       if (_selectedPaths.contains(item.path)) {
         _selectedPaths.remove(item.path);
@@ -9011,9 +9068,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _moveSelectedToVault(List<ExplorerItem> selected) async {
-    final files = selected.where((e) => !e.isDirectory).toList();
+    final files = selected.where((e) => !e.isDirectory && !isSystemProtectedItem(e)).toList();
     if (files.isEmpty) {
-      _showSnack('Выберите хотя бы один файл для переноса в Сейф', isError: true);
+      _showSnack(
+        selected.any((e) => isSystemProtectedItem(e))
+            ? 'Системные объекты защищены: перенос в Сейф запрещён'
+            : 'Выберите хотя бы один файл для переноса в Сейф',
+        isError: true,
+      );
       return;
     }
     if (!await _ensureVaultAuthConfigured()) return;
@@ -9734,6 +9796,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _showCreateNoteSheet() async {
+    if (isSystemProtectedDirPath(_currentPath)) {
+      _showSnack('Нельзя создавать файлы внутри системной папки', isError: true);
+      return;
+    }
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
@@ -9820,6 +9886,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _showCreateFolderSheet() async {
+    if (isSystemProtectedDirPath(_currentPath)) {
+      _showSnack('Нельзя создавать папки внутри системного каталога', isError: true);
+      return;
+    }
     final nameCtrl = TextEditingController();
     String chosenColor = 'indigo';
 
@@ -12735,13 +12805,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         items.any((it) =>
             it.isDirectory &&
             (_currentPath == it.path || _currentPath.startsWith('${it.path}/')));
-    final canDropHere = inBrowser && !allSameFolder && !anyIntoSelf && !_isMoving;
+    final destIsSystem = inBrowser && isSystemProtectedDirPath(_currentPath);
+    final canDropHere =
+        inBrowser && !allSameFolder && !anyIntoSelf && !destIsSystem && !_isMoving;
 
     String buttonLabel;
     if (_isMoving) {
       buttonLabel = 'Перенос...';
     } else if (!inBrowser) {
       buttonLabel = 'К папкам';
+    } else if (destIsSystem) {
+      buttonLabel = 'Системная папка';
     } else if (allSameFolder) {
       buttonLabel = 'Уже здесь';
     } else if (anyIntoSelf) {
@@ -14690,7 +14764,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 2.5),
                     Text(
                       isSystem
-                          ? 'Нельзя изменить или удалить • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
+                          ? 'Нельзя изменить, переместить или удалить • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
                           : subtitleOverride ??
                               (showPath
                                   ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? _folderSubtitleFor(item) : formatBytes(item.sizeBytes)}'
@@ -20703,6 +20777,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _showCreateOfficeFileDialog(String ext) async {
+    if (isSystemProtectedDirPath(_currentPath)) {
+      _showSnack('Нельзя создавать документы внутри системной папки', isError: true);
+      return;
+    }
     final labels = {
       'docx': ('Новый документ Word', 'Документ'),
       'xlsx': ('Новая таблица Excel', 'Таблица'),
