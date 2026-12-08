@@ -259,7 +259,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }',
+                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST")\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -274,6 +274,9 @@ jobs:
                       '\ndependencies {\n'
                       '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                       '    implementation("com.google.mlkit:image-labeling:17.0.9")\n'
+                      '    implementation("org.apache.commons:commons-compress:1.21")\n'
+                      '    implementation("org.tukaani:xz:1.9")\n'
+                      '    implementation("com.github.junrar:junrar:7.5.5")\n'
                       '}\n'
                   )
               gradle_kts.write_text(g, encoding="utf-8")
@@ -336,7 +339,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }',
+                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST"]\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -351,6 +354,9 @@ jobs:
                       "\ndependencies {\n"
                       "    implementation 'com.google.mlkit:face-detection:16.1.7'\n"
                       "    implementation 'com.google.mlkit:image-labeling:17.0.9'\n"
+                      "    implementation 'org.apache.commons:commons-compress:1.21'\n"
+                      "    implementation 'org.tukaani:xz:1.9'\n"
+                      "    implementation 'com.github.junrar:junrar:7.5.5'\n"
                       "}\n"
                   )
               gradle_groovy.write_text(g, encoding="utf-8")
@@ -455,12 +461,15 @@ jobs:
               import io.flutter.plugin.common.StandardMessageCodec
               import io.flutter.plugin.platform.PlatformView
               import io.flutter.plugin.platform.PlatformViewFactory
+              import com.github.junrar.Archive
               import java.io.BufferedInputStream
               import java.io.BufferedOutputStream
               import java.io.ByteArrayOutputStream
               import java.io.File
               import java.io.FileInputStream
               import java.io.FileOutputStream
+              import java.io.InputStream
+              import java.io.RandomAccessFile
               import java.net.Inet4Address
               import java.net.NetworkInterface
               import java.nio.charset.Charset
@@ -477,6 +486,11 @@ jobs:
               import java.util.zip.ZipFile
               import java.util.zip.ZipInputStream
               import java.util.zip.ZipOutputStream
+              import org.apache.commons.compress.archivers.sevenz.SevenZFile
+              import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+              import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+              import org.apache.commons.compress.compressors.gzip.GzipCompressorInputStream
+              import org.apache.commons.compress.compressors.xz.XZCompressorInputStream
               import org.xmlpull.v1.XmlPullParser
               import org.xmlpull.v1.XmlPullParserFactory
 
@@ -818,6 +832,19 @@ jobs:
                                   }
                                   ioExecutor.execute {
                                       val res = extractZipArchive(path, destDir)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "extractArchiveEntry" -> {
+                                  val path = call.argument<String>("path")
+                                  val entryName = call.argument<String>("entryName")
+                                  if (path == null || entryName == null) {
+                                      result.success(mapOf("ok" to false, "error" to "Не указан файл в архиве"))
+                                      return@setMethodCallHandler
+                                  }
+                                  ioExecutor.execute {
+                                      val res = extractArchiveEntryInternal(path, entryName)
                                       runOnUiThread { result.success(res) }
                                   }
                               }
@@ -1762,12 +1789,29 @@ jobs:
                                       val rStrike = (rm["strike"] as? Boolean) == true
                                       val rColor = ((rm["color"] as? String) ?: "").replace("#", "").trim()
                                       val rBg = ((rm["bgColor"] as? String) ?: "").replace("#", "").trim()
+                                      val rFontRaw = ((rm["fontFamily"] as? String) ?: "").trim()
+                                      val rFontXml = when (rFontRaw.lowercase()) {
+                                          "" -> ""
+                                          "serif" -> "Georgia"
+                                          "monospace" -> "Courier New"
+                                          "cursive" -> "Comic Sans MS"
+                                          "sans-serif-condensed" -> "Arial Narrow"
+                                          "sans-serif-medium" -> "Segoe UI"
+                                          "sans-serif" -> "Calibri"
+                                          else -> rFontRaw
+                                      }
                                       val rSz = ((rm["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt()
                                           ?: sizeHalfPt).coerceIn(16, 72)
                                       val rLines = rText.split("\n")
                                       for ((rIdx, rLine) in rLines.withIndex()) {
                                           if (rIdx > 0) body.append("<w:r><w:br/></w:r>")
                                           body.append("<w:r><w:rPr>")
+                                          if (rFontXml.isNotEmpty()) {
+                                              val escFont = xmlEscape(rFontXml)
+                                              body.append("<w:rFonts w:ascii=\"").append(escFont)
+                                                  .append("\" w:hAnsi=\"").append(escFont)
+                                                  .append("\" w:cs=\"").append(escFont).append("\"/>")
+                                          }
                                           if (rBold) body.append("<w:b/>")
                                           if (rItalic) body.append("<w:i/>")
                                           if (rUnderline) body.append("<w:u w:val=\"single\"/>")
@@ -3267,28 +3311,415 @@ jobs:
                       }
                   }
 
+                  private fun detectArchiveKind(file: File): String {
+                      val lower = file.name.lowercase(Locale.ROOT)
+                      if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "tar.gz"
+                      if (lower.endsWith(".tar.bz2") || lower.endsWith(".tbz2")) return "tar.bz2"
+                      if (lower.endsWith(".tar.xz") || lower.endsWith(".txz")) return "tar.xz"
+                      if (lower.endsWith(".tar")) return "tar"
+                      if (lower.endsWith(".7z")) return "7z"
+                      if (lower.endsWith(".rar") || lower.endsWith(".cbr")) return "rar"
+                      if (lower.endsWith(".gz")) return "gz"
+                      if (lower.endsWith(".bz2")) return "bz2"
+                      if (lower.endsWith(".xz")) return "xz"
+                      if (lower.endsWith(".zip") || lower.endsWith(".jar") || lower.endsWith(".cbz")) return "zip"
+                      // Запасное определение по сигнатуре файла
+                      try {
+                          val head = ByteArray(8)
+                          val n = FileInputStream(file).use { it.read(head) }
+                          if (n >= 4 && head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()) return "zip"
+                          if (n >= 6 && head[0] == 0x37.toByte() && head[1] == 0x7A.toByte() && head[2] == 0xBC.toByte() && head[3] == 0xAF.toByte()) return "7z"
+                          if (n >= 7 && head[0] == 0x52.toByte() && head[1] == 0x61.toByte() && head[2] == 0x72.toByte() && head[3] == 0x21.toByte()) return "rar"
+                          if (n >= 2 && head[0] == 0x1F.toByte() && head[1] == 0x8B.toByte()) return "gz"
+                          if (n >= 3 && head[0] == 0x42.toByte() && head[1] == 0x5A.toByte() && head[2] == 0x68.toByte()) return "bz2"
+                          if (n >= 6 && head[0] == 0xFD.toByte() && head[1] == 0x37.toByte() && head[2] == 0x7A.toByte() && head[3] == 0x58.toByte()) return "xz"
+                      } catch (_: Throwable) {}
+                      return "zip"
+                  }
+
+                  private fun openTarStreamForArchive(file: File, kind: String): TarArchiveInputStream {
+                      val base = BufferedInputStream(FileInputStream(file))
+                      val inner: InputStream = when (kind) {
+                          "tar.gz" -> GzipCompressorInputStream(base)
+                          "tar.bz2" -> BZip2CompressorInputStream(base)
+                          "tar.xz" -> XZCompressorInputStream(base)
+                          else -> base
+                      }
+                      return TarArchiveInputStream(inner)
+                  }
+
+                  private fun readRar5Vint(raf: RandomAccessFile): Long {
+                      var result = 0L
+                      var shift = 0
+                      for (i in 0 until 10) {
+                          val b = raf.read()
+                          if (b < 0) return -1L
+                          result = result or ((b.toLong() and 0x7FL) shl shift)
+                          if ((b and 0x80) == 0) return result
+                          shift += 7
+                      }
+                      return result
+                  }
+
+                  private fun listRar5Entries(file: File): List<Map<String, Any>> {
+                      val result = mutableListOf<Map<String, Any>>()
+                      try {
+                          RandomAccessFile(file, "r").use { raf ->
+                              val sig = ByteArray(8)
+                              if (raf.read(sig) != 8) return emptyList()
+                              val isRar5 = sig[0] == 0x52.toByte() && sig[1] == 0x61.toByte() &&
+                                  sig[2] == 0x72.toByte() && sig[3] == 0x21.toByte() &&
+                                  sig[4] == 0x1A.toByte() && sig[5] == 0x07.toByte() &&
+                                  sig[6] == 0x01.toByte() && sig[7] == 0x00.toByte()
+                              if (!isRar5) return emptyList()
+                              val fileLen = raf.length()
+                              while (raf.filePointer + 7 < fileLen) {
+                                  raf.skipBytes(4) // Header CRC32
+                                  val headerSize = readRar5Vint(raf)
+                                  if (headerSize <= 0L) break
+                                  val headerStart = raf.filePointer
+                                  val headerEnd = headerStart + headerSize
+                                  if (headerEnd > fileLen) break
+
+                                  val headerType = readRar5Vint(raf)
+                                  val headerFlags = readRar5Vint(raf)
+                                  val extraSize = if ((headerFlags and 0x01L) != 0L) readRar5Vint(raf) else 0L
+                                  val dataSize = if ((headerFlags and 0x02L) != 0L) readRar5Vint(raf) else 0L
+
+                                  if (headerType == 2L) { // FILE header
+                                      val fileFlags = readRar5Vint(raf)
+                                      val unpackedSize = readRar5Vint(raf)
+                                      readRar5Vint(raf) // attributes
+                                      if ((fileFlags and 0x02L) != 0L) raf.skipBytes(4) // mtime
+                                      if ((fileFlags and 0x04L) != 0L) raf.skipBytes(4) // data CRC32
+                                      readRar5Vint(raf) // compression info
+                                      readRar5Vint(raf) // host OS
+                                      val nameLen = readRar5Vint(raf).toInt()
+                                      if (nameLen in 1..4096 && raf.filePointer + nameLen <= headerEnd) {
+                                          val nameBytes = ByteArray(nameLen)
+                                          raf.readFully(nameBytes)
+                                          val entryName = String(nameBytes, Charsets.UTF_8).replace('\\', '/')
+                                          val isDir = (fileFlags and 0x01L) != 0L
+                                          result.add(
+                                              mapOf(
+                                                  "name" to entryName,
+                                                  "size" to unpackedSize.coerceAtLeast(0L),
+                                                  "compressedSize" to dataSize.coerceAtLeast(0L),
+                                                  "isDirectory" to isDir
+                                              )
+                                          )
+                                      }
+                                  }
+                                  val nextPos = headerEnd + dataSize.coerceAtLeast(0L)
+                                  if (nextPos <= headerStart || nextPos > fileLen) break
+                                  raf.seek(nextPos)
+                                  if (headerType == 5L) break // ENDARC
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return result
+                  }
+
+                  private fun singleCompressedInnerName(file: File, ext: String): String {
+                      val n = file.name
+                      val suffix = ".$ext"
+                      return if (n.lowercase(Locale.ROOT).endsWith(suffix) && n.length > suffix.length) {
+                          n.substring(0, n.length - suffix.length)
+                      } else {
+                          "$n.out"
+                      }
+                  }
+
                   private fun listZipEntriesInternal(path: String): List<Map<String, Any>> {
                       return try {
                           val file = File(path)
                           if (!file.exists() || !file.isFile) return emptyList()
+                          val kind = detectArchiveKind(file)
                           val result = mutableListOf<Map<String, Any>>()
-                          ZipFile(file).use { zf ->
-                              val entries = zf.entries()
-                              while (entries.hasMoreElements()) {
-                                  val e = entries.nextElement()
+
+                          when (kind) {
+                              "zip" -> {
+                                  ZipFile(file).use { zf ->
+                                      val entries = zf.entries()
+                                      while (entries.hasMoreElements()) {
+                                          val e = entries.nextElement()
+                                          result.add(
+                                              mapOf(
+                                                  "name" to e.name.replace('\\', '/'),
+                                                  "size" to e.size.coerceAtLeast(0L),
+                                                  "compressedSize" to e.compressedSize.coerceAtLeast(0L),
+                                                  "isDirectory" to e.isDirectory
+                                              )
+                                          )
+                                      }
+                                  }
+                              }
+                              "7z" -> {
+                                  SevenZFile(file).use { sf ->
+                                      for (e in sf.entries) {
+                                          val name = (e.name ?: "").replace('\\', '/')
+                                          if (name.isEmpty()) continue
+                                          result.add(
+                                              mapOf(
+                                                  "name" to name,
+                                                  "size" to e.size.coerceAtLeast(0L),
+                                                  "compressedSize" to e.size.coerceAtLeast(0L),
+                                                  "isDirectory" to e.isDirectory
+                                              )
+                                          )
+                                      }
+                                  }
+                              }
+                              "tar", "tar.gz", "tar.bz2", "tar.xz" -> {
+                                  openTarStreamForArchive(file, kind).use { tis ->
+                                      var e = tis.nextTarEntry
+                                      while (e != null) {
+                                          val name = (e.name ?: "").replace('\\', '/')
+                                          if (name.isNotEmpty()) {
+                                              result.add(
+                                                  mapOf(
+                                                      "name" to name,
+                                                      "size" to e.size.coerceAtLeast(0L),
+                                                      "compressedSize" to e.size.coerceAtLeast(0L),
+                                                      "isDirectory" to e.isDirectory
+                                                  )
+                                              )
+                                          }
+                                          e = tis.nextTarEntry
+                                      }
+                                  }
+                              }
+                              "rar" -> {
+                                  var rarLoaded = false
+                                  try {
+                                      Archive(file).use { arc ->
+                                          for (fh in arc.fileHeaders) {
+                                              val name = (fh.fileName ?: "").replace('\\', '/')
+                                              if (name.isEmpty()) continue
+                                              result.add(
+                                                  mapOf(
+                                                      "name" to name,
+                                                      "size" to fh.fullUnpackSize.coerceAtLeast(0L),
+                                                      "compressedSize" to fh.fullPackSize.coerceAtLeast(0L),
+                                                      "isDirectory" to fh.isDirectory
+                                                  )
+                                              )
+                                          }
+                                          rarLoaded = true
+                                      }
+                                  } catch (_: Throwable) {}
+                                  if (!rarLoaded || result.isEmpty()) {
+                                      val rar5 = listRar5Entries(file)
+                                      if (rar5.isNotEmpty()) result.addAll(rar5)
+                                  }
+                              }
+                              "gz", "bz2", "xz" -> {
+                                  val innerName = singleCompressedInnerName(file, kind)
                                   result.add(
                                       mapOf(
-                                          "name" to e.name,
-                                          "size" to e.size.coerceAtLeast(0L),
-                                          "compressedSize" to e.compressedSize.coerceAtLeast(0L),
-                                          "isDirectory" to e.isDirectory
+                                          "name" to innerName,
+                                          "size" to file.length().coerceAtLeast(0L),
+                                          "compressedSize" to file.length().coerceAtLeast(0L),
+                                          "isDirectory" to false
                                       )
                                   )
                               }
                           }
                           result
-                      } catch (_: Exception) {
+                      } catch (_: Throwable) {
                           emptyList()
+                      }
+                  }
+
+                  private fun normalizeArchiveEntryKey(name: String): String {
+                      return name.replace('\\', '/').trimStart('/').trimEnd('/')
+                  }
+
+                  private fun extractArchiveEntryInternal(
+                      archivePath: String,
+                      entryName: String
+                  ): Map<String, Any> {
+                      return try {
+                          val archiveFile = File(archivePath)
+                          if (!archiveFile.exists() || !archiveFile.isFile) {
+                              return mapOf("ok" to false, "error" to "Архив не найден")
+                          }
+                          val targetNorm = normalizeArchiveEntryKey(entryName)
+                          if (targetNorm.isEmpty()) {
+                              return mapOf("ok" to false, "error" to "Пустое имя файла")
+                          }
+
+                          val archiveHash = (archivePath.hashCode().toLong() and 0xFFFFFFFFL).toString(16)
+                          val entryHash = (targetNorm.hashCode().toLong() and 0xFFFFL).toString(16)
+                          val rawLeaf = targetNorm.substringAfterLast('/').ifBlank { "file" }
+                          val safeLeaf = rawLeaf.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                          val previewDir = File(cacheDir, "archive_preview/${archiveHash}_${archiveFile.lastModified()}_$entryHash")
+                          if (!previewDir.exists()) previewDir.mkdirs()
+                          val outFile = File(previewDir, safeLeaf)
+                          if (outFile.exists() && outFile.length() > 0L) {
+                              return mapOf(
+                                  "ok" to true,
+                                  "path" to outFile.absolutePath,
+                                  "name" to safeLeaf,
+                                  "size" to outFile.length()
+                              )
+                          }
+
+                          val kind = detectArchiveKind(archiveFile)
+                          val maxPreviewBytes = 150L * 1024L * 1024L
+                          val buffer = ByteArray(64 * 1024)
+                          var extracted = false
+
+                          when (kind) {
+                              "zip" -> {
+                                  ZipFile(archiveFile).use { zf ->
+                                      val entries = zf.entries()
+                                      while (entries.hasMoreElements()) {
+                                          val e = entries.nextElement()
+                                          if (!e.isDirectory && normalizeArchiveEntryKey(e.name) == targetNorm) {
+                                              if (e.size > maxPreviewBytes) {
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                              }
+                                              zf.getInputStream(e).use { ins ->
+                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                      var total = 0L
+                                                      var len = ins.read(buffer)
+                                                      while (len > 0) {
+                                                          total += len
+                                                          if (total > maxPreviewBytes) {
+                                                              throw IllegalStateException("Файл превышает 150 МБ")
+                                                          }
+                                                          bos.write(buffer, 0, len)
+                                                          len = ins.read(buffer)
+                                                      }
+                                                  }
+                                              }
+                                              extracted = true
+                                              break
+                                          }
+                                      }
+                                  }
+                              }
+                              "7z" -> {
+                                  SevenZFile(archiveFile).use { sf ->
+                                      var e = sf.nextEntry
+                                      while (e != null) {
+                                          val name = e.name ?: ""
+                                          if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
+                                              if (e.size > maxPreviewBytes) {
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                              }
+                                              BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                  var total = 0L
+                                                  var len = sf.read(buffer, 0, buffer.size)
+                                                  while (len > 0) {
+                                                      total += len
+                                                      if (total > maxPreviewBytes) {
+                                                          throw IllegalStateException("Файл превышает 150 МБ")
+                                                      }
+                                                      bos.write(buffer, 0, len)
+                                                      len = sf.read(buffer, 0, buffer.size)
+                                                  }
+                                              }
+                                              extracted = true
+                                              break
+                                          }
+                                          e = sf.nextEntry
+                                      }
+                                  }
+                              }
+                              "tar", "tar.gz", "tar.bz2", "tar.xz" -> {
+                                  openTarStreamForArchive(archiveFile, kind).use { tis ->
+                                      var e = tis.nextTarEntry
+                                      while (e != null) {
+                                          val name = e.name ?: ""
+                                          if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
+                                              if (e.size > maxPreviewBytes) {
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                              }
+                                              BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                  var total = 0L
+                                                  var len = tis.read(buffer)
+                                                  while (len > 0) {
+                                                      total += len
+                                                      if (total > maxPreviewBytes) {
+                                                          throw IllegalStateException("Файл превышает 150 МБ")
+                                                      }
+                                                      bos.write(buffer, 0, len)
+                                                      len = tis.read(buffer)
+                                                  }
+                                              }
+                                              extracted = true
+                                              break
+                                          }
+                                          e = tis.nextTarEntry
+                                      }
+                                  }
+                              }
+                              "rar" -> {
+                                  try {
+                                      Archive(archiveFile).use { arc ->
+                                          val targetHeader = arc.fileHeaders.firstOrNull { fh ->
+                                              !fh.isDirectory && normalizeArchiveEntryKey(fh.fileName ?: "") == targetNorm
+                                          }
+                                          if (targetHeader != null) {
+                                              if (targetHeader.isEncrypted) {
+                                                  return mapOf("ok" to false, "error" to "Файл защищён паролем")
+                                              }
+                                              if (targetHeader.fullUnpackSize > maxPreviewBytes) {
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                              }
+                                              BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                  arc.extractFile(targetHeader, bos)
+                                              }
+                                              extracted = true
+                                          }
+                                      }
+                                  } catch (e: Throwable) {
+                                      if (outFile.exists()) outFile.delete()
+                                      val msg = e.message ?: ""
+                                      if (msg.contains("v5", ignoreCase = true) || msg.contains("RAR5", ignoreCase = true) || listRar5Entries(archiveFile).isNotEmpty()) {
+                                          return mapOf("ok" to false, "error" to "Предпросмотр файлов внутри RAR5 пока не поддерживается — откройте внешним архиватором")
+                                      }
+                                      return mapOf("ok" to false, "error" to "Не удалось извлечь файл из RAR: $msg")
+                                  }
+                              }
+                              "gz", "bz2", "xz" -> {
+                                  val base = BufferedInputStream(FileInputStream(archiveFile))
+                                  val compStream: InputStream = when (kind) {
+                                      "gz" -> GzipCompressorInputStream(base)
+                                      "bz2" -> BZip2CompressorInputStream(base)
+                                      else -> XZCompressorInputStream(base)
+                                  }
+                                  compStream.use { ins ->
+                                      BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                          var total = 0L
+                                          var len = ins.read(buffer)
+                                          while (len > 0) {
+                                              total += len
+                                              if (total > maxPreviewBytes) {
+                                                  throw IllegalStateException("Файл превышает 150 МБ")
+                                              }
+                                              bos.write(buffer, 0, len)
+                                              len = ins.read(buffer)
+                                          }
+                                      }
+                                  }
+                                  extracted = true
+                              }
+                          }
+
+                          if (!extracted || !outFile.exists()) {
+                              return mapOf("ok" to false, "error" to "Файл не найден внутри архива")
+                          }
+                          mapOf(
+                              "ok" to true,
+                              "path" to outFile.absolutePath,
+                              "name" to safeLeaf,
+                              "size" to outFile.length()
+                          )
+                      } catch (e: Throwable) {
+                          mapOf("ok" to false, "error" to (e.message ?: "Не удалось извлечь файл для просмотра"))
                       }
                   }
 
@@ -3301,74 +3732,203 @@ jobs:
                       extractBytesTotal = 0L
                       extractPercent = 0
                       return try {
-                          val zipFile = File(path)
-                          if (!zipFile.exists() || !zipFile.isFile) {
+                          val archiveFile = File(path)
+                          if (!archiveFile.exists() || !archiveFile.isFile) {
                               return mapOf("ok" to false, "error" to "Архив не найден")
                           }
                           val destDir = File(destDirPath)
                           if (!destDir.exists()) destDir.mkdirs()
                           val destCanonical = destDir.canonicalPath
                           val buffer = ByteArray(64 * 1024)
+                          val kind = detectArchiveKind(archiveFile)
 
                           // Подсчитываем общее количество файлов и байт для точного прогресса
-                          var totalFiles = 0
-                          var totalBytes = 0L
-                          try {
-                              ZipFile(zipFile).use { zf ->
-                                  val en = zf.entries()
-                                  while (en.hasMoreElements()) {
-                                      val e = en.nextElement()
-                                      if (!e.isDirectory) {
-                                          totalFiles++
-                                          if (e.size > 0L) totalBytes += e.size
-                                      }
-                                  }
-                              }
-                          } catch (_: Exception) {}
+                          val listed = listZipEntriesInternal(path)
+                          val totalFiles = listed.count { (it["isDirectory"] as? Boolean) != true }
+                          val totalBytes = listed.fold(0L) { acc, m ->
+                              acc + if ((m["isDirectory"] as? Boolean) != true) ((m["size"] as? Number)?.toLong() ?: 0L) else 0L
+                          }
                           extractTotalCount = totalFiles
                           extractBytesTotal = totalBytes
 
                           var count = 0
                           var writtenBytes = 0L
 
-                          ZipInputStream(BufferedInputStream(FileInputStream(zipFile))).use { zis ->
-                              var entry = zis.nextEntry
-                              while (entry != null) {
-                                  val outFile = File(destDir, entry.name)
-                                  val outCanonical = outFile.canonicalPath
-                                  if (outCanonical.startsWith(destCanonical + File.separator) || outCanonical == destCanonical) {
-                                      if (entry.isDirectory) {
-                                          outFile.mkdirs()
-                                      } else {
-                                          extractCurrentFile = entry.name.substringAfterLast('/')
-                                          outFile.parentFile?.mkdirs()
-                                          BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                                              var len = zis.read(buffer)
-                                              while (len > 0) {
-                                                  bos.write(buffer, 0, len)
-                                                  writtenBytes += len
-                                                  extractBytesDone = writtenBytes
-                                                  if (totalBytes > 0L) {
-                                                      extractPercent = ((writtenBytes * 100L) / totalBytes).toInt().coerceIn(1, 99)
+                          fun isSafeOutFile(relName: String): File? {
+                              val clean = relName.replace('\\', '/').trimStart('/')
+                              if (clean.isEmpty()) return null
+                              val outFile = File(destDir, clean)
+                              val outCanonical = outFile.canonicalPath
+                              return if (outCanonical.startsWith(destCanonical + File.separator) || outCanonical == destCanonical) {
+                                  outFile
+                              } else {
+                                  null
+                              }
+                          }
+
+                          fun updateProgress(delta: Int) {
+                              writtenBytes += delta
+                              extractBytesDone = writtenBytes
+                              if (totalBytes > 0L) {
+                                  extractPercent = ((writtenBytes * 100L) / totalBytes).toInt().coerceIn(1, 99)
+                              }
+                          }
+
+                          when (kind) {
+                              "zip" -> {
+                                  ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
+                                      var entry = zis.nextEntry
+                                      while (entry != null) {
+                                          val outFile = isSafeOutFile(entry.name)
+                                          if (outFile != null) {
+                                              if (entry.isDirectory) {
+                                                  outFile.mkdirs()
+                                              } else {
+                                                  extractCurrentFile = entry.name.replace('\\', '/').substringAfterLast('/')
+                                                  outFile.parentFile?.mkdirs()
+                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                      var len = zis.read(buffer)
+                                                      while (len > 0) {
+                                                          bos.write(buffer, 0, len)
+                                                          updateProgress(len)
+                                                          len = zis.read(buffer)
+                                                      }
                                                   }
-                                                  len = zis.read(buffer)
+                                                  count++
+                                                  extractDoneCount = count
+                                                  if (totalBytes <= 0L && totalFiles > 0) {
+                                                      extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
+                                                  }
                                               }
                                           }
-                                          count++
-                                          extractDoneCount = count
-                                          if (totalBytes <= 0L && totalFiles > 0) {
-                                              extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
-                                          }
+                                          zis.closeEntry()
+                                          entry = zis.nextEntry
                                       }
                                   }
-                                  zis.closeEntry()
-                                  entry = zis.nextEntry
+                              }
+                              "7z" -> {
+                                  SevenZFile(archiveFile).use { sf ->
+                                      var entry = sf.nextEntry
+                                      while (entry != null) {
+                                          val name = entry.name ?: ""
+                                          val outFile = isSafeOutFile(name)
+                                          if (outFile != null) {
+                                              if (entry.isDirectory) {
+                                                  outFile.mkdirs()
+                                              } else {
+                                                  extractCurrentFile = name.replace('\\', '/').substringAfterLast('/')
+                                                  outFile.parentFile?.mkdirs()
+                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                      var len = sf.read(buffer, 0, buffer.size)
+                                                      while (len > 0) {
+                                                          bos.write(buffer, 0, len)
+                                                          updateProgress(len)
+                                                          len = sf.read(buffer, 0, buffer.size)
+                                                      }
+                                                  }
+                                                  count++
+                                                  extractDoneCount = count
+                                                  if (totalBytes <= 0L && totalFiles > 0) {
+                                                      extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
+                                                  }
+                                              }
+                                          }
+                                          entry = sf.nextEntry
+                                      }
+                                  }
+                              }
+                              "tar", "tar.gz", "tar.bz2", "tar.xz" -> {
+                                  openTarStreamForArchive(archiveFile, kind).use { tis ->
+                                      var entry = tis.nextTarEntry
+                                      while (entry != null) {
+                                          val name = entry.name ?: ""
+                                          val outFile = isSafeOutFile(name)
+                                          if (outFile != null) {
+                                              if (entry.isDirectory) {
+                                                  outFile.mkdirs()
+                                              } else {
+                                                  extractCurrentFile = name.replace('\\', '/').substringAfterLast('/')
+                                                  outFile.parentFile?.mkdirs()
+                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                      var len = tis.read(buffer)
+                                                      while (len > 0) {
+                                                          bos.write(buffer, 0, len)
+                                                          updateProgress(len)
+                                                          len = tis.read(buffer)
+                                                      }
+                                                  }
+                                                  count++
+                                                  extractDoneCount = count
+                                                  if (totalBytes <= 0L && totalFiles > 0) {
+                                                      extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
+                                                  }
+                                              }
+                                          }
+                                          entry = tis.nextTarEntry
+                                      }
+                                  }
+                              }
+                              "rar" -> {
+                                  try {
+                                      Archive(archiveFile).use { arc ->
+                                          for (fh in arc.fileHeaders) {
+                                              val name = fh.fileName ?: ""
+                                              val outFile = isSafeOutFile(name) ?: continue
+                                              if (fh.isDirectory) {
+                                                  outFile.mkdirs()
+                                              } else if (!fh.isEncrypted) {
+                                                  extractCurrentFile = name.replace('\\', '/').substringAfterLast('/')
+                                                  outFile.parentFile?.mkdirs()
+                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                      arc.extractFile(fh, bos)
+                                                  }
+                                                  count++
+                                                  extractDoneCount = count
+                                                  updateProgress(outFile.length().coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+                                                  if (totalFiles > 0) {
+                                                      extractPercent = ((count * 100) / totalFiles).toInt().coerceIn(1, 99)
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  } catch (e: Throwable) {
+                                      val msg = e.message ?: ""
+                                      if (msg.contains("v5", ignoreCase = true) || msg.contains("RAR5", ignoreCase = true) || listRar5Entries(archiveFile).isNotEmpty()) {
+                                          return mapOf("ok" to false, "error" to "Распаковка RAR5 не поддерживается встроенным движком — откройте внешним архиватором")
+                                      }
+                                      return mapOf("ok" to false, "error" to "Ошибка распаковки RAR: $msg")
+                                  }
+                              }
+                              "gz", "bz2", "xz" -> {
+                                  val innerName = singleCompressedInnerName(archiveFile, kind)
+                                  val outFile = isSafeOutFile(innerName)
+                                  if (outFile != null) {
+                                      extractCurrentFile = innerName
+                                      val base = BufferedInputStream(FileInputStream(archiveFile))
+                                      val compStream: InputStream = when (kind) {
+                                          "gz" -> GzipCompressorInputStream(base)
+                                          "bz2" -> BZip2CompressorInputStream(base)
+                                          else -> XZCompressorInputStream(base)
+                                      }
+                                      compStream.use { ins ->
+                                          BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                              var len = ins.read(buffer)
+                                              while (len > 0) {
+                                                  bos.write(buffer, 0, len)
+                                                  updateProgress(len)
+                                                  len = ins.read(buffer)
+                                              }
+                                          }
+                                      }
+                                      count = 1
+                                      extractDoneCount = 1
+                                  }
                               }
                           }
                           extractPercent = 100
                           mapOf("ok" to true, "count" to count, "destDir" to destDir.absolutePath)
                       } catch (e: Throwable) {
-                          mapOf("ok" to false, "error" to (e.message ?: "Ошибка распаковки ZIP"))
+                          mapOf("ok" to false, "error" to (e.message ?: "Ошибка распаковки архива"))
                       } finally {
                           extractActive = false
                       }
