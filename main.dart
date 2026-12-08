@@ -4,15 +4,55 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
+  runZonedGuarded<void>(
+    () {
+      WidgetsFlutterBinding.ensureInitialized();
+      FlutterError.onError = (FlutterErrorDetails details) {
+        FlutterError.presentError(details);
+      };
+      PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+        return true;
+      };
+      ErrorWidget.builder = (FlutterErrorDetails details) {
+        return Material(
+          color: const Color(0xFF0D1117),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(Icons.shield_rounded, color: Color(0xFF6366F1), size: 42),
+                  SizedBox(height: 12),
+                  Text(
+                    'Элемент восстановлен после сбоя',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 15,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      };
+      SystemChrome.setSystemUIOverlayStyle(
+        const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
+      );
+      runApp(const ProvodnikApp());
+    },
+    (Object error, StackTrace stack) {
+      // Перехватываем любые необработанные асинхронные ошибки, чтобы приложение не вылетало
+    },
   );
-  runApp(const ProvodnikApp());
 }
 
 /* =========================================================================
@@ -613,11 +653,52 @@ class NativeBridge {
     }
   }
 
+  static String? _cachedConfigDir;
+
+  static void clearConfigDirCache() {
+    _cachedConfigDir = null;
+  }
+
   static Future<String?> getConfigDir() async {
+    if (_cachedConfigDir != null && _cachedConfigDir!.isNotEmpty) {
+      return _cachedConfigDir;
+    }
     try {
-      return await _channel.invokeMethod<String>('getConfigDir');
+      final dir = await _channel.invokeMethod<String>('getConfigDir');
+      if (dir != null && dir.isNotEmpty) {
+        _cachedConfigDir = dir;
+      }
+      return dir;
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> analyzeSystemMemoryAndJunk() async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'analyzeSystemMemoryAndJunk',
+      );
+      if (raw == null) return const {};
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static Future<Map<String, dynamic>> cleanSystemMemoryAndCache({
+    bool cleanRam = true,
+    bool cleanAppCache = true,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'cleanSystemMemoryAndCache',
+        {'cleanRam': cleanRam, 'cleanAppCache': cleanAppCache},
+      );
+      if (raw == null) return const {'ok': false};
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return const {'ok': false};
     }
   }
 
@@ -1732,14 +1813,18 @@ bool isSystemCriticalFileName(String lowerPath, String lowerName) {
   return false;
 }
 
-/// Полная проверка критичности системных/служебных путей (для «Очистки» и «Загрузок»).
-bool isSystemOrAppCriticalPath(String path, String name) {
+/// Полная проверка критичности системных/служебных путей (для «Очистки», «Загрузок» и защиты файлов).
+bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = false}) {
   final lowerPath = path.toLowerCase();
   final lowerName = name.toLowerCase();
   if (lowerPath.startsWith('/system/') ||
+      lowerPath == '/system' ||
       lowerPath.startsWith('/vendor/') ||
+      lowerPath == '/vendor' ||
       lowerPath.startsWith('/product/') ||
+      lowerPath == '/product' ||
       lowerPath.startsWith('/oem/') ||
+      lowerPath.startsWith('/odm/') ||
       lowerPath.startsWith('/apex/') ||
       lowerPath.startsWith('/data/') ||
       lowerPath.startsWith('/proc/') ||
@@ -1748,7 +1833,12 @@ bool isSystemOrAppCriticalPath(String path, String name) {
       lowerPath.startsWith('/etc/') ||
       lowerPath.startsWith('/sbin/') ||
       lowerPath.startsWith('/root/') ||
+      lowerPath.startsWith('/boot/') ||
+      lowerPath.startsWith('/recovery/') ||
+      lowerPath.startsWith('/efs/') ||
+      lowerPath.startsWith('/persist/') ||
       lowerPath.startsWith('/mnt/') ||
+      lowerPath.endsWith('/android') ||
       lowerPath.contains('/android/data') ||
       lowerPath.contains('/android/obb') ||
       lowerPath.contains('/android/media') ||
@@ -1757,10 +1847,64 @@ bool isSystemOrAppCriticalPath(String path, String name) {
       lowerPath.contains('/.provodniktrash') ||
       lowerPath.contains('/app_webview/') ||
       lowerPath.contains('/code_cache/') ||
-      lowerPath.contains('/.android_secure/')) {
+      lowerPath.contains('/lost.dir') ||
+      lowerPath.contains('/.android_secure')) {
     return true;
   }
+  if (isDirectory) {
+    const protectedSystemDirNames = {
+      'android',
+      'lost.dir',
+      '.android_secure',
+      '.provodnikconfig',
+      '.provodnikvault',
+      '.provodniktrash',
+      'databases',
+      'shared_prefs',
+      'no_backup',
+      'oat',
+      'system',
+      'vendor',
+      'miui',
+    };
+    if (protectedSystemDirNames.contains(lowerName)) return true;
+  }
   return isSystemCriticalFileName(lowerPath, lowerName);
+}
+
+bool isSystemProtectedItem(ExplorerItem item) {
+  return isSystemOrAppCriticalPath(
+    item.path,
+    item.name,
+    isDirectory: item.isDirectory,
+  );
+}
+
+String systemProtectionReason(ExplorerItem item) {
+  final low = item.path.toLowerCase();
+  if (low.contains('/.provodnikconfig') ||
+      low.contains('/.provodnikvault') ||
+      low.contains('/.provodniktrash')) {
+    return 'Служебные данные «Проводника» — нельзя изменить или удалить';
+  }
+  if (low.contains('/android/data') ||
+      low.contains('/android/obb') ||
+      low.contains('/android/media') ||
+      low.endsWith('/android')) {
+    return 'Системный каталог Android — нельзя изменить или удалить';
+  }
+  if (low.contains('/databases/') ||
+      low.contains('/whatsapp/databases/') ||
+      low.contains('/telegram/telegram databases/') ||
+      low.endsWith('.db') ||
+      low.endsWith('.sqlite') ||
+      low.endsWith('.crypt14') ||
+      low.endsWith('.crypt15')) {
+    return 'Системная база данных приложения — защищена от изменений';
+  }
+  return item.isDirectory
+      ? 'Системная папка — нельзя изменить или удалить'
+      : 'Системный файл — нельзя изменить или удалить';
 }
 
 /// Защита электронных книг и папок чтения — книги в очереди на чтение не предлагаются к удалению.
@@ -3708,19 +3852,29 @@ class _OptimizationTachometerPainter extends CustomPainter {
   final double percent;
   final int segments;
   final bool isScanning;
-  final int scanTick;
+  final double scanPhase; // 0.0..1.0 плавное вращение (60 FPS)
 
   const _OptimizationTachometerPainter({
     required this.percent,
     this.segments = 48,
     this.isScanning = false,
-    this.scanTick = 0,
+    this.scanPhase = 0.0,
   });
 
+  static const Color kScanningYellow = Color(0xFFFACC15);
+  static const Color kScanningYellowBright = Color(0xFFFEF08A);
+
   static Color colorForPercent(double p) {
-    if (p >= 85.0) return const Color(0xFF34F29B);
-    if (p >= 50.0) return const Color(0xFFFFC83D);
-    return const Color(0xFFFF4D6D);
+    final clamped = p.clamp(0.0, 100.0);
+    if (clamped >= 85.0) {
+      return const Color(0xFF34F29B);
+    }
+    if (clamped >= 50.0) {
+      final t = ((clamped - 50.0) / 35.0).clamp(0.0, 1.0);
+      return Color.lerp(const Color(0xFFFFC83D), const Color(0xFF34F29B), t * 0.25)!;
+    }
+    final t = (clamped / 50.0).clamp(0.0, 1.0);
+    return Color.lerp(const Color(0xFFFF4D6D), const Color(0xFFFF8C42), t * 0.45)!;
   }
 
   @override
@@ -3730,10 +3884,10 @@ class _OptimizationTachometerPainter extends CustomPainter {
     final outerRadius = radius - 3.5;
     final innerRadius = outerRadius - 14.5;
     final clamped = percent.clamp(0.0, 100.0);
-    final activeCount =
-        ((clamped / 100.0) * segments).round().clamp(0, segments);
+    final activeFloat = (clamped / 100.0) * segments;
+    final activeCount = activeFloat.round().clamp(0, segments);
     final activeColor =
-        isScanning ? const Color(0xFF38BDF8) : colorForPercent(clamped);
+        isScanning ? kScanningYellow : colorForPercent(clamped);
 
     // Быстрый неоновый ореол без тяжёлых MaskFilter.blur (60 FPS при скролле)
     final haloRadius = outerRadius + 4.0;
@@ -3741,9 +3895,9 @@ class _OptimizationTachometerPainter extends CustomPainter {
       ..shader = RadialGradient(
         colors: [
           Colors.transparent,
-          activeColor.withAlpha(18),
-          activeColor.withAlpha(64),
-          activeColor.withAlpha(24),
+          activeColor.withAlpha(20),
+          activeColor.withAlpha(72),
+          activeColor.withAlpha(26),
           Colors.transparent,
         ],
         stops: const [0.58, 0.74, 0.88, 0.96, 1.0],
@@ -3762,31 +3916,58 @@ class _OptimizationTachometerPainter extends CustomPainter {
 
     // Тонкое светящееся внешнее кольцо корпуса
     final bezelPaint = Paint()
-      ..color = Color.lerp(const Color(0xFF60A5FA), activeColor, 0.45)!
-          .withAlpha(115)
+      ..color = Color.lerp(const Color(0xFF60A5FA), activeColor, 0.55)!
+          .withAlpha(125)
       ..strokeWidth = 1.4
       ..style = PaintingStyle.stroke;
     canvas.drawCircle(center, radius - 1.5, bezelPaint);
 
     // Внутренний ободок вокруг цифр
     final innerOrbitPaint = Paint()
-      ..color = activeColor.withAlpha(88)
+      ..color = activeColor.withAlpha(92)
       ..strokeWidth = 1.15
       ..style = PaintingStyle.stroke;
     canvas.drawCircle(center, innerRadius - 4.2, innerOrbitPaint);
 
-    // Двухслойная неоновая дуга под активными делениями (без GPU-задержек blur)
-    if (activeCount > 0) {
+    final midR = (outerRadius + innerRadius) / 2;
+    final arcRect = Rect.fromCircle(center: center, radius: midR);
+
+    if (isScanning) {
+      // Плавная вращающаяся жёлтая дуга во время анализа
+      final headAngle = -math.pi / 2 + scanPhase * 2 * math.pi;
+      const tailSweep = math.pi * 0.95;
+      canvas.drawArc(
+        arcRect,
+        headAngle - tailSweep,
+        tailSweep,
+        false,
+        Paint()
+          ..color = kScanningYellow.withAlpha(32)
+          ..strokeWidth = 16.0
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke,
+      );
+      canvas.drawArc(
+        arcRect,
+        headAngle - tailSweep * 0.72,
+        tailSweep * 0.72,
+        false,
+        Paint()
+          ..color = kScanningYellow.withAlpha(64)
+          ..strokeWidth = 9.5
+          ..strokeCap = StrokeCap.round
+          ..style = PaintingStyle.stroke,
+      );
+    } else if (activeCount > 0) {
+      // Плавная неоновая дуга под активными делениями по уровню мусора
       final sweepAngle = (clamped / 100.0) * 2 * math.pi;
-      final midR = (outerRadius + innerRadius) / 2;
-      final arcRect = Rect.fromCircle(center: center, radius: midR);
       canvas.drawArc(
         arcRect,
         -math.pi / 2,
         sweepAngle,
         false,
         Paint()
-          ..color = activeColor.withAlpha(26)
+          ..color = activeColor.withAlpha(28)
           ..strokeWidth = 17.0
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke,
@@ -3797,7 +3978,7 @@ class _OptimizationTachometerPainter extends CustomPainter {
         sweepAngle,
         false,
         Paint()
-          ..color = activeColor.withAlpha(46)
+          ..color = activeColor.withAlpha(50)
           ..strokeWidth = 10.5
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke,
@@ -3805,7 +3986,7 @@ class _OptimizationTachometerPainter extends CustomPainter {
     }
 
     final glowPaint = Paint()
-      ..color = activeColor.withAlpha(64)
+      ..color = activeColor.withAlpha(66)
       ..strokeWidth = 5.4
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
@@ -3836,7 +4017,7 @@ class _OptimizationTachometerPainter extends CustomPainter {
 
     final step = (2 * math.pi) / segments;
     final quarterStep = math.max(1, segments ~/ 4);
-    final scanHead = scanTick % segments;
+    final scanHeadFloat = (scanPhase % 1.0) * segments;
 
     for (int i = 0; i < segments; i++) {
       final angle = -math.pi / 2 + i * step;
@@ -3853,24 +4034,49 @@ class _OptimizationTachometerPainter extends CustomPainter {
       );
 
       if (isScanning) {
-        final distBack = (scanHead - i + segments) % segments;
-        if (distBack < 12) {
-          final alpha = ((1.0 - distBack / 12.0) * 255).round().clamp(35, 255);
-          final cometPaint = Paint()
-            ..color = Color.lerp(
-              const Color(0xFF38BDF8),
-              Colors.white,
-              distBack < 3 ? 0.78 : 0.0,
-            )!
-                .withAlpha(alpha)
-            ..strokeWidth = distBack < 3 ? 3.2 : 2.6
-            ..strokeCap = StrokeCap.round
-            ..style = PaintingStyle.stroke;
-          canvas.drawLine(p1, p2, cometPaint);
+        // Непрерывное расстояние назад по кругу для максимально плавного жёлтого шлейфа
+        double distBack = (scanHeadFloat - i) % segments;
+        if (distBack < 0) distBack += segments;
+        const trailLen = 20.0;
+        if (distBack < trailLen) {
+          final intensity = (1.0 - distBack / trailLen).clamp(0.0, 1.0);
+          final alpha = (38 + intensity * 217).round().clamp(38, 255);
+          final tickColor = Color.lerp(
+            kScanningYellow,
+            kScanningYellowBright,
+            intensity > 0.82 ? (intensity - 0.82) / 0.18 : 0.0,
+          )!
+              .withAlpha(alpha);
+          if (intensity > 0.65) {
+            canvas.drawLine(
+              p1,
+              p2,
+              Paint()
+                ..color = kScanningYellow.withAlpha((intensity * 78).round())
+                ..strokeWidth = 5.2
+                ..strokeCap = StrokeCap.round
+                ..style = PaintingStyle.stroke,
+            );
+          }
+          canvas.drawLine(
+            p1,
+            p2,
+            Paint()
+              ..color = tickColor
+              ..strokeWidth = intensity > 0.8 ? 3.3 : 2.65
+              ..strokeCap = StrokeCap.round
+              ..style = PaintingStyle.stroke,
+          );
         } else if (isQuarter) {
-          canvas.drawLine(p1, p2, majorTickPaint);
-        } else if (i < activeCount) {
-          canvas.drawLine(p1, p2, activePaint);
+          canvas.drawLine(
+            p1,
+            p2,
+            Paint()
+              ..color = kScanningYellow.withAlpha(90)
+              ..strokeWidth = 2.6
+              ..strokeCap = StrokeCap.round
+              ..style = PaintingStyle.stroke,
+          );
         } else {
           canvas.drawLine(p1, p2, inactivePaint);
         }
@@ -3887,36 +4093,35 @@ class _OptimizationTachometerPainter extends CustomPainter {
 
     // Яркая светящаяся точка-индикатор на активной отметке
     final tipAngle = isScanning
-        ? (-math.pi / 2 + scanHead * step)
+        ? (-math.pi / 2 + scanPhase * 2 * math.pi)
         : (-math.pi / 2 + (clamped / 100.0) * 2 * math.pi);
-    final tipRadius = (outerRadius + innerRadius) / 2;
     final tipCenter = Offset(
-      center.dx + math.cos(tipAngle) * tipRadius,
-      center.dy + math.sin(tipAngle) * tipRadius,
+      center.dx + math.cos(tipAngle) * midR,
+      center.dy + math.sin(tipAngle) * midR,
     );
     canvas.drawCircle(
       tipCenter,
-      6.4,
-      Paint()..color = activeColor.withAlpha(62),
+      6.8,
+      Paint()..color = activeColor.withAlpha(68),
     );
     canvas.drawCircle(
       tipCenter,
-      4.2,
-      Paint()..color = activeColor.withAlpha(140),
+      4.4,
+      Paint()..color = activeColor.withAlpha(155),
     );
     canvas.drawCircle(
       tipCenter,
-      2.6,
+      2.7,
       Paint()..color = Colors.white,
     );
   }
 
   @override
   bool shouldRepaint(covariant _OptimizationTachometerPainter oldDelegate) {
-    return (oldDelegate.percent - percent).abs() > 0.1 ||
+    return (oldDelegate.percent - percent).abs() > 0.05 ||
         oldDelegate.segments != segments ||
         oldDelegate.isScanning != isScanning ||
-        oldDelegate.scanTick != scanTick;
+        (isScanning && (oldDelegate.scanPhase - scanPhase).abs() > 0.002);
   }
 }
 
@@ -4362,7 +4567,7 @@ class ExplorerHomeScreen extends StatefulWidget {
 }
 
 class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   bool _hasPermission = false;
   bool _isLoading = true;
   bool _isScanning = false;
@@ -4405,22 +4610,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _totalFreedBytesSession = 0;
   int _scannedEntriesCount = 0;
 
-  // Безопасная «Умная очистка памяти» по 4 системным категориям + дизайнерский тахометр
+  // Безопасная «Умная очистка памяти» по 5 категориям (Файлы данных, Бесполезные, Пакеты, Остатки, Память/ОЗУ)
   bool _isScanningSafeJunk = false;
   bool _isCleaningSafeJunk = false;
   bool _hasScannedSafeJunk = false;
-  bool _safeDetailsExpanded = false;
+  bool _safeDetailsExpanded = true;
   DateTime? _lastSafeCheckAt;
   Timer? _safeScanAnimTimer;
+  late final AnimationController _safeScanRotationCtrl;
   double _safeScanAnimPercent = 0.0;
-  int _safeScanPulseTick = 0;
   double _safeCleanProgress = 0.0;
   double _safeHealthDisplayScore = 100.0;
   int _safeCleanDone = 0;
   int _safeCleanTotal = 0;
+  int _ramReclaimableBytes = 0;
+  int _ramTotalBytes = 0;
+  int _ramBgProcesses = 0;
+  int _nativeAppCacheBytes = 0;
+  int _nativeAppCacheCount = 0;
   FileCategory? _downloadsCategoryFilter;
   FileCategory? _cleanupCategoryFilter;
   FileCategory? _dupCategoryFilter;
+  FileCategory? _trashCategoryFilter;
   bool get _isSafeCheckFresh =>
       _hasScannedSafeJunk &&
       _lastSafeCheckAt != null &&
@@ -4428,12 +4639,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   final Map<String, List<({String path, int size, bool isDir})>> _safeJunkBuckets = {
     'data_cache': [],
     'useless_cookies': [],
+    'packages_apk': [],
     'remnants': [],
+    'ram_memory': [],
   };
   final Set<String> _selectedSafeJunkCats = {
     'data_cache',
     'useless_cookies',
+    'packages_apk',
     'remnants',
+    'ram_memory',
   };
 
   // Безопасная корзина с таймером (.ProvodnikTrash)
@@ -4558,6 +4773,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   @override
   void initState() {
     super.initState();
+    _safeScanRotationCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1250),
+    );
     WidgetsBinding.instance.addObserver(this);
     NativeBridge.setExternalIntentHandler(_handleExternalIntent);
     NativeBridge.setVoiceHandlers(
@@ -4661,6 +4880,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _opProgressDelayTimer?.cancel();
     _doneBannerTimer?.cancel();
     _safeScanAnimTimer?.cancel();
+    _safeScanRotationCtrl.dispose();
     if (_voiceListening) {
       NativeBridge.stopVoiceInput();
     }
@@ -5230,22 +5450,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _syncTabOnSwitch(int idx) async {
     if (!_hasPermission) return;
     try {
-      // 1. Быстрая проверка существования для мгновенной согласованности между вкладками
+      // 1. Асинхронная неблокирующая проверка существования для мгновенной согласованности между вкладками
       final aliveDownloads = <ExplorerItem>[];
-      for (final d in _recentDownloads) {
-        if (FileSystemEntity.typeSync(d.path) != FileSystemEntityType.notFound) {
+      for (final d in List<ExplorerItem>.from(_recentDownloads)) {
+        try {
+          if (await FileSystemEntity.type(d.path) != FileSystemEntityType.notFound) {
+            aliveDownloads.add(d);
+          }
+        } catch (_) {
           aliveDownloads.add(d);
         }
       }
       final aliveRecent = <ExplorerItem>[];
-      for (final r in _recentOpenedFiles) {
-        if (FileSystemEntity.typeSync(r.path) != FileSystemEntityType.notFound) {
+      for (final r in List<ExplorerItem>.from(_recentOpenedFiles)) {
+        try {
+          if (await FileSystemEntity.type(r.path) != FileSystemEntityType.notFound) {
+            aliveRecent.add(r);
+          }
+        } catch (_) {
           aliveRecent.add(r);
         }
       }
       final aliveCleanup = <ExplorerItem>[];
-      for (final c in _cleanupCandidates) {
-        if (FileSystemEntity.typeSync(c.path) != FileSystemEntityType.notFound) {
+      for (final c in List<ExplorerItem>.from(_cleanupCandidates)) {
+        try {
+          if (await FileSystemEntity.type(c.path) != FileSystemEntityType.notFound) {
+            aliveCleanup.add(c);
+          }
+        } catch (_) {
           aliveCleanup.add(c);
         }
       }
@@ -6381,26 +6613,35 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _initExplorer() async {
-    setState(() => _isLoading = true);
-    await _loadCustomColors();
-    await _loadTrashConfigAndIndex();
-    await _loadTags();
-    await _loadVaultMeta();
-    await _loadAudioPlaylists();
-    _canUseBiometrics = await NativeBridge.canUseBiometrics();
-    final granted = await NativeBridge.hasStoragePermission();
-    if (!mounted) return;
-    if (!granted) {
-      setState(() {
-        _hasPermission = false;
-        _isLoading = false;
-      });
-      return;
+    if (mounted) setState(() => _isLoading = true);
+    try {
+      final granted = await NativeBridge.hasStoragePermission();
+      if (granted) {
+        NativeBridge.clearConfigDirCache();
+      }
+      await _loadCustomColors();
+      await _loadTrashConfigAndIndex();
+      await _loadTags();
+      await _loadVaultMeta();
+      await _loadAudioPlaylists();
+      _canUseBiometrics = await NativeBridge.canUseBiometrics();
+      if (!mounted) return;
+      if (!granted) {
+        setState(() {
+          _hasPermission = false;
+          _isLoading = false;
+        });
+        return;
+      }
+      setState(() => _hasPermission = true);
+      await _purgeExpiredTrash(silent: true);
+      await _loadAllData();
+      await _checkPendingExternalIntent();
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
-    setState(() => _hasPermission = true);
-    await _purgeExpiredTrash(silent: true);
-    await _loadAllData();
-    await _checkPendingExternalIntent();
   }
 
   Future<void> _loadCustomColors() async {
@@ -6544,49 +6785,70 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _loadAllData({bool forceScan = false}) async {
-    final volumes = await NativeBridge.getStorageVolumes();
-    if (!mounted) return;
-    final activeVol = _activeVolume != null &&
-            volumes.any((v) => v.path == _activeVolume!.path)
-        ? volumes.firstWhere((v) => v.path == _activeVolume!.path)
-        : volumes.first;
+    try {
+      final rawVolumes = await NativeBridge.getStorageVolumes();
+      if (!mounted) return;
+      final volumes = rawVolumes.isNotEmpty
+          ? rawVolumes
+          : [
+              StorageVolume(
+                path: '/storage/emulated/0',
+                label: 'Внутренняя память',
+                totalBytes: 0,
+                freeBytes: 0,
+                isRemovable: false,
+              ),
+            ];
+      final activeVol = _activeVolume != null &&
+              volumes.any((v) => v.path == _activeVolume!.path)
+          ? volumes.firstWhere((v) => v.path == _activeVolume!.path)
+          : volumes.first;
 
-    final targetPath = Directory(_currentPath).existsSync()
-        ? _currentPath
-        : activeVol.path;
+      bool currentExists = false;
+      bool treemapExists = false;
+      try {
+        currentExists = await Directory(_currentPath).exists();
+      } catch (_) {}
+      try {
+        treemapExists = await Directory(_treemapPath).exists();
+      } catch (_) {}
 
-    final treemapTarget = Directory(_treemapPath).existsSync()
-        ? _treemapPath
-        : activeVol.path;
+      final targetPath = currentExists ? _currentPath : activeVol.path;
+      final treemapTarget = treemapExists ? _treemapPath : activeVol.path;
 
-    setState(() {
-      _volumes = volumes;
-      _activeVolume = activeVol;
-      _currentPath = targetPath;
-      _treemapPath = treemapTarget;
-      _isLoading = false;
-    });
+      setState(() {
+        _volumes = volumes;
+        _activeVolume = activeVol;
+        _currentPath = targetPath;
+        _treemapPath = treemapTarget;
+        _isLoading = false;
+      });
 
-    await _loadDirectory(targetPath);
+      await _loadDirectory(targetPath);
 
-    // Мгновенный запуск из кэша без лишнего сканирования, если файлы на телефоне не менялись
-    bool loadedCache = _indexedFiles.isNotEmpty;
-    if (!loadedCache) {
-      loadedCache = await _loadFsIndexCache();
-    }
-    final roots = volumes.map((v) => v.path).toList();
-    final currentSig = await NativeBridge.getFilesystemSignature(roots);
-    if (!mounted) return;
-    final unchanged = !forceScan &&
-        loadedCache &&
-        currentSig.isNotEmpty &&
-        currentSig == _lastFsSignature;
+      // Мгновенный запуск из кэша без лишнего сканирования, если файлы на телефоне не менялись
+      bool loadedCache = _indexedFiles.isNotEmpty;
+      if (!loadedCache) {
+        loadedCache = await _loadFsIndexCache();
+      }
+      final roots = volumes.map((v) => v.path).toList();
+      final currentSig = await NativeBridge.getFilesystemSignature(roots);
+      if (!mounted) return;
+      final unchanged = !forceScan &&
+          loadedCache &&
+          currentSig.isNotEmpty &&
+          currentSig == _lastFsSignature;
 
-    if (!unchanged) {
-      await _scanAllVolumes(showFeedback: false);
-    }
-    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-      await _loadTreemapDirectory(_treemapPath);
+      if (!unchanged) {
+        await _scanAllVolumes(showFeedback: false);
+      }
+      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+        await _loadTreemapDirectory(_treemapPath);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -6972,8 +7234,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   void _startMoveItems(List<ExplorerItem> items) {
     if (items.isEmpty) return;
+    final allowed = items.where((e) => !isSystemProtectedItem(e)).toList();
+    final skippedCount = items.length - allowed.length;
+    if (allowed.isEmpty) {
+      _showSnack(
+        'Системный объект защищён: перемещение и изменение запрещены',
+        isError: true,
+      );
+      return;
+    }
     setState(() {
-      _pendingMoveItems = List<ExplorerItem>.from(items);
+      _pendingMoveItems = allowed;
       _selectedPaths.clear();
       _tabIndex = 1;
       _activeCategoryFilter = null;
@@ -6981,11 +7252,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _searchQuery = '';
       _searchController.clear();
     });
-    _loadDirectory(items.first.parentPath);
+    _loadDirectory(allowed.first.parentPath);
     _showSnack(
-      items.length == 1
-          ? 'Откройте нужную папку и нажмите «Переместить сюда»'
-          : 'Перемещение ${pluralize(items.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения',
+      skippedCount > 0
+          ? 'Пропущено системных: $skippedCount • Выберите папку для остальных'
+          : allowed.length == 1
+              ? 'Откройте нужную папку и нажмите «Переместить сюда»'
+              : 'Перемещение ${pluralize(allowed.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения',
     );
   }
 
@@ -7314,6 +7587,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _deleteSelectedItems(List<ExplorerItem> selected) async {
     if (selected.isEmpty) return;
+    final deletable = selected.where((e) => !isSystemProtectedItem(e)).toList();
+    final skippedSys = selected.length - deletable.length;
+    if (deletable.isEmpty) {
+      _showSnack(
+        'Системные файлы защищены: удаление запрещено для безопасности устройства',
+        isError: true,
+      );
+      return;
+    }
+    if (skippedSys > 0) {
+      _showSnack(
+        'Пропущено защищённых системных объектов: $skippedSys',
+      );
+    }
+    selected = deletable;
     final totalBytes = selected.fold<int>(
       0,
       (s, e) => s + (e.isDirectory ? _folderSizeFor(e) : e.sizeBytes),
@@ -8544,6 +8832,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<bool> _moveItemToVault(ExplorerItem item) async {
+    if (isSystemProtectedItem(item)) {
+      _showSnack(
+        'Системный файл защищён: перенос в Сейф и изменение запрещены',
+        isError: true,
+      );
+      return false;
+    }
     if (item.isDirectory) {
       _showSnack('В Сейф можно помещать файлы (фото, PDF, видео, документы)', isError: true);
       return false;
@@ -9290,6 +9585,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _openTextEditor(ExplorerItem item) async {
+    if (isSystemProtectedItem(item)) {
+      _showSnack(
+        'Системный файл защищён от редактирования — открыт только просмотр',
+        isError: true,
+      );
+      await _showPreviewSheet(item);
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TextNoteEditorScreen(
@@ -9708,6 +10011,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _showRenameDialog(ExplorerItem item) async {
+    if (isSystemProtectedItem(item)) {
+      _showSnack(
+        'Системный объект защищён: переименование запрещено',
+        isError: true,
+      );
+      return;
+    }
     final dotIdx = item.isDirectory ? -1 : item.name.lastIndexOf('.');
     final origExt = (!item.isDirectory && dotIdx > 0 && dotIdx < item.name.length - 1)
         ? item.name.substring(dotIdx)
@@ -9912,6 +10222,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<bool> _moveItemToTrash(ExplorerItem item, {bool saveIndex = true}) async {
+    if (isSystemProtectedItem(item)) {
+      return false;
+    }
     try {
       final volRoot = _volumeRootForPath(item.path);
       final trashDir = Directory('$volRoot/.ProvodnikTrash');
@@ -10606,6 +10919,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _confirmDeleteSingle(ExplorerItem item) async {
+    if (isSystemProtectedItem(item)) {
+      _showSnack(
+        'Системный объект защищён: удаление запрещено для стабильной работы системы',
+        isError: true,
+      );
+      return;
+    }
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -10672,6 +10992,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _showItemMenu(ExplorerItem item) async {
     final pal = _colorForItem(item);
+    final isSystem = isSystemProtectedItem(item);
+    final sysReason = isSystem ? systemProtectionReason(item) : '';
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -10740,11 +11062,45 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              item.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    item.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                                  ),
+                                ),
+                                if (isSystem) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF59E0B).withAlpha(38),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: const Color(0xFFF59E0B).withAlpha(155),
+                                      ),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.shield_rounded, size: 12, color: Color(0xFFF59E0B)),
+                                        SizedBox(width: 3),
+                                        Text(
+                                          'Системный',
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w900,
+                                            color: Color(0xFFF59E0B),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
                             ),
                             const SizedBox(height: 2),
                             Text(
@@ -10756,6 +11112,40 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                     ],
                   ),
+                  if (isSystem) ...[
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B).withAlpha(24),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0xFFF59E0B).withAlpha(115),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.lock_outline_rounded,
+                            color: Color(0xFFF59E0B),
+                            size: 19,
+                          ),
+                          const SizedBox(width: 9),
+                          Expanded(
+                            child: Text(
+                              '$sysReason. Изменение, перемещение и удаление заблокированы.',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                height: 1.28,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const Divider(height: 14),
                   if (item.isDirectory)
                     actionTile(
@@ -10787,7 +11177,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showZipInspectorSheet(item);
                       },
                     ),
-                  if (!item.isDirectory && isTextPreviewable(item.extension))
+                  if (!item.isDirectory && !isSystem && isTextPreviewable(item.extension))
                     actionTile(
                       icon: Icons.edit_note_rounded,
                       color: const Color(0xFF0EA5E9),
@@ -10807,16 +11197,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showPreviewSheet(item);
                       },
                     ),
-                  actionTile(
-                    icon: Icons.label_rounded,
-                    color: const Color(0xFFF59E0B),
-                    title: 'Теги и Избранное',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showTagPickerSheet(item);
-                    },
-                  ),
-                  if (!item.isDirectory)
+                  if (!isSystem)
+                    actionTile(
+                      icon: Icons.label_rounded,
+                      color: const Color(0xFFF59E0B),
+                      title: 'Теги и Избранное',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showTagPickerSheet(item);
+                      },
+                    ),
+                  if (!item.isDirectory && !isSystem)
                     actionTile(
                       icon: Icons.lock_rounded,
                       color: const Color(0xFF7C3AED),
@@ -10834,7 +11225,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         }
                       },
                     ),
-                  if (item.isDirectory)
+                  if (item.isDirectory && !isSystem)
                     actionTile(
                       icon: Icons.palette_rounded,
                       color: const Color(0xFF9333EA),
@@ -10844,7 +11235,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showChangeColorSheet(item);
                       },
                     )
-                  else
+                  else if (!item.isDirectory)
                     actionTile(
                       icon: Icons.folder_open_rounded,
                       color: const Color(0xFF06B6D4),
@@ -10874,44 +11265,46 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _openWifiTransfer([item]);
                       },
                     ),
-                  actionTile(
-                    icon: Icons.folder_zip_outlined,
-                    color: const Color(0xFFD97706),
-                    title: 'Упаковать в ZIP',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _zipSelectedItems([item]);
-                    },
-                  ),
-                  actionTile(
-                    icon: Icons.drive_file_move_rounded,
-                    color: const Color(0xFF3B82F6),
-                    title: 'Переместить',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _startMoveItem(item);
-                    },
-                  ),
-                  actionTile(
-                    icon: Icons.drive_file_rename_outline_rounded,
-                    color: const Color(0xFFF59E0B),
-                    title: 'Переименовать',
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _showRenameDialog(item);
-                    },
-                  ),
-                  const Divider(height: 10),
-                  actionTile(
-                    icon: Icons.delete_outline_rounded,
-                    color: const Color(0xFFE11D48),
-                    title: 'Удалить в корзину',
-                    isDestructive: true,
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _confirmDeleteSingle(item);
-                    },
-                  ),
+                  if (!isSystem) ...[
+                    actionTile(
+                      icon: Icons.folder_zip_outlined,
+                      color: const Color(0xFFD97706),
+                      title: 'Упаковать в ZIP',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _zipSelectedItems([item]);
+                      },
+                    ),
+                    actionTile(
+                      icon: Icons.drive_file_move_rounded,
+                      color: const Color(0xFF3B82F6),
+                      title: 'Переместить',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _startMoveItem(item);
+                      },
+                    ),
+                    actionTile(
+                      icon: Icons.drive_file_rename_outline_rounded,
+                      color: const Color(0xFFF59E0B),
+                      title: 'Переименовать',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showRenameDialog(item);
+                      },
+                    ),
+                    const Divider(height: 10),
+                    actionTile(
+                      icon: Icons.delete_outline_rounded,
+                      color: const Color(0xFFE11D48),
+                      title: 'Удалить в корзину',
+                      isDestructive: true,
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _confirmDeleteSingle(item);
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -13882,6 +14275,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     final isSelected = _selectedPaths.contains(item.path);
     final itemTags = _tagsForPath(item.path);
+    final isSystem = isSystemProtectedItem(item);
 
     return GestureDetector(
       onTap: () => _handlePrimaryTap(item, contextItems),
@@ -13896,7 +14290,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           border: Border.all(
             color: isSelected
                 ? const Color(0xFF6366F1)
-                : (isDark ? Colors.white.withAlpha(14) : Colors.black.withAlpha(10)),
+                : isSystem
+                    ? const Color(0xFFF59E0B).withAlpha(115)
+                    : (isDark ? Colors.white.withAlpha(14) : Colors.black.withAlpha(10)),
             width: isSelected ? 2.2 : 1,
           ),
           boxShadow: [
@@ -13941,6 +14337,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: isSelected
                               ? const Icon(Icons.check_rounded, color: Colors.white, size: 16)
                               : null,
+                        ),
+                      )
+                    else if (isSystem)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E293B).withAlpha(220),
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(
+                              color: const Color(0xFFF59E0B).withAlpha(190),
+                              width: 1,
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.shield_rounded, color: Color(0xFFFBBF24), size: 11),
+                              SizedBox(width: 3),
+                              Text(
+                                'Системный',
+                                style: TextStyle(
+                                  color: Color(0xFFFEF3C7),
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       )
                     else if (itemTags.isNotEmpty)
@@ -14012,12 +14439,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   const SizedBox(height: 1.5),
                   Text(
-                    item.isDirectory
-                        ? _folderSubtitleFor(item)
-                        : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                    isSystem
+                        ? 'Защищён • нельзя удалить'
+                        : item.isDirectory
+                            ? _folderSubtitleFor(item)
+                            : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 12.2, color: Colors.grey.shade500),
+                    style: TextStyle(
+                      fontSize: 12.2,
+                      color: isSystem ? const Color(0xFFF59E0B) : Colors.grey.shade500,
+                      fontWeight: isSystem ? FontWeight.w700 : FontWeight.normal,
+                    ),
                   ),
                 ],
               ),
@@ -14045,6 +14478,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     final isSelected = _selectedPaths.contains(item.path);
     final itemTags = _tagsForPath(item.path);
+    final isSystem = isSystemProtectedItem(item);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -14055,7 +14489,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         borderRadius: BorderRadius.circular(18),
         border: isSelected
             ? Border.all(color: const Color(0xFF6366F1), width: 1.8)
-            : null,
+            : isSystem
+                ? Border.all(color: const Color(0xFFF59E0B).withAlpha(115), width: 1.1)
+                : null,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(isDark ? 25 : 6),
@@ -14084,23 +14520,63 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      item.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
+                          ),
+                        ),
+                        if (isSystem) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B).withAlpha(32),
+                              borderRadius: BorderRadius.circular(7),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B).withAlpha(145),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.shield_rounded, size: 11, color: Color(0xFFF59E0B)),
+                                SizedBox(width: 3),
+                                Text(
+                                  'Системный',
+                                  style: TextStyle(
+                                    fontSize: 9.8,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFF59E0B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                     const SizedBox(height: 2.5),
                     Text(
-                      subtitleOverride ??
-                          (showPath
-                              ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? _folderSubtitleFor(item) : formatBytes(item.sizeBytes)}'
-                              : item.isDirectory
-                                  ? 'Папка • ${_folderSubtitleFor(item)}'
-                                  : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}'),
+                      isSystem
+                          ? 'Нельзя изменить или удалить • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
+                          : subtitleOverride ??
+                              (showPath
+                                  ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? _folderSubtitleFor(item) : formatBytes(item.sizeBytes)}'
+                                  : item.isDirectory
+                                      ? 'Папка • ${_folderSubtitleFor(item)}'
+                                      : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 13.0, color: Colors.grey.shade500),
+                      style: TextStyle(
+                        fontSize: 13.0,
+                        color: isSystem ? const Color(0xFFF59E0B) : Colors.grey.shade500,
+                        fontWeight: isSystem ? FontWeight.w600 : FontWeight.normal,
+                      ),
                     ),
                     if (itemTags.isNotEmpty) ...[
                       const SizedBox(height: 4),
@@ -15297,16 +15773,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (excludeCategories != null && excludeCategories.contains(entry.key)) {
         continue;
       }
+      if (entry.key == 'ram_memory') continue;
       totalCount += entry.value.length;
       for (final it in entry.value) {
         totalBytes += it.size;
       }
     }
-    if (totalCount == 0 && totalBytes == 0) return 100.0;
-    final mb = totalBytes / (1024.0 * 1024.0);
-    final bytesPenalty = (mb / 6.0).clamp(0.0, 76.0);
-    final countPenalty = (totalCount / 40.0).clamp(0.0, 14.0);
-    final penalty = (bytesPenalty + countPenalty).clamp(1.0, 88.0);
+    final includeDataCache =
+        excludeCategories == null || !excludeCategories.contains('data_cache');
+    final includeRam =
+        excludeCategories == null || !excludeCategories.contains('ram_memory');
+    if (includeDataCache && _nativeAppCacheBytes > 0) {
+      totalBytes += _nativeAppCacheBytes;
+      totalCount += _nativeAppCacheCount;
+    }
+    final ramMb = includeRam ? (_ramReclaimableBytes / (1024.0 * 1024.0)) : 0.0;
+    if (totalCount == 0 && totalBytes == 0 && ramMb < 1.0) return 100.0;
+
+    final storageMb = totalBytes / (1024.0 * 1024.0);
+    final storagePenalty = (storageMb / 10.0).clamp(0.0, 56.0);
+    final ramPenalty = (ramMb / 36.0).clamp(0.0, 24.0);
+    final countPenalty = (totalCount / 50.0).clamp(0.0, 10.0);
+    final penalty = (storagePenalty + ramPenalty + countPenalty).clamp(2.0, 88.0);
     return (100.0 - penalty).clamp(12.0, 99.0);
   }
 
@@ -15314,28 +15802,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (_isScanningSafeJunk || _isCleaningSafeJunk) return;
     _safeScanAnimTimer?.cancel();
     final scanSw = Stopwatch()..start();
+    if (!_safeScanRotationCtrl.isAnimating) {
+      _safeScanRotationCtrl.repeat();
+    }
     setState(() {
       _isScanningSafeJunk = true;
-      _safeScanAnimPercent = 8.0;
-      _safeScanPulseTick = 0;
+      _safeScanAnimPercent = 10.0;
     });
-    _safeScanAnimTimer = Timer.periodic(const Duration(milliseconds: 75), (_) {
+    _safeScanAnimTimer = Timer.periodic(const Duration(milliseconds: 90), (_) {
       if (!mounted || !_isScanningSafeJunk) {
         _safeScanAnimTimer?.cancel();
         return;
       }
       setState(() {
-        _safeScanPulseTick = (_safeScanPulseTick + 1) % 6000;
         final remaining = 96.0 - _safeScanAnimPercent;
         _safeScanAnimPercent =
-            (_safeScanAnimPercent + math.max(1.8, remaining * 0.13)).clamp(8.0, 96.0);
+            (_safeScanAnimPercent + math.max(1.9, remaining * 0.14)).clamp(10.0, 96.0);
       });
     });
 
     final dataCache = <({String path, int size, bool isDir})>[];
     final uselessCookies = <({String path, int size, bool isDir})>[];
+    final packagesApk = <({String path, int size, bool isDir})>[];
     final remnants = <({String path, int size, bool isDir})>[];
     final seenPaths = <String>{};
+
+    int ramReclaimable = 0;
+    int ramTotal = 0;
+    int ramBgProcs = 0;
+    int nativeCacheBytes = 0;
+    int nativeCacheCount = 0;
+    final installedPkgs = <String>{};
 
     void addSafe(
       List<({String path, int size, bool isDir})> target,
@@ -15344,6 +15841,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       bool isDir,
     ) {
       if (path.isEmpty || _isSafeCleanupProtectedPath(path)) return;
+      final baseName = path.split('/').last;
+      if (isSystemOrAppCriticalPath(path, baseName, isDirectory: isDir)) return;
       if (_cleanupWhitelist.contains(path)) return;
       if (seenPaths.add(path)) {
         target.add((path: path, size: size, isDir: isDir));
@@ -15356,6 +15855,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (!mounted) {
           _safeScanAnimTimer?.cancel();
           _safeScanAnimTimer = null;
+          _safeScanRotationCtrl.stop();
           return;
         }
       }
@@ -15365,43 +15865,69 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           : <String>['/storage/emulated/0'];
       final whitelistSnapshot = _cleanupWhitelist.toList();
 
-      // 1) Обход системных директорий кэша, остатков, Android/data и пустых папок в фоновом изоляте
-      try {
-        final dirScan = await _runIsolateWorker(
-          _scanSafeJunkDirsIsolate,
-          (roots: roots, whitelist: whitelistSnapshot),
-        );
-        if (!mounted) {
-          _safeScanAnimTimer?.cancel();
-          _safeScanAnimTimer = null;
-          return;
-        }
-        for (final e in dirScan.dataCache) {
-          addSafe(dataCache, e.path, e.size, e.isDir);
-        }
-        for (final e in dirScan.uselessCookies) {
-          addSafe(uselessCookies, e.path, e.size, e.isDir);
-        }
-        for (final e in dirScan.remnants) {
-          addSafe(remnants, e.path, e.size, e.isDir);
-        }
-      } catch (_) {}
+      // 1) Параллельно: нативный анализ ОЗУ/кэша приложений + изолят обхода директорий
+      final nativeFuture = NativeBridge.analyzeSystemMemoryAndJunk();
+      final dirFuture = _runIsolateWorker(
+        _scanSafeJunkDirsIsolate,
+        (roots: roots, whitelist: whitelistSnapshot),
+      ).catchError(
+        (_) => (
+          dataCache: <({String path, int size, bool isDir})>[],
+          uselessCookies: <({String path, int size, bool isDir})>[],
+          remnants: <({String path, int size, bool isDir})>[],
+        ),
+      );
 
-      // 2) Мгновенный проход по проиндексированным файлам (личные файлы, книги, системные БД и APK НЕ затрагиваются)
+      final nativeInfo = await nativeFuture;
+      final dirScan = await dirFuture;
+
+      if (!mounted) {
+        _safeScanAnimTimer?.cancel();
+        _safeScanAnimTimer = null;
+        _safeScanRotationCtrl.stop();
+        return;
+      }
+
+      ramReclaimable = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
+      ramTotal = (nativeInfo['totalRamBytes'] as num?)?.toInt() ?? 0;
+      ramBgProcs = (nativeInfo['backgroundProcessCount'] as num?)?.toInt() ?? 0;
+      nativeCacheBytes = (nativeInfo['appCacheBytes'] as num?)?.toInt() ?? 0;
+      nativeCacheCount = (nativeInfo['appCacheCount'] as num?)?.toInt() ?? 0;
+      final rawPkgs = nativeInfo['installedPackages'];
+      if (rawPkgs is List) {
+        for (final p in rawPkgs) {
+          installedPkgs.add(p.toString().toLowerCase());
+        }
+      }
+
+      for (final e in dirScan.dataCache) {
+        addSafe(dataCache, e.path, e.size, e.isDir);
+      }
+      for (final e in dirScan.uselessCookies) {
+        addSafe(uselessCookies, e.path, e.size, e.isDir);
+      }
+      for (final e in dirScan.remnants) {
+        addSafe(remnants, e.path, e.size, e.isDir);
+      }
+
+      // 2) Проход по проиндексированным файлам: кэш, бесполезные, пакеты APK, остатки (системные файлы и книги строго защищены)
       const cacheExts = {'tmp', 'temp', 'cache', 'dmp', 'thumb'};
       const uselessExts = {'log', 'old', 'part', 'crdownload', 'chk'};
+      const apkExts = {'apk', 'apks', 'xapk'};
 
       for (final f in _indexedFiles) {
         if (f.isDirectory) continue;
         if (_isSafeCleanupProtectedPath(f.path)) continue;
-        if (isSystemOrAppCriticalPath(f.path, f.name)) continue;
+        if (isSystemProtectedItem(f)) continue;
         if (isProtectedEbookOrReadingFile(f.path, f.name)) continue;
         if (_cleanupWhitelist.contains(f.path)) continue;
         final lowerName = f.name.toLowerCase();
         final lowerPath = f.path.toLowerCase();
         final ext = f.extension.toLowerCase();
 
-        if (cacheExts.contains(ext) ||
+        if (apkExts.contains(ext)) {
+          addSafe(packagesApk, f.path, f.sizeBytes, false);
+        } else if (cacheExts.contains(ext) ||
             lowerPath.contains('/.thumbnails/') ||
             lowerPath.contains('/.cache/') ||
             lowerName.startsWith('.thumbdata')) {
@@ -15417,24 +15943,50 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             lowerPath.contains('/.shared/') ||
             lowerPath.contains('/lost+found/')) {
           addSafe(remnants, f.path, f.sizeBytes, false);
+        } else if (installedPkgs.isNotEmpty && lowerPath.contains('/android/data/')) {
+          // Проверяем остатки удалённых приложений внутри Android/data/<pkg>/cache
+          final segs = lowerPath.split('/android/data/');
+          if (segs.length > 1) {
+            final afterData = segs[1];
+            final pkg = afterData.split('/').first;
+            if (pkg.contains('.') &&
+                !installedPkgs.contains(pkg) &&
+                !pkg.startsWith('com.android.') &&
+                !pkg.startsWith('com.google.android.')) {
+              addSafe(remnants, f.path, f.sizeBytes, false);
+            }
+          }
         }
       }
     } catch (_) {}
 
-    // Короткая плавная визуальная фаза, чтобы динамичный тахометр успел красиво добежать до 100%
-    if (scanSw.elapsedMilliseconds < 420 && mounted) {
+    // Плавная минимальная длительность жёлтого вращения тахометра, чтобы анализ был визуально чётким
+    if (scanSw.elapsedMilliseconds < 900 && mounted) {
       setState(() => _safeScanAnimPercent = 100.0);
       await Future<void>.delayed(
-        Duration(milliseconds: math.max(100, 440 - scanSw.elapsedMilliseconds)),
+        Duration(milliseconds: math.max(160, 920 - scanSw.elapsedMilliseconds)),
       );
     }
     _safeScanAnimTimer?.cancel();
     _safeScanAnimTimer = null;
+    if (_safeScanRotationCtrl.isAnimating) {
+      _safeScanRotationCtrl.stop();
+    }
 
     if (!mounted) return;
     _safeJunkBuckets['data_cache'] = dataCache;
     _safeJunkBuckets['useless_cookies'] = uselessCookies;
+    _safeJunkBuckets['packages_apk'] = packagesApk;
     _safeJunkBuckets['remnants'] = remnants;
+    _safeJunkBuckets['ram_memory'] = ramReclaimable > 0
+        ? [(path: '__ram_boost__', size: ramReclaimable, isDir: false)]
+        : const [];
+    _ramReclaimableBytes = ramReclaimable;
+    _ramTotalBytes = ramTotal;
+    _ramBgProcesses = ramBgProcs;
+    _nativeAppCacheBytes = nativeCacheBytes;
+    _nativeAppCacheCount = nativeCacheCount;
+
     final newScore = _computeSafeHealthScore();
 
     setState(() {
@@ -15447,39 +15999,66 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
 
     if (showFeedback) {
-      final totalItems = dataCache.length + uselessCookies.length + remnants.length;
-      final totalBytes = [
-        ...dataCache,
-        ...uselessCookies,
-        ...remnants,
-      ].fold<int>(0, (s, e) => s + e.size);
+      final totalBytes = _totalSafeJunkBytesAll();
       final canOptPct = (100.0 - newScore).round();
-      if (totalItems == 0) {
+      if (totalBytes <= 0) {
         _showDoneBanner('Память оптимизирована на 100%', title: 'Проверка завершена');
       } else {
         _showSnack(
-          'Состояние: ${newScore.round()}% • Можно оптимизировать +$canOptPct% (${formatBytes(totalBytes)})',
+          'Найдено ${formatBytes(totalBytes)} • Состояние ${newScore.round()}% (+$canOptPct%)',
           isSuccess: true,
         );
       }
     }
   }
 
+  int _safeCategoryBytes(String key) {
+    if (key == 'ram_memory') return _ramReclaimableBytes;
+    final list = _safeJunkBuckets[key] ?? const [];
+    final fileBytes = list.fold<int>(0, (s, e) => s + e.size);
+    if (key == 'data_cache') return fileBytes + _nativeAppCacheBytes;
+    return fileBytes;
+  }
+
+  int _safeCategoryCount(String key) {
+    if (key == 'ram_memory') return _ramBgProcesses;
+    final list = _safeJunkBuckets[key] ?? const [];
+    if (key == 'data_cache') return list.length + _nativeAppCacheCount;
+    return list.length;
+  }
+
+  int _totalSafeJunkBytesAll() {
+    const keys = [
+      'data_cache',
+      'useless_cookies',
+      'packages_apk',
+      'remnants',
+      'ram_memory',
+    ];
+    return keys.fold<int>(0, (s, k) => s + _safeCategoryBytes(k));
+  }
+
   Future<void> _runSafeMemoryCleanup() async {
     if (_isCleaningSafeJunk || _isScanningSafeJunk) return;
-    final existingCount = _selectedSafeJunkCats.fold<int>(
+    final existingBytes = _selectedSafeJunkCats.fold<int>(
       0,
-      (sum, cat) => sum + (_safeJunkBuckets[cat]?.length ?? 0),
+      (sum, cat) => sum + _safeCategoryBytes(cat),
     );
-    if (!_isSafeCheckFresh || existingCount == 0) {
+    if (!_isSafeCheckFresh || existingBytes == 0) {
       await _scanSafeMemoryJunk(showFeedback: false);
       if (!mounted) return;
     }
+
+    final cleanRam = _selectedSafeJunkCats.contains('ram_memory') && _ramReclaimableBytes > 0;
+    final cleanAppCache =
+        _selectedSafeJunkCats.contains('data_cache') && _nativeAppCacheBytes > 0;
+
     final toDelete = <({String path, int size, bool isDir})>[];
     for (final cat in _selectedSafeJunkCats) {
+      if (cat == 'ram_memory') continue;
       toDelete.addAll(_safeJunkBuckets[cat] ?? const []);
     }
-    if (toDelete.isEmpty) {
+    if (toDelete.isEmpty && !cleanRam && !cleanAppCache) {
       setState(() => _safeHealthDisplayScore = _computeSafeHealthScore());
       _showDoneBanner('Память уже оптимизирована на 100%');
       return;
@@ -15487,19 +16066,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final startScore = _computeSafeHealthScore();
     final targetScore = _computeSafeHealthScore(excludeCategories: _selectedSafeJunkCats);
+    final totalSteps = math.max(1, toDelete.length + (cleanRam ? 1 : 0) + (cleanAppCache ? 1 : 0));
 
-    // Без лишнего подтверждения: сразу запускаем оптимизацию с плавной анимацией тахометра
-    final totalCount = toDelete.length;
     setState(() {
       _isCleaningSafeJunk = true;
       _safeCleanDone = 0;
-      _safeCleanTotal = totalCount;
-      _safeCleanProgress = 0.04;
+      _safeCleanTotal = totalSteps;
+      _safeCleanProgress = 0.06;
       _safeHealthDisplayScore = startScore;
     });
 
     int deletedCount = 0;
-    int freedBytes = 0;
+    int freedStorageBytes = 0;
+    int freedRamBytes = 0;
+    int killedProcesses = 0;
     int processed = 0;
     final removedPaths = <String>[];
 
@@ -15508,13 +16088,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final sw = Stopwatch()..start();
     int lastUiMs = 0;
 
-    // Быстрое параллельное удаление файлов батчами по 40 с троттлингом перерисовок UI (60 FPS)
+    // 1) Удаляем безопасные файлы батчами (с жёсткой защитой системных путей)
     const batchSize = 40;
     for (int i = 0; i < filesFirst.length; i += batchSize) {
       final slice = filesFirst.sublist(i, math.min(i + batchSize, filesFirst.length));
       final results = await Future.wait(
         slice.map((entry) async {
           if (_isSafeCleanupProtectedPath(entry.path)) return null;
+          final baseName = entry.path.split('/').last;
+          if (isSystemOrAppCriticalPath(entry.path, baseName)) return null;
           try {
             final f = File(entry.path);
             if (await f.exists()) {
@@ -15528,7 +16110,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       for (final deleted in results) {
         if (deleted != null) {
           deletedCount++;
-          freedBytes += deleted.size;
+          freedStorageBytes += deleted.size;
           removedPaths.add(deleted.path);
         }
       }
@@ -15536,7 +16118,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final nowMs = sw.elapsedMilliseconds;
       if (mounted && (nowMs - lastUiMs >= 75 || processed >= filesFirst.length)) {
         lastUiMs = nowMs;
-        final ratio = (processed / totalCount).clamp(0.05, 0.98);
+        final ratio = (processed / totalSteps).clamp(0.06, 0.85);
         setState(() {
           _safeCleanDone = processed;
           _safeCleanProgress = ratio;
@@ -15546,13 +16128,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // Затем параллельное удаление пустых директорий
+    // 2) Удаляем пустые папки
     if (dirsAfter.isNotEmpty) {
       for (int i = 0; i < dirsAfter.length; i += batchSize) {
         final slice = dirsAfter.sublist(i, math.min(i + batchSize, dirsAfter.length));
         final results = await Future.wait(
           slice.map((entry) async {
             if (_isSafeCleanupProtectedPath(entry.path)) return null;
+            final baseName = entry.path.split('/').last;
+            if (isSystemOrAppCriticalPath(entry.path, baseName, isDirectory: true)) {
+              return null;
+            }
             try {
               final d = Directory(entry.path);
               if (await d.exists()) {
@@ -15574,9 +16160,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         processed += slice.length;
         final nowMs = sw.elapsedMilliseconds;
-        if (mounted && (nowMs - lastUiMs >= 75 || processed >= totalCount)) {
+        if (mounted && (nowMs - lastUiMs >= 75 || processed >= totalSteps)) {
           lastUiMs = nowMs;
-          final ratio = (processed / totalCount).clamp(0.05, 0.99);
+          final ratio = (processed / totalSteps).clamp(0.06, 0.90);
           setState(() {
             _safeCleanDone = processed;
             _safeCleanProgress = ratio;
@@ -15587,26 +16173,51 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // Короткая плавная доводка тахометра до 100%, если удаление прошло мгновенно
-    if (sw.elapsedMilliseconds < 320 && mounted) {
+    // 3) Нативная очистка кэша приложений и безопасная оптимизация ОЗУ (ActivityManager)
+    if (cleanRam || cleanAppCache) {
+      try {
+        final nativeRes = await NativeBridge.cleanSystemMemoryAndCache(
+          cleanRam: cleanRam,
+          cleanAppCache: cleanAppCache,
+        );
+        freedStorageBytes += (nativeRes['freedCacheBytes'] as num?)?.toInt() ?? 0;
+        deletedCount += (nativeRes['deletedCacheFiles'] as num?)?.toInt() ?? 0;
+        freedRamBytes = (nativeRes['freedRamBytes'] as num?)?.toInt() ?? 0;
+        killedProcesses = (nativeRes['killedProcesses'] as num?)?.toInt() ?? 0;
+      } catch (_) {}
+      processed = totalSteps;
+    }
+
+    // Короткая плавная доводка тахометра до финальной отметки
+    if (sw.elapsedMilliseconds < 420 && mounted) {
       setState(() {
+        _safeCleanDone = totalSteps;
         _safeCleanProgress = 1.0;
         _safeHealthDisplayScore = targetScore;
       });
-      await Future<void>.delayed(const Duration(milliseconds: 280));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
     }
 
     if (!mounted) return;
     for (final cat in _selectedSafeJunkCats) {
       _safeJunkBuckets[cat] = [];
     }
+    if (cleanAppCache) {
+      _nativeAppCacheBytes = 0;
+      _nativeAppCacheCount = 0;
+    }
+    if (cleanRam) {
+      _ramReclaimableBytes = 0;
+      _ramBgProcesses = 0;
+    }
     final finalScore = _computeSafeHealthScore();
+    final totalFreedAll = freedStorageBytes + freedRamBytes;
     setState(() {
       _isCleaningSafeJunk = false;
       _safeCleanProgress = 1.0;
       _safeHealthDisplayScore = finalScore;
       _lastSafeCheckAt = DateTime.now();
-      _totalFreedBytesSession += freedBytes;
+      _totalFreedBytesSession += totalFreedAll;
     });
 
     if (removedPaths.isNotEmpty) {
@@ -15614,10 +16225,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     unawaited(_refreshStorageVolumesFast());
 
+    final parts = <String>[];
+    if (freedStorageBytes > 0 || deletedCount > 0) {
+      parts.add(
+        deletedCount > 0
+            ? 'Память: ${formatBytes(freedStorageBytes)} ($deletedCount шт.)'
+            : 'Память: ${formatBytes(freedStorageBytes)}',
+      );
+    }
+    if (freedRamBytes > 0 || killedProcesses > 0) {
+      final ramTxt = freedRamBytes > 0 ? formatBytes(freedRamBytes) : '';
+      final procTxt = killedProcesses > 0 ? '$killedProcesses фон. проц.' : '';
+      final joined = [ramTxt, procTxt].where((e) => e.isNotEmpty).join(', ');
+      parts.add('ОЗУ: $joined');
+    }
     _showDoneBanner(
-      deletedCount == 0
-          ? 'Память уже оптимизирована (${finalScore.round()}%)'
-          : 'Освобождено ${formatBytes(freedBytes)} • Удалено: $deletedCount • Оптимизация ${finalScore.round()}%',
+      parts.isEmpty
+          ? 'Память оптимизирована (${finalScore.round()}%)'
+          : 'Очищено • ${parts.join(' • ')}',
+      title: 'Оптимизация завершена',
     );
   }
 
@@ -15625,34 +16251,45 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     const categories = [
       (
         key: 'data_cache',
-        title: 'Файлы данных и кэш',
-        subtitle: 'Временный кэш, миниатюры, .tmp / .temp',
+        title: 'Файлы данных',
+        subtitle: 'Кэш приложений, миниатюры, .tmp / .temp',
         icon: Icons.cached_rounded,
         color: Color(0xFF38BDF8),
       ),
       (
         key: 'useless_cookies',
-        title: 'Бесполезные файлы и куки',
-        subtitle: 'Системные логи, куки, 0-байт и пустые папки',
-        icon: Icons.cookie_outlined,
+        title: 'Бесполезные файлы',
+        subtitle: 'Логи, куки, 0-байт и пустые папки',
+        icon: Icons.cleaning_services_rounded,
         color: Color(0xFFFBBF24),
+      ),
+      (
+        key: 'packages_apk',
+        title: 'Пакеты',
+        subtitle: 'Установщики .apk / .apks / .xapk',
+        icon: Icons.android_rounded,
+        color: Color(0xFFFB923C),
       ),
       (
         key: 'remnants',
         title: 'Остатки данных',
-        subtitle: 'Кэш приложений, статусы и отладочные логи',
+        subtitle: 'Следы удалённых приложений и отладки',
         icon: Icons.auto_delete_rounded,
         color: Color(0xFFA78BFA),
+      ),
+      (
+        key: 'ram_memory',
+        title: 'Память',
+        subtitle: 'Оперативная память (ОЗУ) и фоновые процессы',
+        icon: Icons.memory_rounded,
+        color: Color(0xFF34D399),
       ),
     ];
 
     int totalSelectedBytes = 0;
     int totalFoundBytes = 0;
-    int totalFoundCount = 0;
     for (final cat in categories) {
-      final list = _safeJunkBuckets[cat.key] ?? const [];
-      final b = list.fold<int>(0, (s, e) => s + e.size);
-      totalFoundCount += list.length;
+      final b = _safeCategoryBytes(cat.key);
       totalFoundBytes += b;
       if (_selectedSafeJunkCats.contains(cat.key)) {
         totalSelectedBytes += b;
@@ -15665,42 +16302,44 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ? _safeHealthDisplayScore
             : (_hasScannedSafeJunk ? _computeSafeHealthScore() : _safeHealthDisplayScore);
     final scoreColor = _isScanningSafeJunk
-        ? const Color(0xFF38BDF8)
+        ? _OptimizationTachometerPainter.kScanningYellow
         : _OptimizationTachometerPainter.colorForPercent(displayScore);
-    final canOptimizePct = math.max(0, (100.0 - displayScore).round());
     final cleanPct = (_safeCleanProgress * 100).round().clamp(0, 100);
     final scanPct = _safeScanAnimPercent.round().clamp(0, 100);
 
-    // Палитра градиента и свечения главной кнопки «Оптимизировать» в цвет тахометра
-    final List<Color> btnGradientColors = displayScore >= 85.0
-        ? const [Color(0xFF6EF7B8), Color(0xFF28DE8C), Color(0xFF12A978)]
-        : displayScore >= 50.0
-            ? const [Color(0xFFFFE58F), Color(0xFFFFBC30), Color(0xFFD9820B)]
-            : const [Color(0xFFFF8BA0), Color(0xFFFF496C), Color(0xFFC81E42)];
+    // Палитра главной кнопки очистки в цвет текущего состояния тахометра
+    final List<Color> btnGradientColors = _isScanningSafeJunk
+        ? const [Color(0xFFFDE047), Color(0xFFF59E0B), Color(0xFFD97706)]
+        : displayScore >= 85.0
+            ? const [Color(0xFF6EF7B8), Color(0xFF28DE8C), Color(0xFF12A978)]
+            : displayScore >= 50.0
+                ? const [Color(0xFFFFE58F), Color(0xFFFFBC30), Color(0xFFD9820B)]
+                : const [Color(0xFFFF8A5B), Color(0xFFFF5A26), Color(0xFFDC2626)];
     final Color btnTextColor =
-        displayScore >= 50.0 ? const Color(0xFF06231A) : Colors.white;
+        displayScore >= 50.0 || _isScanningSafeJunk ? const Color(0xFF0A1914) : Colors.white;
 
     final statusTitle = _isScanningSafeJunk
-        ? 'Проверка $scanPct%'
+        ? 'Анализ $scanPct%'
         : _isCleaningSafeJunk
-            ? 'Оптимизация $cleanPct%'
+            ? 'Очистка $cleanPct%'
             : !_hasScannedSafeJunk
-                ? 'Автопроверка...'
+                ? 'Подготовка...'
                 : displayScore >= 85.0
-                    ? (totalFoundCount == 0 ? 'Оптимизировано' : 'Почти идеально')
+                    ? (totalFoundBytes <= 0 ? 'Оптимизировано' : 'Почти чисто')
                     : displayScore >= 50.0
                         ? 'Можно ускорить'
                         : 'Нужна очистка';
 
     final statusSub = _isScanningSafeJunk
-        ? 'Автоматическая проверка памяти...'
+        ? 'Сканируем кэш, пакеты, остатки и ОЗУ...'
         : _isCleaningSafeJunk
-            ? 'Очищено $_safeCleanDone из $_safeCleanTotal'
+            ? 'Обработано $_safeCleanDone из $_safeCleanTotal'
             : !_hasScannedSafeJunk
-                ? 'Нажмите «Оптимизировать» для автопроверки'
-                : totalFoundCount == 0
-                    ? 'Найдено 0 Б • Память в идеальном порядке'
-                    : 'Найдено ${formatBytes(totalFoundBytes)} • +$canOptimizePct% к оптимизации';
+                ? 'Нажмите «Очистить» для проверки и ускорения'
+                : totalFoundBytes <= 0
+                    ? 'Размер мусора: 0 Б • Система в порядке'
+                    : 'Размер мусора: ${formatBytes(totalFoundBytes)}'
+                        '${_ramReclaimableBytes > 0 ? ' • ОЗУ: ${formatBytes(_ramReclaimableBytes)}' : ''}';
 
     return RepaintBoundary(
       child: Container(
@@ -15718,7 +16357,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             stops: [0.0, 0.52, 1.0],
           ),
           border: Border.all(
-            color: const Color(0xFF6D7CFF).withAlpha(140),
+            color: scoreColor.withAlpha(135),
             width: 1.2,
           ),
           boxShadow: [
@@ -15733,7 +16372,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           borderRadius: BorderRadius.circular(25),
           child: Stack(
             children: [
-              // Мягкое сияние за тахометром в левом верхнем углу карточки
               Positioned(
                 left: -34,
                 top: -34,
@@ -15744,8 +16382,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     decoration: BoxDecoration(
                       gradient: RadialGradient(
                         colors: [
-                          const Color(0xFF4F6BFF).withAlpha(78),
-                          scoreColor.withAlpha(24),
+                          scoreColor.withAlpha(65),
+                          const Color(0xFF4F6BFF).withAlpha(32),
                           Colors.transparent,
                         ],
                         stops: const [0.0, 0.45, 1.0],
@@ -15759,433 +16397,475 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Верхний ряд: дизайнерский тахометр + заголовок, статус-бейдж и сводка
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         RepaintBoundary(
                           child: SizedBox(
-                            width: 126,
-                            height: 126,
-                            child: TweenAnimationBuilder<double>(
-                              tween: Tween<double>(end: displayScore),
-                              duration: Duration(
-                                milliseconds: _isScanningSafeJunk
-                                    ? 80
-                                    : (_isCleaningSafeJunk ? 200 : 540),
-                              ),
-                              curve: Curves.easeOutCubic,
-                              builder: (_, animatedVal, _) {
-                                final dialColor = _isScanningSafeJunk
-                                    ? const Color(0xFF38BDF8)
-                                    : _OptimizationTachometerPainter.colorForPercent(
-                                        animatedVal,
-                                      );
-                                return CustomPaint(
-                                  painter: _OptimizationTachometerPainter(
-                                    percent: animatedVal,
-                                    segments: 48,
-                                    isScanning: _isScanningSafeJunk,
-                                    scanTick: _safeScanPulseTick,
+                            width: 130,
+                            height: 130,
+                            child: AnimatedBuilder(
+                              animation: _safeScanRotationCtrl,
+                              builder: (_, _) {
+                                return TweenAnimationBuilder<double>(
+                                  tween: Tween<double>(end: displayScore),
+                                  duration: Duration(
+                                    milliseconds: _isScanningSafeJunk
+                                        ? 120
+                                        : (_isCleaningSafeJunk ? 240 : 760),
                                   ),
-                              child: Center(
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '${animatedVal.round()}%',
-                                      style: TextStyle(
-                                        color: dialColor,
-                                        fontSize: 27,
-                                        fontWeight: FontWeight.w900,
-                                        height: 1.0,
-                                        shadows: [
-                                          Shadow(
-                                            color: dialColor.withAlpha(110),
-                                            blurRadius: 12,
-                                          ),
-                                        ],
+                                  curve: Curves.easeOutCubic,
+                                  builder: (_, animatedVal, _) {
+                                    final dialColor = _isScanningSafeJunk
+                                        ? _OptimizationTachometerPainter.kScanningYellow
+                                        : _OptimizationTachometerPainter.colorForPercent(
+                                            animatedVal,
+                                          );
+                                    return CustomPaint(
+                                      painter: _OptimizationTachometerPainter(
+                                        percent: animatedVal,
+                                        segments: 48,
+                                        isScanning: _isScanningSafeJunk,
+                                        scanPhase: _safeScanRotationCtrl.value,
                                       ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      _isScanningSafeJunk
-                                          ? 'ПОИСК'
-                                          : animatedVal >= 85
-                                              ? 'НОРМА'
-                                              : animatedVal >= 50
-                                                  ? 'СРЕДНЕ'
-                                                  : 'ЗАСОР',
-                                      style: const TextStyle(
-                                        color: Color(0xFFD6DEF8),
-                                        fontSize: 10.2,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: 1.0,
+                                      child: Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Text(
+                                              '${animatedVal.round()}%',
+                                              style: TextStyle(
+                                                color: dialColor,
+                                                fontSize: 27,
+                                                fontWeight: FontWeight.w900,
+                                                height: 1.0,
+                                                shadows: [
+                                                  Shadow(
+                                                    color: dialColor.withAlpha(110),
+                                                    blurRadius: 12,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              _isScanningSafeJunk
+                                                  ? 'АНАЛИЗ'
+                                                  : animatedVal >= 85
+                                                      ? 'НОРМА'
+                                                      : animatedVal >= 50
+                                                          ? 'СРЕДНЕ'
+                                                          : 'ЗАСОР',
+                                              style: TextStyle(
+                                                color: _isScanningSafeJunk
+                                                    ? _OptimizationTachometerPainter
+                                                        .kScanningYellowBright
+                                                    : const Color(0xFFD6DEF8),
+                                                fontSize: 10.0,
+                                                fontWeight: FontWeight.w800,
+                                                letterSpacing: 1.0,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
+                                    );
+                                  },
+                                );
+                              },
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Умная очистка',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w900,
+                                        height: 1.12,
+                                      ),
+                                    ),
+                                  ),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                                        ? null
+                                        : () => _scanSafeMemoryJunk(showFeedback: true),
+                                    child: Container(
+                                      padding: const EdgeInsets.all(6),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withAlpha(24),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                          color: Colors.white.withAlpha(42),
+                                        ),
+                                      ),
+                                      child: Icon(
+                                        Icons.refresh_rounded,
+                                        size: 16,
+                                        color: _isScanningSafeJunk
+                                            ? _OptimizationTachometerPainter.kScanningYellow
+                                            : Colors.white,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 4.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: scoreColor.withAlpha(30),
+                                  borderRadius: BorderRadius.circular(11),
+                                  border: Border.all(
+                                    color: scoreColor.withAlpha(205),
+                                    width: 1.15,
+                                  ),
+                                ),
+                                child: Text(
+                                  statusTitle,
+                                  style: TextStyle(
+                                    color: scoreColor,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                statusSub,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFFD1D9F0),
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w600,
+                                  height: 1.32,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                        const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+
+                    // Секция категорий очистки (аналог системной «Очистки»: 5 категорий с ОЗУ)
+                    InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () =>
+                          setState(() => _safeDetailsExpanded = !_safeDetailsExpanded),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                        child: Row(
                           children: [
                             const Text(
-                              'Умная очистка памяти',
+                              'Категории очистки',
                               style: TextStyle(
                                 color: Colors.white,
-                                fontSize: 17.5,
-                                fontWeight: FontWeight.w900,
-                                height: 1.15,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: scoreColor.withAlpha(30),
-                                borderRadius: BorderRadius.circular(11),
-                                border: Border.all(
-                                  color: scoreColor.withAlpha(205),
-                                  width: 1.15,
-                                ),
-                              ),
+                            const SizedBox(width: 8),
+                            Expanded(
                               child: Text(
-                                statusTitle,
-                                style: TextStyle(
-                                  color: scoreColor,
-                                  fontSize: 12.8,
-                                  fontWeight: FontWeight.w700,
+                                _hasScannedSafeJunk
+                                    ? '• 5 разделов (${formatBytes(totalFoundBytes)})'
+                                    : '• 5 разделов и ОЗУ',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Color(0xFFB3BDDD),
+                                  fontSize: 12.2,
+                                  fontWeight: FontWeight.w500,
                                 ),
                               ),
                             ),
-                            const SizedBox(height: 10),
-                            Text(
-                              statusSub,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFFC5CEE8),
-                                fontSize: 12.6,
-                                fontWeight: FontWeight.w500,
-                                height: 1.32,
-                              ),
+                            Icon(
+                              _safeDetailsExpanded
+                                  ? Icons.keyboard_arrow_down_rounded
+                                  : Icons.chevron_right_rounded,
+                              color: const Color(0xFFC8D1EE),
+                              size: 21,
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Единая сияющая кнопка «Оптимизировать» (автопроверка + автооптимизация без лишних кнопок)
-                  Container(
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      gradient: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                          ? const LinearGradient(
-                              colors: [Color(0xFF0E1633), Color(0xFF152047)],
-                            )
-                          : LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: btnGradientColors,
-                            ),
-                      border: Border.all(
-                        color: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                            ? scoreColor.withAlpha(110)
-                            : Colors.white.withAlpha(125),
-                        width: 1.1,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: scoreColor.withAlpha(
-                            (_isScanningSafeJunk || _isCleaningSafeJunk) ? 55 : 120,
-                          ),
-                          blurRadius: 22,
-                          spreadRadius: 1,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(15),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
-                              ? null
-                              : _runSafeMemoryCleanup,
-                          child: SizedBox(
-                            height: 50,
-                            width: double.infinity,
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                if (_isCleaningSafeJunk)
-                                  FractionallySizedBox(
-                                    alignment: Alignment.centerLeft,
-                                    widthFactor: _safeCleanProgress.clamp(0.05, 1.0),
-                                    child: Container(
+
+                    if (_safeDetailsExpanded) ...[
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0A0E29).withAlpha(155),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: const Color(0xFF6D7CFF).withAlpha(65),
+                          ),
+                        ),
+                        child: Column(
+                          children: categories.map((cat) {
+                            final bytes = _safeCategoryBytes(cat.key);
+                            final count = _safeCategoryCount(cat.key);
+                            final checked = _selectedSafeJunkCats.contains(cat.key);
+                            final subText = cat.key == 'ram_memory'
+                                ? (_hasScannedSafeJunk
+                                    ? (_ramTotalBytes > 0
+                                        ? 'ОЗУ • ${count > 0 ? "$count фон. проц. • " : ""}всего ${formatBytes(_ramTotalBytes)}'
+                                        : cat.subtitle)
+                                    : cat.subtitle)
+                                : (_hasScannedSafeJunk
+                                    ? '${pluralize(count, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}'
+                                    : cat.subtitle);
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: _isCleaningSafeJunk
+                                  ? null
+                                  : () {
+                                      setState(() {
+                                        if (checked) {
+                                          _selectedSafeJunkCats.remove(cat.key);
+                                        } else {
+                                          _selectedSafeJunkCats.add(cat.key);
+                                        }
+                                      });
+                                    },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 6,
+                                  horizontal: 2,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 34,
+                                      height: 34,
                                       decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [
-                                            scoreColor.withAlpha(225),
-                                            const Color(0xFF34F29B),
-                                          ],
-                                        ),
+                                        color: cat.color.withAlpha(42),
+                                        borderRadius: BorderRadius.circular(10),
                                       ),
+                                      child: Icon(cat.icon, color: cat.color, size: 19),
                                     ),
-                                  )
-                                else if (_isScanningSafeJunk)
-                                  FractionallySizedBox(
-                                    alignment: Alignment.centerLeft,
-                                    widthFactor:
-                                        (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
-                                    child: Container(
-                                      decoration: const BoxDecoration(
-                                        gradient: LinearGradient(
-                                          colors: [
-                                            Color(0xFF0284C7),
-                                            Color(0xFF38BDF8),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                Center(
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          _isScanningSafeJunk
-                                              ? Icons.radar_rounded
-                                              : _isCleaningSafeJunk
-                                                  ? Icons.bolt_rounded
-                                                  : Icons.auto_fix_high_rounded,
-                                          color: (_isScanningSafeJunk ||
-                                                  _isCleaningSafeJunk)
-                                              ? Colors.white
-                                              : btnTextColor,
-                                          size: 20,
-                                        ),
-                                        const SizedBox(width: 9),
-                                        Flexible(
-                                          child: Text(
-                                            _isScanningSafeJunk
-                                                ? 'Автопроверка $scanPct%'
-                                                : _isCleaningSafeJunk
-                                                    ? 'Оптимизация $cleanPct%'
-                                                    : _hasScannedSafeJunk
-                                                        ? 'Оптимизировать (${formatBytes(totalSelectedBytes)})'
-                                                        : 'Оптимизировать',
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            cat.title,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.2,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                          ),
+                                          Text(
+                                            subText,
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              color: (_isScanningSafeJunk ||
-                                                      _isCleaningSafeJunk)
-                                                  ? Colors.white
-                                                  : btnTextColor,
-                                              fontWeight: FontWeight.w900,
-                                              fontSize: 15,
+                                              fontSize: 10.6,
+                                              color: Colors.white.withAlpha(175),
                                             ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      _hasScannedSafeJunk ? formatBytes(bytes) : '—',
+                                      style: TextStyle(
+                                        fontSize: 12.2,
+                                        fontWeight: FontWeight.w900,
+                                        color: bytes > 0
+                                            ? cat.color
+                                            : Colors.white.withAlpha(140),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      width: 22,
+                                      height: 22,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: checked
+                                            ? const Color(0xFFFF6B2B)
+                                            : Colors.white.withAlpha(24),
+                                        border: Border.all(
+                                          color: checked
+                                              ? const Color(0xFFFF9A6C)
+                                              : Colors.white.withAlpha(90),
+                                          width: 1.4,
+                                        ),
+                                      ),
+                                      child: checked
+                                          ? const Icon(
+                                              Icons.check_rounded,
+                                              size: 14,
+                                              color: Colors.white,
+                                            )
+                                          : null,
+                                    ),
+                                  ],
                                 ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          }).toList(),
                         ),
                       ),
-                    ),
-                  ),
+                    ],
 
-                  const SizedBox(height: 10),
-                  // Минималистичная выпадающая строка «Подробнее»
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () =>
-                        setState(() => _safeDetailsExpanded = !_safeDetailsExpanded),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                      child: Row(
-                        children: [
-                          const Text(
-                            'Подробнее',
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _hasScannedSafeJunk
-                                  ? '• ${pluralize(totalFoundCount, 'объект', 'объекта', 'объектов')} (${formatBytes(totalFoundBytes)})'
-                                  : '• 3 категории очистки',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFFB3BDDD),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w500,
+                    const SizedBox(height: 14),
+
+                    // Главная кнопка «Очистить X,XX ГБ»
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(18),
+                        gradient: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                            ? const LinearGradient(
+                                colors: [Color(0xFF0E1633), Color(0xFF152047)],
+                              )
+                            : LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: btnGradientColors,
                               ),
+                        border: Border.all(
+                          color: (_isScanningSafeJunk || _isCleaningSafeJunk)
+                              ? scoreColor.withAlpha(140)
+                              : Colors.white.withAlpha(125),
+                          width: 1.1,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: scoreColor.withAlpha(
+                              (_isScanningSafeJunk || _isCleaningSafeJunk) ? 55 : 120,
                             ),
-                          ),
-                          Icon(
-                            _safeDetailsExpanded
-                                ? Icons.keyboard_arrow_down_rounded
-                                : Icons.chevron_right_rounded,
-                            color: const Color(0xFFC8D1EE),
-                            size: 22,
+                            blurRadius: 22,
+                            spreadRadius: 1,
+                            offset: const Offset(0, 4),
                           ),
                         ],
                       ),
-                    ),
-                  ),
-
-                  if (_safeDetailsExpanded) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A0E29).withAlpha(145),
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: const Color(0xFF6D7CFF).withAlpha(65),
-                        ),
-                      ),
-                      child: Column(
-                        children: categories.map((cat) {
-                          final list = _safeJunkBuckets[cat.key] ?? const [];
-                          final bytes = list.fold<int>(0, (s, e) => s + e.size);
-                          final checked = _selectedSafeJunkCats.contains(cat.key);
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: _isCleaningSafeJunk
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(17),
+                        child: Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            onTap: (_isScanningSafeJunk || _isCleaningSafeJunk)
                                 ? null
-                                : () {
-                                    setState(() {
-                                      if (checked) {
-                                        _selectedSafeJunkCats.remove(cat.key);
-                                      } else {
-                                        _selectedSafeJunkCats.add(cat.key);
-                                      }
-                                    });
-                                  },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                vertical: 6,
-                                horizontal: 2,
-                              ),
-                              child: Row(
+                                : _runSafeMemoryCleanup,
+                            child: SizedBox(
+                              height: 50,
+                              width: double.infinity,
+                              child: Stack(
+                                fit: StackFit.expand,
                                 children: [
-                                  Container(
-                                    width: 34,
-                                    height: 34,
-                                    decoration: BoxDecoration(
-                                      color: cat.color.withAlpha(42),
-                                      borderRadius: BorderRadius.circular(10),
-                                    ),
-                                    child: Icon(cat.icon, color: cat.color, size: 19),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          cat.title,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w800,
+                                  if (_isCleaningSafeJunk)
+                                    FractionallySizedBox(
+                                      alignment: Alignment.centerLeft,
+                                      widthFactor: _safeCleanProgress.clamp(0.05, 1.0),
+                                      child: Container(
+                                        decoration: BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              scoreColor.withAlpha(225),
+                                              const Color(0xFF34F29B),
+                                            ],
                                           ),
                                         ),
-                                        Text(
-                                          _hasScannedSafeJunk
-                                              ? '${pluralize(list.length, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}'
-                                              : cat.subtitle,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10.8,
-                                            color: Colors.white.withAlpha(175),
+                                      ),
+                                    )
+                                  else if (_isScanningSafeJunk)
+                                    FractionallySizedBox(
+                                      alignment: Alignment.centerLeft,
+                                      widthFactor:
+                                          (_safeScanAnimPercent / 100.0).clamp(0.06, 1.0),
+                                      child: Container(
+                                        decoration: const BoxDecoration(
+                                          gradient: LinearGradient(
+                                            colors: [
+                                              Color(0xFFD97706),
+                                              Color(0xFFFACC15),
+                                            ],
                                           ),
                                         ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    _hasScannedSafeJunk ? formatBytes(bytes) : '—',
-                                    style: TextStyle(
-                                      fontSize: 12.2,
-                                      fontWeight: FontWeight.w900,
-                                      color: bytes > 0
-                                          ? cat.color
-                                          : Colors.white.withAlpha(150),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  SizedBox(
-                                    width: 26,
-                                    height: 26,
-                                    child: Checkbox(
-                                      value: checked,
-                                      activeColor: const Color(0xFF34F29B),
-                                      checkColor: const Color(0xFF06231A),
-                                      side: BorderSide(
-                                        color: Colors.white.withAlpha(165),
-                                        width: 1.5,
                                       ),
-                                      shape: RoundedRectangleBorder(
-                                        borderRadius: BorderRadius.circular(6),
+                                    ),
+                                  Center(
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            _isScanningSafeJunk
+                                                ? Icons.radar_rounded
+                                                : _isCleaningSafeJunk
+                                                    ? Icons.bolt_rounded
+                                                    : Icons.auto_fix_high_rounded,
+                                            color: (_isScanningSafeJunk ||
+                                                    _isCleaningSafeJunk)
+                                                ? Colors.white
+                                                : btnTextColor,
+                                            size: 20,
+                                          ),
+                                          const SizedBox(width: 9),
+                                          Flexible(
+                                            child: Text(
+                                              _isScanningSafeJunk
+                                                  ? 'Анализ памяти $scanPct%'
+                                                  : _isCleaningSafeJunk
+                                                      ? 'Очистка $cleanPct%'
+                                                      : _hasScannedSafeJunk
+                                                          ? (totalSelectedBytes > 0
+                                                              ? 'Очистить ${formatBytes(totalSelectedBytes)}'
+                                                              : 'Оптимизировано')
+                                                          : 'Очистить и ускорить',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: (_isScanningSafeJunk ||
+                                                        _isCleaningSafeJunk)
+                                                    ? Colors.white
+                                                    : btnTextColor,
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 15,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
                                       ),
-                                      onChanged: _isCleaningSafeJunk
-                                          ? null
-                                          : (_) {
-                                              setState(() {
-                                                if (checked) {
-                                                  _selectedSafeJunkCats.remove(cat.key);
-                                                } else {
-                                                  _selectedSafeJunkCats.add(cat.key);
-                                                }
-                                              });
-                                            },
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          );
-                        }).toList(),
+                          ),
+                        ),
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 
@@ -17595,7 +18275,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Widget _buildTrashTab(bool isDark) {
-    final sortedTrash = List<TrashItem>.from(_trashItems)
+    final trashTypeCounts = <FileCategory, int>{};
+    for (final t in _trashItems) {
+      final bucket = (t.category == FileCategory.junk || t.category == FileCategory.folder)
+          ? FileCategory.other
+          : t.category;
+      trashTypeCounts[bucket] = (trashTypeCounts[bucket] ?? 0) + 1;
+    }
+
+    final sortedTrash = _trashItems
+        .where((t) => _matchesTypeTabFilter(t.category, _trashCategoryFilter))
+        .toList()
       ..sort((a, b) {
         if (_trashSortBy == 'size') {
           final cmp = b.sizeBytes.compareTo(a.sizeBytes);
@@ -17611,7 +18301,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         return a.name.toLowerCase().compareTo(b.name.toLowerCase());
       });
 
-    final totalBytes = sortedTrash.fold<int>(0, (s, e) => s + e.sizeBytes);
+    final totalBytes = _trashItems.fold<int>(0, (s, e) => s + e.sizeBytes);
     final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
     final allTrashSelected = sortedTrash.isNotEmpty &&
         sortedTrash.every((t) => _selectedTrashIds.contains(t.id));
@@ -17892,6 +18582,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
         const SizedBox(height: 12),
+        if (_trashItems.isNotEmpty) ...[
+          _buildFileCategoryFilterBar(
+            isDark: isDark,
+            selectedCategory: _trashCategoryFilter,
+            totalCount: _trashItems.length,
+            typeCounts: trashTypeCounts,
+            onSelect: (cat) => setState(() => _trashCategoryFilter = cat),
+          ),
+          const SizedBox(height: 12),
+        ],
         Row(
           children: [
             const Text(
@@ -17936,6 +18636,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       itemBuilder: (_, rowIdx) {
         if (rowIdx == 0) return headerBlock;
         if (sortedTrash.isEmpty) {
+          final isFilteredEmpty = _trashItems.isNotEmpty && _trashCategoryFilter != null;
           return Container(
             padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
             decoration: BoxDecoration(
@@ -17960,16 +18661,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ),
                 const SizedBox(height: 10),
-                const Text(
-                  'Удалённых файлов нет',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                Text(
+                  isFilteredEmpty ? 'В этой категории файлов нет' : 'Удалённых файлов нет',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'При удалении файлы сначала попадут сюда — вы всегда сможете открыть их, просмотреть или вернуть в исходную папку.',
+                  isFilteredEmpty
+                      ? 'Выберите другую категорию выше или сбросьте фильтр.'
+                      : 'При удалении файлы сначала попадут сюда — вы всегда сможете открыть их, просмотреть или вернуть в исходную папку.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                 ),
+                if (isFilteredEmpty) ...[
+                  const SizedBox(height: 12),
+                  FilledButton.tonal(
+                    onPressed: () => setState(() => _trashCategoryFilter = null),
+                    child: const Text('Показать все'),
+                  ),
+                ],
               ],
             ),
           );
@@ -34078,22 +34788,27 @@ class _TimelineScreenState extends State<TimelineScreen> {
     return base;
   }
 
-  bool _matchesCategoryFilter(ExplorerItem f) {
-    switch (_filter) {
+  bool _matchesCategoryFilterForKey(ExplorerItem f, String filterKey) {
+    switch (filterKey) {
       case 'image':
         return f.category == FileCategory.image;
       case 'video':
         return f.category == FileCategory.video;
       case 'doc':
-        return f.category == FileCategory.doc;
+        return f.category == FileCategory.doc || f.category == FileCategory.archive;
       case 'audio':
         return f.category == FileCategory.audio;
       case 'downloads':
         return f.path.toLowerCase().contains('/download/');
+      case 'apk':
+        return f.category == FileCategory.apk;
       default:
         return true;
     }
   }
+
+  bool _matchesCategoryFilter(ExplorerItem f) =>
+      _matchesCategoryFilterForKey(f, _filter);
 
   List<ExplorerItem> get _filteredFiles {
     final start = _pickedStartDay;
@@ -35158,13 +35873,32 @@ class _TimelineScreenState extends State<TimelineScreen> {
     }
 
     const chips = [
-      ('all', 'Все'),
-      ('image', 'Фото'),
-      ('video', 'Видео'),
-      ('doc', 'Документы'),
-      ('downloads', 'Загрузки'),
-      ('audio', 'Аудио'),
+      (key: 'all', label: 'Все', icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
+      (key: 'image', label: 'Фото', icon: Icons.photo_library_rounded, color: Color(0xFFF43F5E)),
+      (key: 'video', label: 'Видео', icon: Icons.videocam_rounded, color: Color(0xFF8B5CF6)),
+      (key: 'doc', label: 'Документы', icon: Icons.description_rounded, color: Color(0xFF2563EB)),
+      (key: 'downloads', label: 'Загрузки', icon: Icons.download_done_rounded, color: Color(0xFF06B6D4)),
+      (key: 'audio', label: 'Аудио', icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
+      (key: 'apk', label: 'APK', icon: Icons.android_rounded, color: Color(0xFFF97316)),
     ];
+
+    final startDay = _pickedStartDay;
+    final endDay = _pickedEndDay ?? _pickedStartDay;
+    final dateScopedFiles = _allFiles.where((f) {
+      if (startDay != null && endDay != null) {
+        final d = _dayOnly(f.modified);
+        if (d.isBefore(startDay) || d.isAfter(endDay)) return false;
+      }
+      return true;
+    }).toList();
+    final chipCounts = <String, int>{
+      for (final c in chips)
+        c.key: c.key == 'all'
+            ? dateScopedFiles.length
+            : dateScopedFiles
+                .where((f) => _matchesCategoryFilterForKey(f, c.key))
+                .length,
+    };
 
     final allVisibleSelected =
         items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
@@ -35229,31 +35963,86 @@ class _TimelineScreenState extends State<TimelineScreen> {
         body: Column(
           children: [
             SizedBox(
-              height: 46,
+              height: 44,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
                 itemCount: chips.length,
                 separatorBuilder: (_, _) => const SizedBox(width: 8),
                 itemBuilder: (_, i) {
-                  final (key, label) = chips[i];
-                  final selected = _filter == key;
-                  return ChoiceChip(
-                    label: Text(
-                      label,
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12.5,
-                        color: selected ? Colors.white : null,
+                  final tab = chips[i];
+                  final active = _filter == tab.key;
+                  final count = chipCounts[tab.key] ?? 0;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _filter = tab.key),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: active
+                            ? tab.color
+                            : (isDark ? const Color(0xFF161B26) : Colors.white),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: active
+                              ? tab.color
+                              : (isDark
+                                  ? Colors.white.withAlpha(24)
+                                  : Colors.grey.withAlpha(55)),
+                          width: 1.1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            tab.icon,
+                            size: 16,
+                            color: active ? Colors.white : tab.color,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            tab.label,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: active ? FontWeight.w900 : FontWeight.w700,
+                              color: active
+                                  ? Colors.white
+                                  : (isDark
+                                      ? Colors.white.withAlpha(230)
+                                      : const Color(0xFF1E293B)),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? Colors.white.withAlpha(52)
+                                  : tab.color.withAlpha(isDark ? 42 : 24),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '$count',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w900,
+                                color: active ? Colors.white : tab.color,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    selected: selected,
-                    selectedColor: const Color(0xFF6366F1),
-                    onSelected: (_) => setState(() => _filter = key),
                   );
                 },
               ),
             ),
+            const SizedBox(height: 6),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
               child: Row(
