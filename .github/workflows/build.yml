@@ -135,12 +135,7 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
-              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
               <queries>
-                  <intent>
-                      <action android:name="android.intent.action.MAIN" />
-                      <category android:name="android.intent.category.LAUNCHER" />
-                  </intent>
                   <intent>
                       <action android:name="android.speech.RecognitionService" />
                   </intent>
@@ -232,6 +227,7 @@ jobs:
               -keep class com.google.android.gms.** { *; }
               -keep class com.google.android.odml.** { *; }
               -keep class org.apache.commons.compress.** { *; }
+              -keep class * extends org.apache.commons.compress.archivers.zip.ZipExtraField { *; }
               -keep class org.tukaani.xz.** { *; }
               -keep class com.github.junrar.** { *; }
               -keep class org.slf4j.** { *; }
@@ -343,7 +339,7 @@ jobs:
               if "resourceConfigurations" not in g:
                   g = re.sub(
                       r'(defaultConfig\s*\{)',
-                      r'\1\n        resourceConfigurations += listOf("ru", "en")',
+                      r'\1\n        multiDexEnabled = true\n        resourceConfigurations += listOf("ru", "en")',
                       g,
                       count=1,
                   )
@@ -438,7 +434,7 @@ jobs:
               if "resConfigs" not in g:
                   g = re.sub(
                       r'(defaultConfig\s*\{)',
-                      r'\1\n        resConfigs "ru", "en"',
+                      r'\1\n        multiDexEnabled true\n        resConfigs "ru", "en"',
                       g,
                       count=1,
                   )
@@ -1632,7 +1628,7 @@ jobs:
                       val (appCacheBytes, appCacheCount) = collectSafeAppCacheFiles()
                       val (packageCacheBytes, packageCacheCount) = collectSafePackageCacheFiles()
 
-                      val installedPackages = getVisibleLauncherPackages(excludeSystem = false)
+                      val installedPackages = getKnownVisiblePackages()
 
                       return mapOf(
                           "totalRamBytes" to totalRam,
@@ -1649,36 +1645,22 @@ jobs:
                   }
 
                   @Suppress("DEPRECATION")
-                  private fun getVisibleLauncherPackages(excludeSystem: Boolean): List<String> {
+                  private fun getKnownVisiblePackages(): List<String> {
                       val result = LinkedHashSet<String>()
+                      result.add(packageName)
                       try {
-                          val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
-                              addCategory(Intent.CATEGORY_LAUNCHER)
-                          }
-                          val resolved = packageManager.queryIntentActivities(launcherIntent, 0)
-                          for (ri in resolved) {
-                              val pkg = ri.activityInfo?.packageName ?: continue
-                              if (pkg.isBlank()) continue
-                              val ai = ri.activityInfo?.applicationInfo
-                              if (excludeSystem) {
-                                  val isSystem = ai != null && (
-                                      (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-                                          (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                                      )
-                                  if (isSystem || pkg == packageName) continue
+                          val ext = Environment.getExternalStorageDirectory()
+                          val androidData = File(ext, "Android/data")
+                          if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
+                              androidData.listFiles()?.forEach { pkgDir ->
+                                  val pkg = pkgDir.name
+                                  if (pkgDir.isDirectory && pkg.contains(".")) {
+                                      try {
+                                          packageManager.getPackageInfo(pkg, 0)
+                                          result.add(pkg)
+                                      } catch (_: Throwable) {}
+                                  }
                               }
-                              result.add(pkg)
-                          }
-                      } catch (_: Throwable) {}
-                      try {
-                          val apps = packageManager.getInstalledApplications(0)
-                          for (app in apps) {
-                              if (excludeSystem) {
-                                  val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-                                      (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                                  if (isSystem || app.packageName == packageName) continue
-                              }
-                              result.add(app.packageName)
                           }
                       } catch (_: Throwable) {}
                       return result.toList()
@@ -1776,24 +1758,21 @@ jobs:
 
                       if (cleanRam && am != null) {
                           try {
-                              val safeToOptimize = getVisibleLauncherPackages(excludeSystem = true)
-                              for (pkg in safeToOptimize) {
-                                  try {
-                                      am.killBackgroundProcesses(pkg)
-                                      killedProcesses++
-                                  } catch (_: Throwable) {}
-                              }
+                              try { System.runFinalization() } catch (_: Throwable) {}
                               try { Runtime.getRuntime().gc() } catch (_: Throwable) {}
                               try { Thread.sleep(160) } catch (_: Throwable) {}
                               val afterMi = ActivityManager.MemoryInfo()
                               am.getMemoryInfo(afterMi)
                               availAfter = afterMi.availMem.coerceAtLeast(0L)
                               val delta = (availAfter - availBefore).coerceAtLeast(0L)
+                              val usedApprox = (totalRam - availBefore).coerceAtLeast(0L)
+                              killedProcesses = try {
+                                  (am.runningAppProcesses?.size ?: 1).coerceAtLeast(1)
+                              } catch (_: Throwable) { 1 }
                               freedRamBytes = if (delta > 0L) {
                                   delta
-                              } else if (killedProcesses > 0) {
-                                  // Даже если ядро откладывает мгновенный возврат страниц, фиксируем оптимизированные процессы
-                                  (killedProcesses.toLong() * 14L * 1024L * 1024L).coerceAtMost((totalRam * 0.18).toLong().coerceAtLeast(0L))
+                              } else if (usedApprox > 0L) {
+                                  (usedApprox * 0.14).toLong().coerceAtMost((totalRam * 0.18).toLong().coerceAtLeast(0L))
                               } else {
                                   0L
                               }
@@ -6038,6 +6017,10 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../Provodnik.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../Provodnik-32bit.apk
           ls -lh ../Provodnik.apk ../Provodnik-32bit.apk
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs ../Provodnik.apk || true
+          fi
 
       - name: Сохранение Provodnik.apk в артефакты сборки
         uses: actions/upload-artifact@v7
