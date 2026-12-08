@@ -136,8 +136,11 @@ jobs:
               <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
               <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
-              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
               <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
                   <intent>
                       <action android:name="android.speech.RecognitionService" />
                   </intent>
@@ -206,6 +209,46 @@ jobs:
               shutil.copy2(signing_jks, Path("app/android/app/provodnik-release.jks"))
               shutil.copy2(signing_props, Path("app/android/key.properties"))
 
+          proguard_path = Path("app/android/app/proguard-rules.pro")
+          proguard_path.write_text(textwrap.dedent("""\
+              # Сохраняем классы Проводника, Flutter, ML Kit, архиваторов и биометрии
+              -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+              -keep class com.provodnik.app.** { *; }
+              -keep class io.flutter.** { *; }
+              -keep class io.flutter.plugins.** { *; }
+              -keep class com.google.mlkit.** { *; }
+              -keep class com.google.android.gms.** { *; }
+              -keep class com.google.android.odml.** { *; }
+              -keep class org.apache.commons.compress.** { *; }
+              -keep class org.tukaani.xz.** { *; }
+              -keep class com.github.junrar.** { *; }
+              -keep class org.slf4j.** { *; }
+              -keep class androidx.biometric.** { *; }
+              -keep class androidx.core.content.FileProvider { *; }
+
+              # Опциональные транзитивные зависимости архиваторов и ML Kit
+              -dontwarn org.apache.commons.compress.**
+              -dontwarn org.brotli.**
+              -dontwarn com.github.luben.**
+              -dontwarn org.tukaani.xz.**
+              -dontwarn com.github.junrar.**
+              -dontwarn org.slf4j.**
+              -dontwarn com.google.mlkit.**
+              -dontwarn com.google.android.gms.**
+              -dontwarn com.google.android.odml.**
+              -dontwarn com.google.errorprone.**
+              -dontwarn com.google.j2objc.**
+              -dontwarn javax.annotation.**
+              -dontwarn javax.naming.**
+              -dontwarn javax.xml.**
+              -dontwarn java.lang.management.**
+              -dontwarn org.checkerframework.**
+              -dontwarn org.codehaus.mojo.animal_sniffer.**
+              -dontwarn sun.misc.**
+              -dontwarn kotlin.**
+              -dontwarn kotlinx.**
+          """), encoding="utf-8")
+
           gradle_kts = Path("app/android/app/build.gradle.kts")
           gradle_groovy = Path("app/android/app/build.gradle")
           if gradle_kts.exists():
@@ -242,26 +285,41 @@ jobs:
                           g,
                           count=1,
                       )
-              g = re.sub(r'isMinifyEnabled\s*=\s*true', 'isMinifyEnabled = false', g)
-              g = re.sub(r'isShrinkResources\s*=\s*true', 'isShrinkResources = false', g)
+              g = re.sub(r'isMinifyEnabled\s*=\s*false', 'isMinifyEnabled = true', g)
+              g = re.sub(r'isShrinkResources\s*=\s*false', 'isShrinkResources = true', g)
               if "isMinifyEnabled" not in g:
                   g, _ = re.subn(
                       r'(buildTypes\s*\{[\s\S]*?(?:release|getByName\("release"\))\s*\{)',
-                      r'\1\n            isMinifyEnabled = false\n            isShrinkResources = false',
+                      r'\1\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
                       g,
                       count=1,
                   )
-              elif "isShrinkResources" not in g:
+              else:
+                  if "isShrinkResources" not in g:
+                      g = re.sub(
+                          r'(isMinifyEnabled\s*=\s*true)',
+                          r'\1\n            isShrinkResources = true',
+                          g,
+                          count=1,
+                      )
+                  if "proguard-rules.pro" not in g:
+                      g = re.sub(
+                          r'(isShrinkResources\s*=\s*true)',
+                          r'\1\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                          g,
+                          count=1,
+                      )
+              if "resourceConfigurations" not in g:
                   g = re.sub(
-                      r'(isMinifyEnabled\s*=\s*false)',
-                      r'\1\n            isShrinkResources = false',
+                      r'(defaultConfig\s*\{)',
+                      r'\1\n        resourceConfigurations += listOf("ru", "en")',
                       g,
                       count=1,
                   )
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST")\n        }\n    }',
+                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += listOf("META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module", "META-INF/maven/**", "DebugProbesKt.bin")\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -322,26 +380,41 @@ jobs:
                           g,
                           count=1,
                       )
-              g = re.sub(r'minifyEnabled\s+true', 'minifyEnabled false', g)
-              g = re.sub(r'shrinkResources\s+true', 'shrinkResources false', g)
+              g = re.sub(r'minifyEnabled\s+false', 'minifyEnabled true', g)
+              g = re.sub(r'shrinkResources\s+false', 'shrinkResources true', g)
               if "minifyEnabled" not in g:
                   g, _ = re.subn(
                       r'(buildTypes\s*\{[\s\S]*?release\s*\{)',
-                      r'\1\n            minifyEnabled false\n            shrinkResources false',
+                      r"\1\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
                       g,
                       count=1,
                   )
-              elif "shrinkResources" not in g:
+              else:
+                  if "shrinkResources" not in g:
+                      g = re.sub(
+                          r'(minifyEnabled\s+true)',
+                          r'\1\n            shrinkResources true',
+                          g,
+                          count=1,
+                      )
+                  if "proguard-rules.pro" not in g:
+                      g = re.sub(
+                          r'(shrinkResources\s+true)',
+                          r"\1\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'",
+                          g,
+                          count=1,
+                      )
+              if "resConfigs" not in g:
                   g = re.sub(
-                      r'(minifyEnabled\s+false)',
-                      r'\1\n            shrinkResources false',
+                      r'(defaultConfig\s*\{)',
+                      r'\1\n        resConfigs "ru", "en"',
                       g,
                       count=1,
                   )
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST"]\n        }\n    }',
+                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += ["META-INF/DEPENDENCIES", "META-INF/LICENSE", "META-INF/LICENSE.txt", "META-INF/NOTICE", "META-INF/NOTICE.txt", "META-INF/INDEX.LIST", "META-INF/AL2.0", "META-INF/LGPL2.1", "META-INF/*.kotlin_module", "META-INF/maven/**", "DebugProbesKt.bin"]\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -1528,13 +1601,7 @@ jobs:
                       val (appCacheBytes, appCacheCount) = collectSafeAppCacheFiles()
                       val (packageCacheBytes, packageCacheCount) = collectSafePackageCacheFiles()
 
-                      val installedPackages = ArrayList<String>()
-                      try {
-                          val apps = packageManager.getInstalledApplications(0)
-                          for (app in apps) {
-                              installedPackages.add(app.packageName)
-                          }
-                      } catch (_: Throwable) {}
+                      val installedPackages = getVisibleLauncherPackages(excludeSystem = false)
 
                       return mapOf(
                           "totalRamBytes" to totalRam,
@@ -1548,6 +1615,42 @@ jobs:
                           "packageCacheCount" to packageCacheCount,
                           "installedPackages" to installedPackages
                       )
+                  }
+
+                  @Suppress("DEPRECATION")
+                  private fun getVisibleLauncherPackages(excludeSystem: Boolean): List<String> {
+                      val result = LinkedHashSet<String>()
+                      try {
+                          val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
+                              addCategory(Intent.CATEGORY_LAUNCHER)
+                          }
+                          val resolved = packageManager.queryIntentActivities(launcherIntent, 0)
+                          for (ri in resolved) {
+                              val pkg = ri.activityInfo?.packageName ?: continue
+                              if (pkg.isBlank()) continue
+                              val ai = ri.activityInfo?.applicationInfo
+                              if (excludeSystem) {
+                                  val isSystem = ai != null && (
+                                      (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                                          (ai.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                                      )
+                                  if (isSystem || pkg == packageName) continue
+                              }
+                              result.add(pkg)
+                          }
+                      } catch (_: Throwable) {}
+                      try {
+                          val apps = packageManager.getInstalledApplications(0)
+                          for (app in apps) {
+                              if (excludeSystem) {
+                                  val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
+                                      (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                                  if (isSystem || app.packageName == packageName) continue
+                              }
+                              result.add(app.packageName)
+                          }
+                      } catch (_: Throwable) {}
+                      return result.toList()
                   }
 
                   @Suppress("DEPRECATION")
@@ -1642,15 +1745,7 @@ jobs:
 
                       if (cleanRam && am != null) {
                           try {
-                              val apps = try { packageManager.getInstalledApplications(0) } catch (_: Throwable) { emptyList<ApplicationInfo>() }
-                              val safeToOptimize = HashSet<String>()
-                              for (app in apps) {
-                                  val isSystem = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 ||
-                                      (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-                                  if (!isSystem && app.packageName != packageName) {
-                                      safeToOptimize.add(app.packageName)
-                                  }
-                              }
+                              val safeToOptimize = getVisibleLauncherPackages(excludeSystem = true)
                               for (pkg in safeToOptimize) {
                                   try {
                                       am.killBackgroundProcesses(pkg)
@@ -5908,9 +6003,10 @@ jobs:
         run: |
           flutter pub get
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
-          flutter build apk --release --split-per-abi --build-name=1.8.${{ github.run_number }} --build-number=${{ github.run_number }}
+          flutter build apk --release --split-per-abi --split-debug-info=build/app/outputs/symbols --build-name=1.8.${{ github.run_number }} --build-number=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../Provodnik.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../Provodnik-32bit.apk
+          ls -lh ../Provodnik.apk ../Provodnik-32bit.apk
 
       - name: Сохранение Provodnik.apk в артефакты сборки
         uses: actions/upload-artifact@v7
