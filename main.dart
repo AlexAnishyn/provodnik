@@ -9328,7 +9328,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           name: newName,
           sizeBytes: stat.size,
           movedAt: item.movedAt,
-          category: detectCategory(newName),
+          category: detectCategory(newName, false),
         );
       }
       _remapMetadataOnMove(item.vaultPath, newVaultPath, false);
@@ -16200,7 +16200,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           name: cleanDisplayName,
           sizeBytes: old.sizeBytes,
           movedAt: old.movedAt,
-          category: detectCategory(cleanDisplayName),
+          category: detectCategory(cleanDisplayName, false),
         );
         _remapMetadataOnMove(old.vaultPath, newPath, false);
         unawaited(_saveVaultIndex());
