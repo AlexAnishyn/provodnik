@@ -138,6 +138,7 @@ jobs:
               <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
               <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation" />
               <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
               <queries>
                   <intent>
                       <action android:name="android.speech.RecognitionService" />
@@ -450,11 +451,13 @@ jobs:
               import android.os.Build
               import android.os.Bundle
               import android.os.CancellationSignal
+              import android.os.Debug
               import android.os.Environment
               import android.os.Handler
               import android.os.Looper
               import android.os.ParcelFileDescriptor
               import android.os.StatFs
+              import android.os.SystemClock
               import android.provider.DocumentsContract
               import android.provider.MediaStore
               import android.provider.OpenableColumns
@@ -462,11 +465,14 @@ jobs:
               import android.speech.RecognitionListener
               import android.speech.RecognizerIntent
               import android.speech.SpeechRecognizer
+              import android.system.Os
               import android.view.Gravity
               import android.view.Surface
               import android.view.TextureView
               import android.view.View
+              import android.webkit.CookieManager
               import android.webkit.MimeTypeMap
+              import android.webkit.WebStorage
               import android.widget.FrameLayout
               import android.widget.Toast
               import androidx.core.app.ActivityCompat
@@ -573,6 +579,10 @@ jobs:
 
                   private var cachedPdfPath: String? = null
                   private var cachedPdfLastMod: Long = -1L
+                  @Volatile private var ramBaselineProcessMem: Long = 0L
+                  @Volatile private var lastRamCleanElapsedMs: Long = 0L
+                  private val nativeLockedSafeFileKeys = ConcurrentHashMap.newKeySet<String>()
+                  private val dirWritableCache = ConcurrentHashMap<String, Boolean>()
                   private var cachedPdfPfd: ParcelFileDescriptor? = null
                   private var cachedPdfRenderer: PdfRenderer? = null
 
@@ -1290,8 +1300,14 @@ jobs:
                                   val cleanRam = call.argument<Boolean>("cleanRam") ?: true
                                   val cleanAppCache = call.argument<Boolean>("cleanAppCache") ?: true
                                   val cleanPackageCache = call.argument<Boolean>("cleanPackageCache") ?: true
+                                  val cleanCookies = call.argument<Boolean>("cleanCookies") ?: cleanAppCache
                                   ioExecutor.execute {
-                                      val res = cleanSystemMemoryAndCacheInternal(cleanRam, cleanAppCache, cleanPackageCache)
+                                      val res = cleanSystemMemoryAndCacheInternal(
+                                          cleanRam,
+                                          cleanAppCache,
+                                          cleanPackageCache,
+                                          cleanCookies
+                                      )
                                       runOnUiThread {
                                           try { result.success(res) } catch (_: Throwable) {}
                                       }
@@ -1427,12 +1443,128 @@ jobs:
                       )
                   }
 
-                  private fun collectSafeAppCacheFiles(): Pair<Long, Int> {
-                      var totalBytes = 0L
-                      var totalCount = 0
+                  private fun measureAppProcessMemoryBytes(): Long {
+                      val rt = Runtime.getRuntime()
+                      val jvmUsed = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+                      val nativeUsed = try {
+                          Debug.getNativeHeapAllocatedSize().coerceAtLeast(0L)
+                      } catch (_: Throwable) {
+                          0L
+                      }
+                      return jvmUsed + nativeUsed
+                  }
+
+                  private fun safeFileLockKey(f: File, apparentLen: Long): String {
+                      val lm = try { f.lastModified() } catch (_: Throwable) { 0L }
+                      return "${f.absolutePath}|$apparentLen|$lm"
+                  }
+
+                  // Реальный объём файла на диске: защита от раздутых sparse-файлов (.thumbdata4--... на 800+ МБ)
+                  private fun realDiskBytes(f: File): Long {
+                      val apparent = try { f.length().coerceAtLeast(0L) } catch (_: Throwable) { 0L }
+                      if (apparent <= 0L) return 0L
+                      return try {
+                          val st = Os.stat(f.absolutePath)
+                          val allocated = st.st_blocks * 512L
+                          if (allocated in 1L until apparent) allocated else apparent
+                      } catch (_: Throwable) {
+                          apparent
+                      }
+                  }
+
+                  // Реальная проверка права записи/удаления (на Android 11+ canWrite() на Android/data/<чужой_pkg> часто врёт)
+                  private fun isDirectoryActuallyWritable(dir: File): Boolean {
+                      if (!dir.exists() || !dir.isDirectory || !dir.canRead() || !dir.canWrite()) {
+                          return false
+                      }
+                      val abs = dir.absolutePath
+                      val ownData = try { applicationInfo.dataDir } catch (_: Throwable) { null }
+                      val ownExtCache = try { externalCacheDir?.absolutePath } catch (_: Throwable) { null }
+                      if ((ownData != null && abs.startsWith(ownData)) ||
+                          (ownExtCache != null && abs.startsWith(ownExtCache))) {
+                          return true
+                      }
+                      dirWritableCache[abs]?.let { return it }
+                      val writable = try {
+                          val probe = File(dir, ".provodnik_wprobe_${System.nanoTime()}")
+                          val created = probe.createNewFile()
+                          if (created) probe.delete() else false
+                      } catch (_: Throwable) {
+                          false
+                      }
+                      dirWritableCache[abs] = writable
+                      return writable
+                  }
+
+                  private fun collectOwnWebViewCacheDirs(): List<File> {
+                      val out = ArrayList<File>()
+                      val base = try { File(applicationInfo.dataDir) } catch (_: Throwable) { null } ?: return out
+                      val rels = listOf(
+                          "app_webview/Default/Cache",
+                          "app_webview/Default/GPUCache",
+                          "app_webview/Default/Code Cache",
+                          "app_webview/Cache",
+                          "app_webview/GPUCache"
+                      )
+                      for (rel in rels) {
+                          val d = File(base, rel)
+                          if (d.exists() && d.isDirectory && d.canRead() && d.canWrite()) {
+                              out.add(d)
+                          }
+                      }
+                      return out
+                  }
+
+                  private fun collectOwnCookieFiles(): List<File> {
+                      val out = ArrayList<File>()
+                      val base = try { File(applicationInfo.dataDir) } catch (_: Throwable) { null } ?: return out
+                      val rels = listOf(
+                          "app_webview/Default/Cookies",
+                          "app_webview/Default/Cookies-journal",
+                          "app_webview/Default/Network Persistent State",
+                          "app_webview/Default/TransportSecurity",
+                          "app_webview/Cookies",
+                          "app_webview/Cookies-journal"
+                      )
+                      for (rel in rels) {
+                          val f = File(base, rel)
+                          if (f.exists() && f.isFile && f.canWrite()) {
+                              out.add(f)
+                          }
+                      }
+                      return out
+                  }
+
+                  private fun collectWritableThumbDataFiles(): List<File> {
+                      val out = ArrayList<File>()
+                      try {
+                          val ext = Environment.getExternalStorageDirectory()
+                          val thumbDirs = listOf(
+                              File(ext, "DCIM/.thumbnails"),
+                              File(ext, "Pictures/.thumbnails"),
+                              File(ext, "Movies/.thumbnails"),
+                              File(ext, ".thumbnails")
+                          )
+                          for (dir in thumbDirs) {
+                              if (!isDirectoryActuallyWritable(dir)) continue
+                              val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
+                              for (f in children) {
+                                  if (f.isFile && f.name.lowercase(Locale.ROOT).startsWith(".thumbdata")) {
+                                      val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                                      if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
+                                      out.add(f)
+                                  }
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return out
+                  }
+
+                  private fun collectWritableAppCacheRoots(): List<File> {
                       val cacheRoots = ArrayList<File>()
-                      try { cacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
-                      try { externalCacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
+                      try { cacheDir?.let { if (isDirectoryActuallyWritable(it)) cacheRoots.add(it) } } catch (_: Throwable) {}
+                      try { externalCacheDir?.let { if (isDirectoryActuallyWritable(it)) cacheRoots.add(it) } } catch (_: Throwable) {}
+                      cacheRoots.addAll(collectOwnWebViewCacheDirs())
                       try {
                           val ext = Environment.getExternalStorageDirectory()
                           val androidData = File(ext, "Android/data")
@@ -1440,36 +1572,89 @@ jobs:
                               androidData.listFiles()?.forEach { pkgDir ->
                                   if (pkgDir.isDirectory) {
                                       val cDir = File(pkgDir, "cache")
-                                      if (cDir.exists() && cDir.isDirectory && cDir.canRead()) {
+                                      if (isDirectoryActuallyWritable(cDir)) {
                                           cacheRoots.add(cDir)
                                       }
                                   }
                               }
                           }
                       } catch (_: Throwable) {}
+                      return cacheRoots
+                  }
 
+                  private fun collectWritablePackageCacheRoots(): List<File> {
+                      val pkgCacheRoots = ArrayList<File>()
+                      try { codeCacheDir?.let { if (isDirectoryActuallyWritable(it)) pkgCacheRoots.add(it) } } catch (_: Throwable) {}
+                      try {
+                          val ext = Environment.getExternalStorageDirectory()
+                          val androidData = File(ext, "Android/data")
+                          if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
+                              androidData.listFiles()?.forEach { pkgDir ->
+                                  if (pkgDir.isDirectory) {
+                                      val ccDir = File(pkgDir, "code_cache")
+                                      if (isDirectoryActuallyWritable(ccDir)) {
+                                          pkgCacheRoots.add(ccDir)
+                                      }
+                                  }
+                              }
+                          }
+                      } catch (_: Throwable) {}
+                      return pkgCacheRoots
+                  }
+
+                  private fun collectSafeAppCacheFiles(): Pair<Long, Int> {
+                      var totalBytes = 0L
+                      var totalCount = 0
+                      val cacheRoots = collectWritableAppCacheRoots()
                       val visited = HashSet<String>()
                       for (root in cacheRoots) {
                           val stack = ArrayDeque<Pair<File, Int>>()
                           stack.addLast(Pair(root, 0))
                           while (stack.isNotEmpty()) {
                               val (dir, depth) = stack.removeLast()
+                              if (!dir.canWrite()) continue
                               val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
                               for (f in children) {
                                   val abs = f.absolutePath
                                   if (!visited.add(abs)) continue
                                   if (isProtectedSystemPathNative(abs)) continue
                                   if (f.isDirectory) {
-                                      if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                      if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
                                       if (isUserPhysicalFileProtectedNative(abs)) continue
-                                      val len = try { f.length() } catch (_: Throwable) { 0L }
+                                      val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                                      if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
+                                      val len = realDiskBytes(f)
                                       if (len > 0L) {
                                           totalBytes += len
                                           totalCount++
                                       }
                                   }
                               }
+                          }
+                      }
+                      for (tf in collectWritableThumbDataFiles()) {
+                          val abs = tf.absolutePath
+                          if (!visited.add(abs)) continue
+                          val len = realDiskBytes(tf)
+                          if (len > 0L) {
+                              totalBytes += len
+                              totalCount++
+                          }
+                      }
+                      return Pair(totalBytes, totalCount)
+                  }
+
+                  private fun collectSafeCookieFiles(): Pair<Long, Int> {
+                      var totalBytes = 0L
+                      var totalCount = 0
+                      for (f in collectOwnCookieFiles()) {
+                          val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                          if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
+                          val len = realDiskBytes(f)
+                          if (len > 0L) {
+                              totalBytes += len
+                              totalCount++
                           }
                       }
                       return Pair(totalBytes, totalCount)
@@ -1479,39 +1664,26 @@ jobs:
                   private fun collectSafePackageCacheFiles(): Pair<Long, Int> {
                       var totalBytes = 0L
                       var totalCount = 0
-                      val pkgCacheRoots = ArrayList<File>()
-                      try { codeCacheDir?.let { pkgCacheRoots.add(it) } } catch (_: Throwable) {}
-                      try {
-                          val ext = Environment.getExternalStorageDirectory()
-                          val androidData = File(ext, "Android/data")
-                          if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
-                              androidData.listFiles()?.forEach { pkgDir ->
-                                  if (pkgDir.isDirectory) {
-                                      val ccDir = File(pkgDir, "code_cache")
-                                      if (ccDir.exists() && ccDir.isDirectory && ccDir.canRead()) {
-                                          pkgCacheRoots.add(ccDir)
-                                      }
-                                  }
-                              }
-                          }
-                      } catch (_: Throwable) {}
-
+                      val pkgCacheRoots = collectWritablePackageCacheRoots()
                       val visited = HashSet<String>()
                       for (root in pkgCacheRoots) {
                           val stack = ArrayDeque<Pair<File, Int>>()
                           stack.addLast(Pair(root, 0))
                           while (stack.isNotEmpty()) {
                               val (dir, depth) = stack.removeLast()
+                              if (!dir.canWrite()) continue
                               val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
                               for (f in children) {
                                   val abs = f.absolutePath
                                   if (!visited.add(abs)) continue
                                   if (isProtectedSystemPathNative(abs)) continue
                                   if (f.isDirectory) {
-                                      if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                      if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
                                       if (isUserPhysicalFileProtectedNative(abs)) continue
-                                      val len = try { f.length() } catch (_: Throwable) { 0L }
+                                      val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                                      if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
+                                      val len = realDiskBytes(f)
                                       if (len > 0L) {
                                           totalBytes += len
                                           totalCount++
@@ -1525,12 +1697,12 @@ jobs:
 
                   @Suppress("DEPRECATION")
                   private fun analyzeSystemMemoryAndJunkInternal(): Map<String, Any> {
+                      dirWritableCache.clear()
                       var totalRam = 0L
                       var availRam = 0L
                       var usedRam = 0L
                       var reclaimableRam = 0L
                       var bgCount = 0
-                      val bgPackages = ArrayList<String>()
 
                       try {
                           val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
@@ -1548,25 +1720,28 @@ jobs:
                                       if (proc.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
                                           proc.pkgList?.forEach { pkg ->
                                               if (pkg != packageName && seenPkgs.add(pkg)) {
-                                                  bgPackages.add(pkg)
+                                                  bgCount++
                                               }
                                           }
                                       }
                                   }
                               }
-                              bgCount = bgPackages.size
 
-                              // Оцениваем безопасно освобождаемый кэш ОЗУ (фоновые приложения + кэшированные страницы)
-                              val cachedFraction = if (mi.lowMemory) 0.34 else 0.24
-                              val estimatedCached = (usedRam * cachedFraction).toLong()
-                              val minEstimate = if (totalRam > 0L) (totalRam * 0.08).toLong() else 0L
-                              reclaimableRam = estimatedCached.coerceIn(minEstimate, (usedRam * 0.48).toLong())
+                              // Измеряем ТОЛЬКО реально освобождаемую оперативную память процесса (без фиктивных процентов ОЗУ ОС)
+                              val currentProcessMem = measureAppProcessMemoryBytes()
+                              if (ramBaselineProcessMem <= 0L) {
+                                  ramBaselineProcessMem = currentProcessMem
+                              }
+                              val excessProcessMem = (currentProcessMem - ramBaselineProcessMem).coerceAtLeast(0L)
+                              val noiseFloorBytes = 6L * 1024L * 1024L
+                              val pdfBufferBytes = if (cachedPdfRenderer != null) 4L * 1024L * 1024L else 0L
+                              reclaimableRam = (if (excessProcessMem >= noiseFloorBytes) excessProcessMem else 0L) + pdfBufferBytes
                           }
                       } catch (_: Throwable) {}
 
                       val (appCacheBytes, appCacheCount) = collectSafeAppCacheFiles()
                       val (packageCacheBytes, packageCacheCount) = collectSafePackageCacheFiles()
-
+                      val (cookieCacheBytes, cookieCacheCount) = collectSafeCookieFiles()
                       val installedPackages = getKnownVisiblePackages()
 
                       return mapOf(
@@ -1579,6 +1754,10 @@ jobs:
                           "appCacheCount" to appCacheCount,
                           "packageCacheBytes" to packageCacheBytes,
                           "packageCacheCount" to packageCacheCount,
+                          "cookieCacheBytes" to cookieCacheBytes,
+                          "cookieCacheCount" to cookieCacheCount,
+                          "nativeThumbDataHandled" to true,
+                          "lockedCount" to nativeLockedSafeFileKeys.size,
                           "installedPackages" to installedPackages
                       )
                   }
@@ -1605,14 +1784,42 @@ jobs:
                       return result.toList()
                   }
 
+                  private fun deleteEmptySubdirsBottomUp(root: File, maxDepth: Int = 4) {
+                      val subdirs = ArrayList<Pair<File, Int>>()
+                      val stack = ArrayDeque<Pair<File, Int>>()
+                      stack.addLast(Pair(root, 0))
+                      while (stack.isNotEmpty()) {
+                          val (dir, depth) = stack.removeLast()
+                          if (depth > 0) subdirs.add(Pair(dir, depth))
+                          if (depth >= maxDepth) continue
+                          val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
+                          for (c in children) {
+                              if (c.isDirectory && !isProtectedSystemPathNative(c.absolutePath)) {
+                                  stack.addLast(Pair(c, depth + 1))
+                              }
+                          }
+                      }
+                      subdirs.sortByDescending { it.second }
+                      for ((dir, _) in subdirs) {
+                          try {
+                              val rem = dir.listFiles()
+                              if (rem != null && rem.isEmpty()) {
+                                  dir.delete()
+                              }
+                          } catch (_: Throwable) {}
+                      }
+                  }
+
                   @Suppress("DEPRECATION")
                   private fun cleanSystemMemoryAndCacheInternal(
                       cleanRam: Boolean,
                       cleanAppCache: Boolean,
-                      cleanPackageCache: Boolean
+                      cleanPackageCache: Boolean,
+                      cleanCookies: Boolean = cleanAppCache
                   ): Map<String, Any> {
                       var freedCacheBytes = 0L
                       var deletedCacheFiles = 0
+                      var lockedFailedFiles = 0
                       var freedRamBytes = 0L
                       var killedProcesses = 0
                       var totalRam = 0L
@@ -1634,42 +1841,13 @@ jobs:
 
                       val cacheRoots = ArrayList<File>()
                       if (cleanAppCache) {
-                          try { cacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
-                          try { externalCacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
-                          try {
-                              val ext = Environment.getExternalStorageDirectory()
-                              val androidData = File(ext, "Android/data")
-                              if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
-                                  androidData.listFiles()?.forEach { pkgDir ->
-                                      if (pkgDir.isDirectory) {
-                                          val cDir = File(pkgDir, "cache")
-                                          if (cDir.exists() && cDir.isDirectory && cDir.canWrite()) {
-                                              cacheRoots.add(cDir)
-                                          }
-                                      }
-                                  }
-                              }
-                          } catch (_: Throwable) {}
+                          cacheRoots.addAll(collectWritableAppCacheRoots())
                       }
-
                       if (cleanPackageCache) {
-                          try { codeCacheDir?.let { cacheRoots.add(it) } } catch (_: Throwable) {}
-                          try {
-                              val ext = Environment.getExternalStorageDirectory()
-                              val androidData = File(ext, "Android/data")
-                              if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
-                                  androidData.listFiles()?.forEach { pkgDir ->
-                                      if (pkgDir.isDirectory) {
-                                          val ccDir = File(pkgDir, "code_cache")
-                                          if (ccDir.exists() && ccDir.isDirectory && ccDir.canWrite()) {
-                                              cacheRoots.add(ccDir)
-                                          }
-                                      }
-                                  }
-                              }
-                          } catch (_: Throwable) {}
+                          cacheRoots.addAll(collectWritablePackageCacheRoots())
                       }
 
+                      val visited = HashSet<String>()
                       for (root in cacheRoots) {
                           val stack = ArrayDeque<Pair<File, Int>>()
                           stack.addLast(Pair(root, 0))
@@ -1678,54 +1856,154 @@ jobs:
                               val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
                               for (f in children) {
                                   val abs = f.absolutePath
+                                  if (!visited.add(abs)) continue
                                   if (isProtectedSystemPathNative(abs)) continue
                                   if (f.isDirectory) {
-                                      if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                      if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
                                       if (isUserPhysicalFileProtectedNative(abs)) continue
-                                      val len = try { f.length() } catch (_: Throwable) { 0L }
-                                      try {
-                                          if (f.delete()) {
-                                              freedCacheBytes += len
-                                              deletedCacheFiles++
-                                          }
-                                      } catch (_: Throwable) {}
+                                      val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                                      val lockKey = safeFileLockKey(f, apparent)
+                                      val len = realDiskBytes(f)
+                                      val deleted = try {
+                                          f.delete() && !f.exists()
+                                      } catch (_: Throwable) {
+                                          false
+                                      }
+                                      if (deleted) {
+                                          nativeLockedSafeFileKeys.remove(lockKey)
+                                          freedCacheBytes += len
+                                          deletedCacheFiles++
+                                      } else if (f.exists()) {
+                                          nativeLockedSafeFileKeys.add(lockKey)
+                                          lockedFailedFiles++
+                                      }
                                   }
+                              }
+                          }
+                          deleteEmptySubdirsBottomUp(root, maxDepth = 4)
+                      }
+
+                      if (cleanAppCache) {
+                          for (tf in collectWritableThumbDataFiles()) {
+                              val abs = tf.absolutePath
+                              if (!visited.add(abs)) continue
+                              val apparent = try { tf.length() } catch (_: Throwable) { 0L }
+                              val lockKey = safeFileLockKey(tf, apparent)
+                              val len = realDiskBytes(tf)
+                              val deleted = try {
+                                  tf.delete() && !tf.exists()
+                              } catch (_: Throwable) {
+                                  false
+                              }
+                              if (deleted) {
+                                  nativeLockedSafeFileKeys.remove(lockKey)
+                                  freedCacheBytes += len
+                                  deletedCacheFiles++
+                              } else if (tf.exists()) {
+                                  nativeLockedSafeFileKeys.add(lockKey)
+                                  lockedFailedFiles++
                               }
                           }
                       }
 
-                      if (cleanRam && am != null) {
+                      if (cleanCookies) {
+                          for (cf in collectOwnCookieFiles()) {
+                              val apparent = try { cf.length() } catch (_: Throwable) { 0L }
+                              val lockKey = safeFileLockKey(cf, apparent)
+                              val len = realDiskBytes(cf)
+                              val deleted = try {
+                                  cf.delete() && !cf.exists()
+                              } catch (_: Throwable) {
+                                  false
+                              }
+                              if (deleted) {
+                                  nativeLockedSafeFileKeys.remove(lockKey)
+                                  freedCacheBytes += len
+                                  deletedCacheFiles++
+                              } else if (cf.exists()) {
+                                  nativeLockedSafeFileKeys.add(lockKey)
+                                  lockedFailedFiles++
+                              }
+                          }
                           try {
-                              try { System.runFinalization() } catch (_: Throwable) {}
-                              try { Runtime.getRuntime().gc() } catch (_: Throwable) {}
-                              try { Thread.sleep(160) } catch (_: Throwable) {}
-                              val afterMi = ActivityManager.MemoryInfo()
-                              am.getMemoryInfo(afterMi)
-                              availAfter = afterMi.availMem.coerceAtLeast(0L)
-                              val delta = (availAfter - availBefore).coerceAtLeast(0L)
-                              val usedApprox = (totalRam - availBefore).coerceAtLeast(0L)
-                              killedProcesses = try {
-                                  (am.runningAppProcesses?.size ?: 1).coerceAtLeast(1)
-                              } catch (_: Throwable) { 1 }
-                              freedRamBytes = if (delta > 0L) {
-                                  delta
-                              } else if (usedApprox > 0L) {
-                                  (usedApprox * 0.14).toLong().coerceAtMost((totalRam * 0.18).toLong().coerceAtLeast(0L))
-                              } else {
-                                  0L
+                              mainHandler.post {
+                                  try {
+                                      val cm = CookieManager.getInstance()
+                                      cm.removeAllCookies(null)
+                                      cm.flush()
+                                  } catch (_: Throwable) {}
+                                  try {
+                                      WebStorage.getInstance().deleteAllData()
+                                  } catch (_: Throwable) {}
                               }
                           } catch (_: Throwable) {}
                       }
+
+                      if (cleanRam && am != null) {
+                          try {
+                              val procBefore = measureAppProcessMemoryBytes()
+                              try {
+                                  pdfExecutor.submit { closeCachedPdfOnExecutor() }.get(500, TimeUnit.MILLISECONDS)
+                              } catch (_: Throwable) {}
+                              try {
+                                  val running = am.runningAppProcesses
+                                  val killedSet = HashSet<String>()
+                                  if (running != null) {
+                                      for (proc in running) {
+                                          if (proc.importance > ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE) {
+                                              proc.pkgList?.forEach { pkg ->
+                                                  if (pkg != packageName &&
+                                                      pkg != "android" &&
+                                                      !pkg.startsWith("com.android.") &&
+                                                      !pkg.startsWith("com.google.android.") &&
+                                                      killedSet.add(pkg)) {
+                                                      try {
+                                                          am.killBackgroundProcesses(pkg)
+                                                          killedProcesses++
+                                                      } catch (_: Throwable) {}
+                                                  }
+                                              }
+                                          }
+                                      }
+                                  }
+                              } catch (_: Throwable) {}
+                              try { System.runFinalization() } catch (_: Throwable) {}
+                              try { Runtime.getRuntime().gc() } catch (_: Throwable) {}
+                              try { Thread.sleep(160) } catch (_: Throwable) {}
+                              val procAfter = measureAppProcessMemoryBytes()
+                              val procDelta = (procBefore - procAfter).coerceAtLeast(0L)
+                              val afterMi = ActivityManager.MemoryInfo()
+                              am.getMemoryInfo(afterMi)
+                              availAfter = afterMi.availMem.coerceAtLeast(0L)
+                              val sysDelta = (availAfter - availBefore).coerceAtLeast(0L)
+                              // Фиксируем фактическую базу процесса после реальной сборки мусора,
+                              // чтобы повторный свайп не возвращал фиктивные мегабайты
+                              ramBaselineProcessMem = procAfter
+                              lastRamCleanElapsedMs = SystemClock.elapsedRealtime()
+                              freedRamBytes = maxOf(procDelta, sysDelta.coerceAtMost(procBefore))
+                          } catch (_: Throwable) {}
+                      }
+
+                      val (remAppBytes, remAppCount) = collectSafeAppCacheFiles()
+                      val (remPkgBytes, remPkgCount) = collectSafePackageCacheFiles()
+                      val (remCookieBytes, remCookieCount) = collectSafeCookieFiles()
 
                       return mapOf(
                           "ok" to true,
                           "freedRamBytes" to freedRamBytes,
                           "freedCacheBytes" to freedCacheBytes,
                           "deletedCacheFiles" to deletedCacheFiles,
+                          "lockedFailedFiles" to lockedFailedFiles,
                           "killedProcesses" to killedProcesses,
                           "availRamBytes" to if (availAfter > 0L) availAfter else availBefore,
-                          "totalRamBytes" to totalRam
+                          "totalRamBytes" to totalRam,
+                          "remainingAppCacheBytes" to remAppBytes,
+                          "remainingAppCacheCount" to remAppCount,
+                          "remainingPackageCacheBytes" to remPkgBytes,
+                          "remainingPackageCacheCount" to remPkgCount,
+                          "remainingCookieCacheBytes" to remCookieBytes,
+                          "remainingCookieCacheCount" to remCookieCount
                       )
                   }
 
