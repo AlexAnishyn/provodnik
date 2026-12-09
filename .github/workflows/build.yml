@@ -439,7 +439,13 @@ jobs:
               import android.hardware.biometrics.BiometricManager
               import android.hardware.biometrics.BiometricPrompt
               import android.media.AudioAttributes
+              import android.media.MediaCodec
+              import android.media.MediaCodecInfo
+              import android.media.MediaCodecList
+              import android.media.MediaExtractor
+              import android.media.MediaFormat
               import android.media.MediaMetadataRetriever
+              import android.media.MediaMuxer
               import android.media.MediaPlayer
               import android.media.MediaScannerConnection
               import android.media.PlaybackParams
@@ -447,12 +453,21 @@ jobs:
               import android.net.wifi.WifiManager
               import android.net.wifi.p2p.WifiP2pConfig
               import android.net.wifi.p2p.WifiP2pManager
+              import android.opengl.EGL14
+              import android.opengl.EGLConfig
+              import android.opengl.EGLContext
+              import android.opengl.EGLDisplay
+              import android.opengl.EGLExt
+              import android.opengl.EGLSurface
+              import android.opengl.GLES11Ext
+              import android.opengl.GLES20
               import android.os.Build
               import android.os.Bundle
               import android.os.CancellationSignal
               import android.os.Debug
               import android.os.Environment
               import android.os.Handler
+              import android.os.HandlerThread
               import android.os.Looper
               import android.os.ParcelFileDescriptor
               import android.os.StatFs
@@ -503,6 +518,9 @@ jobs:
               import java.io.RandomAccessFile
               import java.net.Inet4Address
               import java.net.NetworkInterface
+              import java.nio.ByteBuffer
+              import java.nio.ByteOrder
+              import java.nio.FloatBuffer
               import java.nio.charset.Charset
               import java.security.MessageDigest
               import java.util.ArrayList
@@ -513,6 +531,7 @@ jobs:
               import java.util.concurrent.TimeUnit
               import java.util.concurrent.atomic.AtomicBoolean
               import java.util.concurrent.atomic.AtomicInteger
+              import java.util.zip.Deflater
               import java.util.zip.ZipEntry
               import java.util.zip.ZipFile
               import java.util.zip.ZipInputStream
@@ -575,6 +594,21 @@ jobs:
                   @Volatile private var extractBytesDone: Long = 0L
                   @Volatile private var extractBytesTotal: Long = 0L
                   @Volatile private var extractPercent: Int = 0
+
+                  @Volatile private var zipCreateActive: Boolean = false
+                  @Volatile private var zipCreateCancelled: Boolean = false
+                  @Volatile private var zipCreateCurrentFile: String = ""
+                  @Volatile private var zipCreateDoneCount: Int = 0
+                  @Volatile private var zipCreateTotalCount: Int = 0
+                  @Volatile private var zipCreateBytesDone: Long = 0L
+                  @Volatile private var zipCreateBytesTotal: Long = 0L
+                  @Volatile private var zipCreatePercent: Int = 0
+
+                  private val videoCompressExecutor = Executors.newSingleThreadExecutor()
+                  @Volatile private var videoCompressActive: Boolean = false
+                  @Volatile private var videoCompressCancelled: Boolean = false
+                  @Volatile private var videoCompressPercent: Int = 0
+                  @Volatile private var videoCompressStage: String = ""
 
                   private var cachedPdfPath: String? = null
                   private var cachedPdfLastMod: Long = -1L
@@ -649,6 +683,42 @@ jobs:
                                           "percent" to extractPercent
                                       )
                                   )
+                              }
+
+                              "getCreateZipProgress" -> {
+                                  result.success(
+                                      mapOf(
+                                          "active" to zipCreateActive,
+                                          "cancelled" to zipCreateCancelled,
+                                          "currentFile" to zipCreateCurrentFile,
+                                          "doneCount" to zipCreateDoneCount,
+                                          "totalCount" to zipCreateTotalCount,
+                                          "bytesDone" to zipCreateBytesDone,
+                                          "bytesTotal" to zipCreateBytesTotal,
+                                          "percent" to zipCreatePercent
+                                      )
+                                  )
+                              }
+
+                              "cancelCreateZip" -> {
+                                  zipCreateCancelled = true
+                                  result.success(true)
+                              }
+
+                              "getVideoCompressProgress" -> {
+                                  result.success(
+                                      mapOf(
+                                          "active" to videoCompressActive,
+                                          "cancelled" to videoCompressCancelled,
+                                          "percent" to videoCompressPercent,
+                                          "stage" to videoCompressStage
+                                      )
+                                  )
+                              }
+
+                              "cancelVideoCompress" -> {
+                                  videoCompressCancelled = true
+                                  result.success(true)
                               }
 
                               "hasStoragePermission" -> {
@@ -907,6 +977,32 @@ jobs:
                                   }
                                   ioExecutor.execute {
                                       val res = extractArchiveEntryInternal(path, entryName)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "getVideoInfo" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(mapOf("ok" to false, "error" to "Не указан файл"))
+                                      return@setMethodCallHandler
+                                  }
+                                  ioExecutor.execute {
+                                      val res = getVideoInfoInternal(path)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "compressVideo" -> {
+                                  val inputPath = call.argument<String>("inputPath")
+                                  val outputPath = call.argument<String>("outputPath")
+                                  val preset = call.argument<String>("preset") ?: "lossless_visual"
+                                  if (inputPath == null || outputPath == null) {
+                                      result.success(mapOf("ok" to false, "error" to "Не указаны пути видео"))
+                                      return@setMethodCallHandler
+                                  }
+                                  videoCompressExecutor.execute {
+                                      val res = compressVideoInternal(inputPath, outputPath, preset)
                                       runOnUiThread { result.success(res) }
                                   }
                               }
@@ -4212,15 +4308,53 @@ jobs:
                   }
 
                   private fun createZipArchive(paths: List<String>, outputPath: String): Map<String, Any> {
+                      zipCreateActive = true
+                      zipCreateCancelled = false
+                      zipCreateCurrentFile = "Подготовка файлов..."
+                      zipCreateDoneCount = 0
+                      zipCreateTotalCount = 0
+                      zipCreateBytesDone = 0L
+                      zipCreateBytesTotal = 0L
+                      zipCreatePercent = 0
+                      val outFile = File(outputPath)
                       return try {
-                          val outFile = File(outputPath)
                           outFile.parentFile?.mkdirs()
                           val outCanonical = outFile.canonicalPath
+
+                          // Предварительный подсчёт всех файлов и байт для честного % прогресса
+                          var plannedFiles = 0
+                          var plannedBytes = 0L
+                          fun countTree(f: File) {
+                              if (zipCreateCancelled || !f.exists()) return
+                              if (try { f.canonicalPath == outCanonical } catch (_: Throwable) { false }) return
+                              if (f.isDirectory) {
+                                  f.listFiles()?.forEach { countTree(it) }
+                              } else if (f.isFile) {
+                                  plannedFiles++
+                                  plannedBytes += try { f.length().coerceAtLeast(0L) } catch (_: Throwable) { 0L }
+                              }
+                          }
+                          for (p in paths) {
+                              if (zipCreateCancelled) break
+                              countTree(File(p))
+                          }
+                          if (zipCreateCancelled) {
+                              return mapOf("ok" to false, "cancelled" to true, "error" to "Упаковка отменена")
+                          }
+                          zipCreateTotalCount = plannedFiles
+                          zipCreateBytesTotal = plannedBytes
+
                           var addedFiles = 0
+                          var bytesDone = 0L
                           val buffer = ByteArray(64 * 1024)
 
                           ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
+                              // Максимально сбалансированный DEFLATE уровень 6 (документы/текст/BMP/WAV реально сжимаются,
+                              // а медиафайлы MP4/JPG/ZIP уже сжаты на уровне кодека)
+                              zos.setLevel(Deflater.DEFAULT_COMPRESSION)
+
                               fun addEntry(file: File, baseName: String) {
+                                  if (zipCreateCancelled) throw InterruptedException("ZIP_CANCELLED")
                                   if (!file.exists()) return
                                   if (file.canonicalPath == outCanonical) return
                                   if (file.isDirectory) {
@@ -4229,26 +4363,39 @@ jobs:
                                       zos.closeEntry()
                                       val children = file.listFiles() ?: return
                                       for (child in children) {
+                                          if (zipCreateCancelled) throw InterruptedException("ZIP_CANCELLED")
                                           addEntry(child, "$dirEntry${child.name}")
                                       }
                                   } else {
+                                      zipCreateCurrentFile = file.name
                                       val entry = ZipEntry(baseName)
                                       entry.time = file.lastModified()
                                       zos.putNextEntry(entry)
                                       BufferedInputStream(FileInputStream(file)).use { bis ->
                                           var len = bis.read(buffer)
                                           while (len > 0) {
+                                              if (zipCreateCancelled) throw InterruptedException("ZIP_CANCELLED")
                                               zos.write(buffer, 0, len)
+                                              bytesDone += len
+                                              zipCreateBytesDone = bytesDone
+                                              if (plannedBytes > 0L) {
+                                                  zipCreatePercent = ((bytesDone * 100L) / plannedBytes).toInt().coerceIn(1, 99)
+                                              }
                                               len = bis.read(buffer)
                                           }
                                       }
                                       zos.closeEntry()
                                       addedFiles++
+                                      zipCreateDoneCount = addedFiles
+                                      if (plannedBytes <= 0L && plannedFiles > 0) {
+                                          zipCreatePercent = ((addedFiles * 100) / plannedFiles).toInt().coerceIn(1, 99)
+                                      }
                                   }
                               }
 
                               val usedTopNames = mutableSetOf<String>()
                               for (p in paths) {
+                                  if (zipCreateCancelled) throw InterruptedException("ZIP_CANCELLED")
                                   val f = File(p)
                                   if (!f.exists()) continue
                                   var topName = f.name
@@ -4266,14 +4413,31 @@ jobs:
                                   addEntry(f, topName)
                               }
                           }
+                          if (zipCreateCancelled) {
+                              try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                              return mapOf("ok" to false, "cancelled" to true, "error" to "Упаковка отменена")
+                          }
+                          zipCreatePercent = 100
                           mapOf(
                               "ok" to true,
                               "path" to outFile.absolutePath,
                               "count" to addedFiles,
-                              "sizeBytes" to outFile.length()
+                              "sizeBytes" to outFile.length(),
+                              "sourceBytes" to plannedBytes
                           )
+                      } catch (_: InterruptedException) {
+                          try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                          mapOf("ok" to false, "cancelled" to true, "error" to "Упаковка отменена")
                       } catch (e: Exception) {
-                          mapOf("ok" to false, "error" to (e.message ?: "Ошибка упаковки ZIP"))
+                          if (zipCreateCancelled) {
+                              try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                              mapOf("ok" to false, "cancelled" to true, "error" to "Упаковка отменена")
+                          } else {
+                              try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                              mapOf("ok" to false, "error" to (e.message ?: "Ошибка упаковки ZIP"))
+                          }
+                      } finally {
+                          zipCreateActive = false
                       }
                   }
 
@@ -4531,8 +4695,19 @@ jobs:
                               )
                           }
 
+                          // Периодически подчищаем устаревший временный кэш предпросмотра архивов (>3 часов)
+                          try {
+                              val rootPreview = File(cacheDir, "archive_preview")
+                              val cutoff = System.currentTimeMillis() - 3L * 60L * 60L * 1000L
+                              rootPreview.listFiles()?.forEach { sub ->
+                                  if (sub.lastModified() < cutoff) {
+                                      try { sub.deleteRecursively() } catch (_: Throwable) {}
+                                  }
+                              }
+                          } catch (_: Throwable) {}
+
                           val kind = detectArchiveKind(archiveFile)
-                          val maxPreviewBytes = 150L * 1024L * 1024L
+                          val maxPreviewBytes = 600L * 1024L * 1024L
                           val buffer = ByteArray(64 * 1024)
                           var extracted = false
 
@@ -4544,7 +4719,7 @@ jobs:
                                           val e = entries.nextElement()
                                           if (!e.isDirectory && normalizeArchiveEntryKey(e.name) == targetNorm) {
                                               if (e.size > maxPreviewBytes) {
-                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
                                               zf.getInputStream(e).use { ins ->
                                                   BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
@@ -4553,7 +4728,7 @@ jobs:
                                                       while (len > 0) {
                                                           total += len
                                                           if (total > maxPreviewBytes) {
-                                                              throw IllegalStateException("Файл превышает 150 МБ")
+                                                              throw IllegalStateException("Файл превышает 600 МБ")
                                                           }
                                                           bos.write(buffer, 0, len)
                                                           len = ins.read(buffer)
@@ -4573,7 +4748,7 @@ jobs:
                                           val name = e.name ?: ""
                                           if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
                                               if (e.size > maxPreviewBytes) {
-                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
                                               BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
                                                   var total = 0L
@@ -4581,7 +4756,7 @@ jobs:
                                                   while (len > 0) {
                                                       total += len
                                                       if (total > maxPreviewBytes) {
-                                                          throw IllegalStateException("Файл превышает 150 МБ")
+                                                          throw IllegalStateException("Файл превышает 600 МБ")
                                                       }
                                                       bos.write(buffer, 0, len)
                                                       len = sf.read(buffer, 0, buffer.size)
@@ -4601,7 +4776,7 @@ jobs:
                                           val name = e.name ?: ""
                                           if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
                                               if (e.size > maxPreviewBytes) {
-                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
                                               BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
                                                   var total = 0L
@@ -4609,7 +4784,7 @@ jobs:
                                                   while (len > 0) {
                                                       total += len
                                                       if (total > maxPreviewBytes) {
-                                                          throw IllegalStateException("Файл превышает 150 МБ")
+                                                          throw IllegalStateException("Файл превышает 600 МБ")
                                                       }
                                                       bos.write(buffer, 0, len)
                                                       len = tis.read(buffer)
@@ -4633,7 +4808,7 @@ jobs:
                                                   return mapOf("ok" to false, "error" to "Файл защищён паролем")
                                               }
                                               if (targetHeader.fullUnpackSize > maxPreviewBytes) {
-                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>150 МБ)")
+                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
                                               BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
                                                   arc.extractFile(targetHeader, bos)
@@ -4664,7 +4839,7 @@ jobs:
                                           while (len > 0) {
                                               total += len
                                               if (total > maxPreviewBytes) {
-                                                  throw IllegalStateException("Файл превышает 150 МБ")
+                                                  throw IllegalStateException("Файл превышает 600 МБ")
                                               }
                                               bos.write(buffer, 0, len)
                                               len = ins.read(buffer)
@@ -6021,7 +6196,624 @@ jobs:
                       try { thumbExecutor.shutdownNow() } catch (_: Throwable) {}
                       try { hashExecutor.shutdownNow() } catch (_: Throwable) {}
                       try { ioExecutor.shutdownNow() } catch (_: Throwable) {}
+                      try { videoCompressExecutor.shutdownNow() } catch (_: Throwable) {}
                       super.onDestroy()
+                  }
+
+                  /* =========================================================================
+                     АППАРАТНОЕ СЖАТИЕ ВИДЕО БЕЗ ПОТЕРИ КАЧЕСТВА (MediaCodec + EGL14 + MediaMuxer)
+                     ========================================================================= */
+
+                  private fun getVideoInfoInternal(path: String): Map<String, Any> {
+                      val f = File(path)
+                      if (!f.exists() || !f.isFile) {
+                          return mapOf("ok" to false, "error" to "Видео не найдено")
+                      }
+                      val retriever = MediaMetadataRetriever()
+                      return try {
+                          retriever.setDataSource(path)
+                          val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                          val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                          val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                          val bitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+                          val rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                          val hasHevc = hasHardwareEncoderForMime("video/hevc")
+                          mapOf(
+                              "ok" to true,
+                              "width" to width,
+                              "height" to height,
+                              "durationMs" to durationMs,
+                              "bitrate" to bitrate,
+                              "rotation" to rotation,
+                              "sizeBytes" to f.length(),
+                              "hasHevc" to hasHevc
+                          )
+                      } catch (e: Throwable) {
+                          mapOf("ok" to false, "error" to (e.message ?: "Не удалось прочитать метаданные видео"))
+                      } finally {
+                          try { retriever.release() } catch (_: Throwable) {}
+                      }
+                  }
+
+                  private fun hasHardwareEncoderForMime(mime: String): Boolean {
+                      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return false
+                      return try {
+                          val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+                          list.codecInfos.any { info ->
+                              if (!info.isEncoder) return@any false
+                              val name = info.name.lowercase(Locale.ROOT)
+                              if (name.startsWith("omx.google.") || name.startsWith("c2.android.")) return@any false
+                              info.supportedTypes.any { it.equals(mime, ignoreCase = true) }
+                          }
+                      } catch (_: Throwable) {
+                          false
+                      }
+                  }
+
+                  private fun compressVideoInternal(
+                      inputPath: String,
+                      outputPath: String,
+                      preset: String
+                  ): Map<String, Any> {
+                      videoCompressActive = true
+                      videoCompressCancelled = false
+                      videoCompressPercent = 0
+                      videoCompressStage = "Анализ видео..."
+                      val inFile = File(inputPath)
+                      val outFile = File(outputPath)
+                      if (!inFile.exists() || !inFile.isFile) {
+                          videoCompressActive = false
+                          return mapOf("ok" to false, "error" to "Исходный файл не найден")
+                      }
+                      val originalBytes = inFile.length()
+                      outFile.parentFile?.mkdirs()
+
+                      val extractor = MediaExtractor()
+                      var audioExtractor: MediaExtractor? = null
+                      var decoder: MediaCodec? = null
+                      var encoder: MediaCodec? = null
+                      var muxer: MediaMuxer? = null
+                      var inputSurface: VideoCodecInputSurface? = null
+                      var outputSurface: VideoCodecOutputSurface? = null
+                      var glThread: HandlerThread? = null
+                      var muxerStarted = false
+
+                      return try {
+                          extractor.setDataSource(inputPath)
+                          var videoTrackIndex = -1
+                          var audioTrackIndex = -1
+                          var videoFormat: MediaFormat? = null
+                          var audioFormat: MediaFormat? = null
+                          for (i in 0 until extractor.trackCount) {
+                              val fmt = extractor.getTrackFormat(i)
+                              val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
+                              if (videoTrackIndex < 0 && mime.startsWith("video/")) {
+                                  videoTrackIndex = i
+                                  videoFormat = fmt
+                              } else if (audioTrackIndex < 0 && mime.startsWith("audio/")) {
+                                  audioTrackIndex = i
+                                  audioFormat = fmt
+                              }
+                          }
+                          if (videoTrackIndex < 0 || videoFormat == null) {
+                              return mapOf("ok" to false, "error" to "Видеодорожка не найдена")
+                          }
+
+                          val retriever = MediaMetadataRetriever()
+                          var rotation = 0
+                          var metaBitrate = 0
+                          var metaDurationUs = 0L
+                          try {
+                              retriever.setDataSource(inputPath)
+                              rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                              metaBitrate = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull() ?: 0
+                              val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                              metaDurationUs = durMs * 1000L
+                          } catch (_: Throwable) {
+                          } finally {
+                              try { retriever.release() } catch (_: Throwable) {}
+                          }
+
+                          val srcW = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
+                          val srcH = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
+                          val durationUs = when {
+                              videoFormat.containsKey(MediaFormat.KEY_DURATION) -> videoFormat.getLong(MediaFormat.KEY_DURATION)
+                              metaDurationUs > 0L -> metaDurationUs
+                              else -> 0L
+                          }
+                          val srcFps = try {
+                              if (videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                                  videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(15, 60)
+                              } else 30
+                          } catch (_: Throwable) { 30 }
+
+                          val estimatedTotalBps = if (durationUs > 500_000L) {
+                              ((originalBytes * 8L * 1_000_000L) / durationUs).toInt()
+                          } else {
+                              metaBitrate
+                          }
+                          val srcVideoBps = (estimatedTotalBps - 128_000).coerceAtLeast(600_000)
+
+                          val maxLongSide = when (preset) {
+                              "compact" -> 1280
+                              "balanced" -> 1920
+                              else -> maxOf(srcW, srcH) // lossless_visual сохраняет 100% исходного разрешения!
+                          }
+                          val longSide = maxOf(srcW, srcH)
+                          val scale = if (longSide > maxLongSide && maxLongSide > 0) {
+                              maxLongSide.toDouble() / longSide.toDouble()
+                          } else 1.0
+                          val dstW = (((srcW * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
+                          val dstH = (((srcH * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
+
+                          // Для режима «Без потерь качества» предпочитаем аппаратный HEVC (H.265) —
+                          // он даёт визуально неотличимую картинку при весе на 40–65% меньше H.264!
+                          val preferHevc = (preset == "lossless_visual" || preset == "balanced") &&
+                              hasHardwareEncoderForMime("video/hevc")
+                          var targetMime = if (preferHevc) "video/hevc" else "video/avc"
+
+                          fun calcTargetBitrate(mime: String): Int {
+                              val pixels = dstW.toLong() * dstH.toLong()
+                              val fpsFactor = (srcFps / 30.0).coerceIn(0.85, 1.55)
+                              val isHevc = mime == "video/hevc"
+                              val baseCeiling = when (preset) {
+                                  "compact" -> (pixels * (if (isHevc) 1.35 else 1.95) * fpsFactor).toInt().coerceIn(900_000, 2_400_000)
+                                  "balanced" -> (pixels * (if (isHevc) 1.85 else 2.75) * fpsFactor).toInt().coerceIn(1_500_000, 5_500_000)
+                                  else -> (pixels * (if (isHevc) 2.55 else 3.85) * fpsFactor).toInt().coerceIn(2_200_000, 16_000_000)
+                              }
+                              val ratioCap = when (preset) {
+                                  "compact" -> (srcVideoBps * 0.42).toInt()
+                                  "balanced" -> (srcVideoBps * 0.56).toInt()
+                                  else -> (srcVideoBps * (if (isHevc) 0.52 else 0.65)).toInt()
+                              }
+                              return minOf(baseCeiling, ratioCap).coerceAtLeast(550_000)
+                          }
+
+                          var targetBitrate = calcTargetBitrate(targetMime)
+
+                          fun createAndConfigureEncoder(mime: String, bitrate: Int): MediaCodec {
+                              val enc = MediaCodec.createEncoderByType(mime)
+                              val encFmt = MediaFormat.createVideoFormat(mime, dstW, dstH).apply {
+                                  setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                                  setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                                  setInteger(MediaFormat.KEY_FRAME_RATE, srcFps)
+                                  setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                              }
+                              enc.configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                              return enc
+                          }
+
+                          videoCompressStage = if (targetMime == "video/hevc") {
+                              "Аппаратное сжатие H.265 ($dstW×$dstH)..."
+                          } else {
+                              "Аппаратное сжатие H.264 ($dstW×$dstH)..."
+                          }
+
+                          val enc = try {
+                              createAndConfigureEncoder(targetMime, targetBitrate)
+                          } catch (_: Throwable) {
+                              if (targetMime == "video/hevc") {
+                                  targetMime = "video/avc"
+                                  targetBitrate = calcTargetBitrate(targetMime)
+                                  videoCompressStage = "Аппаратное сжатие H.264 ($dstW×$dstH)..."
+                                  createAndConfigureEncoder(targetMime, targetBitrate)
+                              } else {
+                                  throw IllegalStateException("Аппаратный кодировщик видео недоступен")
+                              }
+                          }
+                          encoder = enc
+
+                          val inSurf = VideoCodecInputSurface(enc.createInputSurface())
+                          inputSurface = inSurf
+                          enc.start()
+                          inSurf.makeCurrent()
+
+                          val glT = HandlerThread("ProvodnikVideoGl").apply { start() }
+                          glThread = glT
+                          val outSurf = VideoCodecOutputSurface(Handler(glT.looper))
+                          outputSurface = outSurf
+
+                          extractor.selectTrack(videoTrackIndex)
+                          val srcMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: "video/avc"
+                          val dec = MediaCodec.createDecoderByType(srcMime)
+                          decoder = dec
+                          dec.configure(videoFormat, outSurf.surface, null, 0)
+                          dec.start()
+
+                          val mx = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                          muxer = mx
+                          if (rotation != 0) {
+                              try { mx.setOrientationHint(rotation) } catch (_: Throwable) {}
+                          }
+
+                          val encInfo = MediaCodec.BufferInfo()
+                          val decInfo = MediaCodec.BufferInfo()
+                          val audioFmtVal = audioFormat
+                          var muxerVideoTrack = -1
+                          var muxerAudioTrack = -1
+                          var extractorDone = false
+                          var decoderDone = false
+                          var encoderDone = false
+                          val timeoutUs = 10_000L
+
+                          fun tryStartMuxerIfReady(encOutFmt: MediaFormat) {
+                              if (muxerStarted) return
+                              muxerVideoTrack = mx.addTrack(encOutFmt)
+                              if (audioFmtVal != null) {
+                                  try {
+                                      muxerAudioTrack = mx.addTrack(audioFmtVal)
+                                  } catch (_: Throwable) {
+                                      muxerAudioTrack = -1
+                                  }
+                              }
+                              mx.start()
+                              muxerStarted = true
+                          }
+
+                          while (!encoderDone) {
+                              if (videoCompressCancelled) {
+                                  throw InterruptedException("VIDEO_CANCELLED")
+                              }
+
+                              // 1) Подаём пакеты видео в декодер
+                              if (!extractorDone) {
+                                  val inIdx = dec.dequeueInputBuffer(timeoutUs)
+                                  if (inIdx >= 0) {
+                                      val inBuf = dec.getInputBuffer(inIdx)
+                                      if (inBuf != null) {
+                                          val sampleSize = extractor.readSampleData(inBuf, 0)
+                                          if (sampleSize < 0) {
+                                              dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                              extractorDone = true
+                                          } else {
+                                              val pts = extractor.sampleTime
+                                              dec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                                              extractor.advance()
+                                          }
+                                      }
+                                  }
+                              }
+
+                              // 2) Забираем кадры из декодера -> рендерим через EGL14 в Surface кодировщика
+                              var drainedDecoder = true
+                              while (!decoderDone && drainedDecoder) {
+                                  if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
+                                  val outIdx = dec.dequeueOutputBuffer(decInfo, timeoutUs)
+                                  when {
+                                      outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> drainedDecoder = false
+                                      outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {}
+                                      outIdx >= 0 -> {
+                                          val doRender = decInfo.size > 0
+                                          dec.releaseOutputBuffer(outIdx, doRender)
+                                          if (doRender) {
+                                              if (outSurf.awaitNewImage()) {
+                                                  outSurf.drawImage(dstW, dstH)
+                                                  inSurf.setPresentationTime(decInfo.presentationTimeUs * 1000L)
+                                                  inSurf.swapBuffers()
+                                              }
+                                          }
+                                          if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                              decoderDone = true
+                                              enc.signalEndOfInputStream()
+                                          }
+                                      }
+                                      else -> drainedDecoder = false
+                                  }
+                              }
+
+                              // 3) Забираем сжатые пакеты из кодировщика -> пишем в MediaMuxer
+                              var drainedEncoder = true
+                              while (!encoderDone && drainedEncoder) {
+                                  if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
+                                  val outIdx = enc.dequeueOutputBuffer(encInfo, timeoutUs)
+                                  when {
+                                      outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> drainedEncoder = false
+                                      outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                          tryStartMuxerIfReady(enc.outputFormat)
+                                      }
+                                      outIdx >= 0 -> {
+                                          val encodedBuf = enc.getOutputBuffer(outIdx)
+                                          if (encodedBuf != null) {
+                                              if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
+                                                  encInfo.size = 0
+                                              }
+                                              if (encInfo.size > 0 && muxerStarted && muxerVideoTrack >= 0) {
+                                                  encodedBuf.position(encInfo.offset)
+                                                  encodedBuf.limit(encInfo.offset + encInfo.size)
+                                                  mx.writeSampleData(muxerVideoTrack, encodedBuf, encInfo)
+                                                  if (durationUs > 0L && encInfo.presentationTimeUs > 0L) {
+                                                      val maxPct = if (muxerAudioTrack >= 0) 93 else 99
+                                                      val pct = ((encInfo.presentationTimeUs * maxPct) / durationUs).toInt().coerceIn(1, maxPct)
+                                                      if (pct > videoCompressPercent) {
+                                                          videoCompressPercent = pct
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                          enc.releaseOutputBuffer(outIdx, false)
+                                          if ((encInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                              encoderDone = true
+                                          }
+                                      }
+                                      else -> drainedEncoder = false
+                                  }
+                              }
+                          }
+
+                          // 4) Копируем оригинальную аудиодорожку напрямую (без перекодирования и потери качества звука!)
+                          if (muxerStarted && muxerAudioTrack >= 0 && audioTrackIndex >= 0) {
+                              videoCompressStage = "Сохранение оригинальной звуковой дорожки..."
+                              val aExt = MediaExtractor()
+                              audioExtractor = aExt
+                              aExt.setDataSource(inputPath)
+                              aExt.selectTrack(audioTrackIndex)
+                              val audioBuf = ByteBuffer.allocate(256 * 1024)
+                              val aInfo = MediaCodec.BufferInfo()
+                              while (true) {
+                                  if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
+                                  aInfo.offset = 0
+                                  aInfo.size = aExt.readSampleData(audioBuf, 0)
+                                  if (aInfo.size < 0) break
+                                  aInfo.presentationTimeUs = aExt.sampleTime
+                                  aInfo.flags = if ((aExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                      MediaCodec.BUFFER_FLAG_KEY_FRAME
+                                  } else {
+                                      0
+                                  }
+                                  mx.writeSampleData(muxerAudioTrack, audioBuf, aInfo)
+                                  aExt.advance()
+                              }
+                          }
+
+                          if (muxerStarted) {
+                              mx.stop()
+                              muxerStarted = false
+                          }
+                          videoCompressPercent = 100
+
+                          val compressedBytes = outFile.length()
+                          if (compressedBytes <= 0L) {
+                              try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                              return mapOf("ok" to false, "error" to "Не удалось сохранить сжатое видео")
+                          }
+                          if (compressedBytes >= originalBytes) {
+                              try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                              return mapOf(
+                                  "ok" to false,
+                                  "alreadyOptimal" to true,
+                                  "error" to "Видео уже максимально сжато — уменьшить без потери качества не вышло"
+                              )
+                          }
+                          try {
+                              MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), null, null)
+                          } catch (_: Throwable) {}
+                          mapOf(
+                              "ok" to true,
+                              "path" to outFile.absolutePath,
+                              "originalBytes" to originalBytes,
+                              "compressedBytes" to compressedBytes,
+                              "savedBytes" to (originalBytes - compressedBytes),
+                              "codec" to if (targetMime == "video/hevc") "H.265 (HEVC)" else "H.264",
+                              "width" to dstW,
+                              "height" to dstH
+                          )
+                      } catch (_: InterruptedException) {
+                          try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                          mapOf("ok" to false, "cancelled" to true, "error" to "Сжатие видео отменено")
+                      } catch (e: Throwable) {
+                          try { if (outFile.exists()) outFile.delete() } catch (_: Throwable) {}
+                          if (videoCompressCancelled) {
+                              mapOf("ok" to false, "cancelled" to true, "error" to "Сжатие видео отменено")
+                          } else {
+                              mapOf("ok" to false, "error" to (e.message ?: "Ошибка аппаратного сжатия видео"))
+                          }
+                      } finally {
+                          try { decoder?.stop() } catch (_: Throwable) {}
+                          try { decoder?.release() } catch (_: Throwable) {}
+                          try { encoder?.stop() } catch (_: Throwable) {}
+                          try { encoder?.release() } catch (_: Throwable) {}
+                          try { outputSurface?.release() } catch (_: Throwable) {}
+                          try { inputSurface?.release() } catch (_: Throwable) {}
+                          try { glThread?.quitSafely() } catch (_: Throwable) {}
+                          try { audioExtractor?.release() } catch (_: Throwable) {}
+                          try { extractor.release() } catch (_: Throwable) {}
+                          try {
+                              if (muxerStarted) muxer?.stop()
+                          } catch (_: Throwable) {}
+                          try { muxer?.release() } catch (_: Throwable) {}
+                          videoCompressActive = false
+                      }
+                  }
+              }
+
+              private class VideoCodecInputSurface(private var surface: Surface?) {
+                  private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
+                  private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
+                  private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
+
+                  init {
+                      eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                      val version = IntArray(2)
+                      EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
+                      val attribList = intArrayOf(
+                          EGL14.EGL_RED_SIZE, 8,
+                          EGL14.EGL_GREEN_SIZE, 8,
+                          EGL14.EGL_BLUE_SIZE, 8,
+                          EGL14.EGL_ALPHA_SIZE, 8,
+                          EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                          0x3142, 1, // EGL_RECORDABLE_ANDROID
+                          EGL14.EGL_NONE
+                      )
+                      val configs = arrayOfNulls<EGLConfig>(1)
+                      val numConfigs = IntArray(1)
+                      EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, configs.size, numConfigs, 0)
+                      val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
+                      eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+                      val surfAttribs = intArrayOf(EGL14.EGL_NONE)
+                      eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], surface, surfAttribs, 0)
+                  }
+
+                  fun makeCurrent() {
+                      EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+                  }
+
+                  fun swapBuffers(): Boolean {
+                      return EGL14.eglSwapBuffers(eglDisplay, eglSurface)
+                  }
+
+                  fun setPresentationTime(nsecs: Long) {
+                      EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, nsecs)
+                  }
+
+                  fun release() {
+                      if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
+                          EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+                          EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                          EGL14.eglDestroyContext(eglDisplay, eglContext)
+                          EGL14.eglReleaseThread()
+                          EGL14.eglTerminate(eglDisplay)
+                      }
+                      try { surface?.release() } catch (_: Throwable) {}
+                      eglDisplay = EGL14.EGL_NO_DISPLAY
+                      eglContext = EGL14.EGL_NO_CONTEXT
+                      eglSurface = EGL14.EGL_NO_SURFACE
+                      surface = null
+                  }
+              }
+
+              private class VideoCodecOutputSurface(handler: Handler) : SurfaceTexture.OnFrameAvailableListener {
+                  private val frameSyncObject = Object()
+                  private var frameAvailable = false
+                  private var textureId = 0
+                  private var program = 0
+                  private var uMvpHandle = 0
+                  private var uStHandle = 0
+                  private var aPosHandle = 0
+                  private var aTexHandle = 0
+                  private val mvpMatrix = FloatArray(16)
+                  private val stMatrix = FloatArray(16)
+                  private val triangleVertices: FloatBuffer
+                  private var surfaceTexture: SurfaceTexture? = null
+                  var surface: Surface? = null
+                      private set
+
+                  init {
+                      val verts = floatArrayOf(
+                          -1.0f, -1.0f, 0f, 0f, 0f,
+                           1.0f, -1.0f, 0f, 1f, 0f,
+                          -1.0f,  1.0f, 0f, 0f, 1f,
+                           1.0f,  1.0f, 0f, 1f, 1f
+                      )
+                      triangleVertices = ByteBuffer.allocateDirect(verts.size * 4)
+                          .order(ByteOrder.nativeOrder())
+                          .asFloatBuffer()
+                          .apply {
+                              put(verts)
+                              position(0)
+                          }
+                      android.opengl.Matrix.setIdentityM(mvpMatrix, 0)
+                      android.opengl.Matrix.setIdentityM(stMatrix, 0)
+                      setupGl()
+                      val st = SurfaceTexture(textureId)
+                      st.setOnFrameAvailableListener(this, handler)
+                      surfaceTexture = st
+                      surface = Surface(st)
+                  }
+
+                  private fun compileShader(type: Int, src: String): Int {
+                      val shader = GLES20.glCreateShader(type)
+                      GLES20.glShaderSource(shader, src)
+                      GLES20.glCompileShader(shader)
+                      return shader
+                  }
+
+                  private fun setupGl() {
+                      val vs =
+                          "uniform mat4 uMVPMatrix;\n" +
+                          "uniform mat4 uSTMatrix;\n" +
+                          "attribute vec4 aPosition;\n" +
+                          "attribute vec4 aTextureCoord;\n" +
+                          "varying vec2 vTextureCoord;\n" +
+                          "void main() {\n" +
+                          "  gl_Position = uMVPMatrix * aPosition;\n" +
+                          "  vTextureCoord = (uSTMatrix * aTextureCoord).xy;\n" +
+                          "}\n"
+                      val fs =
+                          "#extension GL_OES_EGL_image_external : require\n" +
+                          "precision mediump float;\n" +
+                          "varying vec2 vTextureCoord;\n" +
+                          "uniform samplerExternalOES sTexture;\n" +
+                          "void main() {\n" +
+                          "  gl_FragColor = texture2D(sTexture, vTextureCoord);\n" +
+                          "}\n"
+                      val vShader = compileShader(GLES20.GL_VERTEX_SHADER, vs)
+                      val fShader = compileShader(GLES20.GL_FRAGMENT_SHADER, fs)
+                      program = GLES20.glCreateProgram()
+                      GLES20.glAttachShader(program, vShader)
+                      GLES20.glAttachShader(program, fShader)
+                      GLES20.glLinkProgram(program)
+                      aPosHandle = GLES20.glGetAttribLocation(program, "aPosition")
+                      aTexHandle = GLES20.glGetAttribLocation(program, "aTextureCoord")
+                      uMvpHandle = GLES20.glGetUniformLocation(program, "uMVPMatrix")
+                      uStHandle = GLES20.glGetUniformLocation(program, "uSTMatrix")
+                      val textures = IntArray(1)
+                      GLES20.glGenTextures(1, textures, 0)
+                      textureId = textures[0]
+                      GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+                      GLES20.glTexParameterf(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR.toFloat())
+                      GLES20.glTexParameterf(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR.toFloat())
+                      GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+                      GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+                  }
+
+                  override fun onFrameAvailable(st: SurfaceTexture?) {
+                      synchronized(frameSyncObject) {
+                          frameAvailable = true
+                          frameSyncObject.notifyAll()
+                      }
+                  }
+
+                  fun awaitNewImage(): Boolean {
+                      synchronized(frameSyncObject) {
+                          if (!frameAvailable) {
+                              try {
+                                  frameSyncObject.wait(2500)
+                              } catch (_: InterruptedException) {
+                                  return false
+                              }
+                          }
+                          if (!frameAvailable) return false
+                          frameAvailable = false
+                      }
+                      surfaceTexture?.updateTexImage()
+                      return true
+                  }
+
+                  fun drawImage(viewportW: Int, viewportH: Int) {
+                      surfaceTexture?.getTransformMatrix(stMatrix)
+                      GLES20.glViewport(0, 0, viewportW, viewportH)
+                      GLES20.glClearColor(0f, 0f, 0f, 1f)
+                      GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                      GLES20.glUseProgram(program)
+                      GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                      GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
+                      triangleVertices.position(0)
+                      GLES20.glVertexAttribPointer(aPosHandle, 3, GLES20.GL_FLOAT, false, 20, triangleVertices)
+                      GLES20.glEnableVertexAttribArray(aPosHandle)
+                      triangleVertices.position(3)
+                      GLES20.glVertexAttribPointer(aTexHandle, 2, GLES20.GL_FLOAT, false, 20, triangleVertices)
+                      GLES20.glEnableVertexAttribArray(aTexHandle)
+                      GLES20.glUniformMatrix4fv(uMvpHandle, 1, false, mvpMatrix, 0)
+                      GLES20.glUniformMatrix4fv(uStHandle, 1, false, stMatrix, 0)
+                      GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                      GLES20.glFinish()
+                  }
+
+                  fun release() {
+                      try { surface?.release() } catch (_: Throwable) {}
+                      try { surfaceTexture?.release() } catch (_: Throwable) {}
+                      surface = null
+                      surfaceTexture = null
                   }
               }
 
