@@ -229,6 +229,84 @@ class NativeBridge {
     };
   }
 
+  static Future<Map<String, dynamic>> getCreateZipProgress() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getCreateZipProgress');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'active': false,
+      'cancelled': false,
+      'currentFile': '',
+      'doneCount': 0,
+      'totalCount': 0,
+      'bytesDone': 0,
+      'bytesTotal': 0,
+      'percent': 0,
+    };
+  }
+
+  static Future<bool> cancelCreateZip() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('cancelCreateZip');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getVideoInfo(String path) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getVideoInfo',
+        {'path': path},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось прочитать параметры видео'};
+  }
+
+  static Future<Map<String, dynamic>> compressVideo(
+    String inputPath,
+    String outputPath, {
+    String preset = 'lossless_visual',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'compressVideo',
+        {
+          'inputPath': inputPath,
+          'outputPath': outputPath,
+          'preset': preset,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось сжать видео'};
+  }
+
+  static Future<Map<String, dynamic>> getVideoCompressProgress() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getVideoCompressProgress');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'active': false,
+      'cancelled': false,
+      'percent': 0,
+      'stage': '',
+    };
+  }
+
+  static Future<bool> cancelVideoCompress() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('cancelVideoCompress');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<Map<String, dynamic>?> getPendingExternalIntent() async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getPendingExternalIntent');
@@ -1934,72 +2012,18 @@ bool isSafeCleanupProtectedPathTopLevel(String path, {bool isDirectory = false})
   return isSystemOrAppCriticalPath(path, name, isDirectory: isDirectory);
 }
 
-/// Критичные системные файлы, базы данных, библиотеки и ключи приложений,
-/// удаление которых может нарушить работу смартфона или установленных программ.
-bool isSystemCriticalFileName(String lowerPath, String lowerName) {
-  if (lowerName == '.nomedia' ||
-      lowerName == 'build.prop' ||
-      lowerName == 'default.prop' ||
-      lowerName.startsWith('fstab')) {
-    return true;
-  }
-  final dot = lowerName.lastIndexOf('.');
-  final ext = (dot > 0 && dot < lowerName.length - 1)
-      ? lowerName.substring(dot + 1)
-      : '';
-  const criticalExts = {
-    'db', 'db-wal', 'db-shm', 'db-journal', 'sqlite', 'sqlite3', 'realm',
-    'so', 'dex', 'odex', 'vdex', 'oat', 'art', 'prof', 'apk.prof',
-    'jks', 'keystore', 'bks', 'p12', 'pfx', 'pem', 'crt', 'cer', 'key',
-    'obb', 'prop', 'rc', 'ko', 'sys', 'dll',
-    'crypt', 'crypt12', 'crypt14', 'crypt15',
-  };
-  if (criticalExts.contains(ext)) return true;
-  if (lowerPath.contains('/databases/') ||
-      lowerPath.contains('/shared_prefs/') ||
-      lowerPath.contains('/no_backup/') ||
-      lowerPath.contains('/oat/') ||
-      lowerPath.contains('/whatsapp/databases/') ||
-      lowerPath.contains('/whatsapp/backups/') ||
-      lowerPath.contains('/telegram/telegram databases/') ||
-      lowerPath.contains('/miui/backup/') ||
-      lowerPath.contains('/huawei/backup/') ||
-      lowerPath.contains('/samsung/smartswitch/') ||
-      lowerPath.contains('/signal/')) {
-    return true;
-  }
-  return false;
+/// Временный кэш предпросмотра файлов внутри архивов (cacheDir/archive_preview) —
+/// НЕ является системным файлом, чтобы фото, видео, PDF, документы и JSON из архива открывались свободно.
+bool isInsideArchivePreviewCache(String path) {
+  final low = path.replaceAll('\\', '/').toLowerCase();
+  return low.contains('/cache/archive_preview/');
 }
 
-/// Список имён системных каталогов, защита которых автоматически наследуется
-/// НА ВСЕ вложенные папки и файлы внутри них на любой глубине.
-const Set<String> kProtectedSystemDirSegments = {
-  'android',
-  'lost.dir',
-  '.android_secure',
-  '.provodnikconfig',
-  '.provodnikvault',
-  '.provodniktrash',
-  'databases',
-  'shared_prefs',
-  'no_backup',
-  'oat',
-  'system',
-  'vendor',
-  'miui',
-  'hyperos',
-  'app_webview',
-  'code_cache',
-};
-
-/// Полная рекурсивная проверка критичности системных/служебных путей.
-/// Если любой родительский каталог в пути является системным, то КАЖДАЯ
-/// вложенная папка и КАЖДЫЙ файл внутри него также считаются системными
-/// и защищены от изменения, перемещения и удаления.
-bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = false}) {
-  final normalized = path.replaceAll('\\', '/');
-  final lowerPath = normalized.toLowerCase();
-  final lowerName = name.toLowerCase();
+/// Абсолютно неприкосновенные разделы ядра Android и собственные служебные хранилища «Проводника».
+/// Их никогда нельзя разблокировать для изменения/удаления, чтобы не повредить ОС или Сейф/Корзину.
+bool isHardLockedSystemPath(String path) {
+  if (isInsideArchivePreviewCache(path)) return false;
+  final lowerPath = path.replaceAll('\\', '/').toLowerCase();
   if (lowerPath.startsWith('/system/') ||
       lowerPath == '/system' ||
       lowerPath.startsWith('/vendor/') ||
@@ -2038,18 +2062,144 @@ bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = fal
       lowerPath == '/mnt') {
     return true;
   }
+  final segs = lowerPath.split('/').where((s) => s.isNotEmpty).toList();
+  if (segs.contains('.provodnikconfig') ||
+      segs.contains('.provodnikvault') ||
+      segs.contains('.provodniktrash')) {
+    return true;
+  }
+  return false;
+}
 
-  // Рекурсивное наследование: проверяем каждый сегмент пути (для папок — включая саму папку,
-  // для файлов — все родительские каталоги, в которых лежит файл).
-  final segments = lowerPath.split('/').where((s) => s.isNotEmpty).toList();
-  final dirSegmentCount = isDirectory ? segments.length : (segments.length > 1 ? segments.length - 1 : 0);
-  for (int i = 0; i < dirSegmentCount; i++) {
-    if (kProtectedSystemDirSegments.contains(segments[i])) {
-      return true;
+/// Извлекает сегменты пути относительно корня пользовательского накопителя
+/// (/storage/emulated/0/..., /sdcard/..., /storage/<UUID>/...).
+List<String>? _externalVolumeRelativeSegments(String lowerPath) {
+  final segs = lowerPath.split('/').where((s) => s.isNotEmpty).toList();
+  if (segs.isEmpty) return null;
+  if (segs.length >= 3 && segs[0] == 'storage' && segs[1] == 'emulated') {
+    return segs.sublist(3);
+  }
+  if (segs[0] == 'sdcard') {
+    return segs.sublist(1);
+  }
+  if (segs.length >= 2 && segs[0] == 'storage' && segs[1] != 'self') {
+    return segs.sublist(2);
+  }
+  if (segs.length >= 2 && segs[0] == 'storage' && segs[1] == 'self' && segs.length >= 3) {
+    return segs.sublist(3);
+  }
+  return null;
+}
+
+/// Критичные системные файлы, базы данных, библиотеки и ключи приложений.
+/// Пользовательские .apk, распакованные из архивов в Download/Documents/Telegram и т.д.,
+/// НИКОГДА не помечаются системными.
+bool isSystemCriticalFileName(String lowerPath, String lowerName) {
+  if (isInsideArchivePreviewCache(lowerPath)) return false;
+  if (lowerName == '.nomedia' ||
+      lowerName == 'build.prop' ||
+      lowerName == 'default.prop' ||
+      lowerName.startsWith('fstab')) {
+    return true;
+  }
+  if (lowerPath.contains('/whatsapp/databases/') ||
+      lowerPath.contains('/whatsapp/backups/') ||
+      lowerPath.contains('/telegram/telegram databases/') ||
+      lowerPath.contains('/miui/backup/') ||
+      lowerPath.contains('/huawei/backup/') ||
+      lowerPath.contains('/samsung/smartswitch/') ||
+      lowerPath.contains('/signal/backups/')) {
+    return true;
+  }
+  final dot = lowerName.lastIndexOf('.');
+  final ext = (dot > 0 && dot < lowerName.length - 1)
+      ? lowerName.substring(dot + 1)
+      : '';
+  // Зашифрованные бэкапы переписок WhatsApp/мессенджеров защищаем всегда
+  const backupCryptExts = {'crypt', 'crypt12', 'crypt14', 'crypt15', 'keystore', 'jks'};
+  if (backupCryptExts.contains(ext)) return true;
+
+  // Системные бинарники/базы защищаем ТОЛЬКО вне пользовательских папок загрузок/документов
+  final rel = _externalVolumeRelativeSegments(lowerPath);
+  if (rel != null && rel.isNotEmpty) {
+    final top = rel.first;
+    const userSafeTopDirs = {
+      'download',
+      'downloads',
+      'documents',
+      'dcim',
+      'pictures',
+      'movies',
+      'music',
+      'podcasts',
+      'audiobooks',
+      'ringtones',
+      'notifications',
+      'alarms',
+      'telegram',
+      'bluetooth',
+    };
+    if (userSafeTopDirs.contains(top)) {
+      return false;
     }
   }
-  if (isDirectory && kProtectedSystemDirSegments.contains(lowerName)) {
-    return true;
+  const criticalSystemExts = {
+    'db', 'db-wal', 'db-shm', 'db-journal', 'sqlite', 'sqlite3', 'realm',
+    'dex', 'odex', 'vdex', 'oat', 'art', 'prof', 'apk.prof',
+    'bks', 'obb', 'prop', 'rc', 'ko',
+  };
+  return criticalSystemExts.contains(ext);
+}
+
+/// Корневые системные каталоги верхнего уровня на накопителе (ТОЛЬКО первый сегмент
+/// относительно корня /storage/emulated/0/ или SD-карты!).
+/// Вложенные папки с именем «Android», «System», «MIUI» или «Vendor» внутри Download/
+/// (например, после распаковки скачанного архива приложения) НЕ являются системными.
+const Set<String> kRootProtectedSystemDirs = {
+  'lost.dir',
+  '.android_secure',
+  '.provodnikconfig',
+  '.provodnikvault',
+  '.provodniktrash',
+  'miui',
+  'hyperos',
+};
+
+/// Проверка критичности системных и служебных путей.
+/// Защищает разделы ОС Android и корневые системные папки накопителя, но не блокирует
+/// распакованные пользовательские архивы, APK-файлы и медиафайлы внутри Android/media.
+bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = false}) {
+  if (isInsideArchivePreviewCache(path)) return false;
+  if (isHardLockedSystemPath(path)) return true;
+
+  final normalized = path.replaceAll('\\', '/');
+  final lowerPath = normalized.toLowerCase();
+  final lowerName = name.toLowerCase();
+
+  final rel = _externalVolumeRelativeSegments(lowerPath);
+  if (rel != null && rel.isNotEmpty) {
+    final top = rel.first;
+    if (kRootProtectedSystemDirs.contains(top)) {
+      return true;
+    }
+    if (top == 'android') {
+      // Сама корневая папка Android защищена
+      if (rel.length == 1) return true;
+      final sub = rel[1];
+      // Android/media — пользовательские медиафайлы WhatsApp/Telegram, их НЕ блокируем
+      // (кроме вложенных баз данных и бэкапов мессенджеров).
+      if (sub == 'media') {
+        if (lowerPath.contains('/databases/') ||
+            lowerPath.contains('/backups/')) {
+          return true;
+        }
+        return false;
+      }
+      // Android/data, Android/obb, Android/obj — системные каталоги приложений
+      if (sub == 'data' || sub == 'obb' || sub == 'obj') {
+        return true;
+      }
+    }
   }
 
   return isSystemCriticalFileName(lowerPath, lowerName);
@@ -2096,33 +2246,35 @@ bool isInsideProvodnikTrashPath(String path) {
 String systemProtectionReason(ExplorerItem item) {
   final low = item.path.replaceAll('\\', '/').toLowerCase();
   final segs = low.split('/').where((s) => s.isNotEmpty).toList();
+  final rel = _externalVolumeRelativeSegments(low);
+  final top = (rel != null && rel.isNotEmpty) ? rel.first : '';
   if (segs.contains('.provodnikconfig') ||
       segs.contains('.provodnikvault') ||
       segs.contains('.provodniktrash')) {
-    return 'Служебные данные «Проводника» — нельзя изменить, переместить или удалить';
+    return 'Служебные данные «Проводника» — защищены от случайного удаления';
   }
-  if (segs.contains('miui') || segs.contains('hyperos')) {
+  if (top == 'miui' || top == 'hyperos') {
     return item.isDirectory
-        ? 'Системный каталог MIUI/HyperOS — нельзя изменить, переместить или удалить'
-        : 'Файл внутри системной папки MIUI/HyperOS — нельзя изменить, переместить или удалить';
+        ? 'Системный каталог MIUI/HyperOS в корне памяти'
+        : 'Файл внутри корневой системной папки MIUI/HyperOS';
   }
-  if (segs.contains('android')) {
+  if (top == 'android') {
     return item.isDirectory
-        ? 'Системный каталог Android — нельзя изменить, переместить или удалить'
-        : 'Файл внутри системного каталога Android — нельзя изменить, переместить или удалить';
+        ? 'Системный каталог Android/data или Android/obb'
+        : 'Файл внутри системного каталога Android/data или Android/obb';
   }
-  if (segs.contains('databases') ||
-      low.contains('/whatsapp/databases/') ||
+  if (low.contains('/whatsapp/databases/') ||
+      low.contains('/whatsapp/backups/') ||
       low.contains('/telegram/telegram databases/') ||
       low.endsWith('.db') ||
       low.endsWith('.sqlite') ||
       low.endsWith('.crypt14') ||
       low.endsWith('.crypt15')) {
-    return 'Системная база данных приложения — нельзя изменить, переместить или удалить';
+    return 'База данных или резервная копия приложения';
   }
   return item.isDirectory
-      ? 'Системная папка — нельзя изменить, переместить или удалить'
-      : 'Системный файл — нельзя изменить, переместить или удалить';
+      ? 'Системная папка ОС Android'
+      : 'Системный файл ОС Android';
 }
 
 /// Защита электронных книг и папок чтения — книги в очереди на чтение не предлагаются к удалению.
@@ -3109,6 +3261,88 @@ Map<String, FolderVisual> buildSiblingFolderVisuals(
   return result;
 }
 
+class ArchiveVisual {
+  final IconData icon;
+  final LinearGradient gradient;
+  final Color accent;
+  final String badge;
+
+  const ArchiveVisual({
+    required this.icon,
+    required this.gradient,
+    required this.accent,
+    required this.badge,
+  });
+}
+
+/// Отличительные значки и тонкие оттенки в единой янтарно-золотой гамме
+/// для разных форматов архивов (ZIP, 7z, RAR, TAR/GZ/BZ2/XZ).
+ArchiveVisual archiveVisualForName(String name) {
+  final low = name.toLowerCase();
+  if (low.endsWith('.7z')) {
+    return const ArchiveVisual(
+      icon: Icons.inventory_2_rounded,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFD97706), Color(0xFFB45309)],
+      ),
+      accent: Color(0xFFD97706),
+      badge: '7Z',
+    );
+  }
+  if (low.endsWith('.rar')) {
+    return const ArchiveVisual(
+      icon: Icons.library_books_rounded,
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFFBBF24), Color(0xFFD97706)],
+      ),
+      accent: Color(0xFFF59E0B),
+      badge: 'RAR',
+    );
+  }
+  if (low.endsWith('.tar.gz') ||
+      low.endsWith('.tgz') ||
+      low.endsWith('.tar.bz2') ||
+      low.endsWith('.tbz2') ||
+      low.endsWith('.tar.xz') ||
+      low.endsWith('.txz') ||
+      low.endsWith('.tar') ||
+      low.endsWith('.gz') ||
+      low.endsWith('.bz2') ||
+      low.endsWith('.xz')) {
+    final badge = low.endsWith('.gz') || low.endsWith('.tgz')
+        ? 'GZ'
+        : low.endsWith('.bz2') || low.endsWith('.tbz2')
+            ? 'BZ2'
+            : low.endsWith('.xz') || low.endsWith('.txz')
+                ? 'XZ'
+                : 'TAR';
+    return ArchiveVisual(
+      icon: Icons.archive_rounded,
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFFF59E0B), Color(0xFFC2410C)],
+      ),
+      accent: const Color(0xFFEA580C),
+      badge: badge,
+    );
+  }
+  return const ArchiveVisual(
+    icon: Icons.folder_zip_rounded,
+    gradient: LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [Color(0xFFF59E0B), Color(0xFFEA580C)],
+    ),
+    accent: Color(0xFFF59E0B),
+    badge: 'ZIP',
+  );
+}
+
 IconData iconForCategory(FileCategory cat) {
   switch (cat) {
     case FileCategory.folder:
@@ -3398,7 +3632,9 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     IconData iconData = fv?.icon ?? iconForCategory(widget.item.category);
     if (!widget.item.isDirectory) {
       final ext = widget.item.extension.toLowerCase();
-      if (isSpreadsheetExt(ext)) {
+      if (widget.item.category == FileCategory.archive) {
+        iconData = archiveVisualForName(widget.item.name).icon;
+      } else if (isSpreadsheetExt(ext)) {
         iconData = Icons.table_chart_rounded;
       } else if (ext == 'pdf') {
         iconData = Icons.picture_as_pdf_rounded;
@@ -3411,9 +3647,11 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
 
   Widget _buildFallbackBox() {
     final isFolder = widget.item.isDirectory;
+    final isArchive = !isFolder && widget.item.category == FileCategory.archive;
+    final ArchiveVisual? av = isArchive ? archiveVisualForName(widget.item.name) : null;
     final FolderVisual? fv =
         isFolder ? (widget.folderVisual ?? folderVisualForName(widget.item.name)) : null;
-    final ext = !isFolder ? widget.item.extension.toUpperCase() : '';
+    final ext = !isFolder ? (av?.badge ?? widget.item.extension.toUpperCase()) : '';
 
     return _wrapSize(
       LayoutBuilder(
@@ -3422,10 +3660,10 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
             constraints.maxWidth.isFinite ? constraints.maxWidth : widget.size,
             constraints.maxHeight.isFinite ? constraints.maxHeight : widget.size,
           );
-          final iconSize = (dim * (widget.fill ? 0.60 : 0.62)).clamp(24.0, 88.0);
+          final iconSize = (dim * (widget.fill ? 0.56 : (isArchive ? 0.52 : 0.62))).clamp(22.0, 88.0);
           final glowSize = dim * 0.86;
           return Container(
-            decoration: BoxDecoration(gradient: widget.palette.gradient),
+            decoration: BoxDecoration(gradient: av?.gradient ?? widget.palette.gradient),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -3442,7 +3680,37 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
                     ),
                   ),
                 ),
-                Center(child: _buildEmblemIcon(iconSize, fv)),
+                Align(
+                  alignment: isArchive && !widget.fill
+                      ? const Alignment(0, -0.26)
+                      : Alignment.center,
+                  child: _buildEmblemIcon(iconSize, fv),
+                ),
+                if (isArchive && !widget.fill && ext.isNotEmpty)
+                  Positioned(
+                    left: 3,
+                    right: 3,
+                    bottom: 3,
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(118),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          ext,
+                          maxLines: 1,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 8.2,
+                            fontWeight: FontWeight.w900,
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (widget.fill && !isFolder && ext.isNotEmpty && ext.length <= 5)
                   Positioned(
                     right: 7,
@@ -3450,7 +3718,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                       decoration: BoxDecoration(
-                        color: Colors.black.withAlpha(115),
+                        color: Colors.black.withAlpha(122),
                         borderRadius: BorderRadius.circular(7),
                       ),
                       child: Text(
@@ -5023,9 +5291,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _opProgressVisible = false;
   String _opProgressTitle = '';
   String _opProgressSubtitle = '';
+  String _opProgressDetail = '';
   int _opProgressDone = 0;
   int _opProgressTotal = 0;
   bool _opProgressIndeterminate = false;
+  bool _opProgressCancelling = false;
+  VoidCallback? _opProgressOnCancel;
   Timer? _opProgressDelayTimer;
   DateTime? _opLastUiUpdate;
   bool _doneBannerVisible = false;
@@ -7569,13 +7840,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  void _startMoveItem(ExplorerItem item) {
-    _startMoveItems([item]);
+  void _startMoveItem(ExplorerItem item, {bool allowSystemOverride = false}) {
+    _startMoveItems([item], allowSystemOverride: allowSystemOverride);
   }
 
-  void _startMoveItems(List<ExplorerItem> items) {
+  void _startMoveItems(List<ExplorerItem> items, {bool allowSystemOverride = false}) {
     if (items.isEmpty) return;
-    final allowed = items.where((e) => !isSystemProtectedItem(e)).toList();
+    final allowed = items.where((e) {
+      if (isHardLockedSystemPath(e.path)) return false;
+      if (allowSystemOverride) return true;
+      return !isSystemProtectedItem(e);
+    }).toList();
     final skippedCount = items.length - allowed.length;
     if (allowed.isEmpty) {
       _showSnack(
@@ -7716,16 +7991,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int total = 0,
     bool indeterminate = false,
     String subtitle = '',
+    String detail = '',
+    bool immediate = false,
+    VoidCallback? onCancel,
   }) {
     _opProgressDelayTimer?.cancel();
     _opProgressTitle = title;
     _opProgressSubtitle = subtitle;
+    _opProgressDetail = detail;
     _opProgressDone = 0;
     _opProgressTotal = total;
     _opProgressIndeterminate = indeterminate || total <= 0;
+    _opProgressCancelling = false;
+    _opProgressOnCancel = onCancel;
     _opLastUiUpdate = DateTime.now();
 
-    if (total >= 6) {
+    if (immediate || total >= 6 || onCancel != null) {
       if (mounted) {
         setState(() => _opProgressVisible = true);
       }
@@ -7737,11 +8018,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  void _updateOpProgress(int done, int total, {String? subtitle}) {
+  void _updateOpProgress(
+    int done,
+    int total, {
+    String? subtitle,
+    String? detail,
+    bool? indeterminate,
+  }) {
     _opProgressDone = done;
     _opProgressTotal = total;
     if (subtitle != null) _opProgressSubtitle = subtitle;
-    _opProgressIndeterminate = total <= 0;
+    if (detail != null) _opProgressDetail = detail;
+    _opProgressIndeterminate = indeterminate ?? (total <= 0);
     final now = DateTime.now();
     final shouldRedraw = done >= total ||
         _opLastUiUpdate == null ||
@@ -7755,6 +8043,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   void _endOpProgress() {
     _opProgressDelayTimer?.cancel();
     _opProgressDelayTimer = null;
+    _opProgressOnCancel = null;
+    _opProgressCancelling = false;
+    _opProgressDetail = '';
     if (_opProgressVisible && mounted) {
       setState(() => _opProgressVisible = false);
     } else {
@@ -8184,15 +8475,45 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() => _isWorkingZip = true);
     _beginOpProgress(
       'Упаковка в ZIP...',
-      total: selected.length,
-      indeterminate: true,
+      total: 100,
+      indeterminate: false,
+      immediate: true,
       subtitle: safeName,
+      detail: 'Подсчёт файлов...',
+      onCancel: () {
+        NativeBridge.cancelCreateZip();
+      },
     );
-    final res = await NativeBridge.createZip(
-      selected.map((e) => e.path).toList(),
-      outPath,
-    );
-    _endOpProgress();
+    final pollTimer = Timer.periodic(const Duration(milliseconds: 100), (_) async {
+      final p = await NativeBridge.getCreateZipProgress();
+      if (!mounted || !_isWorkingZip) return;
+      final pct = (p['percent'] as num?)?.toInt() ?? 0;
+      final curFile = (p['currentFile'] as String?) ?? '';
+      final bDone = (p['bytesDone'] as num?)?.toInt() ?? 0;
+      final bTot = (p['bytesTotal'] as num?)?.toInt() ?? 0;
+      final dCount = (p['doneCount'] as num?)?.toInt() ?? 0;
+      final tCount = (p['totalCount'] as num?)?.toInt() ?? 0;
+      final detailStr = bTot > 0
+          ? '${formatBytes(bDone)} из ${formatBytes(bTot)}${tCount > 1 ? ' • $dCount/$tCount' : ''}'
+          : (tCount > 0 ? 'Файлов: $dCount из $tCount' : 'Сжатие данных...');
+      _updateOpProgress(
+        pct.clamp(0, 100),
+        100,
+        subtitle: curFile.isNotEmpty ? curFile : safeName,
+        detail: detailStr,
+        indeterminate: false,
+      );
+    });
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.createZip(
+        selected.map((e) => e.path).toList(),
+        outPath,
+      );
+    } finally {
+      pollTimer.cancel();
+      _endOpProgress();
+    }
     if (!mounted) return;
     setState(() {
       _isWorkingZip = false;
@@ -8200,18 +8521,30 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _selectedItemsByPath.clear();
     });
 
+    if (res['cancelled'] == true) {
+      _showSnack('Упаковка в ZIP отменена');
+      return;
+    }
     if (res['ok'] == true) {
       await _loadDirectory(_currentPath);
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       final outName = outPath.split('/').last;
       final outSize = (res['sizeBytes'] as num?)?.toInt() ?? 0;
+      final srcBytes = (res['sourceBytes'] as num?)?.toInt() ?? 0;
+      String savedNote = '';
+      if (srcBytes > outSize && srcBytes > 0) {
+        final savedPct = (((srcBytes - outSize) * 100.0) / srcBytes).round();
+        if (savedPct >= 2) {
+          savedNote = ' • сжато на $savedPct%';
+        }
+      }
       if (targetDirOverride != null) {
         _showSnack(
-          'Создан архив $outName (${formatBytes(outSize)}) в ${_formatReadablePath(targetDir)}',
+          'Создан архив $outName (${formatBytes(outSize)}$savedNote) в ${_formatReadablePath(targetDir)}',
           isSuccess: true,
         );
       } else {
-        _showDoneBanner('Создан архив $outName (${formatBytes(outSize)})');
+        _showDoneBanner('Создан архив $outName (${formatBytes(outSize)}$savedNote)');
       }
     } else {
       _showSnack(
@@ -8257,16 +8590,32 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _openPhotoGallery(extractedItem, [extractedItem]);
       return;
     }
+    if (extractedItem.category == FileCategory.video) {
+      if (_audioItem != null) {
+        await _stopAudio();
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<int>(
+          builder: (_) => FullScreenVideoScreen(
+            path: extractedItem.path,
+            title: extractedItem.name,
+            playlist: [extractedItem],
+          ),
+        ),
+      );
+      return;
+    }
     if (extractedItem.category == FileCategory.audio) {
       await _playAudioItem(extractedItem, playlist: [extractedItem]);
       return;
     }
     if (ext == 'pdf') {
-      await _openPdfViewer(extractedItem);
+      await _openPdfViewer(extractedItem, isTrash: true);
       return;
     }
-    if (isDocumentReadable(ext)) {
-      await _openDocumentViewer(extractedItem);
+    if (isDocumentReadable(ext) || isSpreadsheetExt(ext) || isPresentationExt(ext)) {
+      await _openDocumentViewer(extractedItem, allowTrashFile: true);
       return;
     }
     if (extractedItem.category == FileCategory.archive) {
@@ -8288,6 +8637,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted) return;
     final fileCount = entries.where((e) => !e.isDirectory).length;
     final totalUnpacked = entries.fold<int>(0, (s, e) => s + e.size);
+    final zipVis = archiveVisualForName(zipItem.name);
 
     await showModalBottomSheet(
       context: context,
@@ -8324,10 +8674,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            gradient: kPalette['amber']!.gradient,
+                            gradient: zipVis.gradient,
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: const Icon(Icons.folder_zip_rounded, color: Colors.white),
+                          child: Icon(zipVis.icon, color: Colors.white),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -8349,7 +8699,38 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ],
                     ),
-                    if (fileCount > 0) ...[
+                    if (openingEntryName != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF6366F1).withAlpha(24),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFF6366F1).withAlpha(90),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Подготовка файла для просмотра без распаковки...',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else if (fileCount > 0) ...[
                       const SizedBox(height: 8),
                       Row(
                         children: [
@@ -8361,7 +8742,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Нажмите на любой файл, чтобы визуально посмотреть его содержимое',
+                              'Нажмите на фото, видео, документ или PDF для просмотра без распаковки',
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
@@ -8407,6 +8788,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   e.isDirectory,
                                 );
                                 final pal = kPalette[defaultColorKeyForCategory(cat, entryLeaf)]!;
+                                final entryIcon = e.isDirectory
+                                    ? Icons.folder_rounded
+                                    : (cat == FileCategory.archive
+                                        ? archiveVisualForName(entryLeaf).icon
+                                        : iconForCategory(cat));
                                 final isOpening = openingEntryName == e.name;
                                 return ListTile(
                                   dense: true,
@@ -8422,7 +8808,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Icon(
-                                      e.isDirectory ? Icons.folder_rounded : iconForCategory(cat),
+                                      entryIcon,
                                       color: pal.primary,
                                       size: 20,
                                     ),
@@ -10718,8 +11104,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
   }
 
-  Future<void> _showRenameDialog(ExplorerItem item) async {
-    if (isSystemProtectedItem(item)) {
+  Future<void> _showRenameDialog(
+    ExplorerItem item, {
+    bool allowSystemOverride = false,
+  }) async {
+    if (isHardLockedSystemPath(item.path) ||
+        (!allowSystemOverride && isSystemProtectedItem(item))) {
       _showSnack(
         'Системный объект защищён: переименование запрещено',
         isError: true,
@@ -10929,8 +11319,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return total;
   }
 
-  Future<bool> _moveItemToTrash(ExplorerItem item, {bool saveIndex = true}) async {
-    if (isSystemProtectedItem(item)) {
+  Future<bool> _moveItemToTrash(
+    ExplorerItem item, {
+    bool saveIndex = true,
+    bool allowSystemOverride = false,
+  }) async {
+    if (isHardLockedSystemPath(item.path) ||
+        (!allowSystemOverride && isSystemProtectedItem(item))) {
       return false;
     }
     try {
@@ -11626,8 +12021,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
   }
 
-  Future<void> _confirmDeleteSingle(ExplorerItem item) async {
-    if (isSystemProtectedItem(item)) {
+  Future<void> _confirmDeleteSingle(
+    ExplorerItem item, {
+    bool allowSystemOverride = false,
+  }) async {
+    if (isHardLockedSystemPath(item.path) ||
+        (!allowSystemOverride && isSystemProtectedItem(item))) {
       _showSnack(
         'Системный объект защищён: удаление запрещено для стабильной работы системы',
         isError: true,
@@ -11663,7 +12062,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (choice == 'trash') {
       _beginOpProgress('Перенос в корзину...', total: 1, subtitle: item.name);
-      final ok = await _moveItemToTrash(item);
+      final ok = await _moveItemToTrash(
+        item,
+        allowSystemOverride: allowSystemOverride,
+      );
       _endOpProgress();
       if (ok) {
         _applyFastRemoveFromState(
@@ -11698,9 +12100,413 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  Future<bool> _confirmSystemOverride(ExplorerItem item) async {
+    if (isHardLockedSystemPath(item.path)) {
+      _showSnack('Системный раздел ОС Android невозможно разблокировать', isError: true);
+      return false;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B)),
+            SizedBox(width: 8),
+            Expanded(child: Text('Снять защиту файла?')),
+          ],
+        ),
+        content: Text(
+          '«${item.name}» отмечен как системный (${systemProtectionReason(item)}).\n\n'
+          'Если вы уверены, что это обычный пользовательский файл (например, скачанный APK или остаток удалённого приложения), вы можете разрешить перемещение, переименование и удаление для этого объекта.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFF59E0B)),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Разблокировать'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  Future<void> _showSystemOverrideActionsSheet(ExplorerItem item) async {
+    final ok = await _confirmSystemOverride(item);
+    if (!ok || !mounted) return;
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Защита временно снята для этого объекта',
+                style: TextStyle(fontSize: 12, color: Colors.amber.shade700, fontWeight: FontWeight.w700),
+              ),
+              const Divider(height: 18),
+              ListTile(
+                leading: const Icon(Icons.drive_file_move_rounded, color: Color(0xFF3B82F6)),
+                title: const Text('Переместить', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _startMoveItem(item, allowSystemOverride: true);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFFF59E0B)),
+                title: const Text('Переименовать', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showRenameDialog(item, allowSystemOverride: true);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                title: const Text(
+                  'Удалить (в корзину или навсегда)',
+                  style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFE11D48)),
+                ),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _confirmDeleteSingle(item, allowSystemOverride: true);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCompressVideoSheet(ExplorerItem item) async {
+    final info = await NativeBridge.getVideoInfo(item.path);
+    if (!mounted) return;
+    final srcW = (info['width'] as num?)?.toInt() ?? 0;
+    final srcH = (info['height'] as num?)?.toInt() ?? 0;
+    final durationMs = (info['durationMs'] as num?)?.toInt() ?? 0;
+    final hasHevc = info['hasHevc'] == true;
+    String selectedPreset = 'lossless_visual';
+    bool replaceOriginal = false;
+
+    final config = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Widget presetTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+            }) {
+              final active = selectedPreset == value;
+              return InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => setSheetState(() => selectedPreset = value),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF8B5CF6).withAlpha(26)
+                        : Colors.grey.withAlpha(18),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active
+                          ? const Color(0xFF8B5CF6)
+                          : Colors.grey.withAlpha(55),
+                      width: active ? 1.6 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active ? const Color(0xFF8B5CF6) : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade500,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: active ? const Color(0xFF8B5CF6) : Colors.grey.shade400,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(90),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: kPalette['violet']!.gradient,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.compress_rounded, color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Сжатие видео',
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                              ),
+                              Text(
+                                '${item.name} • ${formatBytes(item.sizeBytes)}${srcW > 0 && srcH > 0 ? ' • ${srcW}×$srcH' : ''}${durationMs > 0 ? ' • ${formatDurationMs(durationMs)}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    presetTile(
+                      value: 'lossless_visual',
+                      title: 'Без потери качества (рекомендуется)',
+                      subtitle: hasHevc
+                          ? 'Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования (−35–60% веса)'
+                          : 'Оригинальное разрешение • оптимизированный H.264, звук без перекодирования (−25–45% веса)',
+                      icon: Icons.high_quality_rounded,
+                    ),
+                    presetTile(
+                      value: 'balanced',
+                      title: 'Оптимальное (до 1080p)',
+                      subtitle: 'Чёткая картинка Full HD, вес меньше в 2–3 раза',
+                      icon: Icons.tune_rounded,
+                    ),
+                    presetTile(
+                      value: 'compact',
+                      title: 'Компактное (720p)',
+                      subtitle: 'Минимальный размер для пересылки в мессенджерах',
+                      icon: Icons.send_to_mobile_rounded,
+                    ),
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      title: const Text(
+                        'Заменить оригинал после сжатия',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        replaceOriginal
+                            ? 'Исходное видео перенесётся в корзину, останется сжатая версия'
+                            : 'Создать сжатую копию рядом с оригиналом',
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                      ),
+                      value: replaceOriginal,
+                      onChanged: (v) => setSheetState(() => replaceOriginal = v),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(ctx, {
+                          'preset': selectedPreset,
+                          'replace': replaceOriginal,
+                        }),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF8B5CF6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.compress_rounded, size: 19),
+                        label: const Text(
+                          'Сжать видео',
+                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (config == null || !mounted) return;
+    await _runCompressVideo(
+      item,
+      preset: (config['preset'] as String?) ?? 'lossless_visual',
+      replaceOriginal: config['replace'] == true,
+    );
+  }
+
+  Future<void> _runCompressVideo(
+    ExplorerItem item, {
+    required String preset,
+    required bool replaceOriginal,
+  }) async {
+    final dot = item.name.lastIndexOf('.');
+    final baseName = dot > 0 ? item.name.substring(0, dot) : item.name;
+    final targetDir = (!isSystemProtectedDirPath(item.parentPath) &&
+            Directory(item.parentPath).existsSync())
+        ? item.parentPath
+        : _resolveDownloadsDirPath();
+    final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.mp4', false);
+
+    bool running = true;
+    _beginOpProgress(
+      'Сжатие видео...',
+      total: 100,
+      indeterminate: false,
+      immediate: true,
+      subtitle: item.name,
+      detail: 'Анализ видео...',
+      onCancel: () {
+        NativeBridge.cancelVideoCompress();
+      },
+    );
+
+    final pollTimer = Timer.periodic(const Duration(milliseconds: 140), (_) async {
+      final p = await NativeBridge.getVideoCompressProgress();
+      if (!mounted || !running) return;
+      final pct = (p['percent'] as num?)?.toInt() ?? 0;
+      final stage = (p['stage'] as String?) ?? '';
+      _updateOpProgress(
+        pct.clamp(0, 100),
+        100,
+        subtitle: item.name,
+        detail: stage.isNotEmpty ? stage : 'Аппаратное сжатие...',
+        indeterminate: false,
+      );
+    });
+
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.compressVideo(
+        item.path,
+        outPath,
+        preset: preset,
+      );
+    } finally {
+      running = false;
+      pollTimer.cancel();
+      _endOpProgress();
+    }
+
+    if (!mounted) return;
+    if (res['cancelled'] == true) {
+      _showSnack('Сжатие видео отменено');
+      return;
+    }
+    if (res['ok'] != true) {
+      _showSnack(
+        (res['error'] as String?) ?? 'Не удалось сжать видео',
+        isError: res['alreadyOptimal'] != true,
+      );
+      return;
+    }
+
+    final origBytes = (res['originalBytes'] as num?)?.toInt() ?? item.sizeBytes;
+    final compBytes = (res['compressedBytes'] as num?)?.toInt() ?? 0;
+    final savedPct = origBytes > 0
+        ? (((origBytes - compBytes) * 100.0) / origBytes).round().clamp(1, 99)
+        : 0;
+    final codec = (res['codec'] as String?) ?? 'H.265';
+
+    if (replaceOriginal && !isSystemProtectedItem(item)) {
+      final trashed = await _moveItemToTrash(item);
+      if (trashed) {
+        try {
+          final targetFinalPath = item.path.toLowerCase().endsWith('.mp4')
+              ? item.path
+              : '${item.parentPath}/$baseName.mp4';
+          await File(outPath).rename(targetFinalPath);
+        } catch (_) {}
+      }
+    }
+
+    ThumbnailCache.clear();
+    await _loadDirectory(_currentPath);
+    unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    _showDoneBanner(
+      '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
+      title: 'Видео сжато',
+    );
+  }
+
   Future<void> _showItemMenu(ExplorerItem item) async {
     final pal = _colorForItem(item);
     final isSystem = isSystemProtectedItem(item);
+    final isHardLocked = isHardLockedSystemPath(item.path);
     final sysReason = isSystem ? systemProtectionReason(item) : '';
     await showModalBottomSheet(
       context: context,
@@ -11842,7 +12648,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           const SizedBox(width: 9),
                           Expanded(
                             child: Text(
-                              '$sysReason. Изменение, перемещение и удаление заблокированы.',
+                              isHardLocked
+                                  ? '$sysReason. Изменение и удаление запрещены для безопасности системы.'
+                                  : '$sysReason. По умолчанию защищено — при необходимости можно разблокировать ниже.',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -11875,9 +12683,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _playAudioItem(item, playlist: _currentEntries);
                       },
                     ),
+                  if (!item.isDirectory && item.category == FileCategory.video)
+                    actionTile(
+                      icon: Icons.compress_rounded,
+                      color: const Color(0xFF8B5CF6),
+                      title: 'Сжать видео (без потери качества)',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showCompressVideoSheet(item);
+                      },
+                    ),
                   if (!item.isDirectory && item.category == FileCategory.archive)
                     actionTile(
-                      icon: Icons.folder_zip_rounded,
+                      icon: archiveVisualForName(item.name).icon,
                       color: const Color(0xFFF59E0B),
                       title: 'Содержимое',
                       onTap: () {
@@ -11973,6 +12791,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _openWifiTransfer([item]);
                       },
                     ),
+                  if (isSystem && !isHardLocked) ...[
+                    const Divider(height: 10),
+                    actionTile(
+                      icon: Icons.lock_open_rounded,
+                      color: const Color(0xFFF59E0B),
+                      title: 'Разблокировать действия',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showSystemOverrideActionsSheet(item);
+                      },
+                    ),
+                  ],
                   if (!isSystem) ...[
                     actionTile(
                       icon: Icons.folder_zip_outlined,
@@ -12685,6 +13515,44 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ],
                       ),
+                      if (!item.isDirectory &&
+                          item.category == FileCategory.video &&
+                          !isVault &&
+                          !effectiveIsTrash &&
+                          !isInsideArchivePreviewCache(item.path)) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showCompressVideoSheet(item);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: const Color(0xFF8B5CF6).withAlpha(150),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.compress_rounded,
+                              size: 18,
+                              color: Color(0xFF8B5CF6),
+                            ),
+                            label: const Text(
+                              'Сжать видео (без потери качества)',
+                              style: TextStyle(
+                                fontSize: 13.2,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF8B5CF6),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       Row(
                         children: [
@@ -21212,13 +22080,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final progressValue = _opProgressIndeterminate || _opProgressTotal <= 0
         ? null
         : (_opProgressDone / _opProgressTotal).clamp(0.0, 1.0);
+    final showPercentHeader = !_opProgressIndeterminate && _opProgressTotal > 0;
+    final statusLine = _opProgressTotal == 100
+        ? '$pct%'
+        : '$_opProgressDone из $_opProgressTotal • $pct%';
 
     return Positioned.fill(
       child: ColoredBox(
         color: Colors.black.withAlpha(118),
         child: Center(
           child: Container(
-            width: 306,
+            width: 312,
             margin: const EdgeInsets.symmetric(horizontal: 24),
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
@@ -21276,13 +22148,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               fontSize: 15,
                             ),
                           ),
-                          if (!_opProgressIndeterminate && _opProgressTotal > 0)
+                          if (showPercentHeader)
                             Text(
-                              '$_opProgressDone из $_opProgressTotal • $pct%',
+                              statusLine,
                               style: const TextStyle(
                                 color: Color(0xFF6366F1),
-                                fontWeight: FontWeight.w800,
-                                fontSize: 12.5,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 13.5,
                               ),
                             ),
                         ],
@@ -21300,16 +22172,63 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     color: const Color(0xFF6366F1),
                   ),
                 ),
-                if (_opProgressSubtitle.isNotEmpty) ...[
+                if (_opProgressDetail.isNotEmpty) ...[
                   const SizedBox(height: 10),
+                  Text(
+                    _opProgressDetail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                if (_opProgressSubtitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
                   Text(
                     _opProgressSubtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 11.5,
                       color: Colors.grey.shade500,
                       fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                if (_opProgressOnCancel != null) ...[
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 40,
+                    child: OutlinedButton.icon(
+                      onPressed: _opProgressCancelling
+                          ? null
+                          : () {
+                              setState(() {
+                                _opProgressCancelling = true;
+                                _opProgressDetail = 'Отмена операции...';
+                              });
+                              _opProgressOnCancel?.call();
+                            },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE11D48),
+                        side: BorderSide(
+                          color: const Color(0xFFE11D48).withAlpha(140),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 17),
+                      label: Text(
+                        _opProgressCancelling ? 'Отмена...' : 'Отменить',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                        ),
+                      ),
                     ),
                   ),
                 ],
