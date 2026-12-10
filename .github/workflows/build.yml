@@ -450,6 +450,7 @@ jobs:
               import android.media.MediaPlayer
               import android.media.MediaScannerConnection
               import android.media.PlaybackParams
+              import android.media.ThumbnailUtils
               import android.net.Uri
               import android.net.wifi.WifiManager
               import android.net.wifi.p2p.WifiP2pConfig
@@ -473,6 +474,7 @@ jobs:
               import android.os.ParcelFileDescriptor
               import android.os.StatFs
               import android.os.SystemClock
+              import android.util.Size
               import android.provider.DocumentsContract
               import android.provider.MediaStore
               import android.provider.OpenableColumns
@@ -5464,6 +5466,7 @@ jobs:
                           if (!file.exists() || !file.isFile) return null
                           when (type) {
                               "video" -> {
+                                  var frame: Bitmap? = null
                                   val retriever = MediaMetadataRetriever()
                                   try {
                                       try {
@@ -5473,32 +5476,70 @@ jobs:
                                               retriever.setDataSource(fis.fd)
                                           }
                                       }
-                                      val frame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                                          retriever.getScaledFrameAtTime(
-                                              1_000_000L,
-                                              MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                              maxSize,
-                                              maxSize
-                                          ) ?: retriever.getScaledFrameAtTime(
-                                              0L,
-                                              MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                              maxSize,
-                                              maxSize
-                                          )
-                                      } else {
-                                          retriever.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                              ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                          frame = try {
+                                              retriever.getScaledFrameAtTime(
+                                                  1_000_000L,
+                                                  MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                                  maxSize,
+                                                  maxSize
+                                              )
+                                          } catch (_: Throwable) { null }
+                                          if (frame == null) {
+                                              frame = try {
+                                                  retriever.getScaledFrameAtTime(
+                                                      0L,
+                                                      MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                                      maxSize,
+                                                      maxSize
+                                                  )
+                                              } catch (_: Throwable) { null }
+                                          }
                                       }
-                                      if (frame == null) null else {
-                                          val scaled = scaleBitmap(frame, maxSize)
-                                          val out = ByteArrayOutputStream()
-                                          scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                                          if (scaled != frame) scaled.recycle()
-                                          frame.recycle()
-                                          out.toByteArray()
+                                      // Резервные способы для HEVC / повторно сжатых и коротких видео
+                                      if (frame == null) {
+                                          frame = try {
+                                              retriever.getFrameAtTime(-1L)
+                                          } catch (_: Throwable) { null }
                                       }
+                                      if (frame == null) {
+                                          frame = try {
+                                              retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST)
+                                          } catch (_: Throwable) { null }
+                                      }
+                                      if (frame == null) {
+                                          frame = try {
+                                              retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                          } catch (_: Throwable) { null }
+                                      }
+                                  } catch (_: Throwable) {
                                   } finally {
                                       try { retriever.release() } catch (_: Exception) {}
+                                  }
+                                  if (frame == null) {
+                                      frame = try {
+                                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                              ThumbnailUtils.createVideoThumbnail(
+                                                  file,
+                                                  Size(maxSize.coerceAtLeast(160), maxSize.coerceAtLeast(160)),
+                                                  null
+                                              )
+                                          } else {
+                                              @Suppress("DEPRECATION")
+                                              ThumbnailUtils.createVideoThumbnail(
+                                                  path,
+                                                  MediaStore.Video.Thumbnails.MINI_KIND
+                                              )
+                                          }
+                                      } catch (_: Throwable) { null }
+                                  }
+                                  if (frame == null) null else {
+                                      val scaled = scaleBitmap(frame, maxSize)
+                                      val out = ByteArrayOutputStream()
+                                      scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                      if (scaled != frame) scaled.recycle()
+                                      frame.recycle()
+                                      out.toByteArray()
                                   }
                               }
 
@@ -6897,15 +6938,16 @@ jobs:
                           }
 
                           val initialMaxLong = when (preset) {
+                              "ultra" -> 960
                               "compact" -> 1280
                               "balanced" -> 1920
                               else -> maxOf(srcW, srcH) // lossless_visual сохраняет 100% исходного разрешения!
                           }
                           var (dstW, dstH) = scaledDims(initialMaxLong)
 
-                          // Для режима «Без потерь качества» предпочитаем аппаратный HEVC (H.265) —
-                          // он даёт визуально неотличимую картинку при весе на 40–65% меньше H.264!
-                          val preferHevc = (preset == "lossless_visual" || preset == "balanced") &&
+                          // Предпочитаем аппаратный HEVC (H.265) — он даёт гораздо лучшую картинку
+                          // при меньшем размере в 1 проход (намного качественнее 2–3 повторных прогонов!).
+                          val preferHevc = (preset == "lossless_visual" || preset == "balanced" || preset == "ultra") &&
                               hasHardwareEncoderForMime("video/hevc")
                           var targetMime = if (preferHevc) "video/hevc" else "video/avc"
 
@@ -6914,16 +6956,19 @@ jobs:
                               val fpsFactor = (srcFps / 30.0).coerceIn(0.85, 1.55)
                               val isHevc = mime == "video/hevc"
                               val baseCeiling = when (preset) {
+                                  "ultra" -> (pixels * (if (isHevc) 0.92 else 1.35) * fpsFactor).toInt().coerceIn(480_000, 1_450_000)
                                   "compact" -> (pixels * (if (isHevc) 1.35 else 1.95) * fpsFactor).toInt().coerceIn(900_000, 2_400_000)
                                   "balanced" -> (pixels * (if (isHevc) 1.85 else 2.75) * fpsFactor).toInt().coerceIn(1_500_000, 5_500_000)
                                   else -> (pixels * (if (isHevc) 2.55 else 3.85) * fpsFactor).toInt().coerceIn(2_200_000, 16_000_000)
                               }
                               val ratioCap = when (preset) {
+                                  "ultra" -> (srcVideoBps * 0.28).toInt()
                                   "compact" -> (srcVideoBps * 0.42).toInt()
                                   "balanced" -> (srcVideoBps * 0.56).toInt()
                                   else -> (srcVideoBps * (if (isHevc) 0.52 else 0.65)).toInt()
                               }
-                              return minOf(baseCeiling, ratioCap).coerceAtLeast(550_000)
+                              val minBr = if (preset == "ultra") 320_000 else 550_000
+                              return minOf(baseCeiling, ratioCap).coerceAtLeast(minBr)
                           }
 
                           fun createAndConfigureEncoder(mime: String, w: Int, h: Int, bitrate: Int): MediaCodec {
@@ -6933,7 +6978,7 @@ jobs:
                                       setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                                       setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                                       setInteger(MediaFormat.KEY_FRAME_RATE, srcFps)
-                                      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                                      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
                                   }
                                   codec.configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                                   return codec
