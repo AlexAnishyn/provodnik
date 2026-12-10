@@ -439,6 +439,7 @@ jobs:
               import android.hardware.biometrics.BiometricManager
               import android.hardware.biometrics.BiometricPrompt
               import android.media.AudioAttributes
+              import android.media.ExifInterface
               import android.media.MediaCodec
               import android.media.MediaCodecInfo
               import android.media.MediaCodecList
@@ -1017,6 +1018,32 @@ jobs:
                                   }
                                   videoCompressExecutor.execute {
                                       val res = compressVideoInternal(inputPath, outputPath, preset)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "getImageInfo" -> {
+                                  val path = call.argument<String>("path")
+                                  if (path == null) {
+                                      result.success(mapOf("ok" to false, "error" to "Не указан файл"))
+                                      return@setMethodCallHandler
+                                  }
+                                  ioExecutor.execute {
+                                      val res = getImageInfoInternal(path)
+                                      runOnUiThread { result.success(res) }
+                                  }
+                              }
+
+                              "compressImage" -> {
+                                  val inputPath = call.argument<String>("inputPath")
+                                  val outputPath = call.argument<String>("outputPath")
+                                  val preset = call.argument<String>("preset") ?: "lossless_visual"
+                                  if (inputPath == null || outputPath == null) {
+                                      result.success(mapOf("ok" to false, "error" to "Не указаны пути изображения"))
+                                      return@setMethodCallHandler
+                                  }
+                                  ioExecutor.execute {
+                                      val res = compressImageInternal(inputPath, outputPath, preset)
                                       runOnUiThread { result.success(res) }
                                   }
                               }
@@ -4811,6 +4838,9 @@ jobs:
                                   "size" to outFile.length()
                               )
                           }
+                          if (outFile.exists() && outFile.length() == 0L) {
+                              try { outFile.delete() } catch (_: Throwable) {}
+                          }
 
                           // Периодически подчищаем устаревший временный кэш предпросмотра архивов (>3 часов)
                           try {
@@ -4874,7 +4904,8 @@ jobs:
                                       var e = sf.nextEntry
                                       while (e != null) {
                                           val name = e.name ?: ""
-                                          if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
+                                          val norm = normalizeArchiveEntryKey(name)
+                                          if (!e.isDirectory && (norm == targetNorm || norm.equals(targetNorm, ignoreCase = true))) {
                                               if (e.size > maxPreviewBytes) {
                                                   return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
@@ -4902,7 +4933,8 @@ jobs:
                                       var e = tis.nextTarEntry
                                       while (e != null) {
                                           val name = e.name ?: ""
-                                          if (!e.isDirectory && normalizeArchiveEntryKey(name) == targetNorm) {
+                                          val norm = normalizeArchiveEntryKey(name)
+                                          if (!e.isDirectory && (norm == targetNorm || norm.equals(targetNorm, ignoreCase = true))) {
                                               if (e.size > maxPreviewBytes) {
                                                   return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
                                               }
@@ -4930,6 +4962,8 @@ jobs:
                                       Archive(archiveFile).use { arc ->
                                           val targetHeader = arc.fileHeaders.firstOrNull { fh ->
                                               !fh.isDirectory && normalizeArchiveEntryKey(fh.fileName ?: "") == targetNorm
+                                          } ?: arc.fileHeaders.firstOrNull { fh ->
+                                              !fh.isDirectory && normalizeArchiveEntryKey(fh.fileName ?: "").equals(targetNorm, ignoreCase = true)
                                           }
                                           if (targetHeader != null) {
                                               if (targetHeader.isEncrypted) {
@@ -5957,7 +5991,7 @@ jobs:
 
                   private fun parseDocxZipToParagraphs(file: File): List<Map<String, Any>> {
                       val paragraphs = ArrayList<Map<String, Any>>()
-                      ZipFile(file).use { zip ->
+                      openZipFileSafe(file).use { zip ->
                           val entry = zip.getEntry("word/document.xml")
                               ?: zip.getEntry("content.xml")
                               ?: zip.entries().asSequence().firstOrNull {
@@ -6081,6 +6115,425 @@ jobs:
                       return paragraphs
                   }
 
+                  private fun parseOle2DocToParagraphs(bytes: ByteArray): List<Map<String, Any>> {
+                      val paragraphs = ArrayList<Map<String, Any>>()
+                      if (bytes.size < 512) return paragraphs
+                      val isOle2 = (bytes[0].toInt() and 0xFF) == 0xD0 &&
+                          (bytes[1].toInt() and 0xFF) == 0xCF &&
+                          (bytes[2].toInt() and 0xFF) == 0x11 &&
+                          (bytes[3].toInt() and 0xFF) == 0xE0 &&
+                          (bytes[4].toInt() and 0xFF) == 0xA1 &&
+                          (bytes[5].toInt() and 0xFF) == 0xB1 &&
+                          (bytes[6].toInt() and 0xFF) == 0x1A &&
+                          (bytes[7].toInt() and 0xFF) == 0xE1
+
+                      fun u16(buf: ByteArray, off: Int): Int {
+                          if (off < 0 || off + 2 > buf.size) return 0
+                          return (buf[off].toInt() and 0xFF) or ((buf[off + 1].toInt() and 0xFF) shl 8)
+                      }
+                      fun i32(buf: ByteArray, off: Int): Int {
+                          if (off < 0 || off + 4 > buf.size) return 0
+                          return (buf[off].toInt() and 0xFF) or
+                              ((buf[off + 1].toInt() and 0xFF) shl 8) or
+                              ((buf[off + 2].toInt() and 0xFF) shl 16) or
+                              ((buf[off + 3].toInt() and 0xFF) shl 24)
+                      }
+
+                      fun cleanWordTextToParagraphs(rawText: String): List<Map<String, Any>> {
+                          val out = ArrayList<Map<String, Any>>()
+                          val cleaned = StringBuilder(rawText.length)
+                          var fieldDepth = 0
+                          var hideFieldCode = false
+                          var cellInRow = false
+                          for (ch in rawText) {
+                              val code = ch.code
+                              when (code) {
+                                  0x0013 -> { // Начало поля Word (HYPERLINK / PAGEREF / TOC)
+                                      fieldDepth++
+                                      hideFieldCode = true
+                                  }
+                                  0x0014 -> { // Разделитель кода поля и видимого текста
+                                      if (fieldDepth > 0) hideFieldCode = false
+                                  }
+                                  0x0015 -> { // Конец поля Word
+                                      if (fieldDepth > 0) fieldDepth--
+                                      if (fieldDepth == 0) hideFieldCode = false
+                                  }
+                                  else -> {
+                                      if (hideFieldCode) continue
+                                      when (code) {
+                                          0x000D, 0x000B, 0x000C -> {
+                                              cleaned.append('\n')
+                                              cellInRow = false
+                                          }
+                                          0x0007 -> {
+                                              if (cellInRow) {
+                                                  cleaned.append('\n')
+                                                  cellInRow = false
+                                              } else {
+                                                  cleaned.append("  |  ")
+                                                  cellInRow = true
+                                              }
+                                          }
+                                          0x0009 -> cleaned.append("    ")
+                                          0x00A0 -> cleaned.append(' ')
+                                          0x000A -> cleaned.append('\n')
+                                          else -> {
+                                              if (code >= 0x0020 && code != 0xFFFD && code != 0xFEFF) {
+                                                  cleaned.append(ch)
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          }
+                          for (line in cleaned.toString().split('\n')) {
+                              val s = line.replace(Regex("(^\\s*\\|\\s*|\\s*\\|\\s*$)"), "")
+                                  .replace(Regex("\\s{4,}"), "  ")
+                                  .trim()
+                              if (s.isNotEmpty() && s.any { it.isLetterOrDigit() }) {
+                                  out.add(mapOf("text" to s, "isHeading" to false, "level" to 0))
+                              }
+                          }
+                          return out
+                      }
+
+                      var wordStream: ByteArray? = null
+                      var table0Stream: ByteArray? = null
+                      var table1Stream: ByteArray? = null
+
+                      if (isOle2) {
+                          try {
+                              val sectorShift = u16(bytes, 30).coerceIn(9, 12)
+                              val sectorSize = 1 shl sectorShift
+                              val miniShift = u16(bytes, 32).coerceIn(5, 8)
+                              val miniSectorSize = 1 shl miniShift
+                              val firstDirSector = i32(bytes, 48)
+                              val miniCutoff = i32(bytes, 56).let { if (it <= 0) 4096 else it }
+                              val firstMiniFatSector = i32(bytes, 60)
+                              val firstDifatSector = i32(bytes, 68)
+                              val difatCount = i32(bytes, 72).coerceIn(0, 1024)
+
+                              fun sectorOffset(secId: Int): Int = (secId + 1) * sectorSize
+
+                              // 1. Собираем DIFAT -> список FAT-секторов
+                              val fatSectors = ArrayList<Int>(128)
+                              for (i in 0 until 109) {
+                                  val sid = i32(bytes, 76 + i * 4)
+                                  if (sid >= 0) fatSectors.add(sid)
+                              }
+                              var curDifat = firstDifatSector
+                              var dSteps = 0
+                              val intsPerSector = sectorSize / 4
+                              while (curDifat >= 0 && dSteps < difatCount + 4) {
+                                  val off = sectorOffset(curDifat)
+                                  if (off < 0 || off + sectorSize > bytes.size) break
+                                  for (i in 0 until intsPerSector - 1) {
+                                      val sid = i32(bytes, off + i * 4)
+                                      if (sid >= 0) fatSectors.add(sid)
+                                  }
+                                  curDifat = i32(bytes, off + (intsPerSector - 1) * 4)
+                                  dSteps++
+                              }
+
+                              // 2. Строим FAT-таблицу
+                              val fat = IntArray(fatSectors.size * intsPerSector) { -2 }
+                              var fatIdx = 0
+                              for (sid in fatSectors) {
+                                  val off = sectorOffset(sid)
+                                  if (off < 0 || off + sectorSize > bytes.size) {
+                                      fatIdx += intsPerSector
+                                      continue
+                                  }
+                                  for (i in 0 until intsPerSector) {
+                                      fat[fatIdx++] = i32(bytes, off + i * 4)
+                                  }
+                              }
+
+                              fun readFatChain(startSec: Int, expectedSize: Int): ByteArray {
+                                  if (startSec < 0) return ByteArray(0)
+                                  val cap = if (expectedSize > 0) minOf(expectedSize, 8 * 1024 * 1024) else 4 * 1024 * 1024
+                                  val baos = ByteArrayOutputStream(minOf(cap, 65536))
+                                  var sec = startSec
+                                  var guard = 0
+                                  val maxSectors = (cap / sectorSize) + 8
+                                  while (sec >= 0 && sec < fat.size && guard < maxSectors) {
+                                      val off = sectorOffset(sec)
+                                      if (off < 0 || off >= bytes.size) break
+                                      val toCopy = minOf(sectorSize, bytes.size - off)
+                                      baos.write(bytes, off, toCopy)
+                                      if (expectedSize > 0 && baos.size() >= expectedSize) break
+                                      sec = fat[sec]
+                                      guard++
+                                  }
+                                  val raw = baos.toByteArray()
+                                  return if (expectedSize > 0 && raw.size > expectedSize) raw.copyOf(expectedSize) else raw
+                              }
+
+                              // 3. Читаем MiniFAT и Directory stream
+                              val dirBytes = readFatChain(firstDirSector, -1)
+                              val miniFatRaw = if (firstMiniFatSector >= 0) readFatChain(firstMiniFatSector, -1) else ByteArray(0)
+                              val miniFat = IntArray(miniFatRaw.size / 4) { idx -> i32(miniFatRaw, idx * 4) }
+
+                              var rootMiniStream = ByteArray(0)
+                              data class OleEntry(val name: String, val startSec: Int, val size: Int)
+                              val entries = ArrayList<OleEntry>()
+                              val entryCount = dirBytes.size / 128
+                              for (i in 0 until entryCount) {
+                                  val off = i * 128
+                                  val type = dirBytes[off + 66].toInt() and 0xFF
+                                  if (type != 2 && type != 5) continue // 5 = Root, 2 = Stream
+                                  val nameLen = u16(dirBytes, off + 64).coerceIn(0, 64)
+                                  val charsLen = (nameLen - 2).coerceAtLeast(0)
+                                  val name = if (charsLen > 0) {
+                                      String(dirBytes, off, charsLen, Charsets.UTF_16LE)
+                                  } else ""
+                                  val startSec = i32(dirBytes, off + 116)
+                                  val size = i32(dirBytes, off + 120)
+                                  if (type == 5) {
+                                      rootMiniStream = readFatChain(startSec, size)
+                                  } else if (name.isNotEmpty() && size > 0) {
+                                      entries.add(OleEntry(name, startSec, size))
+                                  }
+                              }
+
+                              fun readOleStream(entry: OleEntry): ByteArray {
+                                  if (entry.size < miniCutoff && rootMiniStream.isNotEmpty() && miniFat.isNotEmpty()) {
+                                      val baos = ByteArrayOutputStream(minOf(entry.size, 65536))
+                                      var sec = entry.startSec
+                                      var guard = 0
+                                      val maxMini = (entry.size / miniSectorSize) + 8
+                                      while (sec >= 0 && sec < miniFat.size && guard < maxMini) {
+                                          val off = sec * miniSectorSize
+                                          if (off < 0 || off >= rootMiniStream.size) break
+                                          val toCopy = minOf(miniSectorSize, rootMiniStream.size - off)
+                                          baos.write(rootMiniStream, off, toCopy)
+                                          if (baos.size() >= entry.size) break
+                                          sec = miniFat[sec]
+                                          guard++
+                                      }
+                                      val raw = baos.toByteArray()
+                                      return if (raw.size > entry.size) raw.copyOf(entry.size) else raw
+                                  }
+                                  return readFatChain(entry.startSec, entry.size)
+                              }
+
+                              for (e in entries) {
+                                  when {
+                                      e.name.equals("WordDocument", ignoreCase = true) -> wordStream = readOleStream(e)
+                                      e.name.equals("1Table", ignoreCase = true) -> table1Stream = readOleStream(e)
+                                      e.name.equals("0Table", ignoreCase = true) -> table0Stream = readOleStream(e)
+                                  }
+                              }
+
+                              // 4. Разбираем Word FIB + Piece Table (PlcPcd) для точного извлечения текста .doc
+                              val wd = wordStream
+                              if (wd != null && wd.size >= 0x01AA) {
+                                  val flags = u16(wd, 0x000A)
+                                  val fEncrypted = (flags and 0x0100) != 0
+                                  val fWhichTblStm = (flags and 0x0200) != 0
+                                  val lid = u16(wd, 0x0006)
+                                  val ccpText = i32(wd, 0x004C)
+                                  val fcClx = i32(wd, 0x01A2)
+                                  val lcbClx = i32(wd, 0x01A6)
+                                  val tbl = if (fWhichTblStm) (table1Stream ?: table0Stream) else (table0Stream ?: table1Stream)
+
+                                  if (!fEncrypted && tbl != null && fcClx >= 0 && lcbClx > 8 && fcClx + lcbClx <= tbl.size) {
+                                      var pos = fcClx
+                                      val clxEnd = fcClx + lcbClx
+                                      // Пропускаем блоки Prc (clxt == 1) до блока Pcdt (clxt == 2)
+                                      while (pos < clxEnd && (tbl[pos].toInt() and 0xFF) == 1) {
+                                          pos++
+                                          if (pos + 2 > clxEnd) break
+                                          val cbGrpprl = u16(tbl, pos)
+                                          pos += 2 + cbGrpprl
+                                      }
+                                      if (pos + 5 <= clxEnd && (tbl[pos].toInt() and 0xFF) == 2) {
+                                          pos++
+                                          val lcbPlcPcd = i32(tbl, pos)
+                                          pos += 4
+                                          if (lcbPlcPcd >= 16 && pos + lcbPlcPcd <= clxEnd) {
+                                              val pieceCount = (lcbPlcPcd - 4) / 12
+                                              val pcdBase = pos + (pieceCount + 1) * 4
+                                              val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
+                                              val cp1252 = try { Charset.forName("windows-1252") } catch (_: Exception) { Charsets.ISO_8859_1 }
+                                              val useCyrillic8Bit = (lid == 0x0419 || lid == 0x0422 || lid == 0x0423 || lid == 0x0402 || lid == 0x043F)
+                                              val sb = StringBuilder()
+                                              val maxChars = if (ccpText > 0) ccpText else Int.MAX_VALUE
+
+                                              for (pi in 0 until pieceCount) {
+                                                  val cpStart = i32(tbl, pos + pi * 4)
+                                                  val cpEnd = i32(tbl, pos + (pi + 1) * 4)
+                                                  if (cpEnd <= cpStart) continue
+                                                  if (cpStart >= maxChars) break
+                                                  val effectiveEnd = minOf(cpEnd, maxChars)
+                                                  val charLen = effectiveEnd - cpStart
+                                                  val pcdOff = pcdBase + pi * 8
+                                                  if (pcdOff + 8 > tbl.size) break
+                                                  val fcVal = i32(tbl, pcdOff + 2)
+                                                  val isCompressed = (fcVal and 0x40000000) != 0
+                                                  if (isCompressed) {
+                                                      val byteOff = (fcVal and 0x3FFFFFFF) ushr 1
+                                                      if (byteOff >= 0 && byteOff < wd.size) {
+                                                          val avail = minOf(charLen, wd.size - byteOff)
+                                                          val cs = if (useCyrillic8Bit) cp1251 else {
+                                                              // Автоопределение CP1251 по диапазону 0xC0..0xFF
+                                                              var highCyr = 0
+                                                              for (k in 0 until minOf(avail, 256)) {
+                                                                  val b = wd[byteOff + k].toInt() and 0xFF
+                                                                  if (b in 0xC0..0xFF) highCyr++
+                                                              }
+                                                              if (highCyr >= 3) cp1251 else cp1252
+                                                          }
+                                                          sb.append(String(wd, byteOff, avail, cs))
+                                                      }
+                                                  } else {
+                                                      val byteOff = fcVal and 0x7FFFFFFF
+                                                      val byteLen = charLen * 2
+                                                      if (byteOff >= 0 && byteOff + 1 < wd.size) {
+                                                          val avail = minOf(byteLen, wd.size - byteOff) and 0x7FFFFFFE
+                                                          if (avail >= 2) {
+                                                              sb.append(String(wd, byteOff, avail, Charsets.UTF_16LE))
+                                                          }
+                                                      }
+                                                  }
+                                              }
+
+                                              val parsedFromFib = cleanWordTextToParagraphs(sb.toString())
+                                              if (parsedFromFib.isNotEmpty()) {
+                                                  return parsedFromFib
+                                              }
+                                          }
+                                      }
+                                  }
+                              }
+                          } catch (_: Throwable) {
+                              // Переходим к резервному извлечению из собранного WordDocument-потока
+                          }
+                      }
+
+                      // Резерв: извлекаем текст из собранного WordDocument (или всего файла, если OLE2 повреждён)
+                      val scanBytes = if (wordStream != null && wordStream!!.size >= 64) wordStream!! else bytes
+                      val exactJunkLines = setOf(
+                          "root entry", "worddocument", "1table", "0table",
+                          "summaryinformation", "documentsummaryinformation",
+                          "compobj", "msworddoc", "word.document.8", "word.document.12",
+                          "normal.dot", "normal.dotm", "default paragraph font",
+                          "table normal", "no list", "times new roman", "arial", "calibri",
+                          "cambria", "courier new", "symbol", "wingdings"
+                      )
+                      fun isPureMetadataLine(s: String): Boolean {
+                          val low = s.lowercase(Locale.ROOT).trim()
+                          if (low.length < 2) return true
+                          if (exactJunkLines.contains(low)) return true
+                          if (low.startsWith("bjbj") && low.length < 40) return true
+                          if ((low.startsWith("microsoft word") || low.startsWith("msworddoc")) && low.length < 45) return true
+                          return false
+                      }
+
+                      fun extractUtf16Runs(startAlign: Int): List<String> {
+                          val outRuns = ArrayList<String>()
+                          val cur = StringBuilder()
+                          var i = startAlign
+                          while (i + 1 < scanBytes.size) {
+                              val ch = ((scanBytes[i + 1].toInt() and 0xFF) shl 8) or (scanBytes[i].toInt() and 0xFF)
+                              val valid = (ch in 0x0020..0x007E) ||
+                                  (ch in 0x0400..0x04FF) ||
+                                  ch == 0x000D || ch == 0x000A || ch == 0x0009 ||
+                                  ch == 0x00A0 || ch == 0x00AB || ch == 0x00BB ||
+                                  ch == 0x2013 || ch == 0x2014 || ch == 0x2116 ||
+                                  ch == 0x201C || ch == 0x201D || ch == 0x2026 || ch == 0x0007
+                              if (valid) {
+                                  when (ch) {
+                                      0x000D, 0x0007 -> cur.append('\n')
+                                      0x00A0 -> cur.append(' ')
+                                      else -> cur.append(Char(ch))
+                                  }
+                              } else {
+                                  if (cur.length >= 4) {
+                                      val s = cur.toString().trim()
+                                      val letters = s.count { it.isLetter() }
+                                      val hasCyr = s.any { it in '\u0400'..'\u04FF' }
+                                      if ((hasCyr && letters >= 2) || letters >= 4) {
+                                          outRuns.add(s)
+                                      }
+                                  }
+                                  cur.setLength(0)
+                              }
+                              i += 2
+                          }
+                          if (cur.length >= 4) {
+                              val s = cur.toString().trim()
+                              val letters = s.count { it.isLetter() }
+                              val hasCyr = s.any { it in '\u0400'..'\u04FF' }
+                              if ((hasCyr && letters >= 2) || letters >= 4) {
+                                  outRuns.add(s)
+                              }
+                          }
+                          return outRuns
+                      }
+
+                      fun scoreTextRuns(list: List<String>): Int {
+                          var score = 0
+                          for (s in list) {
+                              for (c in s) {
+                                  if (c in '\u0400'..'\u04FF') score += 3
+                                  else if (c.isLetter()) score += 1
+                              }
+                          }
+                          return score
+                      }
+
+                      val utf16Even = extractUtf16Runs(0)
+                      val utf16Odd = extractUtf16Runs(1)
+                      val bestUtf16 = if (scoreTextRuns(utf16Odd) > scoreTextRuns(utf16Even)) utf16Odd else utf16Even
+
+                      val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
+                      val decoded = String(scanBytes, cp1251)
+                      val cpRuns = ArrayList<String>()
+                      val cur8 = StringBuilder()
+                      for (c in decoded) {
+                          val ok = (c in ' '..'~') || (c in '\u0400'..'\u04FF') || c == '\r' || c == '\n' || c == '\t' || c == '\u0007'
+                          if (ok) {
+                              if (c == '\r' || c == '\u0007') cur8.append('\n') else cur8.append(c)
+                          } else {
+                              if (cur8.length >= 5) {
+                                  val s = cur8.toString().trim()
+                                  val letters = s.count { it.isLetter() }
+                                  val cyr = s.count { it in '\u0400'..'\u04FF' }
+                                  if (cyr >= 2 || letters >= 5) cpRuns.add(s)
+                              }
+                              cur8.setLength(0)
+                          }
+                      }
+                      if (cur8.length >= 5) {
+                          val s = cur8.toString().trim()
+                          val letters = s.count { it.isLetter() }
+                          val cyr = s.count { it in '\u0400'..'\u04FF' }
+                          if (cyr >= 2 || letters >= 5) cpRuns.add(s)
+                      }
+
+                      val utfScore = scoreTextRuns(bestUtf16)
+                      val cpScore = scoreTextRuns(cpRuns)
+                      val runs = if (utfScore >= cpScore && utfScore >= 8) {
+                          bestUtf16
+                      } else if (cpRuns.isNotEmpty()) {
+                          cpRuns
+                      } else {
+                          bestUtf16
+                      }
+
+                      for (run in runs) {
+                          for (line in run.split('\n')) {
+                              val clean = line.replace(Regex("\\s{3,}"), "  ").trim()
+                              if (clean.length >= 2 && clean.any { it.isLetterOrDigit() } && !isPureMetadataLine(clean)) {
+                                  paragraphs.add(mapOf("text" to clean, "isHeading" to false, "level" to 0))
+                              }
+                          }
+                      }
+                      return paragraphs
+                  }
+
                   private fun extractDocumentTextInternal(path: String): Map<String, Any>? {
                       return try {
                           val file = File(path)
@@ -6088,8 +6541,8 @@ jobs:
                           val ext = file.extension.lowercase(Locale.ROOT)
                           val paragraphs = ArrayList<Map<String, Any>>()
 
-                          val maxRead = minOf(file.length(), 6L * 1024L * 1024L).toInt()
-                          val headBuf = ByteArray(minOf(maxRead, 512))
+                          val maxRead = minOf(file.length(), 8L * 1024L * 1024L).toInt()
+                          val headBuf = ByteArray(minOf(maxRead, 1024))
                           FileInputStream(file).use { fis ->
                               var off = 0
                               while (off < headBuf.size) {
@@ -6098,36 +6551,49 @@ jobs:
                                   off += r
                               }
                           }
-                          val headAscii = String(headBuf, Charsets.ISO_8859_1).trimStart()
+                          // Убираем UTF-8 BOM (EF BB BF) перед проверкой сигнатур
+                          val bomOff = if (headBuf.size >= 3 &&
+                              (headBuf[0].toInt() and 0xFF) == 0xEF &&
+                              (headBuf[1].toInt() and 0xFF) == 0xBB &&
+                              (headBuf[2].toInt() and 0xFF) == 0xBF
+                          ) 3 else 0
+                          val headAscii = String(headBuf, bomOff, (headBuf.size - bomOff).coerceAtLeast(0), Charsets.ISO_8859_1).trimStart()
                           val isZipMagic = headBuf.size >= 4 &&
                               headBuf[0] == 0x50.toByte() &&
                               headBuf[1] == 0x4B.toByte() &&
                               headBuf[2] == 0x03.toByte() &&
                               headBuf[3] == 0x04.toByte()
+                          val isOle2Magic = headBuf.size >= 8 &&
+                              (headBuf[0].toInt() and 0xFF) == 0xD0 &&
+                              (headBuf[1].toInt() and 0xFF) == 0xCF &&
+                              (headBuf[2].toInt() and 0xFF) == 0x11 &&
+                              (headBuf[3].toInt() and 0xFF) == 0xE0
                           val isRtfMagic = headAscii.startsWith("{\\rtf", ignoreCase = true)
                           val isHtmlMagic = headAscii.startsWith("<!doctype", ignoreCase = true) ||
                               headAscii.startsWith("<html", ignoreCase = true) ||
                               headAscii.contains("<body", ignoreCase = true) ||
-                              headAscii.startsWith("MIME-Version:", ignoreCase = true) ||
-                              headAscii.contains("Content-Type: text/html", ignoreCase = true)
+                              headAscii.contains("MIME-Version:", ignoreCase = true) ||
+                              headAscii.contains("Content-Type: text/html", ignoreCase = true) ||
+                              headAscii.contains("Content-Type: multipart/", ignoreCase = true)
                           val isWordXmlMagic = headAscii.startsWith("<?xml", ignoreCase = true) ||
                               headAscii.contains("<w:wordDocument", ignoreCase = true) ||
-                              headAscii.contains("<w:document", ignoreCase = true)
+                              headAscii.contains("<w:document", ignoreCase = true) ||
+                              headAscii.contains("<FictionBook", ignoreCase = true)
 
-                          if (isZipMagic || ext == "docx" || ext == "odt") {
+                          if (isZipMagic || ext == "docx" || ext == "docm" || ext == "dotx" || ext == "dotm" || ext == "odt") {
                               paragraphs.addAll(parseDocxZipToParagraphs(file))
                           } else if (isRtfMagic || ext == "rtf") {
-                              val rawBytes = file.readBytes().let { if (it.size > 3 * 1024 * 1024) it.copyOf(3 * 1024 * 1024) else it }
-                              paragraphs.addAll(parseRtfToParagraphs(rawBytes))
-                          } else if (isWordXmlMagic) {
                               val rawBytes = file.readBytes().let { if (it.size > 4 * 1024 * 1024) it.copyOf(4 * 1024 * 1024) else it }
+                              paragraphs.addAll(parseRtfToParagraphs(rawBytes))
+                          } else if (isWordXmlMagic || ext == "fb2") {
+                              val rawBytes = file.readBytes().let { if (it.size > 5 * 1024 * 1024) it.copyOf(5 * 1024 * 1024) else it }
                               val xmlStr = try {
                                   val u = String(rawBytes, Charsets.UTF_8)
                                   if (u.contains('\uFFFD')) String(rawBytes, Charset.forName("windows-1251")) else u
                               } catch (_: Exception) {
                                   String(rawBytes, Charsets.UTF_8)
                               }
-                              val pSplit = xmlStr.split(Regex("</w:p>|</p>|</text:p>|</text:h>"))
+                              val pSplit = xmlStr.split(Regex("</w:p>|</p>|</text:p>|</text:h>|</title>|</subtitle>"))
                               val tagRe = Regex("<[^>]+>")
                               for (chunk in pSplit) {
                                   val clean = chunk.replace(tagRe, " ")
@@ -6144,9 +6610,9 @@ jobs:
                                   }
                               }
                           } else if (isHtmlMagic) {
-                              val rawBytes = file.readBytes().let { if (it.size > 3 * 1024 * 1024) it.copyOf(3 * 1024 * 1024) else it }
+                              val rawBytes = file.readBytes().let { if (it.size > 4 * 1024 * 1024) it.copyOf(4 * 1024 * 1024) else it }
                               paragraphs.addAll(parseHtmlToParagraphs(rawBytes))
-                          } else if (ext == "doc") {
+                          } else if (isOle2Magic || ext == "doc" || ext == "dot" || ext == "wps") {
                               val bytes = ByteArray(maxRead)
                               FileInputStream(file).use { fis ->
                                   var offset = 0
@@ -6156,120 +6622,7 @@ jobs:
                                       offset += read
                                   }
                               }
-                              val junkMarkers = listOf(
-                                  "Root Entry", "WordDocument", "1Table", "0Table",
-                                  "SummaryInformation", "DocumentSummaryInformation",
-                                  "CompObj", "Microsoft Word", "Normal.dot", "Times New Roman",
-                                  "MSWordDoc", "Word.Document", "Default Paragraph Font",
-                                  "Table Normal", "HYPERLINK", "PAGEREF", "MERGEFORMAT", "bjbj"
-                              )
-
-                              fun extractUtf16Runs(startAlign: Int): List<String> {
-                                  val outRuns = ArrayList<String>()
-                                  val cur = StringBuilder()
-                                  var i = startAlign
-                                  while (i + 1 < bytes.size) {
-                                      val ch = ((bytes[i + 1].toInt() and 0xFF) shl 8) or (bytes[i].toInt() and 0xFF)
-                                      val valid = (ch in 0x0020..0x007E) ||
-                                          (ch in 0x0400..0x04FF) ||
-                                          ch == 0x000D || ch == 0x000A || ch == 0x0009 ||
-                                          ch == 0x00A0 || ch == 0x00AB || ch == 0x00BB ||
-                                          ch == 0x2013 || ch == 0x2014 || ch == 0x2116 ||
-                                          ch == 0x201C || ch == 0x201D || ch == 0x2026
-                                      if (valid) {
-                                          if (ch == 0x000D) cur.append('\n')
-                                          else if (ch == 0x00A0) cur.append(' ')
-                                          else cur.append(Char(ch))
-                                      } else {
-                                          if (cur.length >= 4) {
-                                              val s = cur.toString().trim()
-                                              val letters = s.count { it.isLetter() }
-                                              val hasCyr = s.any { it in '\u0400'..'\u04FF' }
-                                              if ((hasCyr && letters >= 2) || letters >= 4) {
-                                                  if (junkMarkers.none { s.contains(it, ignoreCase = true) }) {
-                                                      outRuns.add(s)
-                                                  }
-                                              }
-                                          }
-                                          cur.setLength(0)
-                                      }
-                                      i += 2
-                                  }
-                                  if (cur.length >= 4) {
-                                      val s = cur.toString().trim()
-                                      val letters = s.count { it.isLetter() }
-                                      val hasCyr = s.any { it in '\u0400'..'\u04FF' }
-                                      if (((hasCyr && letters >= 2) || letters >= 4) &&
-                                          junkMarkers.none { s.contains(it, ignoreCase = true) }) {
-                                          outRuns.add(s)
-                                      }
-                                  }
-                                  return outRuns
-                              }
-
-                              fun scoreTextRuns(list: List<String>): Int {
-                                  var score = 0
-                                  for (s in list) {
-                                      for (c in s) {
-                                          if (c in '\u0400'..'\u04FF') score += 3
-                                          else if (c.isLetter()) score += 1
-                                      }
-                                  }
-                                  return score
-                              }
-
-                              // 1. UTF-16LE с проверкой чётного и нечётного выравнивания байтов в OLE2-потоке
-                              val utf16Even = extractUtf16Runs(0)
-                              val utf16Odd = extractUtf16Runs(1)
-                              val bestUtf16 = if (scoreTextRuns(utf16Odd) > scoreTextRuns(utf16Even)) utf16Odd else utf16Even
-
-                              // 2. 8-битный текст (CP1251 / ASCII) для сжатых .doc-потоков
-                              val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
-                              val decoded = String(bytes, cp1251)
-                              val cpRuns = ArrayList<String>()
-                              val cur8 = StringBuilder()
-                              for (c in decoded) {
-                                  val ok = (c in ' '..'~') || (c in '\u0400'..'\u04FF') || c == '\r' || c == '\n' || c == '\t'
-                                  if (ok) {
-                                      if (c == '\r') cur8.append('\n') else cur8.append(c)
-                                  } else {
-                                      if (cur8.length >= 6) {
-                                          val s = cur8.toString().trim()
-                                          val letters = s.count { it.isLetter() }
-                                          val cyr = s.count { it in '\u0400'..'\u04FF' }
-                                          if ((cyr >= 3 || letters >= 6) && junkMarkers.none { s.contains(it, ignoreCase = true) }) {
-                                              cpRuns.add(s)
-                                          }
-                                      }
-                                      cur8.setLength(0)
-                                  }
-                              }
-                              if (cur8.length >= 6) {
-                                  val s = cur8.toString().trim()
-                                  val letters = s.count { it.isLetter() }
-                                  val cyr = s.count { it in '\u0400'..'\u04FF' }
-                                  if ((cyr >= 3 || letters >= 6) && junkMarkers.none { s.contains(it, ignoreCase = true) }) {
-                                      cpRuns.add(s)
-                                  }
-                              }
-
-                              val utfScore = scoreTextRuns(bestUtf16)
-                              val cpScore = scoreTextRuns(cpRuns)
-                              val runs = if (utfScore >= cpScore && utfScore >= 12) {
-                                  bestUtf16
-                              } else if (cpRuns.isNotEmpty()) {
-                                  cpRuns
-                              } else {
-                                  bestUtf16
-                              }
-
-                              val combined = runs.joinToString("\n")
-                              for (line in combined.split('\n')) {
-                                  val clean = line.replace(Regex("\\s{3,}"), "  ").trim()
-                                  if (clean.length >= 2 && clean.any { it.isLetterOrDigit() }) {
-                                      paragraphs.add(mapOf("text" to clean, "isHeading" to false, "level" to 0))
-                                  }
-                              }
+                              paragraphs.addAll(parseOle2DocToParagraphs(bytes))
                           } else {
                               val rawBytes = file.readBytes().let { if (it.size > 3 * 1024 * 1024) it.copyOf(3 * 1024 * 1024) else it }
                               val text = try {
@@ -6887,6 +7240,227 @@ jobs:
                           } catch (_: Throwable) {}
                           try { muxer?.release() } catch (_: Throwable) {}
                           videoCompressActive = false
+                      }
+                  }
+
+                  /* =========================================================================
+                     СЖАТИЕ ИЗОБРАЖЕНИЙ БЕЗ ВИЗУАЛЬНОЙ ПОТЕРИ КАЧЕСТВА (WebP / JPEG + EXIF)
+                     ========================================================================= */
+
+                  private fun getImageInfoInternal(path: String): Map<String, Any> {
+                      val f = File(path)
+                      if (!f.exists() || !f.isFile) {
+                          return mapOf("ok" to false, "error" to "Изображение не найдено")
+                      }
+                      return try {
+                          val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                          BitmapFactory.decodeFile(path, opts)
+                          var w = opts.outWidth
+                          var h = opts.outHeight
+                          val mime = opts.outMimeType ?: ""
+                          if (w <= 0 || h <= 0) {
+                              return mapOf("ok" to false, "error" to "Неподдерживаемый формат изображения")
+                          }
+                          var rotation = 0
+                          try {
+                              val exif = ExifInterface(path)
+                              val orient = exif.getAttributeInt(
+                                  ExifInterface.TAG_ORIENTATION,
+                                  ExifInterface.ORIENTATION_NORMAL
+                              )
+                              rotation = when (orient) {
+                                  ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                                  ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                                  ExifInterface.ORIENTATION_ROTATE_270 -> 270
+                                  else -> 0
+                              }
+                          } catch (_: Throwable) {}
+                          if (rotation == 90 || rotation == 270) {
+                              val tmp = w
+                              w = h
+                              h = tmp
+                          }
+                          mapOf(
+                              "ok" to true,
+                              "width" to w,
+                              "height" to h,
+                              "sizeBytes" to f.length(),
+                              "mimeType" to mime,
+                              "rotation" to rotation
+                          )
+                      } catch (e: Throwable) {
+                          mapOf("ok" to false, "error" to (e.message ?: "Не удалось прочитать изображение"))
+                      }
+                  }
+
+                  @Suppress("DEPRECATION")
+                  private fun compressImageInternal(
+                      inputPath: String,
+                      outputPath: String,
+                      preset: String
+                  ): Map<String, Any> {
+                      val inFile = File(inputPath)
+                      val outFile = File(outputPath)
+                      if (!inFile.exists() || !inFile.isFile) {
+                          return mapOf("ok" to false, "error" to "Исходное изображение не найдено")
+                      }
+                      val originalBytes = inFile.length()
+                      var srcBitmap: Bitmap? = null
+                      var workBitmap: Bitmap? = null
+                      return try {
+                          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                          BitmapFactory.decodeFile(inputPath, bounds)
+                          val rawW = bounds.outWidth
+                          val rawH = bounds.outHeight
+                          if (rawW <= 0 || rawH <= 0) {
+                              return mapOf("ok" to false, "error" to "Не удалось декодировать изображение")
+                          }
+
+                          val maxLongTarget = when (preset) {
+                              "compact" -> 1440
+                              "balanced" -> 2048
+                              else -> 0 // lossless_visual сохраняет 100% исходного разрешения!
+                          }
+                          // Безопасный предел против OOM только для экстремально гигантских снимков (>6500px)
+                          val decodeCap = if (maxLongTarget > 0) maxLongTarget else 6500
+                          var inSample = 1
+                          val rawLong = maxOf(rawW, rawH)
+                          while (rawLong / (inSample * 2) >= decodeCap) {
+                              inSample *= 2
+                          }
+
+                          val decodeOpts = BitmapFactory.Options().apply {
+                              inSampleSize = inSample
+                              inPreferredConfig = Bitmap.Config.ARGB_8888
+                          }
+                          srcBitmap = BitmapFactory.decodeFile(inputPath, decodeOpts)
+                              ?: return mapOf("ok" to false, "error" to "Ошибка чтения пикселей изображения")
+
+                          // Применяем правильный поворот EXIF, чтобы фото не переворачивалось
+                          var oriented: Bitmap = srcBitmap!!
+                          try {
+                              val exif = ExifInterface(inputPath)
+                              val orient = exif.getAttributeInt(
+                                  ExifInterface.TAG_ORIENTATION,
+                                  ExifInterface.ORIENTATION_NORMAL
+                              )
+                              val matrix = Matrix()
+                              var needsTransform = true
+                              when (orient) {
+                                  ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                                  ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                                  ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                                  ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
+                                  ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                                  ExifInterface.ORIENTATION_TRANSPOSE -> {
+                                      matrix.postRotate(90f)
+                                      matrix.postScale(-1f, 1f)
+                                  }
+                                  ExifInterface.ORIENTATION_TRANSVERSE -> {
+                                      matrix.postRotate(270f)
+                                      matrix.postScale(-1f, 1f)
+                                  }
+                                  else -> needsTransform = false
+                              }
+                              if (needsTransform) {
+                                  val rotated = Bitmap.createBitmap(
+                                      oriented, 0, 0, oriented.width, oriented.height, matrix, true
+                                  )
+                                  if (rotated !== oriented) {
+                                      oriented.recycle()
+                                      srcBitmap = rotated
+                                      oriented = rotated
+                                  }
+                              }
+                          } catch (_: Throwable) {}
+
+                          workBitmap = oriented
+                          val curLong = maxOf(oriented.width, oriented.height)
+                          if (maxLongTarget > 0 && curLong > maxLongTarget) {
+                              val scale = maxLongTarget.toDouble() / curLong.toDouble()
+                              val dstW = (oriented.width * scale).toInt().coerceAtLeast(64)
+                              val dstH = (oriented.height * scale).toInt().coerceAtLeast(64)
+                              val scaled = Bitmap.createScaledBitmap(oriented, dstW, dstH, true)
+                              if (scaled !== oriented) {
+                                  workBitmap = scaled
+                              }
+                          }
+
+                          val finalBmp = workBitmap!!
+                          val outExt = outFile.extension.lowercase(Locale.ROOT)
+                          val quality = when (preset) {
+                              "compact" -> 74
+                              "balanced" -> 82
+                              else -> 88 // Визуально неотличимо от оригинала
+                          }
+                          val fmt = if (outExt == "jpg" || outExt == "jpeg") {
+                              Bitmap.CompressFormat.JPEG
+                          } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                              Bitmap.CompressFormat.WEBP_LOSSY
+                          } else {
+                              Bitmap.CompressFormat.WEBP
+                          }
+
+                          outFile.parentFile?.mkdirs()
+                          BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                              val okWrite = finalBmp.compress(fmt, quality, bos)
+                              if (!okWrite) throw IllegalStateException("Не удалось закодировать изображение")
+                              bos.flush()
+                          }
+
+                          var compressedBytes = outFile.length()
+                          // Если на lossless_visual файл получился не меньше оригинала (уже сильно сжатый WebP/JPG),
+                          // делаем аккуратную повторную попытку с WebP q82 перед вердиктом alreadyOptimal
+                          if (compressedBytes >= originalBytes && preset == "lossless_visual" && fmt != Bitmap.CompressFormat.JPEG) {
+                              BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                  finalBmp.compress(fmt, 82, bos)
+                                  bos.flush()
+                              }
+                              compressedBytes = outFile.length()
+                          }
+
+                          if (compressedBytes <= 0L || compressedBytes >= originalBytes) {
+                              if (outFile.exists()) outFile.delete()
+                              return mapOf(
+                                  "ok" to true,
+                                  "alreadyOptimal" to true,
+                                  "originalBytes" to originalBytes,
+                                  "compressedBytes" to originalBytes,
+                                  "width" to finalBmp.width,
+                                  "height" to finalBmp.height
+                              )
+                          }
+
+                          try {
+                              MediaScannerConnection.scanFile(
+                                  applicationContext,
+                                  arrayOf(outFile.absolutePath),
+                                  null,
+                                  null
+                              )
+                          } catch (_: Throwable) {}
+
+                          val codecName = if (fmt == Bitmap.CompressFormat.JPEG) "JPEG" else "WebP"
+                          mapOf(
+                              "ok" to true,
+                              "path" to outFile.absolutePath,
+                              "originalBytes" to originalBytes,
+                              "compressedBytes" to compressedBytes,
+                              "savedBytes" to (originalBytes - compressedBytes).coerceAtLeast(0L),
+                              "width" to finalBmp.width,
+                              "height" to finalBmp.height,
+                              "codec" to codecName
+                          )
+                      } catch (e: Throwable) {
+                          if (outFile.exists()) {
+                              try { outFile.delete() } catch (_: Throwable) {}
+                          }
+                          mapOf("ok" to false, "error" to (e.message ?: "Ошибка сжатия изображения"))
+                      } finally {
+                          if (workBitmap != null && workBitmap !== srcBitmap) {
+                              try { workBitmap?.recycle() } catch (_: Throwable) {}
+                          }
+                          try { srcBitmap?.recycle() } catch (_: Throwable) {}
                       }
                   }
               }
