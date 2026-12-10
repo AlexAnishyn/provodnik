@@ -211,7 +211,22 @@ class NativeBridge {
         'entryName': entryName,
       });
       if (res != null) return Map<String, dynamic>.from(res);
-    } catch (_) {}
+    } on MissingPluginException {
+      return {
+        'ok': false,
+        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+      };
+    } on PlatformException catch (e) {
+      return {
+        'ok': false,
+        'error': e.message ?? 'Не удалось извлечь файл для предпросмотра',
+      };
+    } catch (e) {
+      return {
+        'ok': false,
+        'error': 'Не удалось извлечь файл для предпросмотра: $e',
+      };
+    }
     return {'ok': false, 'error': 'Не удалось извлечь файл для предпросмотра'};
   }
 
@@ -281,7 +296,19 @@ class NativeBridge {
         },
       );
       if (res != null) return Map<String, dynamic>.from(res);
-    } catch (_) {}
+    } on MissingPluginException {
+      return {
+        'ok': false,
+        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+      };
+    } on PlatformException catch (e) {
+      return {
+        'ok': false,
+        'error': e.message ?? 'Ошибка аппаратного сжатия видео',
+      };
+    } catch (e) {
+      return {'ok': false, 'error': 'Ошибка сжатия видео: $e'};
+    }
     return {'ok': false, 'error': 'Не удалось сжать видео'};
   }
 
@@ -718,12 +745,14 @@ class NativeBridge {
     String path,
     String type, {
     int maxSize = 240,
+    bool priority = false,
   }) async {
     try {
       final bytes = await _channel.invokeMethod<Uint8List>('getThumbnail', {
         'path': path,
         'type': type,
         'maxSize': maxSize,
+        'priority': priority,
       });
       return bytes;
     } catch (_) {
@@ -1856,10 +1885,7 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   final lowerPath = path.toLowerCase();
   final lowerName = name.toLowerCase();
 
-  // Бинарные индексные кэши миниатюр (.thumbdata*) внутри .thumbnails можно безопасно очищать
-  if (lowerPath.contains('/.thumbnails/') && lowerName.startsWith('.thumbdata')) {
-    return false;
-  }
+  if (lowerName == '.nomedia') return true;
 
   // Явные незавершённые временные хвосты установщика (например, *.apk.tmp) допустимы
   if (lowerName.endsWith('.apk.tmp') ||
@@ -1873,9 +1899,54 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   final ext = (dot > 0 && dot < lowerName.length - 1)
       ? lowerName.substring(dot + 1)
       : '';
-  const protectedUserExts = {
-    // Пакеты и установщики приложений — НИКОГДА не удаляются умной очисткой!
+
+  // Пакеты и установщики приложений — НИКОГДА не удаляются умной очисткой, даже внутри кэш-папок!
+  const protectedInstallerExts = {
     'apk', 'apks', 'xapk', 'aab', 'obb', 'ipa', 'exe', 'msi',
+  };
+  if (protectedInstallerExts.contains(ext)) return true;
+
+  // Внутри явных временных/кэш-директорий допустимо чистить реальные файлы кэша (миниатюры, кэш рекламы, WebView)
+  final insideTransientCache =
+      lowerPath.contains('/.cache/') ||
+      lowerPath.contains('/cache/') ||
+      lowerPath.contains('/caches/') ||
+      lowerPath.contains('/code_cache/') ||
+      lowerPath.contains('/.thumbnails/') ||
+      lowerPath.contains('/.microthumbnailfile/') ||
+      lowerPath.contains('/.tmp/') ||
+      lowerPath.contains('/tmp/') ||
+      lowerPath.contains('/temp/') ||
+      lowerPath.contains('/debug_log/') ||
+      lowerPath.contains('/.debug_log/') ||
+      lowerPath.contains('/bugreport/') ||
+      lowerPath.contains('/ramdump/') ||
+      lowerPath.contains('/diag_logs/') ||
+      lowerPath.contains('/telegram cache/') ||
+      lowerPath.contains('/.shared/') ||
+      lowerPath.contains('/.trash/') ||
+      lowerPath.contains('/adcache/') ||
+      lowerPath.contains('/.adcache/') ||
+      lowerPath.contains('/unityads/') ||
+      lowerPath.contains('/pangle/') ||
+      lowerPath.contains('/applovin/') ||
+      lowerPath.contains('/vungle/') ||
+      lowerPath.contains('/glide_cache/') ||
+      lowerPath.contains('/image_cache/') ||
+      lowerPath.contains('/video_cache/') ||
+      lowerPath.contains('/exoplayer/') ||
+      lowerPath.contains('/webviewcache/');
+
+  if (insideTransientCache) {
+    return false;
+  }
+
+  // Бинарные индексные кэши миниатюр (.thumbdata*) внутри .thumbnails можно безопасно очищать
+  if (lowerPath.contains('/.thumbnails/') && lowerName.startsWith('.thumbdata')) {
+    return false;
+  }
+
+  const protectedUserExts = {
     // Фото и изображения
     'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic', 'heif', 'bmp', 'raw', 'dng',
     'svg', 'tiff', 'tif', 'ico', 'avif',
@@ -1909,36 +1980,21 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   }
 
   // Пользовательские папки никогда не зачищаются умной очисткой (кроме явных .cache / .tmp / .thumbnails / debug_log)
-  final insideTransientCache =
-      lowerPath.contains('/.cache/') ||
-      lowerPath.contains('/cache/') ||
-      lowerPath.contains('/code_cache/') ||
-      lowerPath.contains('/.thumbnails/') ||
-      lowerPath.contains('/.tmp/') ||
-      lowerPath.contains('/tmp/') ||
-      lowerPath.contains('/temp/') ||
-      lowerPath.contains('/debug_log/') ||
-      lowerPath.contains('/.debug_log/') ||
-      lowerPath.contains('/telegram cache/') ||
-      lowerPath.contains('/.shared/') ||
-      lowerPath.contains('/.trash/');
-  if (!insideTransientCache) {
-    const userRoots = [
-      '/download/',
-      '/downloads/',
-      '/documents/',
-      '/dcim/camera/',
-      '/pictures/',
-      '/movies/',
-      '/music/',
-      '/books/',
-      '/podcasts/',
-      '/recordings/',
-      '/audiobooks/',
-    ];
-    for (final root in userRoots) {
-      if (lowerPath.contains(root)) return true;
-    }
+  const userRoots = [
+    '/download/',
+    '/downloads/',
+    '/documents/',
+    '/dcim/camera/',
+    '/pictures/',
+    '/movies/',
+    '/music/',
+    '/books/',
+    '/podcasts/',
+    '/recordings/',
+    '/audiobooks/',
+  ];
+  for (final root in userRoots) {
+    if (lowerPath.contains(root)) return true;
   }
   return false;
 }
@@ -2582,20 +2638,36 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     } catch (_) {}
   }
 
+  const safeCacheSubdirNames = {
+    'cache', '.cache', 'caches', 'glide_cache', 'image_cache', 'video_cache',
+    'exoplayer', 'webviewcache', 'adcache', '.adcache', 'unityads', 'pangle',
+    'applovin', 'vungle',
+  };
+  const safeTempSubdirNames = {
+    'tmp', '.tmp', 'temp', 'logs', 'crash', 'debug_log', '.debug_log',
+  };
+  const skipTopWalkDirs = {
+    'android', 'dcim', 'pictures', 'movies', 'music', 'download', 'downloads',
+    'documents', 'alarms', 'notifications', 'ringtones', 'podcasts', 'audiobooks',
+    'recordings', 'books', 'книги', 'miui', 'hyperos',
+  };
+
   for (final root in args.roots) {
-    // 1) Индексные кэши миниатюр (.thumbdata*) — если нативный слой их уже не считает через Os.stat
+    // 1) Кэши миниатюр — если нативный слой их ещё не собрал через Os.stat
     if (!args.skipThumbData) {
       for (final p in [
         '$root/DCIM/.thumbnails',
         '$root/Pictures/.thumbnails',
         '$root/Movies/.thumbnails',
         '$root/.thumbnails',
+        '$root/MIUI/Gallery/cloud/.cache',
+        '$root/MIUI/Gallery/cloud/.microthumbnailFile',
       ]) {
-        collectDir(Directory(p), dataCache, maxDepth: 2, thumbDataOnly: true);
+        collectDir(Directory(p), dataCache, maxDepth: 2);
       }
     }
 
-    // 2) Явные кэш-директории (все физические файлы пользователя и APK дополнительно отсеиваются)
+    // 2) Явные кэш-директории (установщики APK защищены всегда)
     for (final p in [
       '$root/.cache',
       '$root/cache',
@@ -2620,6 +2692,9 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     for (final p in [
       '$root/MIUI/debug_log',
       '$root/MIUI/.debug_log',
+      '$root/MIUI/bugreport',
+      '$root/RAMDUMP',
+      '$root/diag_logs',
       '$root/lost+found',
       '$root/Telegram/Telegram Cache',
       '$root/WhatsApp/.Shared',
@@ -2629,6 +2704,46 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     ]) {
       collectDir(Directory(p), remnants, maxDepth: 3);
     }
+
+    // 5) Вложенные кэш/рекламные/временные подпапки сторонних приложений в корне хранилища (глубина 2)
+    try {
+      final rootDir = Directory(root);
+      if (rootDir.existsSync()) {
+        for (final top in rootDir.listSync(followLinks: false)) {
+          if (top is! Directory) continue;
+          final topName = top.path.split('/').last;
+          final lowTop = topName.toLowerCase();
+          if (topName.isEmpty ||
+              lowTop.startsWith('.provodnik') ||
+              skipTopWalkDirs.contains(lowTop)) {
+            continue;
+          }
+          if (isSafeCleanupProtectedPathTopLevel(top.path, isDirectory: true)) {
+            continue;
+          }
+          if (safeCacheSubdirNames.contains(lowTop)) {
+            collectDir(top, dataCache, maxDepth: 3);
+            continue;
+          }
+          if (safeTempSubdirNames.contains(lowTop)) {
+            collectDir(top, remnants, maxDepth: 3);
+            continue;
+          }
+          try {
+            final children = top.listSync(followLinks: false);
+            for (final sub in children) {
+              if (sub is! Directory) continue;
+              final lowSub = sub.path.split('/').last.toLowerCase();
+              if (safeCacheSubdirNames.contains(lowSub)) {
+                collectDir(sub, dataCache, maxDepth: 3);
+              } else if (safeTempSubdirNames.contains(lowSub)) {
+                collectDir(sub, remnants, maxDepth: 3);
+              }
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
     // Пользовательские папки (Download, Documents, Pictures, Movies, Music) и системные каталоги
     // Android/obb и Android/media намеренно не затрагиваются умной очисткой.
   }
@@ -3430,24 +3545,139 @@ String labelForCategory(FileCategory cat) {
    4. КЭШ МИНИАТЮР И ВИДЖЕТ ЖИВОГО ПРЕВЬЮ ФАЙЛОВ
    ========================================================================= */
 
+class _ThumbQueueEntry {
+  final String key;
+  final String path;
+  final String type;
+  final int maxSize;
+  final bool Function()? isAlive;
+  final Completer<Uint8List?> completer;
+
+  _ThumbQueueEntry({
+    required this.key,
+    required this.path,
+    required this.type,
+    required this.maxSize,
+    required this.isAlive,
+    required this.completer,
+  });
+}
+
 class ThumbnailCache {
   static final Map<String, Uint8List?> _bytesCache = {};
   static final Map<String, String?> _textCache = {};
+  static final Map<String, Future<Uint8List?>> _inFlight = {};
+  static final List<_ThumbQueueEntry> _pendingNormal = [];
+  static int _activeNormal = 0;
+  static const int _maxConcurrentNormal = 3;
+  static const int _maxPendingNormal = 16;
   static const int _maxEntries = 320;
+
+  static Uint8List? peekBytes(
+    String path,
+    String type, {
+    int maxSize = 220,
+  }) {
+    return _bytesCache['$type|$maxSize|$path'];
+  }
+
+  static Uint8List? peekAnySize(String path, String type) {
+    final prefix = '$type|';
+    final suffix = '|$path';
+    for (final entry in _bytesCache.entries) {
+      if (entry.value != null &&
+          entry.key.startsWith(prefix) &&
+          entry.key.endsWith(suffix)) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
+  static void _storeBytes(String key, Uint8List? data) {
+    if (_bytesCache.length >= _maxEntries) {
+      _bytesCache.remove(_bytesCache.keys.first);
+    }
+    _bytesCache[key] = data;
+  }
+
+  static void _pumpQueue() {
+    while (_activeNormal < _maxConcurrentNormal && _pendingNormal.isNotEmpty) {
+      // LIFO: сначала грузим самые свежие видимые на экране элементы
+      final task = _pendingNormal.removeLast();
+      if (task.isAlive != null && !task.isAlive!()) {
+        if (!task.completer.isCompleted) task.completer.complete(null);
+        continue;
+      }
+      _activeNormal++;
+      NativeBridge.getThumbnail(
+        task.path,
+        task.type,
+        maxSize: task.maxSize,
+        priority: false,
+      ).then((data) {
+        // Не кэшируем null, если плитка уже уехала с экрана (задача могла быть сброшена нативно)
+        if (data != null || (task.isAlive == null || task.isAlive!())) {
+          _storeBytes(task.key, data);
+        }
+        if (!task.completer.isCompleted) task.completer.complete(data);
+      }).catchError((_) {
+        if (!task.completer.isCompleted) task.completer.complete(null);
+      }).whenComplete(() {
+        _activeNormal--;
+        _inFlight.remove(task.key);
+        _pumpQueue();
+      });
+    }
+  }
 
   static Future<Uint8List?> loadBytes(
     String path,
     String type, {
     int maxSize = 220,
+    bool highPriority = false,
+    bool Function()? isAlive,
   }) async {
     final key = '$type|$maxSize|$path';
     if (_bytesCache.containsKey(key)) return _bytesCache[key];
-    final data = await NativeBridge.getThumbnail(path, type, maxSize: maxSize);
-    if (_bytesCache.length >= _maxEntries) {
-      _bytesCache.remove(_bytesCache.keys.first);
+
+    if (highPriority) {
+      final data = await NativeBridge.getThumbnail(
+        path,
+        type,
+        maxSize: maxSize,
+        priority: true,
+      );
+      _storeBytes(key, data);
+      return data;
     }
-    _bytesCache[key] = data;
-    return data;
+
+    final existing = _inFlight[key];
+    if (existing != null) return existing;
+
+    final completer = Completer<Uint8List?>();
+    final future = completer.future;
+    _inFlight[key] = future;
+
+    // Ограничиваем очередь: старые уехавшие за экран элементы сбрасываются мгновенно
+    while (_pendingNormal.length >= _maxPendingNormal) {
+      final dropped = _pendingNormal.removeAt(0);
+      _inFlight.remove(dropped.key);
+      if (!dropped.completer.isCompleted) {
+        dropped.completer.complete(null);
+      }
+    }
+
+    _pendingNormal.add(_ThumbQueueEntry(
+      key: key,
+      path: path,
+      type: type,
+      maxSize: maxSize,
+      isAlive: isAlive,
+      completer: completer,
+    ));
+    _pumpQueue();
+    return future;
   }
 
   static Future<String?> loadTextSnippet(String path, {int maxChars = 160}) async {
@@ -3494,6 +3724,13 @@ class ThumbnailCache {
   static void clear() {
     _bytesCache.clear();
     _textCache.clear();
+    for (final entry in _pendingNormal) {
+      _inFlight.remove(entry.key);
+      if (!entry.completer.isCompleted) {
+        entry.completer.complete(null);
+      }
+    }
+    _pendingNormal.clear();
   }
 }
 
@@ -3523,6 +3760,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   Uint8List? _thumbBytes;
   String? _textSnippet;
   bool _requested = false;
+  Timer? _loadDebounce;
 
   @override
   void initState() {
@@ -3531,9 +3769,18 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   }
 
   @override
+  void dispose() {
+    _loadDebounce?.cancel();
+    _loadDebounce = null;
+    super.dispose();
+  }
+
+  @override
   void didUpdateWidget(covariant FileThumbnailWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.item.path != widget.item.path || oldWidget.fill != widget.fill) {
+      _loadDebounce?.cancel();
+      _loadDebounce = null;
       _thumbBytes = null;
       _textSnippet = null;
       _requested = false;
@@ -3541,42 +3788,70 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     }
   }
 
-  Future<void> _loadIfNeeded() async {
+  String? _thumbTypeFor(ExplorerItem item, String ext) {
+    if (item.category == FileCategory.video) return 'video';
+    if (item.category == FileCategory.audio) return 'audio';
+    if (ext == 'pdf') return 'pdf';
+    if (item.category == FileCategory.apk) return 'apk';
+    if (item.category == FileCategory.doc ||
+        isDocumentReadable(ext) ||
+        isSpreadsheetExt(ext) ||
+        isTextPreviewable(ext)) {
+      return 'doc';
+    }
+    return null;
+  }
+
+  void _loadIfNeeded() {
     if (_requested || widget.item.isDirectory) return;
     _requested = true;
 
     final item = widget.item;
     final ext = item.extension;
+    final thumbType = _thumbTypeFor(item, ext);
+    if (thumbType == null) return;
+
     final targetPx = widget.fill
         ? 420
         : (widget.size * 2.6).round().clamp(140, 380);
 
-    if (item.category == FileCategory.video) {
-      final bytes = await ThumbnailCache.loadBytes(item.path, 'video', maxSize: targetPx);
-      if (mounted && bytes != null) setState(() => _thumbBytes = bytes);
-    } else if (item.category == FileCategory.audio) {
-      final bytes = await ThumbnailCache.loadBytes(item.path, 'audio', maxSize: targetPx);
-      if (mounted && bytes != null) setState(() => _thumbBytes = bytes);
-    } else if (ext == 'pdf') {
-      final bytes = await ThumbnailCache.loadBytes(item.path, 'pdf', maxSize: targetPx);
-      if (mounted && bytes != null) setState(() => _thumbBytes = bytes);
-    } else if (item.category == FileCategory.apk) {
-      final bytes = await ThumbnailCache.loadBytes(item.path, 'apk', maxSize: targetPx);
-      if (mounted && bytes != null) setState(() => _thumbBytes = bytes);
-    } else if (item.category == FileCategory.doc ||
-        isDocumentReadable(ext) ||
-        isSpreadsheetExt(ext) ||
-        isTextPreviewable(ext)) {
-      // Нативный мини-рендер первой страницы документа / таблицы Excel / презентации
-      final bytes = await ThumbnailCache.loadBytes(item.path, 'doc', maxSize: targetPx);
-      if (mounted && bytes != null) {
-        setState(() => _thumbBytes = bytes);
-      } else if (isTextPreviewable(ext)) {
-        final txt = await ThumbnailCache.loadTextSnippet(
-          item.path,
-          maxChars: widget.fill ? 220 : 110,
-        );
-        if (mounted && txt != null) setState(() => _textSnippet = txt);
+    // Мгновенная выдача из кэша без таймера и платформенного вызова
+    final cached = ThumbnailCache.peekBytes(item.path, thumbType, maxSize: targetPx);
+    if (cached != null) {
+      _thumbBytes = cached;
+      return;
+    }
+
+    // Анти-дребезг при быстром скролле: плитки, пролетающие за <85 мс, вообще не нагружают очередь превью
+    _loadDebounce?.cancel();
+    _loadDebounce = Timer(const Duration(milliseconds: 85), () {
+      if (!mounted || widget.item.path != item.path) return;
+      _fetchThumbnail(item, ext, thumbType, targetPx);
+    });
+  }
+
+  Future<void> _fetchThumbnail(
+    ExplorerItem item,
+    String ext,
+    String thumbType,
+    int targetPx,
+  ) async {
+    final bytes = await ThumbnailCache.loadBytes(
+      item.path,
+      thumbType,
+      maxSize: targetPx,
+      isAlive: () => mounted && widget.item.path == item.path,
+    );
+    if (!mounted || widget.item.path != item.path) return;
+    if (bytes != null) {
+      setState(() => _thumbBytes = bytes);
+    } else if (thumbType == 'doc' && isTextPreviewable(ext)) {
+      final txt = await ThumbnailCache.loadTextSnippet(
+        item.path,
+        maxChars: widget.fill ? 220 : 110,
+      );
+      if (mounted && widget.item.path == item.path && txt != null) {
+        setState(() => _textSnippet = txt);
       }
     }
   }
@@ -5209,6 +5484,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
   final Set<String> _selectedCleanupPaths = {};
   final Set<String> _cleanupWhitelist = {};
+  bool _isPreviewSheetOpen = false;
   int _totalFreedBytesSession = 0;
   int _scannedEntriesCount = 0;
 
@@ -12869,45 +13145,93 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     Future<void> Function()? onTrashDelete,
     Future<void> Function()? onTrashChanged,
   }) async {
+    if (_isPreviewSheetOpen) return;
+    _isPreviewSheetOpen = true;
     final effectiveIsTrash = isTrash || isInsideProvodnikTrashPath(item.path);
     final pal = _colorForItem(item);
-    Uint8List? largeThumb;
-    String? largeText;
 
+    // Открываем лист МГНОВЕННО: используем уже закэшированное превью, а высокое качество подгружаем асинхронно!
+    String? previewThumbType;
+    int previewThumbSize = 640;
     if (item.category == FileCategory.video) {
-      largeThumb = await ThumbnailCache.loadBytes(item.path, 'video', maxSize: 640);
+      previewThumbType = 'video';
+      previewThumbSize = 640;
     } else if (item.extension == 'pdf') {
-      largeThumb = await ThumbnailCache.loadBytes(item.path, 'pdf', maxSize: 640);
+      previewThumbType = 'pdf';
+      previewThumbSize = 640;
     } else if (item.category == FileCategory.apk) {
-      largeThumb = await ThumbnailCache.loadBytes(item.path, 'apk', maxSize: 256);
-    } else if (isTextPreviewable(item.extension)) {
-      largeText = await ThumbnailCache.loadTextSnippet(item.path, maxChars: 1400);
+      previewThumbType = 'apk';
+      previewThumbSize = 256;
     }
 
-    if (!mounted) return;
+    Uint8List? largeThumb = previewThumbType != null
+        ? (ThumbnailCache.peekBytes(item.path, previewThumbType, maxSize: previewThumbSize) ??
+            ThumbnailCache.peekAnySize(item.path, previewThumbType))
+        : null;
+    String? largeText;
+    bool asyncPreviewStarted = false;
+    bool sheetClosed = false;
     bool playingVideoInline = false;
 
-    await showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            final isDark = Theme.of(ctx).brightness == Brightness.dark;
-            final isMarked = _selectedCleanupPaths.contains(item.path);
-
-            Future<void> startInlineVideo() async {
-              if (_audioItem != null) {
-                await _stopAudio();
+    try {
+      if (!mounted) return;
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (ctx) {
+          return StatefulBuilder(
+            builder: (ctx, setModalState) {
+              if (!asyncPreviewStarted) {
+                asyncPreviewStarted = true;
+                if (previewThumbType != null &&
+                    ThumbnailCache.peekBytes(
+                          item.path,
+                          previewThumbType,
+                          maxSize: previewThumbSize,
+                        ) ==
+                        null) {
+                  final typeToLoad = previewThumbType;
+                  unawaited(
+                    ThumbnailCache.loadBytes(
+                      item.path,
+                      typeToLoad,
+                      maxSize: previewThumbSize,
+                      highPriority: true,
+                    ).then((bytes) {
+                      if (!sheetClosed && ctx.mounted && bytes != null) {
+                        setModalState(() => largeThumb = bytes);
+                      }
+                    }),
+                  );
+                } else if (isTextPreviewable(item.extension)) {
+                  unawaited(
+                    ThumbnailCache.loadTextSnippet(item.path, maxChars: 1400).then((txt) {
+                      if (!sheetClosed && ctx.mounted && txt != null) {
+                        setModalState(() => largeText = txt);
+                      }
+                    }),
+                  );
+                }
               }
-              setModalState(() {
-                playingVideoInline = true;
-              });
-            }
+              final isDark = Theme.of(ctx).brightness == Brightness.dark;
+              final isMarked = _selectedCleanupPaths.contains(item.path);
 
+              Future<void> startInlineVideo() async {
+                if (_audioItem != null) {
+                  await _stopAudio();
+                }
+                if (!sheetClosed && ctx.mounted) {
+                  setModalState(() {
+                    playingVideoInline = true;
+                  });
+                }
+              }
+
+            final currentThumb = largeThumb;
+            final currentText = largeText;
             Widget previewBox;
             if (item.category == FileCategory.image) {
               previewBox = ClipRRect(
@@ -12951,9 +13275,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          if (largeThumb != null)
+                          if (currentThumb != null)
                             Image.memory(
-                              largeThumb,
+                              currentThumb,
                               width: double.infinity,
                               height: 230,
                               fit: BoxFit.cover,
@@ -13041,7 +13365,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 );
               }
-            } else if (item.extension == 'pdf' && largeThumb != null) {
+            } else if (item.extension == 'pdf' && currentThumb != null) {
               previewBox = GestureDetector(
                 onTap: () {
                   Navigator.pop(ctx);
@@ -13056,7 +13380,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         width: double.infinity,
                         color: Colors.white,
                         constraints: const BoxConstraints(maxHeight: 280),
-                        child: Image.memory(largeThumb, fit: BoxFit.contain),
+                        child: Image.memory(currentThumb, fit: BoxFit.contain),
                       ),
                       Positioned(
                         bottom: 10,
@@ -13087,7 +13411,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ),
               );
-            } else if (item.category == FileCategory.apk && largeThumb != null) {
+            } else if (item.category == FileCategory.apk && currentThumb != null) {
               previewBox = Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(vertical: 22),
@@ -13097,7 +13421,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
                 child: Column(
                   children: [
-                    Image.memory(largeThumb, width: 78, height: 78),
+                    Image.memory(currentThumb, width: 78, height: 78),
                     const SizedBox(height: 8),
                     const Text(
                       'Установочный пакет Android (APK)',
@@ -13106,7 +13430,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ],
                 ),
               );
-            } else if (largeText != null) {
+            } else if (currentText != null) {
               previewBox = Container(
                 width: double.infinity,
                 constraints: const BoxConstraints(maxHeight: 210),
@@ -13117,7 +13441,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
                 child: SingleChildScrollView(
                   child: Text(
-                    largeText,
+                    currentText,
                     style: const TextStyle(fontFamily: 'monospace', fontSize: 12, height: 1.4),
                   ),
                 ),
@@ -13789,6 +14113,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
       },
     );
+    } finally {
+      sheetClosed = true;
+      _isPreviewSheetOpen = false;
+    }
   }
 
   /* =========================================================================
