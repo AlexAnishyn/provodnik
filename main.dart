@@ -2124,11 +2124,15 @@ bool isSafeCleanupProtectedPathTopLevel(String path, {bool isDirectory = false})
   return isSystemOrAppCriticalPath(path, name, isDirectory: isDirectory);
 }
 
-/// Временный кэш предпросмотра файлов внутри архивов (cacheDir/archive_preview) —
-/// НЕ является системным файлом, чтобы фото, видео, PDF, документы и JSON из архива открывались свободно.
+/// Временный кэш предпросмотра файлов внутри архивов (cacheDir/archive_preview)
+/// и временная папка входящих файлов из других приложений (cacheDir/shared_inbox) —
+/// НЕ являются системными файлами, чтобы APK, фото, видео, PDF и документы открывались свободно.
 bool isInsideArchivePreviewCache(String path) {
   final low = path.replaceAll('\\', '/').toLowerCase();
-  return low.contains('/cache/archive_preview/');
+  return low.contains('/cache/archive_preview/') ||
+      low.endsWith('/cache/archive_preview') ||
+      low.contains('/cache/shared_inbox/') ||
+      low.endsWith('/cache/shared_inbox');
 }
 
 /// Абсолютно неприкосновенные разделы ядра Android и собственные служебные хранилища «Проводника».
@@ -2289,6 +2293,11 @@ bool isSystemOrAppCriticalPath(String path, String name, {bool isDirectory = fal
   final lowerName = name.toLowerCase();
 
   final rel = _externalVolumeRelativeSegments(lowerPath);
+  // Пользовательские установочные .apk на накопителе (/storage/..., /sdcard/...)
+  // никогда не являются системными файлами ОС (системные APK лежат в /system, /product, /vendor).
+  if (!isDirectory && lowerName.endsWith('.apk') && rel != null) {
+    return false;
+  }
   if (rel != null && rel.isNotEmpty) {
     final top = rel.first;
     if (kRootProtectedSystemDirs.contains(top)) {
@@ -3655,7 +3664,32 @@ class ThumbnailCache {
     return null;
   }
 
+  static int revision = 0;
+
+  static void invalidatePath(String path) {
+    final suffix = '|$path';
+    _bytesCache.removeWhere((k, _) => k.endsWith(suffix));
+    _inFlight.removeWhere((k, _) => k.endsWith(suffix));
+    _textCache.removeWhere((k, _) => k.endsWith(suffix));
+    _pendingNormal.removeWhere((entry) {
+      if (entry.path == path) {
+        if (!entry.completer.isCompleted) entry.completer.complete(null);
+        return true;
+      }
+      return false;
+    });
+    revision++;
+  }
+
   static void _storeBytes(String key, Uint8List? data) {
+    // Никогда не кэшируем null для видео/PDF/APK — иначе сброшенный при скролле или
+    // перекодировании запрос навсегда заблокирует показ миниатюры файла.
+    if (data == null &&
+        (key.startsWith('video|') ||
+            key.startsWith('pdf|') ||
+            key.startsWith('apk|'))) {
+      return;
+    }
     if (_bytesCache.length >= _maxEntries) {
       _bytesCache.remove(_bytesCache.keys.first);
     }
@@ -3677,7 +3711,6 @@ class ThumbnailCache {
         maxSize: task.maxSize,
         priority: false,
       ).then((data) {
-        // Не кэшируем null, если плитка уже уехала с экрана (задача могла быть сброшена нативно)
         if (data != null || (task.isAlive == null || task.isAlive!())) {
           _storeBytes(task.key, data);
         }
@@ -3785,13 +3818,14 @@ class ThumbnailCache {
   static void clear() {
     _bytesCache.clear();
     _textCache.clear();
+    _inFlight.clear();
     for (final entry in _pendingNormal) {
-      _inFlight.remove(entry.key);
       if (!entry.completer.isCompleted) {
         entry.completer.complete(null);
       }
     }
     _pendingNormal.clear();
+    revision++;
   }
 }
 
@@ -3822,6 +3856,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   String? _textSnippet;
   bool _requested = false;
   Timer? _loadDebounce;
+  int _thumbRevision = ThumbnailCache.revision;
 
   @override
   void initState() {
@@ -3839,13 +3874,21 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   @override
   void didUpdateWidget(covariant FileThumbnailWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.item.path != widget.item.path || oldWidget.fill != widget.fill) {
+    final cacheChanged = _thumbRevision != ThumbnailCache.revision;
+    final fileMutated = oldWidget.item.path != widget.item.path ||
+        oldWidget.item.sizeBytes != widget.item.sizeBytes ||
+        oldWidget.item.modified != widget.item.modified ||
+        oldWidget.fill != widget.fill;
+    if (fileMutated || cacheChanged) {
+      _thumbRevision = ThumbnailCache.revision;
       _loadDebounce?.cancel();
       _loadDebounce = null;
-      _thumbBytes = null;
-      _textSnippet = null;
-      _requested = false;
-      _loadIfNeeded();
+      if (fileMutated || _thumbBytes == null) {
+        _thumbBytes = null;
+        _textSnippet = null;
+        _requested = false;
+        _loadIfNeeded();
+      }
     }
   }
 
@@ -3866,6 +3909,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   void _loadIfNeeded() {
     if (_requested || widget.item.isDirectory) return;
     _requested = true;
+    _thumbRevision = ThumbnailCache.revision;
 
     final item = widget.item;
     final ext = item.extension;
@@ -3897,13 +3941,27 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     String thumbType,
     int targetPx,
   ) async {
-    final bytes = await ThumbnailCache.loadBytes(
+    var bytes = await ThumbnailCache.loadBytes(
       item.path,
       thumbType,
       maxSize: targetPx,
       isAlive: () => mounted && widget.item.path == item.path,
     );
     if (!mounted || widget.item.path != item.path) return;
+    // Если свежесжатое видео вернуло null (например, MediaMuxer/MediaStore ещё финализировал файл),
+    // делаем одну быструю повторную попытку с высоким приоритетом.
+    if (bytes == null && thumbType == 'video') {
+      await Future<void>.delayed(const Duration(milliseconds: 420));
+      if (!mounted || widget.item.path != item.path) return;
+      bytes = await ThumbnailCache.loadBytes(
+        item.path,
+        thumbType,
+        maxSize: targetPx,
+        highPriority: true,
+        isAlive: () => mounted && widget.item.path == item.path,
+      );
+      if (!mounted || widget.item.path != item.path) return;
+    }
     if (bytes != null) {
       setState(() => _thumbBytes = bytes);
     } else if (thumbType == 'doc' && isTextPreviewable(ext)) {
@@ -5791,9 +5849,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   ExplorerItem? _explorerItemFromDiskPath(String path) {
-    for (final f in _indexedFiles) {
-      if (f.path == path) return f;
-    }
     try {
       final f = File(path);
       if (!f.existsSync()) return null;
@@ -5809,52 +5864,227 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         category: detectCategory(name, false),
       );
     } catch (_) {
+      for (final f in _indexedFiles) {
+        if (f.path == path) return f;
+      }
       return null;
     }
   }
 
-  List<DuplicateGroup> _buildCompressedPairGroups({
-    Set<String> alreadyGroupedPaths = const {},
-  }) {
-    final result = <DuplicateGroup>[];
-    final usedPairs = <String>{};
-    final staleKeys = <String>[];
+  static final RegExp _compressedSuffixRe = RegExp(
+    r'(?:_сжатое|_compressed)(?:\s*\(\d+\)|_\d+)?$',
+    caseSensitive: false,
+  );
 
-    void addPair(ExplorerItem compressedItem, ExplorerItem originalItem) {
-      if (compressedItem.path == originalItem.path) return;
-      final pairKey = compressedItem.path.compareTo(originalItem.path) < 0
-          ? '${compressedItem.path}|${originalItem.path}'
-          : '${originalItem.path}|${compressedItem.path}';
-      if (!usedPairs.add(pairKey)) return;
-      if (alreadyGroupedPaths.contains(compressedItem.path) &&
-          alreadyGroupedPaths.contains(originalItem.path)) {
-        return;
+  bool _looksLikeCompressedMediaName(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    final stem = (dot > 0 ? fileName.substring(0, dot) : fileName).toLowerCase().trim();
+    return stem.contains('_сжатое') || stem.contains('_compressed');
+  }
+
+  String _normalizedMediaBaseStem(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    var s = (dot > 0 ? fileName.substring(0, dot) : fileName).toLowerCase().trim();
+    // Снимаем все повторяющиеся суффиксы сжатия: «video_сжатое (2)_сжатое» -> «video»
+    while (_compressedSuffixRe.hasMatch(s)) {
+      s = s.replaceFirst(_compressedSuffixRe, '').trimRight();
+    }
+    return s;
+  }
+
+  /// Немедленно обновляет размер, дату, миниатюру и записи файла во ВСЕХ вкладках
+  /// (Папки, Обзор, Категории, Загрузки, Очистка, Дубликаты, Поиск, MediaStore)
+  /// сразу после сжатия (как с заменой оригинала, так и при создании копии).
+  void _applyCompressedFileStateUpdate({
+    required ExplorerItem originalItem,
+    required String finalPath,
+    required bool replacedOriginal,
+  }) {
+    final fresh = _explorerItemFromDiskPath(finalPath);
+    ThumbnailCache.invalidatePath(originalItem.path);
+    if (finalPath != originalItem.path) {
+      ThumbnailCache.invalidatePath(finalPath);
+    }
+    final notifyPaths = <String>{originalItem.path, finalPath}.toList();
+    unawaited(NativeBridge.notifyMediaScanner(notifyPaths));
+
+    if (replacedOriginal && finalPath != originalItem.path) {
+      final remapped = <String, String>{};
+      for (final e in _compressedMediaPairs.entries) {
+        final k = e.key == originalItem.path ? finalPath : e.key;
+        final v = e.value == originalItem.path ? finalPath : e.value;
+        if (k != v) remapped[k] = v;
       }
-      // Первым ставим более лёгкую сжатую версию (оставить), вторым — тяжёлый оригинал (под очистку)
-      final ordered = compressedItem.sizeBytes <= originalItem.sizeBytes
-          ? [compressedItem, originalItem]
-          : [originalItem, compressedItem];
-      final label = compressedItem.category == FileCategory.video
-          ? 'Сжатое видео + оригинал'
-          : 'Сжатое фото + оригинал';
-      result.add(
-        DuplicateGroup(
-          sha256: 'compressed_pair_${pairKey.hashCode.toUnsigned(32).toRadixString(16)}',
-          sizeBytes: ordered.first.sizeBytes,
-          items: ordered,
-          isCompressedPair: true,
-          groupLabel: label,
-        ),
-      );
+      _compressedMediaPairs
+        ..clear()
+        ..addAll(remapped);
+      unawaited(_saveCompressedMediaPairs());
     }
 
-    // 1. Сохранённые пары из _compressedMediaPairs
+    void syncList(List<ExplorerItem> list, {required bool allowInsertIfMissing, String? onlyInDir}) {
+      if (replacedOriginal && finalPath != originalItem.path) {
+        list.removeWhere((e) => e.path == originalItem.path);
+      }
+      if (fresh == null) {
+        if (replacedOriginal) list.removeWhere((e) => e.path == originalItem.path);
+        return;
+      }
+      final idx = list.indexWhere((e) => e.path == finalPath);
+      if (idx >= 0) {
+        list[idx] = fresh;
+      } else if (replacedOriginal) {
+        final oldIdx = list.indexWhere((e) => e.path == originalItem.path);
+        if (oldIdx >= 0) {
+          list[oldIdx] = fresh;
+        } else if (allowInsertIfMissing &&
+            (onlyInDir == null || fresh.parentPath == onlyInDir)) {
+          list.add(fresh);
+        }
+      } else if (allowInsertIfMissing &&
+          (onlyInDir == null || fresh.parentPath == onlyInDir)) {
+        list.add(fresh);
+      }
+    }
+
+    if (!mounted) return;
+    setState(() {
+      syncList(_indexedFiles, allowInsertIfMissing: true);
+      syncList(_currentEntries, allowInsertIfMissing: true, onlyInDir: _currentPath);
+      syncList(_recentDownloads, allowInsertIfMissing: false);
+      syncList(_cleanupCandidates, allowInsertIfMissing: false);
+
+      if (fresh != null) {
+        if (_selectedItemsByPath.containsKey(originalItem.path)) {
+          _selectedItemsByPath[fresh.path] = fresh;
+          if (replacedOriginal && fresh.path != originalItem.path) {
+            _selectedItemsByPath.remove(originalItem.path);
+            if (_selectedPaths.remove(originalItem.path)) {
+              _selectedPaths.add(fresh.path);
+            }
+          }
+        }
+      }
+
+      // Обновляем существующие группы дубликатов, чтобы новый размер отображался мгновенно
+      final updatedGroups = <DuplicateGroup>[];
+      for (final g in _duplicateGroups) {
+        bool touched = false;
+        final newItems = <ExplorerItem>[];
+        for (final it in g.items) {
+          if (it.path == originalItem.path || it.path == finalPath) {
+            touched = true;
+            if (fresh != null && !newItems.any((x) => x.path == fresh.path)) {
+              newItems.add(fresh);
+            }
+          } else {
+            final diskIt = _explorerItemFromDiskPath(it.path);
+            if (diskIt != null && !newItems.any((x) => x.path == diskIt.path)) {
+              newItems.add(diskIt);
+            }
+          }
+        }
+        if (newItems.length < 2) continue;
+        if (touched) {
+          final sizesDiffer = newItems.map((e) => e.sizeBytes).toSet().length > 1;
+          final asCompressed = g.isCompressedPair || sizesDiffer;
+          if (asCompressed) {
+            newItems.sort((a, b) => a.sizeBytes.compareTo(b.sizeBytes));
+          }
+          final isVideo = newItems.first.category == FileCategory.video;
+          updatedGroups.add(
+            DuplicateGroup(
+              sha256: g.sha256,
+              sizeBytes: newItems.first.sizeBytes,
+              items: newItems,
+              isCompressedPair: asCompressed,
+              groupLabel: asCompressed
+                  ? (newItems.length > 2
+                      ? (isVideo
+                          ? 'Сжатые копии видео (${newItems.length} шт.)'
+                          : 'Сжатые копии фото (${newItems.length} шт.)')
+                      : (isVideo ? 'Сжатое видео + оригинал' : 'Сжатое фото + оригинал'))
+                  : g.groupLabel,
+            ),
+          );
+        } else {
+          updatedGroups.add(g);
+        }
+      }
+      _duplicateGroups = updatedGroups;
+    });
+
+    _mergeCompressedPairsIntoDuplicates();
+  }
+
+  /// Объединяет ВСЕ родственные сжатые копии одного и того же видео/фото (2, 3, 6... шт.)
+  /// вместе с оригиналом и пересекающимися SHA-256 дубликатами в ЕДИНЫЕ группы через Union-Find.
+  List<DuplicateGroup> _buildUnifiedDuplicateGroups(List<DuplicateGroup> exactGroups) {
+    final parent = <String, String>{};
+    String find(String x) {
+      var r = x;
+      while (parent[r] != null && parent[r] != r) {
+        r = parent[r]!;
+      }
+      var cur = x;
+      while (cur != r) {
+        final nxt = parent[cur] ?? r;
+        parent[cur] = r;
+        cur = nxt;
+      }
+      return r;
+    }
+
+    void union(String a, String b) {
+      if (a == b) return;
+      parent.putIfAbsent(a, () => a);
+      parent.putIfAbsent(b, () => b);
+      final ra = find(a);
+      final rb = find(b);
+      if (ra != rb) parent[rb] = ra;
+    }
+
+    final itemByPath = <String, ExplorerItem>{};
+    final compressedClusterPaths = <String>{};
+    final exactHashByPath = <String, String>{};
+
+    // 1. Добавляем все точные SHA-256 группы
+    for (final g in exactGroups) {
+      if (g.items.length < 2) continue;
+      final freshItems = <ExplorerItem>[];
+      for (final it in g.items) {
+        final disk = _explorerItemFromDiskPath(it.path);
+        if (disk != null) {
+          itemByPath[disk.path] = disk;
+          freshItems.add(disk);
+          exactHashByPath[disk.path] = g.sha256;
+        }
+      }
+      if (freshItems.length < 2) continue;
+      final first = freshItems.first.path;
+      parent.putIfAbsent(first, () => first);
+      for (int i = 1; i < freshItems.length; i++) {
+        union(first, freshItems[i].path);
+      }
+    }
+
+    // 2. Объединяем все сохранённые связи из _compressedMediaPairs (даже если 6 копий сжимались цепочкой)
+    final staleKeys = <String>[];
+    final knownCompressedNodes = <String>{};
     for (final entry in _compressedMediaPairs.entries) {
       final comp = _explorerItemFromDiskPath(entry.key);
       final orig = _explorerItemFromDiskPath(entry.value);
-      if (comp != null && orig != null) {
-        addPair(comp, orig);
-      } else {
+      if (comp != null) {
+        itemByPath[comp.path] = comp;
+        knownCompressedNodes.add(comp.path);
+      }
+      if (orig != null) {
+        itemByPath[orig.path] = orig;
+      }
+      if (comp != null && orig != null && comp.path != orig.path) {
+        union(comp.path, orig.path);
+        compressedClusterPaths.add(comp.path);
+        compressedClusterPaths.add(orig.path);
+      } else if (comp == null) {
         staleKeys.add(entry.key);
       }
     }
@@ -5865,49 +6095,121 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_saveCompressedMediaPairs());
     }
 
-    // 2. Автоматический поиск уже существующих пар «Имя_сжатое.*» + «Имя.*» в одной папке
-    final byParentAndStem = <String, List<ExplorerItem>>{};
+    // 3. Группируем ВСЕ медиафайлы с одинаковым базовым именем (без всех повторов «_сжатое» / «(N)»)
+    //    в одной папке и одного типа — так все 6 сжатий одного видео гарантированно попадут в ОДИН фрейм!
+    final mediaByBucket = <String, List<ExplorerItem>>{};
+    final candidateMedia = <String, ExplorerItem>{};
     for (final f in _indexedFiles) {
       if (f.isDirectory || f.sizeBytes <= 0) continue;
       if (f.category != FileCategory.video && f.category != FileCategory.image) continue;
-      final dot = f.name.lastIndexOf('.');
-      final stem = (dot > 0 ? f.name.substring(0, dot) : f.name).toLowerCase();
-      final key = '${f.parentPath}|$stem';
-      byParentAndStem.putIfAbsent(key, () => []).add(f);
+      candidateMedia[f.path] = f;
     }
-
-    final suffixRe = RegExp(r'(_сжатое|_compressed)( \(\d+\))?$', caseSensitive: false);
-    for (final f in _indexedFiles) {
-      if (f.isDirectory || f.sizeBytes <= 0) continue;
-      if (f.category != FileCategory.video && f.category != FileCategory.image) continue;
-      final dot = f.name.lastIndexOf('.');
-      final stem = (dot > 0 ? f.name.substring(0, dot) : f.name).toLowerCase();
-      if (!suffixRe.hasMatch(stem)) continue;
-      final origStem = stem.replaceFirst(suffixRe, '');
-      if (origStem.isEmpty) continue;
-      final candidates = byParentAndStem['${f.parentPath}|$origStem'];
-      if (candidates == null || candidates.isEmpty) continue;
-      final matchingOrig = candidates.firstWhere(
-        (c) => c.path != f.path && c.category == f.category,
-        orElse: () => candidates.first,
-      );
-      if (matchingOrig.path != f.path && matchingOrig.category == f.category) {
-        addPair(f, matchingOrig);
+    for (final it in itemByPath.values) {
+      if (!it.isDirectory &&
+          (it.category == FileCategory.video || it.category == FileCategory.image)) {
+        candidateMedia[it.path] = it;
       }
     }
 
+    for (final f in candidateMedia.values) {
+      final baseStem = _normalizedMediaBaseStem(f.name);
+      if (baseStem.isEmpty) continue;
+      final bucketKey = '${f.parentPath}|${f.category.name}|$baseStem';
+      mediaByBucket.putIfAbsent(bucketKey, () => []).add(f);
+    }
+
+    for (final bucket in mediaByBucket.values) {
+      if (bucket.length < 2) continue;
+      final hasCompressedMember = bucket.any(
+        (f) => _looksLikeCompressedMediaName(f.name) || knownCompressedNodes.contains(f.path),
+      );
+      if (!hasCompressedMember) continue;
+      final freshBucket = <ExplorerItem>[];
+      for (final f in bucket) {
+        final disk = itemByPath[f.path] ?? _explorerItemFromDiskPath(f.path);
+        if (disk != null) {
+          itemByPath[disk.path] = disk;
+          freshBucket.add(disk);
+        }
+      }
+      if (freshBucket.length < 2) continue;
+      final anchor = freshBucket.first.path;
+      parent.putIfAbsent(anchor, () => anchor);
+      compressedClusterPaths.add(anchor);
+      for (int i = 1; i < freshBucket.length; i++) {
+        union(anchor, freshBucket[i].path);
+        compressedClusterPaths.add(freshBucket[i].path);
+      }
+    }
+
+    // 4. Собираем итоговые компоненты связности
+    final components = <String, List<ExplorerItem>>{};
+    for (final p in parent.keys) {
+      final item = itemByPath[p];
+      if (item == null) continue;
+      final root = find(p);
+      components.putIfAbsent(root, () => []).add(item);
+    }
+
+    final result = <DuplicateGroup>[];
+    for (final compItems in components.values) {
+      if (compItems.length < 2) continue;
+      final isCompressedGroup = compItems.any((e) => compressedClusterPaths.contains(e.path)) ||
+          compItems.map((e) => e.sizeBytes).toSet().length > 1;
+      final sorted = List<ExplorerItem>.from(compItems);
+      if (isCompressedGroup) {
+        // Самая лёгкая сжатая версия идёт первой (оставить), остальные — на очистку
+        sorted.sort((a, b) {
+          final cmp = a.sizeBytes.compareTo(b.sizeBytes);
+          return cmp != 0 ? cmp : b.modified.compareTo(a.modified);
+        });
+        final isVideo = sorted.any((e) => e.category == FileCategory.video);
+        final label = sorted.length > 2
+            ? (isVideo
+                ? 'Сжатые копии видео (${sorted.length} шт.)'
+                : 'Сжатые копии фото (${sorted.length} шт.)')
+            : (isVideo ? 'Сжатое видео + оригинал' : 'Сжатое фото + оригинал');
+        final keySeed = sorted.map((e) => e.path).join('|');
+        result.add(
+          DuplicateGroup(
+            sha256: 'compressed_group_${keySeed.hashCode.toUnsigned(32).toRadixString(16)}',
+            sizeBytes: sorted.first.sizeBytes,
+            items: sorted,
+            isCompressedPair: true,
+            groupLabel: label,
+          ),
+        );
+      } else {
+        sorted.sort((a, b) {
+          final cmp = a.modified.compareTo(b.modified);
+          return cmp != 0 ? cmp : a.path.length.compareTo(b.path.length);
+        });
+        final hash = exactHashByPath[sorted.first.path] ??
+            'exact_${sorted.first.path.hashCode.toUnsigned(32).toRadixString(16)}';
+        result.add(
+          DuplicateGroup(
+            sha256: hash,
+            sizeBytes: sorted.first.sizeBytes,
+            items: sorted,
+          ),
+        );
+      }
+    }
+
+    result.sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
     return result;
   }
 
   void _mergeCompressedPairsIntoDuplicates() {
     final existingExact = _duplicateGroups.where((g) => !g.isCompressedPair).toList();
-    final exactPaths = existingExact.expand((g) => g.items.map((e) => e.path)).toSet();
-    final pairGroups = _buildCompressedPairGroups(alreadyGroupedPaths: exactPaths);
-    final merged = <DuplicateGroup>[...existingExact, ...pairGroups]
-      ..sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
+    final merged = _buildUnifiedDuplicateGroups(existingExact);
     setState(() {
       _duplicateGroups = merged;
-      for (final g in pairGroups) {
+      final validPaths = merged.expand((g) => g.items.map((e) => e.path)).toSet();
+      _selectedDuplicatePaths.removeWhere((p) => !validPaths.contains(p));
+      for (final g in merged.where((x) => x.isCompressedPair)) {
+        // Не помечаем первый (самый компактный) элемент, выделяем лишние копии
+        _selectedDuplicatePaths.remove(g.items.first.path);
         for (int i = 1; i < g.items.length; i++) {
           _selectedDuplicatePaths.add(g.items[i].path);
         }
@@ -9563,7 +9865,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
         ? zipItem.name.substring(0, zipItem.name.length - 4)
         : '${zipItem.name}_распаковано';
-    final destDir = _resolveUniquePath(zipItem.parentPath, folderBase, true);
+    // Если архив открыт из другого приложения (cache/shared_inbox, cache/archive_preview)
+    // или из защищённого системного каталога, распаковываем прямо в Загрузки,
+    // чтобы APK и остальные файлы никогда не попадали в /data/... и не помечались «Системный».
+    final parentLow = zipItem.parentPath.replaceAll('\\', '/').toLowerCase();
+    final useDownloads = parentLow.startsWith('/data/') ||
+        isInsideArchivePreviewCache(zipItem.parentPath) ||
+        isSystemProtectedDirPath(zipItem.parentPath) ||
+        !Directory(zipItem.parentPath).existsSync();
+    final extractBaseDir = useDownloads ? _resolveDownloadsDirPath() : zipItem.parentPath;
+    final destDir = _resolveUniquePath(extractBaseDir, folderBase, true);
     final destFolderName = destDir.split('/').last;
 
     // Показываем закреплённую панель распаковки сразу на главном экране (не скрывается за шторкой)
@@ -12324,21 +12635,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // Фаза 3: добавляем пары «Сжатое видео/фото + оригинал», если оригинал остался на устройстве
-    final exactPaths = groups.expand((g) => g.items.map((e) => e.path)).toSet();
-    final compressedPairs = _buildCompressedPairGroups(alreadyGroupedPaths: exactPaths);
-    for (final pg in compressedPairs) {
-      groups.add(pg);
-      for (int i = 1; i < pg.items.length; i++) {
-        preselected.add(pg.items[i].path);
+    // Фаза 3: объединяем точные дубликаты и ВСЕ родственные сжатые копии одного медиафайла в единые группы
+    final unifiedGroups = _buildUnifiedDuplicateGroups(groups);
+    preselected.clear();
+    for (final g in unifiedGroups) {
+      for (int i = 1; i < g.items.length; i++) {
+        preselected.add(g.items[i].path);
       }
     }
 
-    groups.sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
-
     if (!mounted) return;
     setState(() {
-      _duplicateGroups = groups;
+      _duplicateGroups = unifiedGroups;
       _selectedDuplicatePaths
         ..clear()
         ..addAll(preselected);
@@ -12347,10 +12655,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
 
     if (showFeedback) {
-      final totalReclaim = groups.fold<int>(0, (s, g) => s + g.reclaimableBytes);
-      if (groups.isNotEmpty) {
+      final totalReclaim = unifiedGroups.fold<int>(0, (s, g) => s + g.reclaimableBytes);
+      if (unifiedGroups.isNotEmpty) {
         _showSnack(
-          'Найдено ${pluralize(groups.length, 'группа', 'группы', 'групп')} дубликатов • Можно освободить ${formatBytes(totalReclaim)}',
+          'Найдено ${pluralize(unifiedGroups.length, 'группа', 'группы', 'групп')} дубликатов • Можно освободить ${formatBytes(totalReclaim)}',
           isSuccess: true,
         );
       } else {
@@ -12776,9 +13084,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }) {
     if (origBytes <= 0) return 0;
     if (durationMs <= 500 || srcW <= 0 || srcH <= 0) {
-      final ratio = preset == 'compact'
-          ? 0.34
-          : (preset == 'balanced' ? 0.50 : (hasHevc ? 0.54 : 0.66));
+      final ratio = preset == 'ultra'
+          ? 0.24
+          : (preset == 'compact'
+              ? 0.34
+              : (preset == 'balanced' ? 0.50 : (hasHevc ? 0.54 : 0.66)));
       return (origBytes * ratio).round().clamp(1024, origBytes);
     }
     final durationSec = durationMs / 1000.0;
@@ -12786,19 +13096,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final effectiveTotalBps = estimatedTotalBps > 0 ? estimatedTotalBps : metaBitrate;
     final srcVideoBps = math.max(600000, effectiveTotalBps - 128000);
 
-    final maxLong = preset == 'compact'
-        ? 1280
-        : (preset == 'balanced' ? 1920 : math.max(srcW, srcH));
+    final maxLong = preset == 'ultra'
+        ? 960
+        : (preset == 'compact'
+            ? 1280
+            : (preset == 'balanced' ? 1920 : math.max(srcW, srcH)));
     final longSide = math.max(srcW, srcH);
     final scale = (longSide > maxLong && maxLong > 0) ? (maxLong / longSide) : 1.0;
     final dstW = math.max(160, (((srcW * scale).toInt() + 8) ~/ 16) * 16);
     final dstH = math.max(160, (((srcH * scale).toInt() + 8) ~/ 16) * 16);
     final pixels = dstW * dstH;
-    final isHevc = (preset == 'lossless_visual' || preset == 'balanced') && hasHevc;
+    final isHevc =
+        (preset == 'lossless_visual' || preset == 'balanced' || preset == 'ultra') && hasHevc;
 
     int baseCeiling;
     int ratioCap;
-    if (preset == 'compact') {
+    if (preset == 'ultra') {
+      baseCeiling = (pixels * (isHevc ? 0.92 : 1.35)).round().clamp(480000, 1450000);
+      ratioCap = (srcVideoBps * 0.28).round();
+    } else if (preset == 'compact') {
       baseCeiling = (pixels * (isHevc ? 1.35 : 1.95)).round().clamp(900000, 2400000);
       ratioCap = (srcVideoBps * 0.42).round();
     } else if (preset == 'balanced') {
@@ -12808,7 +13124,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       baseCeiling = (pixels * (isHevc ? 2.55 : 3.85)).round().clamp(2200000, 16000000);
       ratioCap = (srcVideoBps * (isHevc ? 0.52 : 0.65)).round();
     }
-    final targetVideoBps = math.max(550000, math.min(baseCeiling, ratioCap));
+    final minBr = preset == 'ultra' ? 320000 : 550000;
+    final targetVideoBps = math.max(minBr, math.min(baseCeiling, ratioCap));
     final estTotalBps = targetVideoBps + 128000;
     final estBytes = ((estTotalBps * durationSec) / 8.0 * 1.02).round();
     return estBytes.clamp(32 * 1024, origBytes);
@@ -12847,6 +13164,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ),
       'compact': _estimateCompressedVideoBytes(
         preset: 'compact',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        durationMs: durationMs,
+        metaBitrate: metaBitrate,
+        hasHevc: hasHevc,
+      ),
+      'ultra': _estimateCompressedVideoBytes(
+        preset: 'ultra',
         origBytes: origBytes,
         srcW: srcW,
         srcH: srcH,
@@ -13043,6 +13369,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       subtitle: 'Минимальный размер для пересылки в мессенджерах',
                       icon: Icons.send_to_mobile_rounded,
                     ),
+                    presetTile(
+                      value: 'ultra',
+                      title: 'Максимальное сжатие (в 2–3× меньше)',
+                      subtitle: 'Один проход H.265/H.264 до 540p–720p — лучше качеством, чем повторная перезапись',
+                      icon: Icons.bolt_rounded,
+                    ),
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                       dense: true,
@@ -13173,21 +13505,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         : 0;
     final codec = (res['codec'] as String?) ?? 'H.265';
 
+    String finalPath = outPath;
+    bool replacedDone = false;
     if (replaceOriginal && !isSystemProtectedItem(item)) {
       final trashed = await _moveItemToTrash(item);
       if (trashed) {
+        replacedDone = true;
         try {
           final targetFinalPath = item.path.toLowerCase().endsWith('.mp4')
               ? item.path
               : '${item.parentPath}/$baseName.mp4';
           await File(outPath).rename(targetFinalPath);
-        } catch (_) {}
+          finalPath = targetFinalPath;
+        } catch (_) {
+          finalPath = outPath;
+        }
       }
     } else {
       await _registerCompressedMediaPair(outPath, item.path);
     }
 
-    ThumbnailCache.clear();
+    _applyCompressedFileStateUpdate(
+      originalItem: item,
+      finalPath: finalPath,
+      replacedOriginal: replacedDone,
+    );
     await _loadDirectory(_currentPath);
     unawaited(_scanAllVolumes(showFeedback: false, silent: true));
     _showDoneBanner(
@@ -13544,27 +13886,531 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         : 0;
     final codec = (res['codec'] as String?) ?? 'WebP';
 
+    String finalPath = outPath;
+    bool replacedDone = false;
     if (replaceOriginal && !isSystemProtectedItem(item)) {
       final trashed = await _moveItemToTrash(item);
       if (trashed) {
+        replacedDone = true;
         try {
           final targetFinalPath = '${item.parentPath}/$baseName.webp';
           if (!File(targetFinalPath).existsSync()) {
             await File(outPath).rename(targetFinalPath);
+            finalPath = targetFinalPath;
           }
-        } catch (_) {}
+        } catch (_) {
+          finalPath = outPath;
+        }
       }
     } else {
       await _registerCompressedMediaPair(outPath, item.path);
     }
 
-    ThumbnailCache.clear();
+    _applyCompressedFileStateUpdate(
+      originalItem: item,
+      finalPath: finalPath,
+      replacedOriginal: replacedDone,
+    );
     await _loadDirectory(_currentPath);
     unawaited(_scanAllVolumes(showFeedback: false, silent: true));
     _showDoneBanner(
       '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
       title: 'Изображение сжато',
     );
+  }
+
+  Future<void> _showBatchCompressMediaSheet(List<ExplorerItem> selected) async {
+    final targets = selected
+        .where(
+          (e) =>
+              !e.isDirectory &&
+              (e.category == FileCategory.video || e.category == FileCategory.image) &&
+              !isSystemProtectedItem(e),
+        )
+        .toList();
+    if (targets.isEmpty) {
+      _showSnack('Выберите хотя бы одно фото или видео для сжатия');
+      return;
+    }
+    if (targets.length == 1) {
+      final only = targets.first;
+      if (only.category == FileCategory.video) {
+        await _showCompressVideoSheet(only);
+      } else {
+        await _showCompressImageSheet(only);
+      }
+      return;
+    }
+
+    final videos = targets.where((e) => e.category == FileCategory.video).toList();
+    final images = targets.where((e) => e.category == FileCategory.image).toList();
+    final totalOrigBytes = targets.fold<int>(0, (s, e) => s + e.sizeBytes);
+
+    int estimateBatchTotal(String preset) {
+      int sum = 0;
+      for (final v in videos) {
+        sum += _estimateCompressedVideoBytes(
+          preset: preset,
+          origBytes: v.sizeBytes,
+          srcW: 0,
+          srcH: 0,
+          durationMs: 0,
+          metaBitrate: 0,
+          hasHevc: true,
+        );
+      }
+      final imgPreset = preset == 'ultra' ? 'compact' : preset;
+      for (final img in images) {
+        sum += _estimateCompressedImageBytes(
+          preset: imgPreset,
+          origBytes: img.sizeBytes,
+          srcW: 0,
+          srcH: 0,
+          ext: img.extension,
+        );
+      }
+      return sum.clamp(0, totalOrigBytes);
+    }
+
+    final estMap = <String, int>{
+      'lossless_visual': estimateBatchTotal('lossless_visual'),
+      'balanced': estimateBatchTotal('balanced'),
+      'compact': estimateBatchTotal('compact'),
+      if (videos.isNotEmpty) 'ultra': estimateBatchTotal('ultra'),
+    };
+
+    String selectedPreset = 'lossless_visual';
+    bool replaceOriginals = false;
+
+    String formatEstBadge(int estBytes) {
+      if (totalOrigBytes <= 0 || estBytes <= 0) return '';
+      final savedPct = (((totalOrigBytes - estBytes) * 100.0) / totalOrigBytes).round();
+      if (savedPct <= 3) return '≈ ${formatBytes(estBytes)}';
+      return '≈ ${formatBytes(estBytes)} (−$savedPct%)';
+    }
+
+    final summaryParts = <String>[];
+    if (videos.isNotEmpty) {
+      summaryParts.add(pluralize(videos.length, 'видео', 'видео', 'видео'));
+    }
+    if (images.isNotEmpty) {
+      summaryParts.add(pluralize(images.length, 'фото', 'фото', 'фото'));
+    }
+
+    final config = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Widget presetTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+            }) {
+              final active = selectedPreset == value;
+              final estBadge = formatEstBadge(estMap[value] ?? 0);
+              return InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => setSheetState(() => selectedPreset = value),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF8B5CF6).withAlpha(26)
+                        : Colors.grey.withAlpha(18),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active
+                          ? const Color(0xFF8B5CF6)
+                          : Colors.grey.withAlpha(55),
+                      width: active ? 1.6 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active ? const Color(0xFF8B5CF6) : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade500,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (estBadge.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (active
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFF8B5CF6))
+                                      .withAlpha(28),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'Итоговый размер: $estBadge',
+                                  style: TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w800,
+                                    color: active
+                                        ? const Color(0xFF059669)
+                                        : const Color(0xFF7C3AED),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: active ? const Color(0xFF8B5CF6) : Colors.grey.shade400,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final activeEst = estMap[selectedPreset] ?? 0;
+
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(90),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: kPalette['violet']!.gradient,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.compress_rounded, color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Пакетное сжатие (${targets.length})',
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                              ),
+                              Text(
+                                '${summaryParts.join(' • ')} • Всего ${formatBytes(totalOrigBytes)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    presetTile(
+                      value: 'lossless_visual',
+                      title: 'Без потери качества (рекомендуется)',
+                      subtitle: '100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото',
+                      icon: Icons.high_quality_rounded,
+                    ),
+                    presetTile(
+                      value: 'balanced',
+                      title: 'Оптимальное',
+                      subtitle: 'Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза',
+                      icon: Icons.tune_rounded,
+                    ),
+                    presetTile(
+                      value: 'compact',
+                      title: 'Компактное',
+                      subtitle: 'Видео 720p, фото до 1440 px — удобно для пересылки',
+                      icon: Icons.send_to_mobile_rounded,
+                    ),
+                    if (videos.isNotEmpty)
+                      presetTile(
+                        value: 'ultra',
+                        title: 'Максимальное сжатие (в 2–3× меньше)',
+                        subtitle: 'Один проход H.265/H.264 для видео + компактное сжатие фото',
+                        icon: Icons.bolt_rounded,
+                      ),
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      title: const Text(
+                        'Заменить оригиналы после сжатия',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        replaceOriginals
+                            ? 'Исходные файлы перенесутся в корзину, останутся сжатые версии'
+                            : 'Сжатые копии появятся рядом и сгруппируются в «Дубликатах»',
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                      ),
+                      value: replaceOriginals,
+                      onChanged: (v) => setSheetState(() => replaceOriginals = v),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(ctx, {
+                          'preset': selectedPreset,
+                          'replace': replaceOriginals,
+                        }),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF8B5CF6),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.compress_rounded, size: 19),
+                        label: Text(
+                          activeEst > 0
+                              ? 'Сжать ${targets.length} файлов (≈ ${formatBytes(activeEst)})'
+                              : 'Сжать ${targets.length} файлов',
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (config == null || !mounted) return;
+    final preset = (config['preset'] as String?) ?? 'lossless_visual';
+    await _runBatchCompressMedia(
+      targets,
+      videoPreset: preset,
+      imagePreset: preset == 'ultra' ? 'compact' : preset,
+      replaceOriginals: config['replace'] == true,
+    );
+  }
+
+  Future<void> _runBatchCompressMedia(
+    List<ExplorerItem> targets, {
+    required String videoPreset,
+    required String imagePreset,
+    required bool replaceOriginals,
+  }) async {
+    if (targets.isEmpty) return;
+    bool cancelled = false;
+    int successCount = 0;
+    int skippedOptimal = 0;
+    int totalBefore = 0;
+    int totalAfter = 0;
+
+    _beginOpProgress(
+      'Пакетное сжатие (0 из ${targets.length})',
+      total: targets.length * 100,
+      indeterminate: false,
+      immediate: true,
+      subtitle: targets.first.name,
+      detail: 'Подготовка...',
+      onCancel: () {
+        cancelled = true;
+        NativeBridge.cancelVideoCompress();
+      },
+    );
+
+    try {
+      for (int i = 0; i < targets.length; i++) {
+        if (cancelled || !mounted) break;
+        final item = targets[i];
+        final isVideo = item.category == FileCategory.video;
+        final dot = item.name.lastIndexOf('.');
+        final baseName = dot > 0 ? item.name.substring(0, dot) : item.name;
+        final targetDir = (!isSystemProtectedDirPath(item.parentPath) &&
+                Directory(item.parentPath).existsSync())
+            ? item.parentPath
+            : _resolveDownloadsDirPath();
+        final outExt = isVideo ? 'mp4' : 'webp';
+        final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.$outExt', false);
+
+        if (mounted) {
+          setState(() {
+            _opProgressTitle = 'Пакетное сжатие (${i + 1} из ${targets.length})';
+          });
+        }
+        _updateOpProgress(
+          i * 100,
+          targets.length * 100,
+          subtitle: item.name,
+          detail: isVideo ? 'Сжатие видео...' : 'Сжатие изображения...',
+          indeterminate: false,
+        );
+
+        Timer? pollTimer;
+        Map<String, dynamic> res;
+        if (isVideo) {
+          bool activeVideo = true;
+          pollTimer = Timer.periodic(const Duration(milliseconds: 160), (_) async {
+            if (!activeVideo || !mounted || cancelled) return;
+            final p = await NativeBridge.getVideoCompressProgress();
+            if (!activeVideo || !mounted || cancelled) return;
+            final pct = (p['percent'] as num?)?.toInt().clamp(0, 100) ?? 0;
+            final stage = (p['stage'] as String?) ?? '';
+            _updateOpProgress(
+              i * 100 + pct,
+              targets.length * 100,
+              subtitle: item.name,
+              detail: stage.isNotEmpty ? '$stage ($pct%)' : 'Сжатие видео... $pct%',
+              indeterminate: false,
+            );
+          });
+          try {
+            res = await NativeBridge.compressVideo(
+              item.path,
+              outPath,
+              preset: videoPreset,
+            );
+          } finally {
+            activeVideo = false;
+            pollTimer.cancel();
+          }
+        } else {
+          res = await NativeBridge.compressImage(
+            item.path,
+            outPath,
+            preset: imagePreset,
+          );
+        }
+
+        if (res['cancelled'] == true || cancelled) {
+          cancelled = true;
+          break;
+        }
+        if (res['alreadyOptimal'] == true) {
+          skippedOptimal++;
+          continue;
+        }
+        if (res['ok'] != true) {
+          continue;
+        }
+
+        final origBytes = (res['originalBytes'] as num?)?.toInt() ?? item.sizeBytes;
+        final compBytes = (res['compressedBytes'] as num?)?.toInt() ?? 0;
+        totalBefore += origBytes;
+        totalAfter += compBytes;
+        successCount++;
+
+        String finalPath = outPath;
+        bool replacedDone = false;
+        if (replaceOriginals && !isSystemProtectedItem(item)) {
+          final trashed = await _moveItemToTrash(item, saveIndex: false);
+          if (trashed) {
+            replacedDone = true;
+            try {
+              final targetFinalPath = isVideo
+                  ? (item.path.toLowerCase().endsWith('.mp4')
+                      ? item.path
+                      : '${item.parentPath}/$baseName.mp4')
+                  : '${item.parentPath}/$baseName.webp';
+              if (targetFinalPath == item.path || !File(targetFinalPath).existsSync()) {
+                await File(outPath).rename(targetFinalPath);
+                finalPath = targetFinalPath;
+              }
+            } catch (_) {
+              finalPath = outPath;
+            }
+          }
+        } else {
+          await _registerCompressedMediaPair(outPath, item.path);
+        }
+
+        _applyCompressedFileStateUpdate(
+          originalItem: item,
+          finalPath: finalPath,
+          replacedOriginal: replacedDone,
+        );
+        _updateOpProgress(
+          (i + 1) * 100,
+          targets.length * 100,
+          subtitle: item.name,
+          detail: 'Готово ${i + 1} из ${targets.length}',
+          indeterminate: false,
+        );
+      }
+    } finally {
+      _endOpProgress();
+    }
+
+    if (replaceOriginals && successCount > 0) {
+      unawaited(_saveTrashIndex());
+    }
+    if (!mounted) return;
+    _clearSelection();
+    await _loadDirectory(_currentPath);
+    unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+
+    if (successCount > 0) {
+      final savedBytes = (totalBefore - totalAfter).clamp(0, totalBefore);
+      final savedPct = totalBefore > 0
+          ? ((savedBytes * 100.0) / totalBefore).round().clamp(1, 99)
+          : 0;
+      final prefix = cancelled ? 'Остановлено • ' : '';
+      _showDoneBanner(
+        '${prefix}Сжато $successCount из ${targets.length}: ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)} (−$savedPct%)',
+        title: 'Пакетное сжатие завершено',
+      );
+    } else if (cancelled) {
+      _showSnack('Пакетное сжатие отменено');
+    } else if (skippedOptimal > 0) {
+      _showSnack('Все выбранные файлы уже оптимально сжаты');
+    } else {
+      _showSnack('Не удалось сжать выбранные медиафайлы', isError: true);
+    }
   }
 
   Future<void> _showItemMenu(ExplorerItem item) async {
@@ -13649,6 +14495,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                                   ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Копировать имя файла',
+                                  visualDensity: VisualDensity.compact,
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                  icon: Icon(
+                                    Icons.copy_rounded,
+                                    size: 17,
+                                    color: Colors.grey.shade500,
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.lightImpact();
+                                    Clipboard.setData(ClipboardData(text: item.name));
+                                    _showSnack('Имя скопировано: ${item.name}', isSuccess: true);
+                                  },
                                 ),
                                 if (isSystem) ...[
                                   const SizedBox(width: 6),
@@ -14284,11 +15146,53 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                       ),
-                      Text(
-                        item.name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Material(
+                            color: Colors.grey.withAlpha(isDark ? 42 : 28),
+                            borderRadius: BorderRadius.circular(10),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                HapticFeedback.lightImpact();
+                                Clipboard.setData(ClipboardData(text: item.name));
+                                _showSnack('Имя скопировано: ${item.name}', isSuccess: true);
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.copy_rounded,
+                                      size: 15,
+                                      color: isDark ? Colors.white70 : const Color(0xFF475569),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Имя',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDark ? Colors.white70 : const Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -18444,6 +19348,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             _startMoveItems(selectedFiles);
           },
           onZipMultiple: (selectedFiles) => _zipSelectedItems(selectedFiles),
+          onCompressMultiple: (selectedFiles) => _showBatchCompressMediaSheet(selectedFiles),
           onMoreMultiple: (selectedFiles, onAfterMutate) => _showMultiSelectMoreSheet(
             selectedFiles,
             onBeforeNavigate: () {
@@ -20591,6 +21496,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       _startMoveItems(selectedItems);
                     },
                     onZip: () => _zipSelectedItems(selectedItems),
+                    onCompress: selectedItems.any(
+                      (e) =>
+                          !e.isDirectory &&
+                          (e.category == FileCategory.video ||
+                              e.category == FileCategory.image),
+                    )
+                        ? () => _showBatchCompressMediaSheet(selectedItems)
+                        : null,
                     onMore: () => _showMultiSelectMoreSheet(selectedItems),
                   ),
                 ],
@@ -20952,8 +21865,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                               ),
                                               child: Text(
                                                 isKeepRecommended
-                                                    ? 'Сжатое • ${formatBytes(item.sizeBytes)}'
-                                                    : 'Оригинал • ${formatBytes(item.sizeBytes)}',
+                                                    ? (group.items.length > 2
+                                                        ? 'Оставить • ${formatBytes(item.sizeBytes)}'
+                                                        : 'Сжатое • ${formatBytes(item.sizeBytes)}')
+                                                    : (_looksLikeCompressedMediaName(item.name)
+                                                        ? 'Копия • ${formatBytes(item.sizeBytes)}'
+                                                        : 'Оригинал • ${formatBytes(item.sizeBytes)}'),
                                                 style: TextStyle(
                                                   color: isKeepRecommended
                                                       ? const Color(0xFF059669)
@@ -21071,6 +21988,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       _startMoveItems(selectedItems);
                     },
                     onZip: () => _zipSelectedItems(selectedItems),
+                    onCompress: selectedItems.any(
+                      (e) =>
+                          !e.isDirectory &&
+                          (e.category == FileCategory.video ||
+                              e.category == FileCategory.image),
+                    )
+                        ? () => _showBatchCompressMediaSheet(selectedItems)
+                        : null,
                     onMore: () => _showMultiSelectMoreSheet(selectedItems),
                   ),
                 ],
@@ -23192,6 +24117,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     borderRadius: BorderRadius.circular(8),
                   ),
                 ),
+                if (selected.any(
+                  (e) =>
+                      !e.isDirectory &&
+                      (e.category == FileCategory.video ||
+                          e.category == FileCategory.image),
+                ))
+                  tile(
+                    icon: Icons.compress_rounded,
+                    color: const Color(0xFF8B5CF6),
+                    title: 'Сжать фото и видео (${selected.where((e) => !e.isDirectory && (e.category == FileCategory.video || e.category == FileCategory.image)).length})',
+                    onTap: () async {
+                      Navigator.pop(ctx);
+                      await _showBatchCompressMediaSheet(selected);
+                      onAfterMutate?.call();
+                    },
+                  ),
                 tile(
                   icon: Icons.folder_zip_rounded,
                   color: const Color(0xFFD97706),
@@ -23377,6 +24318,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           : () => _moveSelectedToVault(selected),
       onMove: selected.isEmpty ? null : () => _startMoveItems(selected),
       onZip: selected.isEmpty || _isWorkingZip ? null : () => _zipSelectedItems(selected),
+      onCompress: selected.any(
+        (e) =>
+            !e.isDirectory &&
+            (e.category == FileCategory.video || e.category == FileCategory.image),
+      )
+          ? () => _showBatchCompressMediaSheet(selected)
+          : null,
       onMore: selected.isEmpty ? null : () => _showMultiSelectMoreSheet(selected),
     );
   }
@@ -38826,6 +39774,7 @@ class UniversalMultiSelectBar extends StatelessWidget {
   final VoidCallback? onVault;
   final VoidCallback? onMove;
   final VoidCallback? onZip;
+  final VoidCallback? onCompress;
   final VoidCallback? onMore;
 
   const UniversalMultiSelectBar({
@@ -38842,6 +39791,7 @@ class UniversalMultiSelectBar extends StatelessWidget {
     this.onVault,
     this.onMove,
     this.onZip,
+    this.onCompress,
     this.onMore,
   });
 
@@ -38952,6 +39902,14 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   color: const Color(0xFF3B82F6),
                   onTap: hasAny ? onMove : null,
                 ),
+                if (onCompress != null)
+                  btn(
+                    width: slotW,
+                    icon: Icons.compress_rounded,
+                    label: 'Сжать',
+                    color: const Color(0xFF8B5CF6),
+                    onTap: hasFiles ? onCompress : null,
+                  ),
                 btn(
                   width: slotW,
                   icon: Icons.folder_zip_rounded,
@@ -38990,6 +39948,7 @@ class TimelineScreen extends StatefulWidget {
   final Future<void> Function(List<ExplorerItem> items)? onMoveToVaultMultiple;
   final void Function(List<ExplorerItem> items)? onMoveMultiple;
   final Future<void> Function(List<ExplorerItem> items)? onZipMultiple;
+  final Future<void> Function(List<ExplorerItem> items)? onCompressMultiple;
   final Future<void> Function(List<ExplorerItem> items, VoidCallback onAfterMutate)?
       onMoreMultiple;
 
@@ -39008,6 +39967,7 @@ class TimelineScreen extends StatefulWidget {
     this.onMoveToVaultMultiple,
     this.onMoveMultiple,
     this.onZipMultiple,
+    this.onCompressMultiple,
     this.onMoreMultiple,
   });
 
@@ -40753,6 +41713,20 @@ class _TimelineScreenState extends State<TimelineScreen> {
                               final selected = _selectedItems();
                               if (selected.isEmpty) return;
                               await widget.onZipMultiple!(selected);
+                              _syncLatestFiles(clearSel: true);
+                            },
+                      onCompress: widget.onCompressMultiple == null ||
+                              !_selectedItems().any(
+                                (e) =>
+                                    !e.isDirectory &&
+                                    (e.category == FileCategory.video ||
+                                        e.category == FileCategory.image),
+                              )
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onCompressMultiple!(selected);
                               _syncLatestFiles(clearSel: true);
                             },
                       onMore: widget.onMoreMultiple == null
