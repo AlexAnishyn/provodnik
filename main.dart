@@ -334,6 +334,48 @@ class NativeBridge {
     }
   }
 
+  static Future<Map<String, dynamic>> getImageInfo(String path) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getImageInfo',
+        {'path': path},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {'ok': false, 'error': 'Не удалось прочитать параметры изображения'};
+  }
+
+  static Future<Map<String, dynamic>> compressImage(
+    String inputPath,
+    String outputPath, {
+    String preset = 'lossless_visual',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'compressImage',
+        {
+          'inputPath': inputPath,
+          'outputPath': outputPath,
+          'preset': preset,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } on MissingPluginException {
+      return {
+        'ok': false,
+        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+      };
+    } on PlatformException catch (e) {
+      return {
+        'ok': false,
+        'error': e.message ?? 'Ошибка сжатия изображения',
+      };
+    } catch (e) {
+      return {'ok': false, 'error': 'Ошибка сжатия изображения: $e'};
+    }
+    return {'ok': false, 'error': 'Не удалось сжать изображение'};
+  }
+
   static Future<Map<String, dynamic>?> getPendingExternalIntent() async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('getPendingExternalIntent');
@@ -1213,15 +1255,29 @@ class DuplicateGroup {
   final String sha256;
   final int sizeBytes;
   final List<ExplorerItem> items;
+  final bool isCompressedPair;
+  final String? groupLabel;
 
   DuplicateGroup({
     required this.sha256,
     required this.sizeBytes,
     required this.items,
+    this.isCompressedPair = false,
+    this.groupLabel,
   });
 
   String get originalPath => items.first.path;
-  int get reclaimableBytes => items.length > 1 ? sizeBytes * (items.length - 1) : 0;
+  int get reclaimableBytes {
+    if (items.length <= 1) return 0;
+    if (isCompressedPair) {
+      int sum = 0;
+      for (int i = 1; i < items.length; i++) {
+        sum += items[i].sizeBytes;
+      }
+      return sum;
+    }
+    return sizeBytes * (items.length - 1);
+  }
 }
 
 class ZipEntryInfo {
@@ -2774,7 +2830,12 @@ bool isPresentationExt(String ext) {
 }
 
 bool isDocumentReadable(String ext) {
-  const exts = {'doc', 'docx', 'rtf', 'odt', 'xlsx', 'xls', 'csv', 'tsv', 'pptx', 'ppt'};
+  const exts = {
+    'doc', 'docx', 'docm', 'dot', 'dotx', 'dotm',
+    'rtf', 'odt', 'wps', 'fb2',
+    'xlsx', 'xls', 'csv', 'tsv',
+    'pptx', 'ppt',
+  };
   return exts.contains(ext.toLowerCase());
 }
 
@@ -5541,11 +5602,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   final Set<String> _selectedTrashIds = {};
   bool get _isTrashSelectionMode => _selectedTrashIds.isNotEmpty;
 
-  // Поиск 100% дубликатов SHA-256
+  // Поиск 100% дубликатов SHA-256 + пары «Сжатое + Оригинал»
   bool _isScanningDuplicates = false;
   String _duplicateScanProgress = '';
   List<DuplicateGroup> _duplicateGroups = [];
   final Set<String> _selectedDuplicatePaths = {};
+  final Map<String, String> _compressedMediaPairs = {}; // compressedPath -> originalPath
 
   // Визуальная тепловая карта памяти (Treemap)
   String _treemapPath = '/storage/emulated/0';
@@ -5673,9 +5735,184 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     _initExplorer();
     _loadCleanupWhitelist();
+    _loadCompressedMediaPairs();
     _loadVisualIndexCache();
     _loadRecentOpenedFiles();
     _startAutoRefresh();
+  }
+
+  Future<void> _loadCompressedMediaPairs() async {
+    try {
+      final cfg = await NativeBridge.getConfigDir();
+      if (cfg == null || cfg.isEmpty) return;
+      final file = File('$cfg/provodnik_compressed_pairs.json');
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map) {
+        final loaded = <String, String>{};
+        decoded.forEach((k, v) {
+          final ks = k.toString();
+          final vs = v.toString();
+          if (ks.isNotEmpty && vs.isNotEmpty) {
+            loaded[ks] = vs;
+          }
+        });
+        if (mounted && loaded.isNotEmpty) {
+          setState(() {
+            _compressedMediaPairs.addAll(loaded);
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveCompressedMediaPairs() async {
+    try {
+      final cfg = await NativeBridge.getConfigDir();
+      if (cfg == null || cfg.isEmpty) return;
+      final file = File('$cfg/provodnik_compressed_pairs.json');
+      await file.writeAsString(jsonEncode(_compressedMediaPairs));
+    } catch (_) {}
+  }
+
+  Future<void> _registerCompressedMediaPair(
+    String compressedPath,
+    String originalPath,
+  ) async {
+    if (compressedPath.isEmpty ||
+        originalPath.isEmpty ||
+        compressedPath == originalPath) {
+      return;
+    }
+    _compressedMediaPairs[compressedPath] = originalPath;
+    await _saveCompressedMediaPairs();
+    if (!mounted) return;
+    _mergeCompressedPairsIntoDuplicates();
+  }
+
+  ExplorerItem? _explorerItemFromDiskPath(String path) {
+    for (final f in _indexedFiles) {
+      if (f.path == path) return f;
+    }
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return null;
+      final st = f.statSync();
+      final name = path.split('/').last;
+      return ExplorerItem(
+        path: path,
+        name: name,
+        parentPath: f.parent.path,
+        sizeBytes: st.size,
+        isDirectory: false,
+        modified: st.modified,
+        category: detectCategory(name, false),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<DuplicateGroup> _buildCompressedPairGroups({
+    Set<String> alreadyGroupedPaths = const {},
+  }) {
+    final result = <DuplicateGroup>[];
+    final usedPairs = <String>{};
+    final staleKeys = <String>[];
+
+    void addPair(ExplorerItem compressedItem, ExplorerItem originalItem) {
+      if (compressedItem.path == originalItem.path) return;
+      final pairKey = compressedItem.path.compareTo(originalItem.path) < 0
+          ? '${compressedItem.path}|${originalItem.path}'
+          : '${originalItem.path}|${compressedItem.path}';
+      if (!usedPairs.add(pairKey)) return;
+      if (alreadyGroupedPaths.contains(compressedItem.path) &&
+          alreadyGroupedPaths.contains(originalItem.path)) {
+        return;
+      }
+      // Первым ставим более лёгкую сжатую версию (оставить), вторым — тяжёлый оригинал (под очистку)
+      final ordered = compressedItem.sizeBytes <= originalItem.sizeBytes
+          ? [compressedItem, originalItem]
+          : [originalItem, compressedItem];
+      final label = compressedItem.category == FileCategory.video
+          ? 'Сжатое видео + оригинал'
+          : 'Сжатое фото + оригинал';
+      result.add(
+        DuplicateGroup(
+          sha256: 'compressed_pair_${pairKey.hashCode.toUnsigned(32).toRadixString(16)}',
+          sizeBytes: ordered.first.sizeBytes,
+          items: ordered,
+          isCompressedPair: true,
+          groupLabel: label,
+        ),
+      );
+    }
+
+    // 1. Сохранённые пары из _compressedMediaPairs
+    for (final entry in _compressedMediaPairs.entries) {
+      final comp = _explorerItemFromDiskPath(entry.key);
+      final orig = _explorerItemFromDiskPath(entry.value);
+      if (comp != null && orig != null) {
+        addPair(comp, orig);
+      } else {
+        staleKeys.add(entry.key);
+      }
+    }
+    if (staleKeys.isNotEmpty) {
+      for (final k in staleKeys) {
+        _compressedMediaPairs.remove(k);
+      }
+      unawaited(_saveCompressedMediaPairs());
+    }
+
+    // 2. Автоматический поиск уже существующих пар «Имя_сжатое.*» + «Имя.*» в одной папке
+    final byParentAndStem = <String, List<ExplorerItem>>{};
+    for (final f in _indexedFiles) {
+      if (f.isDirectory || f.sizeBytes <= 0) continue;
+      if (f.category != FileCategory.video && f.category != FileCategory.image) continue;
+      final dot = f.name.lastIndexOf('.');
+      final stem = (dot > 0 ? f.name.substring(0, dot) : f.name).toLowerCase();
+      final key = '${f.parentPath}|$stem';
+      byParentAndStem.putIfAbsent(key, () => []).add(f);
+    }
+
+    final suffixRe = RegExp(r'(_сжатое|_compressed)( \(\d+\))?$', caseSensitive: false);
+    for (final f in _indexedFiles) {
+      if (f.isDirectory || f.sizeBytes <= 0) continue;
+      if (f.category != FileCategory.video && f.category != FileCategory.image) continue;
+      final dot = f.name.lastIndexOf('.');
+      final stem = (dot > 0 ? f.name.substring(0, dot) : f.name).toLowerCase();
+      if (!suffixRe.hasMatch(stem)) continue;
+      final origStem = stem.replaceFirst(suffixRe, '');
+      if (origStem.isEmpty) continue;
+      final candidates = byParentAndStem['${f.parentPath}|$origStem'];
+      if (candidates == null || candidates.isEmpty) continue;
+      final matchingOrig = candidates.firstWhere(
+        (c) => c.path != f.path && c.category == f.category,
+        orElse: () => candidates.first,
+      );
+      if (matchingOrig.path != f.path && matchingOrig.category == f.category) {
+        addPair(f, matchingOrig);
+      }
+    }
+
+    return result;
+  }
+
+  void _mergeCompressedPairsIntoDuplicates() {
+    final existingExact = _duplicateGroups.where((g) => !g.isCompressedPair).toList();
+    final exactPaths = existingExact.expand((g) => g.items.map((e) => e.path)).toSet();
+    final pairGroups = _buildCompressedPairGroups(alreadyGroupedPaths: exactPaths);
+    final merged = <DuplicateGroup>[...existingExact, ...pairGroups]
+      ..sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
+    setState(() {
+      _duplicateGroups = merged;
+      for (final g in pairGroups) {
+        for (int i = 1; i < g.items.length; i++) {
+          _selectedDuplicatePaths.add(g.items[i].path);
+        }
+      }
+    });
   }
 
   bool _matchesCategoryFilter(ExplorerItem e, FileCategory filter) {
@@ -8830,27 +9067,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  Future<void> _previewArchiveEntry(
+  Future<String?> _previewArchiveEntry(
     ExplorerItem archiveItem,
     ZipEntryInfo entry,
   ) async {
-    if (entry.isDirectory) return;
+    if (entry.isDirectory) return null;
     final res = await NativeBridge.extractArchiveEntry(archiveItem.path, entry.name);
-    if (!mounted) return;
+    if (!mounted) return null;
     if (res['ok'] != true) {
-      _showSnack(
-        (res['error'] as String?) ?? 'Не удалось открыть файл из архива',
-        isError: true,
-      );
-      return;
+      final err = (res['error'] as String?) ?? 'Не удалось открыть файл из архива';
+      _showSnack(err, isError: true);
+      return err;
     }
     final extractedPath = (res['path'] as String?) ?? '';
     final extractedName = (res['name'] as String?) ??
         entry.name.split('/').where((s) => s.isNotEmpty).last;
     final extractedSize = (res['size'] as num?)?.toInt() ?? entry.size;
     if (extractedPath.isEmpty) {
-      _showSnack('Не удалось подготовить файл для предпросмотра', isError: true);
-      return;
+      const err = 'Не удалось подготовить файл для предпросмотра';
+      _showSnack(err, isError: true);
+      return err;
     }
     final extractedItem = ExplorerItem(
       path: extractedPath,
@@ -8864,13 +9100,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final ext = extractedItem.extension.toLowerCase();
     if (extractedItem.category == FileCategory.image) {
       await _openPhotoGallery(extractedItem, [extractedItem]);
-      return;
+      return null;
     }
     if (extractedItem.category == FileCategory.video) {
       if (_audioItem != null) {
         await _stopAudio();
       }
-      if (!mounted) return;
+      if (!mounted) return null;
       await Navigator.of(context).push(
         MaterialPageRoute<int>(
           builder: (_) => FullScreenVideoScreen(
@@ -8880,29 +9116,30 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
       );
-      return;
+      return null;
     }
     if (extractedItem.category == FileCategory.audio) {
       await _playAudioItem(extractedItem, playlist: [extractedItem]);
-      return;
+      return null;
     }
     if (ext == 'pdf') {
       await _openPdfViewer(extractedItem, isTrash: true);
-      return;
+      return null;
     }
     if (isDocumentReadable(ext) || isSpreadsheetExt(ext) || isPresentationExt(ext)) {
       await _openDocumentViewer(extractedItem, allowTrashFile: true);
-      return;
+      return null;
     }
     if (extractedItem.category == FileCategory.archive) {
       await _showZipInspectorSheet(extractedItem, readOnlyPreview: true);
-      return;
+      return null;
     }
     if (isTextPreviewable(ext)) {
       await _openTextEditor(extractedItem);
-      return;
+      return null;
     }
     await _showPreviewSheet(extractedItem);
+    return null;
   }
 
   Future<void> _showZipInspectorSheet(
@@ -8924,6 +9161,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ),
       builder: (ctx) {
         String? openingEntryName;
+        String? previewErrorMsg;
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
             return SafeArea(
@@ -9000,6 +9238,38 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ] else if (previewErrorMsg != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE11D48).withAlpha(24),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFFE11D48).withAlpha(110),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.error_outline_rounded,
+                              size: 16,
+                              color: Color(0xFFE11D48),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                previewErrorMsg!,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFFE11D48),
                                 ),
                               ),
                             ),
@@ -9141,12 +9411,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   onTap: e.isDirectory || openingEntryName != null
                                       ? null
                                       : () async {
-                                          setSheetState(() => openingEntryName = e.name);
+                                          setSheetState(() {
+                                            openingEntryName = e.name;
+                                            previewErrorMsg = null;
+                                          });
+                                          String? err;
                                           try {
-                                            await _previewArchiveEntry(zipItem, e);
+                                            err = await _previewArchiveEntry(zipItem, e);
                                           } finally {
                                             if (ctx.mounted) {
-                                              setSheetState(() => openingEntryName = null);
+                                              setSheetState(() {
+                                                openingEntryName = null;
+                                                previewErrorMsg = err;
+                                              });
                                             }
                                           }
                                         },
@@ -12047,6 +12324,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
+    // Фаза 3: добавляем пары «Сжатое видео/фото + оригинал», если оригинал остался на устройстве
+    final exactPaths = groups.expand((g) => g.items.map((e) => e.path)).toSet();
+    final compressedPairs = _buildCompressedPairGroups(alreadyGroupedPaths: exactPaths);
+    for (final pg in compressedPairs) {
+      groups.add(pg);
+      for (int i = 1; i < pg.items.length; i++) {
+        preselected.add(pg.items[i].path);
+      }
+    }
+
     groups.sort((a, b) => b.reclaimableBytes.compareTo(a.reclaimableBytes));
 
     if (!mounted) return;
@@ -12067,7 +12354,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           isSuccess: true,
         );
       } else {
-        _showSnack('Полных дубликатов по SHA-256 не найдено', isSuccess: true);
+        _showSnack('Дубликатов и сжатых копий с оригиналами не найдено', isSuccess: true);
       }
     }
   }
@@ -12146,6 +12433,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (processedCount > 0) {
       if (isTrash) await _saveTrashIndex();
+      final removedSet = removedPaths.toSet();
+      _compressedMediaPairs.removeWhere(
+        (comp, orig) => removedSet.contains(comp) || removedSet.contains(orig),
+      );
+      unawaited(_saveCompressedMediaPairs());
       _totalFreedBytesSession += freedBytes;
       _applyFastRemoveFromState(removedPaths, hadDirectory: false, notifyMedia: true);
     } else {
@@ -12473,15 +12765,105 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  int _estimateCompressedVideoBytes({
+    required String preset,
+    required int origBytes,
+    required int srcW,
+    required int srcH,
+    required int durationMs,
+    required int metaBitrate,
+    required bool hasHevc,
+  }) {
+    if (origBytes <= 0) return 0;
+    if (durationMs <= 500 || srcW <= 0 || srcH <= 0) {
+      final ratio = preset == 'compact'
+          ? 0.34
+          : (preset == 'balanced' ? 0.50 : (hasHevc ? 0.54 : 0.66));
+      return (origBytes * ratio).round().clamp(1024, origBytes);
+    }
+    final durationSec = durationMs / 1000.0;
+    final estimatedTotalBps = ((origBytes * 8.0) / durationSec).round();
+    final effectiveTotalBps = estimatedTotalBps > 0 ? estimatedTotalBps : metaBitrate;
+    final srcVideoBps = math.max(600000, effectiveTotalBps - 128000);
+
+    final maxLong = preset == 'compact'
+        ? 1280
+        : (preset == 'balanced' ? 1920 : math.max(srcW, srcH));
+    final longSide = math.max(srcW, srcH);
+    final scale = (longSide > maxLong && maxLong > 0) ? (maxLong / longSide) : 1.0;
+    final dstW = math.max(160, (((srcW * scale).toInt() + 8) ~/ 16) * 16);
+    final dstH = math.max(160, (((srcH * scale).toInt() + 8) ~/ 16) * 16);
+    final pixels = dstW * dstH;
+    final isHevc = (preset == 'lossless_visual' || preset == 'balanced') && hasHevc;
+
+    int baseCeiling;
+    int ratioCap;
+    if (preset == 'compact') {
+      baseCeiling = (pixels * (isHevc ? 1.35 : 1.95)).round().clamp(900000, 2400000);
+      ratioCap = (srcVideoBps * 0.42).round();
+    } else if (preset == 'balanced') {
+      baseCeiling = (pixels * (isHevc ? 1.85 : 2.75)).round().clamp(1500000, 5500000);
+      ratioCap = (srcVideoBps * 0.56).round();
+    } else {
+      baseCeiling = (pixels * (isHevc ? 2.55 : 3.85)).round().clamp(2200000, 16000000);
+      ratioCap = (srcVideoBps * (isHevc ? 0.52 : 0.65)).round();
+    }
+    final targetVideoBps = math.max(550000, math.min(baseCeiling, ratioCap));
+    final estTotalBps = targetVideoBps + 128000;
+    final estBytes = ((estTotalBps * durationSec) / 8.0 * 1.02).round();
+    return estBytes.clamp(32 * 1024, origBytes);
+  }
+
   Future<void> _showCompressVideoSheet(ExplorerItem item) async {
     final info = await NativeBridge.getVideoInfo(item.path);
     if (!mounted) return;
     final srcW = (info['width'] as num?)?.toInt() ?? 0;
     final srcH = (info['height'] as num?)?.toInt() ?? 0;
     final durationMs = (info['durationMs'] as num?)?.toInt() ?? 0;
+    final metaBitrate = (info['bitrate'] as num?)?.toInt() ?? 0;
+    final origBytes = (info['sizeBytes'] as num?)?.toInt() ?? item.sizeBytes;
     final hasHevc = info['hasHevc'] == true;
     String selectedPreset = 'lossless_visual';
     bool replaceOriginal = false;
+
+    final estMap = <String, int>{
+      'lossless_visual': _estimateCompressedVideoBytes(
+        preset: 'lossless_visual',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        durationMs: durationMs,
+        metaBitrate: metaBitrate,
+        hasHevc: hasHevc,
+      ),
+      'balanced': _estimateCompressedVideoBytes(
+        preset: 'balanced',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        durationMs: durationMs,
+        metaBitrate: metaBitrate,
+        hasHevc: hasHevc,
+      ),
+      'compact': _estimateCompressedVideoBytes(
+        preset: 'compact',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        durationMs: durationMs,
+        metaBitrate: metaBitrate,
+        hasHevc: hasHevc,
+      ),
+    };
+
+    String formatEstimateBadge(int estBytes) {
+      if (origBytes <= 0 || estBytes <= 0) return '';
+      final savedPct = (((origBytes - estBytes) * 100.0) / origBytes).round();
+      if (savedPct <= 3) {
+        return '≈ ${formatBytes(estBytes)} (минимум)';
+      }
+      return '≈ ${formatBytes(estBytes)} (−$savedPct%)';
+    }
 
     final config = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
@@ -12500,6 +12882,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               required IconData icon,
             }) {
               final active = selectedPreset == value;
+              final estBytes = estMap[value] ?? 0;
+              final estBadge = formatEstimateBadge(estBytes);
               return InkWell(
                 borderRadius: BorderRadius.circular(16),
                 onTap: () => setSheetState(() => selectedPreset = value),
@@ -12545,9 +12929,36 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                            if (estBadge.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: (active
+                                          ? const Color(0xFF10B981)
+                                          : const Color(0xFF8B5CF6))
+                                      .withAlpha(28),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'После сжатия: $estBadge',
+                                  style: TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w800,
+                                    color: active
+                                        ? const Color(0xFF059669)
+                                        : const Color(0xFF7C3AED),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),
+                      const SizedBox(width: 6),
                       Icon(
                         active
                             ? Icons.radio_button_checked_rounded
@@ -12559,6 +12970,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
               );
             }
+
+            final activeEstBytes = estMap[selectedPreset] ?? 0;
 
             return SafeArea(
               child: Padding(
@@ -12599,7 +13012,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                               ),
                               Text(
-                                '${item.name} • ${formatBytes(item.sizeBytes)}${srcW > 0 && srcH > 0 ? ' • ${srcW}×$srcH' : ''}${durationMs > 0 ? ' • ${formatDurationMs(durationMs)}' : ''}',
+                                '${item.name} • ${formatBytes(origBytes)}${srcW > 0 && srcH > 0 ? ' • ${srcW}×$srcH' : ''}${durationMs > 0 ? ' • ${formatDurationMs(durationMs)}' : ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -12614,8 +13027,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       value: 'lossless_visual',
                       title: 'Без потери качества (рекомендуется)',
                       subtitle: hasHevc
-                          ? 'Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования (−35–60% веса)'
-                          : 'Оригинальное разрешение • оптимизированный H.264, звук без перекодирования (−25–45% веса)',
+                          ? 'Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования'
+                          : 'Оригинальное разрешение • оптимизированный H.264, звук без перекодирования',
                       icon: Icons.high_quality_rounded,
                     ),
                     presetTile(
@@ -12640,7 +13053,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       subtitle: Text(
                         replaceOriginal
                             ? 'Исходное видео перенесётся в корзину, останется сжатая версия'
-                            : 'Создать сжатую копию рядом с оригиналом',
+                            : 'Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала',
                         style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                       ),
                       value: replaceOriginal,
@@ -12662,9 +13075,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         icon: const Icon(Icons.compress_rounded, size: 19),
-                        label: const Text(
-                          'Сжать видео',
-                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                        label: Text(
+                          activeEstBytes > 0
+                              ? 'Сжать видео (≈ ${formatBytes(activeEstBytes)})'
+                              : 'Сжать видео',
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
                       ),
                     ),
@@ -12768,6 +13183,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           await File(outPath).rename(targetFinalPath);
         } catch (_) {}
       }
+    } else {
+      await _registerCompressedMediaPair(outPath, item.path);
     }
 
     ThumbnailCache.clear();
@@ -12776,6 +13193,377 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _showDoneBanner(
       '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
       title: 'Видео сжато',
+    );
+  }
+
+  int _estimateCompressedImageBytes({
+    required String preset,
+    required int origBytes,
+    required int srcW,
+    required int srcH,
+    required String ext,
+  }) {
+    if (origBytes <= 0) return 0;
+    final lowExt = ext.toLowerCase();
+    final isUncompressedLike = lowExt == 'png' || lowExt == 'bmp' || lowExt == 'tiff' || lowExt == 'tif';
+    final isAlreadyWebp = lowExt == 'webp' || lowExt == 'heic' || lowExt == 'heif';
+    final longSide = math.max(srcW, srcH);
+    final maxLong = preset == 'compact'
+        ? 1440
+        : (preset == 'balanced' ? 2048 : longSide);
+    final scale = (longSide > 0 && maxLong > 0 && longSide > maxLong)
+        ? (maxLong / longSide)
+        : 1.0;
+    final areaFactor = scale * scale;
+    final codecFactor = preset == 'compact'
+        ? (isUncompressedLike ? 0.14 : (isAlreadyWebp ? 0.52 : 0.28))
+        : (preset == 'balanced'
+            ? (isUncompressedLike ? 0.20 : (isAlreadyWebp ? 0.68 : 0.40))
+            : (isUncompressedLike ? 0.28 : (isAlreadyWebp ? 0.84 : 0.54)));
+    final est = (origBytes * areaFactor * codecFactor).round();
+    return est.clamp(4 * 1024, origBytes);
+  }
+
+  Future<void> _showCompressImageSheet(ExplorerItem item) async {
+    final info = await NativeBridge.getImageInfo(item.path);
+    if (!mounted) return;
+    final srcW = (info['width'] as num?)?.toInt() ?? 0;
+    final srcH = (info['height'] as num?)?.toInt() ?? 0;
+    final origBytes = (info['sizeBytes'] as num?)?.toInt() ?? item.sizeBytes;
+    String selectedPreset = 'lossless_visual';
+    bool replaceOriginal = false;
+
+    final estMap = <String, int>{
+      'lossless_visual': _estimateCompressedImageBytes(
+        preset: 'lossless_visual',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        ext: item.extension,
+      ),
+      'balanced': _estimateCompressedImageBytes(
+        preset: 'balanced',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        ext: item.extension,
+      ),
+      'compact': _estimateCompressedImageBytes(
+        preset: 'compact',
+        origBytes: origBytes,
+        srcW: srcW,
+        srcH: srcH,
+        ext: item.extension,
+      ),
+    };
+
+    String formatEstBadge(int estBytes) {
+      if (origBytes <= 0 || estBytes <= 0) return '';
+      final savedPct = (((origBytes - estBytes) * 100.0) / origBytes).round();
+      if (savedPct <= 3) return '≈ ${formatBytes(estBytes)} (минимум)';
+      return '≈ ${formatBytes(estBytes)} (−$savedPct%)';
+    }
+
+    final config = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Widget presetTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+            }) {
+              final active = selectedPreset == value;
+              final estBadge = formatEstBadge(estMap[value] ?? 0);
+              return InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () => setSheetState(() => selectedPreset = value),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF10B981).withAlpha(24)
+                        : Colors.grey.withAlpha(18),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active
+                          ? const Color(0xFF10B981)
+                          : Colors.grey.withAlpha(55),
+                      width: active ? 1.6 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active ? const Color(0xFF10B981) : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade500,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (estBadge.isNotEmpty) ...[
+                              const SizedBox(height: 5),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF10B981).withAlpha(28),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'После сжатия: $estBadge',
+                                  style: const TextStyle(
+                                    fontSize: 11.2,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF059669),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: active ? const Color(0xFF10B981) : Colors.grey.shade400,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final activeEst = estMap[selectedPreset] ?? 0;
+
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 42,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withAlpha(90),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            gradient: kPalette['emerald']!.gradient,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: const Icon(Icons.photo_size_select_large_rounded, color: Colors.white),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Сжатие изображения',
+                                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+                              ),
+                              Text(
+                                '${item.name} • ${formatBytes(origBytes)}${srcW > 0 && srcH > 0 ? ' • ${srcW}×$srcH' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    presetTile(
+                      value: 'lossless_visual',
+                      title: 'Без потери качества (рекомендуется)',
+                      subtitle: '100% оригинальное разрешение • современный формат WebP, чёткость как у оригинала',
+                      icon: Icons.high_quality_rounded,
+                    ),
+                    presetTile(
+                      value: 'balanced',
+                      title: 'Оптимальное (до 2048 px)',
+                      subtitle: 'Отлично для экрана телефона и фотоархива',
+                      icon: Icons.tune_rounded,
+                    ),
+                    presetTile(
+                      value: 'compact',
+                      title: 'Компактное (до 1440 px)',
+                      subtitle: 'Минимальный вес для мессенджеров и документов',
+                      icon: Icons.send_to_mobile_rounded,
+                    ),
+                    SwitchListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      dense: true,
+                      title: const Text(
+                        'Заменить оригинал после сжатия',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        replaceOriginal
+                            ? 'Исходное фото перенесётся в корзину, останется сжатая версия'
+                            : 'Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала',
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                      ),
+                      value: replaceOriginal,
+                      onChanged: (v) => setSheetState(() => replaceOriginal = v),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(ctx, {
+                          'preset': selectedPreset,
+                          'replace': replaceOriginal,
+                        }),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF10B981),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        icon: const Icon(Icons.compress_rounded, size: 19),
+                        label: Text(
+                          activeEst > 0
+                              ? 'Сжать изображение (≈ ${formatBytes(activeEst)})'
+                              : 'Сжать изображение',
+                          style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (config == null || !mounted) return;
+    await _runCompressImage(
+      item,
+      preset: (config['preset'] as String?) ?? 'lossless_visual',
+      replaceOriginal: config['replace'] == true,
+    );
+  }
+
+  Future<void> _runCompressImage(
+    ExplorerItem item, {
+    required String preset,
+    required bool replaceOriginal,
+  }) async {
+    final dot = item.name.lastIndexOf('.');
+    final baseName = dot > 0 ? item.name.substring(0, dot) : item.name;
+    final targetDir = (!isSystemProtectedDirPath(item.parentPath) &&
+            Directory(item.parentPath).existsSync())
+        ? item.parentPath
+        : _resolveDownloadsDirPath();
+    final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.webp', false);
+
+    _beginOpProgress(
+      'Сжатие изображения...',
+      total: 1,
+      indeterminate: true,
+      immediate: true,
+      subtitle: item.name,
+      detail: 'Оптимизация без потери качества...',
+    );
+
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.compressImage(
+        item.path,
+        outPath,
+        preset: preset,
+      );
+    } finally {
+      _endOpProgress();
+    }
+
+    if (!mounted) return;
+    if (res['ok'] != true) {
+      _showSnack(
+        (res['error'] as String?) ?? 'Не удалось сжать изображение',
+        isError: true,
+      );
+      return;
+    }
+    if (res['alreadyOptimal'] == true) {
+      _showSnack('Изображение уже оптимально сжато — уменьшить вес без потери качества не удалось');
+      return;
+    }
+
+    final origBytes = (res['originalBytes'] as num?)?.toInt() ?? item.sizeBytes;
+    final compBytes = (res['compressedBytes'] as num?)?.toInt() ?? 0;
+    final savedPct = origBytes > 0
+        ? (((origBytes - compBytes) * 100.0) / origBytes).round().clamp(1, 99)
+        : 0;
+    final codec = (res['codec'] as String?) ?? 'WebP';
+
+    if (replaceOriginal && !isSystemProtectedItem(item)) {
+      final trashed = await _moveItemToTrash(item);
+      if (trashed) {
+        try {
+          final targetFinalPath = '${item.parentPath}/$baseName.webp';
+          if (!File(targetFinalPath).existsSync()) {
+            await File(outPath).rename(targetFinalPath);
+          }
+        } catch (_) {}
+      }
+    } else {
+      await _registerCompressedMediaPair(outPath, item.path);
+    }
+
+    ThumbnailCache.clear();
+    await _loadDirectory(_currentPath);
+    unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    _showDoneBanner(
+      '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
+      title: 'Изображение сжато',
     );
   }
 
@@ -12967,6 +13755,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       onTap: () {
                         Navigator.pop(ctx);
                         _showCompressVideoSheet(item);
+                      },
+                    ),
+                  if (!item.isDirectory && item.category == FileCategory.image)
+                    actionTile(
+                      icon: Icons.photo_size_select_large_rounded,
+                      color: const Color(0xFF10B981),
+                      title: 'Сжать изображение (без потери качества)',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showCompressImageSheet(item);
                       },
                     ),
                   if (!item.isDirectory && item.category == FileCategory.archive)
@@ -13872,6 +14670,44 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 fontSize: 13.2,
                                 fontWeight: FontWeight.w800,
                                 color: Color(0xFF8B5CF6),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (!item.isDirectory &&
+                          item.category == FileCategory.image &&
+                          !isVault &&
+                          !effectiveIsTrash &&
+                          !isInsideArchivePreviewCache(item.path)) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showCompressImageSheet(item);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: const Color(0xFF10B981).withAlpha(160),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.photo_size_select_large_rounded,
+                              size: 18,
+                              color: Color(0xFF10B981),
+                            ),
+                            label: const Text(
+                              'Сжать изображение (без потери качества)',
+                              style: TextStyle(
+                                fontSize: 13.2,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF10B981),
                               ),
                             ),
                           ),
@@ -15784,75 +16620,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     final displayAudioPalettes = buildAudioPalettesForList(items);
 
-    return Column(
+    return Stack(
       children: [
-        // Верхний заголовок в стабильном слоте, чтобы список ниже не пересоздавался и не прыгал вверх при выборе файла
         Column(
-          key: const ValueKey('files_top_header_slot'),
-          mainAxisSize: MainAxisSize.min,
           children: [
-            // Баннер мультивыбора
-            if (_isSelectionMode)
-              Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
-                ),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: _clearSelection,
-                    visualDensity: VisualDensity.compact,
-                    icon: const Icon(Icons.close_rounded, color: Colors.white),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      'Выбрано: ${_selectedPaths.length}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () {
-                      setState(() {
-                        final allSelected =
-                            items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
-                        if (allSelected) {
-                          for (final e in items) {
-                            _selectedPaths.remove(e.path);
-                            _selectedItemsByPath.remove(e.path);
-                          }
-                        } else {
-                          for (final e in items) {
-                            _selectedPaths.add(e.path);
-                            _selectedItemsByPath[e.path] = e;
-                          }
-                        }
-                      });
-                    },
-                    style: TextButton.styleFrom(foregroundColor: Colors.white),
-                    child: Text(
-                      items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path))
-                          ? 'Снять всё'
-                          : 'Выбрать всё',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          )
-        // Баннер активного тега / Избранного
-        else if (activeTag != null)
+            // Верхний заголовок в стабильном слоте (не меняется при мультивыборе -> нулевой сдвиг списка)
+            Column(
+              key: const ValueKey('files_top_header_slot'),
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Баннер активного тега / Избранного
+                if (activeTag != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: Container(
@@ -16195,6 +16973,80 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                 ),
         ),
+          ],
+        ),
+        // Баннер мультивыбора поверх заголовка без сдвига списка под пальцем
+        if (_isSelectionMode)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+              child: Material(
+                elevation: 8,
+                shadowColor: const Color(0xFF4F46E5).withAlpha(110),
+                borderRadius: BorderRadius.circular(18),
+                color: Colors.transparent,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
+                    ),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: _clearSelection,
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.close_rounded, color: Colors.white),
+                      ),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Выбрано: ${_selectedPaths.length}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            final allSelected =
+                                items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
+                            if (allSelected) {
+                              for (final e in items) {
+                                _selectedPaths.remove(e.path);
+                                _selectedItemsByPath.remove(e.path);
+                              }
+                            } else {
+                              for (final e in items) {
+                                if (isSystemProtectedItem(e)) continue;
+                                _selectedPaths.add(e.path);
+                                _selectedItemsByPath[e.path] = e;
+                              }
+                            }
+                          });
+                        },
+                        style: TextButton.styleFrom(foregroundColor: Colors.white),
+                        child: Text(
+                          items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path))
+                              ? 'Снять всё'
+                              : 'Выбрать всё',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -17021,7 +17873,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       onRefresh: () => _loadAllData(forceScan: true),
       child: ListView.builder(
         key: const PageStorageKey<String>('downloads_list'),
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
         itemCount: filteredDownloads.isEmpty ? 2 : (1 + listRows.length),
         itemBuilder: (_, idx) {
           if (idx == 0) return headerWidget;
@@ -19463,26 +20315,74 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ],
     );
 
-    return Column(
+    final viewportH = MediaQuery.of(context).size.height;
+    final cleanupItemCount = _cleanupCandidates.isNotEmpty ? filtered.length : 0;
+    final tailSpacerH = math.max(
+      140.0,
+      viewportH * 0.74 - cleanupItemCount * 86.0,
+    );
+
+    return Stack(
       children: [
-        Expanded(
-          key: const ValueKey('cleanup_body_expanded'),
-          child: RefreshIndicator(
-            onRefresh: () async {
-              await _scanAllVolumes(showFeedback: true);
-              await _scanSafeMemoryJunk();
-            },
-            // Ленивый ListView.builder без лишних перерисовок и с RepaintBoundary: 60 FPS даже при 1500+ файлах
-            child: ListView.builder(
-              key: const PageStorageKey<String>('cleanup_candidates_list'),
-              physics: const AlwaysScrollableScrollPhysics(),
-              addAutomaticKeepAlives: false,
-              addRepaintBoundaries: true,
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
-              itemCount: 1 + (_cleanupCandidates.isNotEmpty ? filtered.length : 0),
-              itemBuilder: (_, idx) {
-                if (idx == 0) return RepaintBoundary(child: headerBlock);
-                final item = filtered[idx - 1];
+        Column(
+          children: [
+            Expanded(
+              key: const ValueKey('cleanup_body_expanded'),
+              child: RefreshIndicator(
+                onRefresh: () async {
+                  await _scanAllVolumes(showFeedback: true);
+                  await _scanSafeMemoryJunk();
+                },
+                // Ленивый ListView.builder с буфером снизу, чтобы переключение фильтров («Кэш и логи», «Крупные») не подбрасывало экран вверх
+                child: ListView.builder(
+                  key: const PageStorageKey<String>('cleanup_candidates_list'),
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  addAutomaticKeepAlives: false,
+                  addRepaintBoundaries: true,
+                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
+                  itemCount: 1 + cleanupItemCount + 1,
+                  itemBuilder: (_, idx) {
+                    if (idx == 0) return RepaintBoundary(child: headerBlock);
+                    if (idx == 1 + cleanupItemCount) {
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_cleanupCandidates.isNotEmpty && filtered.isEmpty)
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(top: 10),
+                              padding: const EdgeInsets.all(18),
+                              decoration: BoxDecoration(
+                                color: isDark ? const Color(0xFF161B26) : Colors.white,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: Colors.grey.withAlpha(35)),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.check_circle_outline_rounded,
+                                    size: 32,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    'По этому фильтру файлов не найдено',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          SizedBox(height: tailSpacerH),
+                        ],
+                      );
+                    }
+                    final item = filtered[idx - 1];
                 final checked = _selectedCleanupPaths.contains(item.path);
                 final pal = _colorForItem(item);
                 return RepaintBoundary(
@@ -19616,75 +20516,86 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
 
+          ],
+        ),
         if (_cleanupCandidates.isNotEmpty && selectedItems.isNotEmpty)
-          Column(
-            key: const ValueKey('cleanup_universal_actions'),
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 2),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Выбрано: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          fontSize: 12.5,
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Material(
+              elevation: 10,
+              color: (isDark ? const Color(0xFF0E131D) : const Color(0xFFF8FAFC)).withAlpha(246),
+              child: Column(
+                key: const ValueKey('cleanup_universal_actions'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 2),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Выбрано: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 12.5,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _markFilesAsNeeded(selectedItems),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0F766E).withAlpha(isDark ? 70 : 35),
-                        foregroundColor:
-                            isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
-                        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 11),
-                        minimumSize: const Size(0, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                        FilledButton.tonalIcon(
+                          onPressed: () => _markFilesAsNeeded(selectedItems),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F766E).withAlpha(isDark ? 70 : 35),
+                            foregroundColor:
+                                isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E),
+                            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 11),
+                            minimumSize: const Size(0, 32),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(Icons.verified_rounded, size: 15),
+                          label: Text(
+                            'Нужные (${selectedItems.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
                         ),
-                      ),
-                      icon: const Icon(Icons.verified_rounded, size: 15),
-                      label: Text(
-                        'Нужные (${selectedItems.length})',
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
+                  ),
+                  UniversalMultiSelectBar(
+                    isDark: isDark,
+                    selected: selectedItems,
+                    isWorkingZip: _isWorkingZip,
+                    onDelete: _showCleanupConfirmSheet,
+                    onShare: () => _shareSelectedItems(selectedItems),
+                    onWifi: () {
+                      final files = selectedItems.where((e) => !e.isDirectory).toList();
+                      if (files.isEmpty) return;
+                      setState(() => _selectedCleanupPaths.clear());
+                      _openWifiTransfer(files);
+                    },
+                    onTags: () => _showBatchTagPickerSheet(selectedItems),
+                    onVault: () async {
+                      await _moveSelectedToVault(selectedItems);
+                      if (mounted) {
+                        setState(() => _selectedCleanupPaths.removeWhere((p) => !File(p).existsSync()));
+                      }
+                    },
+                    onMove: () {
+                      setState(() => _selectedCleanupPaths.clear());
+                      _startMoveItems(selectedItems);
+                    },
+                    onZip: () => _zipSelectedItems(selectedItems),
+                    onMore: () => _showMultiSelectMoreSheet(selectedItems),
+                  ),
+                ],
               ),
-              UniversalMultiSelectBar(
-                isDark: isDark,
-                selected: selectedItems,
-                isWorkingZip: _isWorkingZip,
-                onDelete: _showCleanupConfirmSheet,
-                onShare: () => _shareSelectedItems(selectedItems),
-                onWifi: () {
-                  final files = selectedItems.where((e) => !e.isDirectory).toList();
-                  if (files.isEmpty) return;
-                  setState(() => _selectedCleanupPaths.clear());
-                  _openWifiTransfer(files);
-                },
-                onTags: () => _showBatchTagPickerSheet(selectedItems),
-                onVault: () async {
-                  await _moveSelectedToVault(selectedItems);
-                  if (mounted) {
-                    setState(() => _selectedCleanupPaths.removeWhere((p) => !File(p).existsSync()));
-                  }
-                },
-                onMove: () {
-                  setState(() => _selectedCleanupPaths.clear());
-                  _startMoveItems(selectedItems);
-                },
-                onZip: () => _zipSelectedItems(selectedItems),
-                onMore: () => _showMultiSelectMoreSheet(selectedItems),
-              ),
-            ],
+            ),
           ),
       ],
     );
@@ -19713,13 +20624,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         .toList();
     final selectedBytes = selectedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
 
-    return Column(
+    return Stack(
       children: [
-        Expanded(
-          key: const ValueKey('duplicates_body_expanded'),
-          child: ListView(
-            key: const PageStorageKey<String>('duplicates_list'),
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 20),
+        Column(
+          children: [
+            Expanded(
+              key: const ValueKey('duplicates_body_expanded'),
+              child: ListView(
+                key: const PageStorageKey<String>('duplicates_list'),
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 136),
             children: [
               Container(
                 padding: const EdgeInsets.all(18),
@@ -19915,15 +20828,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           return _dupSortAsc ? -cmp : cmp;
                         }))
                       .map((group) {
-                  final shortHash =
-                      '${group.sha256.substring(0, 8)}…${group.sha256.substring(group.sha256.length - 4)}';
+                  final shortHash = group.sha256.length >= 12
+                      ? '${group.sha256.substring(0, 8)}…${group.sha256.substring(group.sha256.length - 4)}'
+                      : group.sha256;
                   return Container(
                     margin: const EdgeInsets.only(bottom: 12),
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF161B26) : Colors.white,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: Colors.grey.withAlpha(35)),
+                      border: Border.all(
+                        color: group.isCompressedPair
+                            ? const Color(0xFF8B5CF6).withAlpha(110)
+                            : Colors.grey.withAlpha(35),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -19931,23 +20849,47 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '${group.items.length} копии • ${formatBytes(group.sizeBytes)} каждая',
-                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
-                            ),
-                            Text(
-                              'SHA-256: $shortHash',
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 10.5,
-                                color: Colors.grey.shade500,
+                            Expanded(
+                              child: Text(
+                                group.isCompressedPair
+                                    ? (group.groupLabel ?? 'Сжатая копия + оригинал')
+                                    : '${group.items.length} копии • ${formatBytes(group.sizeBytes)} каждая',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            if (group.isCompressedPair)
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF8B5CF6).withAlpha(28),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  'Освободит ${formatBytes(group.reclaimableBytes)}',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF7C3AED),
+                                  ),
+                                ),
+                              )
+                            else
+                              Text(
+                                'SHA-256: $shortHash',
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 10.5,
+                                  color: Colors.grey.shade500,
+                                ),
+                              ),
                           ],
                         ),
                         const Divider(height: 16),
                         ...group.items.map((item) {
-                          final isOrig = item.path == group.originalPath;
+                          final isKeepRecommended = item.path == group.originalPath;
                           final checked = _selectedDuplicatePaths.contains(item.path);
                           final pal = _colorForItem(item);
                           return Padding(
@@ -19994,7 +20936,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                               ),
                                             ),
                                           ),
-                                          if (isOrig)
+                                          if (group.isCompressedPair)
+                                            Container(
+                                              margin: const EdgeInsets.only(left: 6),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: (isKeepRecommended
+                                                        ? const Color(0xFF10B981)
+                                                        : const Color(0xFFF59E0B))
+                                                    .withAlpha(30),
+                                                borderRadius: BorderRadius.circular(8),
+                                              ),
+                                              child: Text(
+                                                isKeepRecommended
+                                                    ? 'Сжатое • ${formatBytes(item.sizeBytes)}'
+                                                    : 'Оригинал • ${formatBytes(item.sizeBytes)}',
+                                                style: TextStyle(
+                                                  color: isKeepRecommended
+                                                      ? const Color(0xFF059669)
+                                                      : const Color(0xFFD97706),
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            )
+                                          else if (isKeepRecommended)
                                             Container(
                                               margin: const EdgeInsets.only(left: 6),
                                               padding: const EdgeInsets.symmetric(
@@ -20040,62 +21009,73 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ],
           ),
         ),
+          ],
+        ),
         if (selectedItems.isNotEmpty)
-          Column(
-            key: const ValueKey('duplicates_universal_actions'),
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(14, 4, 14, 0),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Выбрано копий: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Material(
+              elevation: 10,
+              color: (isDark ? const Color(0xFF0E131D) : const Color(0xFFF8FAFC)).withAlpha(246),
+              child: Column(
+                key: const ValueKey('duplicates_universal_actions'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 6, 14, 0),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Выбрано копий: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() => _selectedDuplicatePaths.clear()),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            minimumSize: const Size(0, 28),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          child: const Text(
+                            'Снять',
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                        ),
+                      ],
                     ),
-                    TextButton(
-                      onPressed: () => setState(() => _selectedDuplicatePaths.clear()),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        minimumSize: const Size(0, 28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: const Text(
-                        'Снять',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                  UniversalMultiSelectBar(
+                    isDark: isDark,
+                    selected: selectedItems,
+                    isWorkingZip: _isWorkingZip,
+                    onDelete: () => _deleteDuplicates(keepOneOriginal: false),
+                    onShare: () => _shareSelectedItems(selectedItems),
+                    onWifi: () {
+                      final files = selectedItems.where((e) => !e.isDirectory).toList();
+                      if (files.isEmpty) return;
+                      setState(() => _selectedDuplicatePaths.clear());
+                      _openWifiTransfer(files);
+                    },
+                    onTags: () => _showBatchTagPickerSheet(selectedItems),
+                    onVault: () async {
+                      await _moveSelectedToVault(selectedItems);
+                      if (mounted) {
+                        setState(() => _selectedDuplicatePaths.removeWhere((p) => !File(p).existsSync()));
+                      }
+                    },
+                    onMove: () {
+                      setState(() => _selectedDuplicatePaths.clear());
+                      _startMoveItems(selectedItems);
+                    },
+                    onZip: () => _zipSelectedItems(selectedItems),
+                    onMore: () => _showMultiSelectMoreSheet(selectedItems),
+                  ),
+                ],
               ),
-              UniversalMultiSelectBar(
-                isDark: isDark,
-                selected: selectedItems,
-                isWorkingZip: _isWorkingZip,
-                onDelete: () => _deleteDuplicates(keepOneOriginal: false),
-                onShare: () => _shareSelectedItems(selectedItems),
-                onWifi: () {
-                  final files = selectedItems.where((e) => !e.isDirectory).toList();
-                  if (files.isEmpty) return;
-                  setState(() => _selectedDuplicatePaths.clear());
-                  _openWifiTransfer(files);
-                },
-                onTags: () => _showBatchTagPickerSheet(selectedItems),
-                onVault: () async {
-                  await _moveSelectedToVault(selectedItems);
-                  if (mounted) {
-                    setState(() => _selectedDuplicatePaths.removeWhere((p) => !File(p).existsSync()));
-                  }
-                },
-                onMove: () {
-                  setState(() => _selectedDuplicatePaths.clear());
-                  _startMoveItems(selectedItems);
-                },
-                onZip: () => _zipSelectedItems(selectedItems),
-                onMore: () => _showMultiSelectMoreSheet(selectedItems),
-              ),
-            ],
+            ),
           ),
       ],
     );
@@ -21696,7 +22676,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 )
               : ListView.builder(
                   key: const PageStorageKey<String>('search_results_list'),
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
                   itemCount: results.length,
                   itemBuilder: (_, i) {
                     final item = results[i];
@@ -22952,48 +23932,68 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         body: Stack(
           children: [
             SafeArea(
-              child: Column(
+              child: Stack(
                 children: [
-                  KeyedSubtree(
-                    key: const ValueKey('main_header'),
-                    child: _buildHeader(isDark),
+                  Column(
+                    children: [
+                      KeyedSubtree(
+                        key: const ValueKey('main_header'),
+                        child: _buildHeader(isDark),
+                      ),
+                      if (_extractPanelVisible)
+                        KeyedSubtree(
+                          key: const ValueKey('extract_progress_panel'),
+                          child: _buildExtractProgressPanel(isDark),
+                        ),
+                      Expanded(
+                        key: const ValueKey('main_body_expanded'),
+                        child: _isLoading
+                            ? const Center(child: CircularProgressIndicator())
+                            : !_hasPermission
+                                ? _buildPermissionRequestView(isDark)
+                                : _searchQuery.isNotEmpty
+                                    ? _buildSearchView(isDark)
+                                    : _buildActiveTab(isDark),
+                      ),
+                      if (_hasPermission && _audioItem != null)
+                        KeyedSubtree(
+                          key: const ValueKey('audio_mini_bar'),
+                          child: _buildAudioMiniBar(isDark),
+                        ),
+                      if (_hasPermission && _pendingMoveItems.isNotEmpty)
+                        KeyedSubtree(
+                          key: const ValueKey('move_banner'),
+                          child: _buildMoveBanner(isDark),
+                        ),
+                    ],
                   ),
+                  // Верхний и нижний бары мультивыбора поверх контента (0 px сдвига под пальцем!)
                   if (_hasPermission &&
                       _isSelectionMode &&
                       (_tabIndex != 1 || _searchQuery.isNotEmpty))
-                    KeyedSubtree(
-                      key: const ValueKey('global_selection_banner'),
-                      child: _buildGlobalSelectionBanner(),
-                    ),
-                  if (_extractPanelVisible)
-                    KeyedSubtree(
-                      key: const ValueKey('extract_progress_panel'),
-                      child: _buildExtractProgressPanel(isDark),
-                    ),
-                  Expanded(
-                    key: const ValueKey('main_body_expanded'),
-                    child: _isLoading
-                        ? const Center(child: CircularProgressIndicator())
-                        : !_hasPermission
-                            ? _buildPermissionRequestView(isDark)
-                            : _searchQuery.isNotEmpty
-                                ? _buildSearchView(isDark)
-                                : _buildActiveTab(isDark),
-                  ),
-                  if (_hasPermission && _audioItem != null)
-                    KeyedSubtree(
-                      key: const ValueKey('audio_mini_bar'),
-                      child: _buildAudioMiniBar(isDark),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: KeyedSubtree(
+                        key: const ValueKey('global_selection_banner'),
+                        child: _buildGlobalSelectionBanner(),
+                      ),
                     ),
                   if (_hasPermission && _isSelectionMode)
-                    KeyedSubtree(
-                      key: const ValueKey('multi_select_bar'),
-                      child: _buildMultiSelectBar(isDark),
-                    ),
-                  if (_hasPermission && _pendingMoveItems.isNotEmpty)
-                    KeyedSubtree(
-                      key: const ValueKey('move_banner'),
-                      child: _buildMoveBanner(isDark),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: Material(
+                        elevation: 10,
+                        color: (isDark ? const Color(0xFF0E131D) : const Color(0xFFF8FAFC))
+                            .withAlpha(246),
+                        child: KeyedSubtree(
+                          key: const ValueKey('multi_select_bar'),
+                          child: _buildMultiSelectBar(isDark),
+                        ),
+                      ),
                     ),
                 ],
               ),
@@ -24110,8 +25110,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   ),
                 ],
               ),
-        body: Column(
+        body: Stack(
           children: [
+            Column(
+              children: [
             Container(
               margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
               padding: const EdgeInsets.all(14),
@@ -24276,7 +25278,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     )
                   : _isGridView
                       ? GridView.builder(
-                          padding: EdgeInsets.fromLTRB(14, 0, 14, _isSelecting ? 96 : 24),
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 112),
                           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
                             mainAxisSpacing: 10,
@@ -24288,62 +25290,74 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                               _buildVaultGridTile(sortedItems[idx], isDark),
                         )
                       : ListView.builder(
-                          padding: EdgeInsets.fromLTRB(14, 0, 14, _isSelecting ? 96 : 24),
+                          padding: const EdgeInsets.fromLTRB(14, 0, 14, 112),
                           itemCount: sortedItems.length,
                           itemBuilder: (_, idx) =>
                               _buildVaultListTile(sortedItems[idx], isDark),
                         ),
             ),
+              ],
+            ),
+            if (_isSelecting)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Material(
+                    elevation: 10,
+                    color: (isDark ? const Color(0xFF0E131D) : const Color(0xFFF8FAFC))
+                        .withAlpha(246),
+                    child: UniversalMultiSelectBar(
+                      isDark: isDark,
+                      selected: selectedExplorer,
+                      isWorkingZip: _isWorkingZip,
+                      vaultLabel: 'Из Сейфа',
+                      vaultIcon: Icons.lock_open_rounded,
+                      onDelete: selectedVault.isEmpty
+                          ? null
+                          : () => _confirmAndDeleteVaultItems(selectedVault),
+                      onShare: selectedExplorer.isEmpty
+                          ? null
+                          : () => widget.onShareMultiple(selectedExplorer),
+                      onWifi: selectedExplorer.isEmpty
+                          ? null
+                          : () async {
+                              await widget.onSendWifi(selectedExplorer);
+                              if (mounted) _clearSelection();
+                            },
+                      onTags: selectedExplorer.isEmpty
+                          ? null
+                          : () async {
+                              await widget.onTagMultiple(selectedExplorer);
+                              _refresh();
+                            },
+                      onVault: selectedVault.isEmpty
+                          ? null
+                          : () async {
+                              await widget.onRestoreMultiple(selectedVault);
+                              _refresh(clearSel: true);
+                            },
+                      onMove: selectedVault.isEmpty
+                          ? null
+                          : () {
+                              final toMove = List<VaultItem>.from(selectedVault);
+                              _clearSelection();
+                              widget.onMoveMultiple(toMove);
+                            },
+                      onZip: selectedVault.isEmpty || _isWorkingZip
+                          ? null
+                          : () => _runZipForVault(selectedVault),
+                      onMore: selectedVault.isEmpty
+                          ? null
+                          : () => _showVaultMoreSheet(selectedVault),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
-        bottomNavigationBar: _isSelecting
-            ? SafeArea(
-                child: UniversalMultiSelectBar(
-                  isDark: isDark,
-                  selected: selectedExplorer,
-                  isWorkingZip: _isWorkingZip,
-                  vaultLabel: 'Из Сейфа',
-                  vaultIcon: Icons.lock_open_rounded,
-                  onDelete: selectedVault.isEmpty
-                      ? null
-                      : () => _confirmAndDeleteVaultItems(selectedVault),
-                  onShare: selectedExplorer.isEmpty
-                      ? null
-                      : () => widget.onShareMultiple(selectedExplorer),
-                  onWifi: selectedExplorer.isEmpty
-                      ? null
-                      : () async {
-                          await widget.onSendWifi(selectedExplorer);
-                          if (mounted) _clearSelection();
-                        },
-                  onTags: selectedExplorer.isEmpty
-                      ? null
-                      : () async {
-                          await widget.onTagMultiple(selectedExplorer);
-                          _refresh();
-                        },
-                  onVault: selectedVault.isEmpty
-                      ? null
-                      : () async {
-                          await widget.onRestoreMultiple(selectedVault);
-                          _refresh(clearSel: true);
-                        },
-                  onMove: selectedVault.isEmpty
-                      ? null
-                      : () {
-                          final toMove = List<VaultItem>.from(selectedVault);
-                          _clearSelection();
-                          widget.onMoveMultiple(toMove);
-                        },
-                  onZip: selectedVault.isEmpty || _isWorkingZip
-                      ? null
-                      : () => _runZipForVault(selectedVault),
-                  onMore: selectedVault.isEmpty
-                      ? null
-                      : () => _showVaultMoreSheet(selectedVault),
-                ),
-              )
-            : null,
       ),
     );
   }
@@ -28255,7 +29269,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                             runSpacing: 8,
                             alignment: WrapAlignment.center,
                             children: [
-                              FilledButton.icon(
+                              if (widget.onOpenExternal != null)
+                                FilledButton.icon(
+                                  onPressed: widget.onOpenExternal,
+                                  icon: const Icon(Icons.open_in_new_rounded),
+                                  label: const Text('Открыть в другом приложении'),
+                                ),
+                              OutlinedButton.icon(
                                 onPressed: () => setState(() {
                                   _paragraphs = [_DocParagraph(text: '')];
                                   _error = null;
@@ -28265,12 +29285,6 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 icon: const Icon(Icons.edit_rounded),
                                 label: const Text('Редактировать'),
                               ),
-                              if (widget.onOpenExternal != null)
-                                OutlinedButton.icon(
-                                  onPressed: widget.onOpenExternal,
-                                  icon: const Icon(Icons.open_in_new_rounded),
-                                  label: const Text('В другом приложении'),
-                                ),
                             ],
                           ),
                         ],
@@ -39317,8 +40331,10 @@ class _TimelineScreenState extends State<TimelineScreen> {
                   ),
                 ],
         ),
-        body: Column(
+        body: Stack(
           children: [
+            Column(
+              children: [
             SizedBox(
               height: 44,
               child: ListView.separated(
@@ -39599,12 +40615,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                   : _sortBy == 'size'
                       ? GridView.builder(
                           key: PageStorageKey<String>('timeline_grid_${_filter}_$_sortBy'),
-                          padding: EdgeInsets.fromLTRB(
-                            14,
-                            8,
-                            14,
-                            _isSelecting ? 96 : 28,
-                          ),
+                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 112),
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 3,
@@ -39617,12 +40628,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                         )
                       : ListView.builder(
                           key: PageStorageKey<String>('timeline_days_${_filter}_$_sortBy'),
-                          padding: EdgeInsets.fromLTRB(
-                            14,
-                            6,
-                            14,
-                            _isSelecting ? 96 : 28,
-                          ),
+                          padding: const EdgeInsets.fromLTRB(14, 6, 14, 112),
                           itemCount: days.length,
                           itemBuilder: (_, idx) {
                             final day = days[idx];
@@ -39678,81 +40684,93 @@ class _TimelineScreenState extends State<TimelineScreen> {
                           },
                         ),
             ),
+              ],
+            ),
+            if (_isSelecting)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Material(
+                    elevation: 10,
+                    color: (isDark ? const Color(0xFF0E131D) : const Color(0xFFF8FAFC))
+                        .withAlpha(246),
+                    child: UniversalMultiSelectBar(
+                      isDark: isDark,
+                      selected: _selectedItems(),
+                      onDelete: widget.onDeleteMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onDeleteMultiple!(selected);
+                              _syncLatestFiles(clearSel: true);
+                            },
+                      onShare: widget.onShareMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onShareMultiple!(selected);
+                            },
+                      onWifi: widget.onSendWifi == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onSendWifi!(selected);
+                              if (mounted) _clearSelection();
+                            },
+                      onTags: widget.onTagMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onTagMultiple!(selected);
+                              _syncLatestFiles();
+                            },
+                      onVault: widget.onMoveToVaultMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onMoveToVaultMultiple!(selected);
+                              _syncLatestFiles(clearSel: true);
+                            },
+                      onMove: widget.onMoveMultiple == null
+                          ? null
+                          : () {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              _clearSelection();
+                              widget.onMoveMultiple!(selected);
+                            },
+                      onZip: widget.onZipMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onZipMultiple!(selected);
+                              _syncLatestFiles(clearSel: true);
+                            },
+                      onMore: widget.onMoreMultiple == null
+                          ? null
+                          : () async {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              await widget.onMoreMultiple!(
+                                selected,
+                                () => _syncLatestFiles(clearSel: true),
+                              );
+                            },
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
-        bottomNavigationBar: _isSelecting
-            ? SafeArea(
-                child: UniversalMultiSelectBar(
-                  isDark: isDark,
-                  selected: _selectedItems(),
-                  onDelete: widget.onDeleteMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onDeleteMultiple!(selected);
-                          _syncLatestFiles(clearSel: true);
-                        },
-                  onShare: widget.onShareMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onShareMultiple!(selected);
-                        },
-                  onWifi: widget.onSendWifi == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onSendWifi!(selected);
-                          if (mounted) _clearSelection();
-                        },
-                  onTags: widget.onTagMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onTagMultiple!(selected);
-                          _syncLatestFiles();
-                        },
-                  onVault: widget.onMoveToVaultMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onMoveToVaultMultiple!(selected);
-                          _syncLatestFiles(clearSel: true);
-                        },
-                  onMove: widget.onMoveMultiple == null
-                      ? null
-                      : () {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          _clearSelection();
-                          widget.onMoveMultiple!(selected);
-                        },
-                  onZip: widget.onZipMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onZipMultiple!(selected);
-                          _syncLatestFiles(clearSel: true);
-                        },
-                  onMore: widget.onMoreMultiple == null
-                      ? null
-                      : () async {
-                          final selected = _selectedItems();
-                          if (selected.isEmpty) return;
-                          await widget.onMoreMultiple!(
-                            selected,
-                            () => _syncLatestFiles(clearSel: true),
-                          );
-                        },
-                ),
-              )
-            : null,
       ),
     );
   }
