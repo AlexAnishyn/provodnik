@@ -528,6 +528,8 @@ jobs:
               import java.util.concurrent.Callable
               import java.util.concurrent.ConcurrentHashMap
               import java.util.concurrent.Executors
+              import java.util.concurrent.LinkedBlockingDeque
+              import java.util.concurrent.ThreadPoolExecutor
               import java.util.concurrent.TimeUnit
               import java.util.concurrent.atomic.AtomicBoolean
               import java.util.concurrent.atomic.AtomicInteger
@@ -545,11 +547,23 @@ jobs:
               import org.xmlpull.v1.XmlPullParserFactory
 
               class MainActivity : FlutterActivity() {
+                  private class ThumbTask(
+                      val onCancel: () -> Unit,
+                      val work: () -> Unit
+                  ) : Runnable {
+                      override fun run() = work()
+                  }
+
                   private val CHANNEL = "com.provodnik.app/native"
                   private val VIDEO_VIEW_TYPE = "com.provodnik.app/video_player"
-                  private val thumbExecutor = Executors.newFixedThreadPool(4)
+                  private val thumbQueue = object : LinkedBlockingDeque<Runnable>() {
+                      override fun offer(e: Runnable): Boolean = offerFirst(e)
+                  }
+                  private val thumbExecutor = ThreadPoolExecutor(3, 3, 0L, TimeUnit.MILLISECONDS, thumbQueue)
+                  private val priorityThumbExecutor = Executors.newFixedThreadPool(2)
                   private val hashExecutor = Executors.newFixedThreadPool(2)
-                  private val ioExecutor = Executors.newFixedThreadPool(2)
+                  private val ioExecutor = Executors.newFixedThreadPool(4)
+                  private val docIndexExecutor = Executors.newSingleThreadExecutor()
                   private val treemapExecutor = Executors.newFixedThreadPool(4)
                   private val audioExecutor = Executors.newSingleThreadExecutor()
                   private val pdfExecutor = Executors.newSingleThreadExecutor()
@@ -1161,13 +1175,40 @@ jobs:
                                   val path = call.argument<String>("path")
                                   val type = call.argument<String>("type") ?: ""
                                   val maxSize = call.argument<Int>("maxSize") ?: 240
+                                  val priority = call.argument<Boolean>("priority") ?: false
                                   if (path == null) {
                                       result.success(null)
                                       return@setMethodCallHandler
                                   }
-                                  thumbExecutor.execute {
-                                      val bytes = generateThumbnailBytes(path, type, maxSize)
-                                      runOnUiThread { result.success(bytes) }
+                                  if (priority) {
+                                      priorityThumbExecutor.execute {
+                                          val bytes = generateThumbnailBytes(path, type, maxSize)
+                                          runOnUiThread {
+                                              try { result.success(bytes) } catch (_: Throwable) {}
+                                          }
+                                      }
+                                  } else {
+                                      while (thumbQueue.size >= 18) {
+                                          val dropped = thumbQueue.pollLast()
+                                          if (dropped is ThumbTask) {
+                                              dropped.onCancel()
+                                          }
+                                      }
+                                      thumbExecutor.execute(
+                                          ThumbTask(
+                                              onCancel = {
+                                                  runOnUiThread {
+                                                      try { result.success(null) } catch (_: Throwable) {}
+                                                  }
+                                              },
+                                              work = {
+                                                  val bytes = generateThumbnailBytes(path, type, maxSize)
+                                                  runOnUiThread {
+                                                      try { result.success(bytes) } catch (_: Throwable) {}
+                                                  }
+                                              }
+                                          )
+                                      )
                                   }
                               }
 
@@ -1315,9 +1356,11 @@ jobs:
 
                               "extractDocumentSnippetsBatch" -> {
                                   val paths = call.argument<List<String>>("paths") ?: emptyList()
-                                  ioExecutor.execute {
+                                  docIndexExecutor.execute {
                                       val res = extractDocumentSnippetsBatchInternal(paths)
-                                      runOnUiThread { result.success(res) }
+                                      runOnUiThread {
+                                          try { result.success(res) } catch (_: Throwable) {}
+                                      }
                                   }
                               }
 
@@ -1513,6 +1556,15 @@ jobs:
                       )
                   }
 
+                  // Защита установщиков даже внутри кэш-директорий
+                  private fun isInstallerFileProtectedNative(path: String): Boolean {
+                      val low = path.lowercase()
+                      val name = low.substringAfterLast('/')
+                      val ext = name.substringAfterLast('.', "")
+                      if (ext.isEmpty()) return false
+                      return ext in setOf("apk", "apks", "xapk", "aab", "obb", "ipa", "exe", "msi")
+                  }
+
                   // Жёсткий запрет для умной очистки: НИКОГДА не удалять физические файлы пользователя и пакеты APK
                   private fun isUserPhysicalFileProtectedNative(path: String): Boolean {
                       val low = path.lowercase()
@@ -1628,22 +1680,38 @@ jobs:
 
                   private fun collectWritableThumbDataFiles(): List<File> {
                       val out = ArrayList<File>()
+                      val seen = HashSet<String>()
                       try {
                           val ext = Environment.getExternalStorageDirectory()
                           val thumbDirs = listOf(
                               File(ext, "DCIM/.thumbnails"),
                               File(ext, "Pictures/.thumbnails"),
                               File(ext, "Movies/.thumbnails"),
-                              File(ext, ".thumbnails")
+                              File(ext, ".thumbnails"),
+                              File(ext, "MIUI/Gallery/cloud/.cache"),
+                              File(ext, "MIUI/Gallery/cloud/.microthumbnailFile")
                           )
                           for (dir in thumbDirs) {
                               if (!isDirectoryActuallyWritable(dir)) continue
-                              val children = try { dir.listFiles() } catch (_: Throwable) { null } ?: continue
-                              for (f in children) {
-                                  if (f.isFile && f.name.lowercase(Locale.ROOT).startsWith(".thumbdata")) {
-                                      val apparent = try { f.length() } catch (_: Throwable) { 0L }
-                                      if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
-                                      out.add(f)
+                              val stack = ArrayDeque<Pair<File, Int>>()
+                              stack.addLast(Pair(dir, 0))
+                              while (stack.isNotEmpty()) {
+                                  val (cur, depth) = stack.removeLast()
+                                  val children = try { cur.listFiles() } catch (_: Throwable) { null } ?: continue
+                                  for (f in children) {
+                                      val abs = f.absolutePath
+                                      if (!seen.add(abs)) continue
+                                      if (isProtectedSystemPathNative(abs)) continue
+                                      if (f.isDirectory) {
+                                          if (depth < 3) stack.addLast(Pair(f, depth + 1))
+                                      } else if (f.isFile) {
+                                          val lowName = f.name.lowercase(Locale.ROOT)
+                                          if (lowName == ".nomedia") continue
+                                          if (isInstallerFileProtectedNative(abs)) continue
+                                          val apparent = try { f.length() } catch (_: Throwable) { 0L }
+                                          if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
+                                          out.add(f)
+                                      }
                                   }
                               }
                           }
@@ -1658,6 +1726,18 @@ jobs:
                       cacheRoots.addAll(collectOwnWebViewCacheDirs())
                       try {
                           val ext = Environment.getExternalStorageDirectory()
+                          val extraSafeCacheDirs = listOf(
+                              File(ext, "MIUI/debug_log"),
+                              File(ext, "MIUI/bugreport"),
+                              File(ext, "RAMDUMP"),
+                              File(ext, "diag_logs"),
+                              File(ext, "Android/media/org.telegram.messenger/Telegram/Telegram Cache")
+                          )
+                          for (d in extraSafeCacheDirs) {
+                              if (isDirectoryActuallyWritable(d)) {
+                                  cacheRoots.add(d)
+                              }
+                          }
                           val androidData = File(ext, "Android/data")
                           if (androidData.exists() && androidData.isDirectory && androidData.canRead()) {
                               androidData.listFiles()?.forEach { pkgDir ->
@@ -1665,6 +1745,14 @@ jobs:
                                       val cDir = File(pkgDir, "cache")
                                       if (isDirectoryActuallyWritable(cDir)) {
                                           cacheRoots.add(cDir)
+                                      }
+                                      val filesCacheDir = File(pkgDir, "files/cache")
+                                      if (isDirectoryActuallyWritable(filesCacheDir)) {
+                                          cacheRoots.add(filesCacheDir)
+                                      }
+                                      val filesLogsDir = File(pkgDir, "files/logs")
+                                      if (isDirectoryActuallyWritable(filesLogsDir)) {
+                                          cacheRoots.add(filesLogsDir)
                                       }
                                   }
                               }
@@ -1712,7 +1800,7 @@ jobs:
                                   if (f.isDirectory) {
                                       if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
-                                      if (isUserPhysicalFileProtectedNative(abs)) continue
+                                      if (isInstallerFileProtectedNative(abs)) continue
                                       val apparent = try { f.length() } catch (_: Throwable) { 0L }
                                       if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
                                       val len = realDiskBytes(f)
@@ -1771,7 +1859,7 @@ jobs:
                                   if (f.isDirectory) {
                                       if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
-                                      if (isUserPhysicalFileProtectedNative(abs)) continue
+                                      if (isInstallerFileProtectedNative(abs)) continue
                                       val apparent = try { f.length() } catch (_: Throwable) { 0L }
                                       if (nativeLockedSafeFileKeys.contains(safeFileLockKey(f, apparent))) continue
                                       val len = realDiskBytes(f)
@@ -1964,7 +2052,7 @@ jobs:
                                   if (f.isDirectory) {
                                       if (depth < 4) stack.addLast(Pair(f, depth + 1))
                                   } else if (f.isFile) {
-                                      if (isUserPhysicalFileProtectedNative(abs)) continue
+                                      if (isInstallerFileProtectedNative(abs)) continue
                                       val apparent = try { f.length() } catch (_: Throwable) { 0L }
                                       val lockKey = safeFileLockKey(f, apparent)
                                       val len = realDiskBytes(f)
@@ -4560,6 +4648,35 @@ jobs:
                       }
                   }
 
+                  private fun openZipFileSafe(file: File): ZipFile {
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                          val charsets = ArrayList<Charset>()
+                          charsets.add(Charsets.UTF_8)
+                          for (name in listOf("CP866", "windows-1251", "ISO-8859-1")) {
+                              try {
+                                  charsets.add(Charset.forName(name))
+                              } catch (_: Throwable) {}
+                          }
+                          var lastErr: Throwable? = null
+                          for (cs in charsets) {
+                              var candidate: ZipFile? = null
+                              try {
+                                  candidate = ZipFile(file, cs)
+                                  val en = candidate.entries()
+                                  while (en.hasMoreElements()) {
+                                      en.nextElement().name
+                                  }
+                                  return candidate
+                              } catch (e: Throwable) {
+                                  lastErr = e
+                                  try { candidate?.close() } catch (_: Throwable) {}
+                              }
+                          }
+                          if (lastErr != null) throw lastErr
+                      }
+                      return ZipFile(file)
+                  }
+
                   private fun listZipEntriesInternal(path: String): List<Map<String, Any>> {
                       return try {
                           val file = File(path)
@@ -4569,7 +4686,7 @@ jobs:
 
                           when (kind) {
                               "zip" -> {
-                                  ZipFile(file).use { zf ->
+                                  openZipFileSafe(file).use { zf ->
                                       val entries = zf.entries()
                                       while (entries.hasMoreElements()) {
                                           val e = entries.nextElement()
@@ -4713,31 +4830,42 @@ jobs:
 
                           when (kind) {
                               "zip" -> {
-                                  ZipFile(archiveFile).use { zf ->
+                                  openZipFileSafe(archiveFile).use { zf ->
+                                      var matched: ZipEntry? = null
+                                      var fallbackMatched: ZipEntry? = null
                                       val entries = zf.entries()
                                       while (entries.hasMoreElements()) {
                                           val e = entries.nextElement()
-                                          if (!e.isDirectory && normalizeArchiveEntryKey(e.name) == targetNorm) {
-                                              if (e.size > maxPreviewBytes) {
-                                                  return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
-                                              }
-                                              zf.getInputStream(e).use { ins ->
-                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                                                      var total = 0L
-                                                      var len = ins.read(buffer)
-                                                      while (len > 0) {
-                                                          total += len
-                                                          if (total > maxPreviewBytes) {
-                                                              throw IllegalStateException("Файл превышает 600 МБ")
-                                                          }
-                                                          bos.write(buffer, 0, len)
-                                                          len = ins.read(buffer)
-                                                      }
-                                                  }
-                                              }
-                                              extracted = true
+                                          if (e.isDirectory) continue
+                                          val norm = normalizeArchiveEntryKey(e.name)
+                                          if (norm == targetNorm) {
+                                              matched = e
                                               break
                                           }
+                                          if (fallbackMatched == null && norm.equals(targetNorm, ignoreCase = true)) {
+                                              fallbackMatched = e
+                                          }
+                                      }
+                                      val chosen = matched ?: fallbackMatched
+                                      if (chosen != null) {
+                                          if (chosen.size > maxPreviewBytes) {
+                                              return mapOf("ok" to false, "error" to "Файл слишком большой для быстрого предпросмотра (>600 МБ)")
+                                          }
+                                          zf.getInputStream(chosen).use { ins ->
+                                              BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                  var total = 0L
+                                                  var len = ins.read(buffer)
+                                                  while (len > 0) {
+                                                      total += len
+                                                      if (total > maxPreviewBytes) {
+                                                          throw IllegalStateException("Файл превышает 600 МБ")
+                                                      }
+                                                      bos.write(buffer, 0, len)
+                                                      len = ins.read(buffer)
+                                                  }
+                                              }
+                                          }
+                                          extracted = true
                                       }
                                   }
                               }
@@ -4917,9 +5045,10 @@ jobs:
 
                           when (kind) {
                               "zip" -> {
-                                  ZipInputStream(BufferedInputStream(FileInputStream(archiveFile))).use { zis ->
-                                      var entry = zis.nextEntry
-                                      while (entry != null) {
+                                  openZipFileSafe(archiveFile).use { zf ->
+                                      val entries = zf.entries()
+                                      while (entries.hasMoreElements()) {
+                                          val entry = entries.nextElement()
                                           val outFile = isSafeOutFile(entry.name)
                                           if (outFile != null) {
                                               if (entry.isDirectory) {
@@ -4927,12 +5056,14 @@ jobs:
                                               } else {
                                                   extractCurrentFile = entry.name.replace('\\', '/').substringAfterLast('/')
                                                   outFile.parentFile?.mkdirs()
-                                                  BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                                                      var len = zis.read(buffer)
-                                                      while (len > 0) {
-                                                          bos.write(buffer, 0, len)
-                                                          updateProgress(len)
-                                                          len = zis.read(buffer)
+                                                  zf.getInputStream(entry).use { zis ->
+                                                      BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                                          var len = zis.read(buffer)
+                                                          while (len > 0) {
+                                                              bos.write(buffer, 0, len)
+                                                              updateProgress(len)
+                                                              len = zis.read(buffer)
+                                                          }
                                                       }
                                                   }
                                                   count++
@@ -4942,8 +5073,6 @@ jobs:
                                                   }
                                               }
                                           }
-                                          zis.closeEntry()
-                                          entry = zis.nextEntry
                                       }
                                   }
                               }
@@ -5978,13 +6107,42 @@ jobs:
                           val isRtfMagic = headAscii.startsWith("{\\rtf", ignoreCase = true)
                           val isHtmlMagic = headAscii.startsWith("<!doctype", ignoreCase = true) ||
                               headAscii.startsWith("<html", ignoreCase = true) ||
-                              headAscii.contains("<body", ignoreCase = true)
+                              headAscii.contains("<body", ignoreCase = true) ||
+                              headAscii.startsWith("MIME-Version:", ignoreCase = true) ||
+                              headAscii.contains("Content-Type: text/html", ignoreCase = true)
+                          val isWordXmlMagic = headAscii.startsWith("<?xml", ignoreCase = true) ||
+                              headAscii.contains("<w:wordDocument", ignoreCase = true) ||
+                              headAscii.contains("<w:document", ignoreCase = true)
 
                           if (isZipMagic || ext == "docx" || ext == "odt") {
                               paragraphs.addAll(parseDocxZipToParagraphs(file))
                           } else if (isRtfMagic || ext == "rtf") {
                               val rawBytes = file.readBytes().let { if (it.size > 3 * 1024 * 1024) it.copyOf(3 * 1024 * 1024) else it }
                               paragraphs.addAll(parseRtfToParagraphs(rawBytes))
+                          } else if (isWordXmlMagic) {
+                              val rawBytes = file.readBytes().let { if (it.size > 4 * 1024 * 1024) it.copyOf(4 * 1024 * 1024) else it }
+                              val xmlStr = try {
+                                  val u = String(rawBytes, Charsets.UTF_8)
+                                  if (u.contains('\uFFFD')) String(rawBytes, Charset.forName("windows-1251")) else u
+                              } catch (_: Exception) {
+                                  String(rawBytes, Charsets.UTF_8)
+                              }
+                              val pSplit = xmlStr.split(Regex("</w:p>|</p>|</text:p>|</text:h>"))
+                              val tagRe = Regex("<[^>]+>")
+                              for (chunk in pSplit) {
+                                  val clean = chunk.replace(tagRe, " ")
+                                      .replace("&amp;", "&")
+                                      .replace("&lt;", "<")
+                                      .replace("&gt;", ">")
+                                      .replace("&quot;", "\"")
+                                      .replace("&apos;", "'")
+                                      .replace("&nbsp;", " ")
+                                      .replace(Regex("\\s+"), " ")
+                                      .trim()
+                                  if (clean.isNotEmpty()) {
+                                      paragraphs.add(mapOf("text" to clean, "isHeading" to false, "level" to 0))
+                                  }
+                              }
                           } else if (isHtmlMagic) {
                               val rawBytes = file.readBytes().let { if (it.size > 3 * 1024 * 1024) it.copyOf(3 * 1024 * 1024) else it }
                               paragraphs.addAll(parseHtmlToParagraphs(rawBytes))
@@ -6001,70 +6159,108 @@ jobs:
                               val junkMarkers = listOf(
                                   "Root Entry", "WordDocument", "1Table", "0Table",
                                   "SummaryInformation", "DocumentSummaryInformation",
-                                  "CompObj", "Microsoft Word", "Normal.dot", "Times New Roman"
+                                  "CompObj", "Microsoft Word", "Normal.dot", "Times New Roman",
+                                  "MSWordDoc", "Word.Document", "Default Paragraph Font",
+                                  "Table Normal", "HYPERLINK", "PAGEREF", "MERGEFORMAT", "bjbj"
                               )
 
-                              // 1. UTF-16LE (стандартная кириллица и Unicode в .doc Word 97-2003)
-                              val utf16Runs = ArrayList<String>()
-                              val cur16 = StringBuilder()
-                              var i = 0
-                              while (i + 1 < bytes.size) {
-                                  val ch = ((bytes[i + 1].toInt() and 0xFF) shl 8) or (bytes[i].toInt() and 0xFF)
-                                  val valid = (ch in 0x0020..0x007E) ||
-                                      (ch in 0x0400..0x04FF) ||
-                                      ch == 0x000D || ch == 0x000A || ch == 0x0009 ||
-                                      ch == 0x00AB || ch == 0x00BB || ch == 0x2013 || ch == 0x2014 ||
-                                      ch == 0x2116 || ch == 0x201C || ch == 0x201D || ch == 0x2026
-                                  if (valid) {
-                                      if (ch == 0x000D) cur16.append('\n') else cur16.append(Char(ch))
+                              fun extractUtf16Runs(startAlign: Int): List<String> {
+                                  val outRuns = ArrayList<String>()
+                                  val cur = StringBuilder()
+                                  var i = startAlign
+                                  while (i + 1 < bytes.size) {
+                                      val ch = ((bytes[i + 1].toInt() and 0xFF) shl 8) or (bytes[i].toInt() and 0xFF)
+                                      val valid = (ch in 0x0020..0x007E) ||
+                                          (ch in 0x0400..0x04FF) ||
+                                          ch == 0x000D || ch == 0x000A || ch == 0x0009 ||
+                                          ch == 0x00A0 || ch == 0x00AB || ch == 0x00BB ||
+                                          ch == 0x2013 || ch == 0x2014 || ch == 0x2116 ||
+                                          ch == 0x201C || ch == 0x201D || ch == 0x2026
+                                      if (valid) {
+                                          if (ch == 0x000D) cur.append('\n')
+                                          else if (ch == 0x00A0) cur.append(' ')
+                                          else cur.append(Char(ch))
+                                      } else {
+                                          if (cur.length >= 4) {
+                                              val s = cur.toString().trim()
+                                              val letters = s.count { it.isLetter() }
+                                              val hasCyr = s.any { it in '\u0400'..'\u04FF' }
+                                              if ((hasCyr && letters >= 2) || letters >= 4) {
+                                                  if (junkMarkers.none { s.contains(it, ignoreCase = true) }) {
+                                                      outRuns.add(s)
+                                                  }
+                                              }
+                                          }
+                                          cur.setLength(0)
+                                      }
+                                      i += 2
+                                  }
+                                  if (cur.length >= 4) {
+                                      val s = cur.toString().trim()
+                                      val letters = s.count { it.isLetter() }
+                                      val hasCyr = s.any { it in '\u0400'..'\u04FF' }
+                                      if (((hasCyr && letters >= 2) || letters >= 4) &&
+                                          junkMarkers.none { s.contains(it, ignoreCase = true) }) {
+                                          outRuns.add(s)
+                                      }
+                                  }
+                                  return outRuns
+                              }
+
+                              fun scoreTextRuns(list: List<String>): Int {
+                                  var score = 0
+                                  for (s in list) {
+                                      for (c in s) {
+                                          if (c in '\u0400'..'\u04FF') score += 3
+                                          else if (c.isLetter()) score += 1
+                                      }
+                                  }
+                                  return score
+                              }
+
+                              // 1. UTF-16LE с проверкой чётного и нечётного выравнивания байтов в OLE2-потоке
+                              val utf16Even = extractUtf16Runs(0)
+                              val utf16Odd = extractUtf16Runs(1)
+                              val bestUtf16 = if (scoreTextRuns(utf16Odd) > scoreTextRuns(utf16Even)) utf16Odd else utf16Even
+
+                              // 2. 8-битный текст (CP1251 / ASCII) для сжатых .doc-потоков
+                              val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
+                              val decoded = String(bytes, cp1251)
+                              val cpRuns = ArrayList<String>()
+                              val cur8 = StringBuilder()
+                              for (c in decoded) {
+                                  val ok = (c in ' '..'~') || (c in '\u0400'..'\u04FF') || c == '\r' || c == '\n' || c == '\t'
+                                  if (ok) {
+                                      if (c == '\r') cur8.append('\n') else cur8.append(c)
                                   } else {
-                                      if (cur16.length >= 12) {
-                                          val s = cur16.toString().trim()
-                                          if (s.any { it.isLetter() } && junkMarkers.none { s.contains(it) }) {
-                                              utf16Runs.add(s)
+                                      if (cur8.length >= 6) {
+                                          val s = cur8.toString().trim()
+                                          val letters = s.count { it.isLetter() }
+                                          val cyr = s.count { it in '\u0400'..'\u04FF' }
+                                          if ((cyr >= 3 || letters >= 6) && junkMarkers.none { s.contains(it, ignoreCase = true) }) {
+                                              cpRuns.add(s)
                                           }
                                       }
-                                      cur16.setLength(0)
+                                      cur8.setLength(0)
                                   }
-                                  i += 2
                               }
-                              if (cur16.length >= 12) {
-                                  val s = cur16.toString().trim()
-                                  if (s.any { it.isLetter() } && junkMarkers.none { s.contains(it) }) {
-                                      utf16Runs.add(s)
+                              if (cur8.length >= 6) {
+                                  val s = cur8.toString().trim()
+                                  val letters = s.count { it.isLetter() }
+                                  val cyr = s.count { it in '\u0400'..'\u04FF' }
+                                  if ((cyr >= 3 || letters >= 6) && junkMarkers.none { s.contains(it, ignoreCase = true) }) {
+                                      cpRuns.add(s)
                                   }
                               }
 
-                              // 2. Резерв: 8-битный текст (CP1251 / ASCII) для сжатых .doc-потоков
-                              val runs = if (utf16Runs.sumOf { it.length } >= 24) {
-                                  utf16Runs
+                              val utfScore = scoreTextRuns(bestUtf16)
+                              val cpScore = scoreTextRuns(cpRuns)
+                              val runs = if (utfScore >= cpScore && utfScore >= 12) {
+                                  bestUtf16
+                              } else if (cpRuns.isNotEmpty()) {
+                                  cpRuns
                               } else {
-                                  val cp1251 = try { Charset.forName("windows-1251") } catch (_: Exception) { Charsets.ISO_8859_1 }
-                                  val decoded = String(bytes, cp1251)
-                                  val cpRuns = ArrayList<String>()
-                                  val cur8 = StringBuilder()
-                                  for (c in decoded) {
-                                      val ok = (c in ' '..'~') || (c in '\u0400'..'\u04FF') || c == '\r' || c == '\n' || c == '\t'
-                                      if (ok) {
-                                          if (c == '\r') cur8.append('\n') else cur8.append(c)
-                                      } else {
-                                          if (cur8.length >= 14) {
-                                              val s = cur8.toString().trim()
-                                              val letters = s.count { it.isLetter() }
-                                              if (letters >= 6 && junkMarkers.none { s.contains(it) }) {
-                                                  cpRuns.add(s)
-                                              }
-                                          }
-                                          cur8.setLength(0)
-                                      }
-                                  }
-                                  if (cur8.length >= 14) {
-                                      val s = cur8.toString().trim()
-                                      if (s.count { it.isLetter() } >= 6 && junkMarkers.none { s.contains(it) }) {
-                                          cpRuns.add(s)
-                                      }
-                                  }
-                                  if (cpRuns.isNotEmpty()) cpRuns else utf16Runs
+                                  bestUtf16
                               }
 
                               val combined = runs.joinToString("\n")
@@ -6266,9 +6462,8 @@ jobs:
                           return mapOf("ok" to false, "error" to "Исходный файл не найден")
                       }
                       val originalBytes = inFile.length()
-                      outFile.parentFile?.mkdirs()
 
-                      val extractor = MediaExtractor()
+                      var extractor: MediaExtractor? = null
                       var audioExtractor: MediaExtractor? = null
                       var decoder: MediaCodec? = null
                       var encoder: MediaCodec? = null
@@ -6279,13 +6474,16 @@ jobs:
                       var muxerStarted = false
 
                       return try {
-                          extractor.setDataSource(inputPath)
+                          outFile.parentFile?.mkdirs()
+                          val extObj = MediaExtractor()
+                          extractor = extObj
+                          extObj.setDataSource(inputPath)
                           var videoTrackIndex = -1
                           var audioTrackIndex = -1
                           var videoFormat: MediaFormat? = null
                           var audioFormat: MediaFormat? = null
-                          for (i in 0 until extractor.trackCount) {
-                              val fmt = extractor.getTrackFormat(i)
+                          for (i in 0 until extObj.trackCount) {
+                              val fmt = extObj.getTrackFormat(i)
                               val mime = fmt.getString(MediaFormat.KEY_MIME) ?: ""
                               if (videoTrackIndex < 0 && mime.startsWith("video/")) {
                                   videoTrackIndex = i
@@ -6295,7 +6493,8 @@ jobs:
                                   audioFormat = fmt
                               }
                           }
-                          if (videoTrackIndex < 0 || videoFormat == null) {
+                          val vFmt = videoFormat
+                          if (videoTrackIndex < 0 || vFmt == null) {
                               return mapOf("ok" to false, "error" to "Видеодорожка не найдена")
                           }
 
@@ -6314,16 +6513,16 @@ jobs:
                               try { retriever.release() } catch (_: Throwable) {}
                           }
 
-                          val srcW = videoFormat.getInteger(MediaFormat.KEY_WIDTH)
-                          val srcH = videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
+                          val srcW = vFmt.getInteger(MediaFormat.KEY_WIDTH)
+                          val srcH = vFmt.getInteger(MediaFormat.KEY_HEIGHT)
                           val durationUs = when {
-                              videoFormat.containsKey(MediaFormat.KEY_DURATION) -> videoFormat.getLong(MediaFormat.KEY_DURATION)
+                              vFmt.containsKey(MediaFormat.KEY_DURATION) -> vFmt.getLong(MediaFormat.KEY_DURATION)
                               metaDurationUs > 0L -> metaDurationUs
                               else -> 0L
                           }
                           val srcFps = try {
-                              if (videoFormat.containsKey(MediaFormat.KEY_FRAME_RATE)) {
-                                  videoFormat.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(15, 60)
+                              if (vFmt.containsKey(MediaFormat.KEY_FRAME_RATE)) {
+                                  vFmt.getInteger(MediaFormat.KEY_FRAME_RATE).coerceIn(15, 60)
                               } else 30
                           } catch (_: Throwable) { 30 }
 
@@ -6334,17 +6533,22 @@ jobs:
                           }
                           val srcVideoBps = (estimatedTotalBps - 128_000).coerceAtLeast(600_000)
 
-                          val maxLongSide = when (preset) {
+                          fun scaledDims(maxLong: Int): Pair<Int, Int> {
+                              val longSide = maxOf(srcW, srcH)
+                              val scale = if (longSide > maxLong && maxLong > 0) {
+                                  maxLong.toDouble() / longSide.toDouble()
+                              } else 1.0
+                              val w = (((srcW * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
+                              val h = (((srcH * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
+                              return Pair(w, h)
+                          }
+
+                          val initialMaxLong = when (preset) {
                               "compact" -> 1280
                               "balanced" -> 1920
                               else -> maxOf(srcW, srcH) // lossless_visual сохраняет 100% исходного разрешения!
                           }
-                          val longSide = maxOf(srcW, srcH)
-                          val scale = if (longSide > maxLongSide && maxLongSide > 0) {
-                              maxLongSide.toDouble() / longSide.toDouble()
-                          } else 1.0
-                          val dstW = (((srcW * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
-                          val dstH = (((srcH * scale).toInt() + 8) / 16 * 16).coerceAtLeast(160)
+                          var (dstW, dstH) = scaledDims(initialMaxLong)
 
                           // Для режима «Без потерь качества» предпочитаем аппаратный HEVC (H.265) —
                           // он даёт визуально неотличимую картинку при весе на 40–65% меньше H.264!
@@ -6352,8 +6556,8 @@ jobs:
                               hasHardwareEncoderForMime("video/hevc")
                           var targetMime = if (preferHevc) "video/hevc" else "video/avc"
 
-                          fun calcTargetBitrate(mime: String): Int {
-                              val pixels = dstW.toLong() * dstH.toLong()
+                          fun calcTargetBitrate(mime: String, w: Int, h: Int): Int {
+                              val pixels = w.toLong() * h.toLong()
                               val fpsFactor = (srcFps / 30.0).coerceIn(0.85, 1.55)
                               val isHevc = mime == "video/hevc"
                               val baseCeiling = when (preset) {
@@ -6369,39 +6573,61 @@ jobs:
                               return minOf(baseCeiling, ratioCap).coerceAtLeast(550_000)
                           }
 
-                          var targetBitrate = calcTargetBitrate(targetMime)
-
-                          fun createAndConfigureEncoder(mime: String, bitrate: Int): MediaCodec {
-                              val enc = MediaCodec.createEncoderByType(mime)
-                              val encFmt = MediaFormat.createVideoFormat(mime, dstW, dstH).apply {
-                                  setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                                  setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-                                  setInteger(MediaFormat.KEY_FRAME_RATE, srcFps)
-                                  setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                          fun createAndConfigureEncoder(mime: String, w: Int, h: Int, bitrate: Int): MediaCodec {
+                              val codec = MediaCodec.createEncoderByType(mime)
+                              try {
+                                  val encFmt = MediaFormat.createVideoFormat(mime, w, h).apply {
+                                      setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                                      setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+                                      setInteger(MediaFormat.KEY_FRAME_RATE, srcFps)
+                                      setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+                                  }
+                                  codec.configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                                  return codec
+                              } catch (e: Throwable) {
+                                  try { codec.release() } catch (_: Throwable) {}
+                                  throw e
                               }
-                              enc.configure(encFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                              return enc
                           }
+
+                          // Цепочка резервных профилей кодировщика (H.265 -> H.264 исходное -> H.264 1080p -> H.264 720p)
+                          val attempts = ArrayList<Triple<String, Int, Int>>()
+                          if (targetMime == "video/hevc") {
+                              attempts.add(Triple("video/hevc", dstW, dstH))
+                          }
+                          attempts.add(Triple("video/avc", dstW, dstH))
+                          val (w1080, h1080) = scaledDims(1920)
+                          if (w1080 != dstW || h1080 != dstH) {
+                              attempts.add(Triple("video/avc", w1080, h1080))
+                          }
+                          val (w720, h720) = scaledDims(1280)
+                          if (w720 != w1080 || h720 != h1080) {
+                              attempts.add(Triple("video/avc", w720, h720))
+                          }
+
+                          var configuredEnc: MediaCodec? = null
+                          var lastEncErr: Throwable? = null
+                          for ((mimeTry, wTry, hTry) in attempts) {
+                              try {
+                                  val brTry = calcTargetBitrate(mimeTry, wTry, hTry)
+                                  configuredEnc = createAndConfigureEncoder(mimeTry, wTry, hTry, brTry)
+                                  targetMime = mimeTry
+                                  dstW = wTry
+                                  dstH = hTry
+                                  break
+                              } catch (e: Throwable) {
+                                  lastEncErr = e
+                              }
+                          }
+                          val enc = configuredEnc
+                              ?: throw IllegalStateException("Аппаратный кодировщик недоступен: ${lastEncErr?.message ?: "неподдерживаемый формат"}")
+                          encoder = enc
 
                           videoCompressStage = if (targetMime == "video/hevc") {
                               "Аппаратное сжатие H.265 ($dstW×$dstH)..."
                           } else {
                               "Аппаратное сжатие H.264 ($dstW×$dstH)..."
                           }
-
-                          val enc = try {
-                              createAndConfigureEncoder(targetMime, targetBitrate)
-                          } catch (_: Throwable) {
-                              if (targetMime == "video/hevc") {
-                                  targetMime = "video/avc"
-                                  targetBitrate = calcTargetBitrate(targetMime)
-                                  videoCompressStage = "Аппаратное сжатие H.264 ($dstW×$dstH)..."
-                                  createAndConfigureEncoder(targetMime, targetBitrate)
-                              } else {
-                                  throw IllegalStateException("Аппаратный кодировщик видео недоступен")
-                              }
-                          }
-                          encoder = enc
 
                           val inSurf = VideoCodecInputSurface(enc.createInputSurface())
                           inputSurface = inSurf
@@ -6413,11 +6639,11 @@ jobs:
                           val outSurf = VideoCodecOutputSurface(Handler(glT.looper))
                           outputSurface = outSurf
 
-                          extractor.selectTrack(videoTrackIndex)
-                          val srcMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: "video/avc"
+                          extObj.selectTrack(videoTrackIndex)
+                          val srcMime = vFmt.getString(MediaFormat.KEY_MIME) ?: "video/avc"
                           val dec = MediaCodec.createDecoderByType(srcMime)
                           decoder = dec
-                          dec.configure(videoFormat, outSurf.surface, null, 0)
+                          dec.configure(vFmt, outSurf.surface, null, 0)
                           dec.start()
 
                           val mx = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -6429,17 +6655,23 @@ jobs:
                           val encInfo = MediaCodec.BufferInfo()
                           val decInfo = MediaCodec.BufferInfo()
                           val audioFmtVal = audioFormat
+                          val audioMime = audioFmtVal?.getString(MediaFormat.KEY_MIME) ?: ""
+                          val canCopyAudio = audioFmtVal != null && audioMime in setOf(
+                              "audio/mp4a-latm", "audio/mpeg", "audio/3gpp", "audio/amr-wb", "audio/mp4"
+                          )
                           var muxerVideoTrack = -1
                           var muxerAudioTrack = -1
                           var extractorDone = false
                           var decoderDone = false
                           var encoderDone = false
+                          var lastVideoPtsUs = -1L
+                          var idleIterations = 0
                           val timeoutUs = 10_000L
 
                           fun tryStartMuxerIfReady(encOutFmt: MediaFormat) {
                               if (muxerStarted) return
                               muxerVideoTrack = mx.addTrack(encOutFmt)
-                              if (audioFmtVal != null) {
+                              if (canCopyAudio && audioFmtVal != null) {
                                   try {
                                       muxerAudioTrack = mx.addTrack(audioFmtVal)
                                   } catch (_: Throwable) {
@@ -6454,54 +6686,64 @@ jobs:
                               if (videoCompressCancelled) {
                                   throw InterruptedException("VIDEO_CANCELLED")
                               }
+                              var madeProgress = false
 
-                              // 1) Подаём пакеты видео в декодер
+                              // 1) Подаём один пакет видео в декодер
                               if (!extractorDone) {
                                   val inIdx = dec.dequeueInputBuffer(timeoutUs)
                                   if (inIdx >= 0) {
+                                      madeProgress = true
                                       val inBuf = dec.getInputBuffer(inIdx)
                                       if (inBuf != null) {
-                                          val sampleSize = extractor.readSampleData(inBuf, 0)
+                                          val sampleSize = extObj.readSampleData(inBuf, 0)
                                           if (sampleSize < 0) {
                                               dec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                               extractorDone = true
                                           } else {
-                                              val pts = extractor.sampleTime
+                                              val pts = extObj.sampleTime.coerceAtLeast(0L)
                                               dec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
-                                              extractor.advance()
+                                              extObj.advance()
                                           }
                                       }
                                   }
                               }
 
-                              // 2) Забираем кадры из декодера -> рендерим через EGL14 в Surface кодировщика
-                              var drainedDecoder = true
-                              while (!decoderDone && drainedDecoder) {
+                              // 2) Забираем МАКСИМУМ ОДИН кадр из декодера -> рендерим в Surface кодировщика,
+                              //    чтобы сразу освободить буфер кодировщика в шаге 3 (исключает deadlock Surface!)
+                              var renderedOneFrame = false
+                              var decoderPollLimit = 4
+                              while (!decoderDone && !renderedOneFrame && decoderPollLimit-- > 0) {
                                   if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
                                   val outIdx = dec.dequeueOutputBuffer(decInfo, timeoutUs)
                                   when {
-                                      outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> drainedDecoder = false
-                                      outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {}
+                                      outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                                      outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                          madeProgress = true
+                                      }
                                       outIdx >= 0 -> {
+                                          madeProgress = true
                                           val doRender = decInfo.size > 0
                                           dec.releaseOutputBuffer(outIdx, doRender)
                                           if (doRender) {
                                               if (outSurf.awaitNewImage()) {
                                                   outSurf.drawImage(dstW, dstH)
-                                                  inSurf.setPresentationTime(decInfo.presentationTimeUs * 1000L)
+                                                  val ptsUs = decInfo.presentationTimeUs.coerceAtLeast(0L)
+                                                  inSurf.setPresentationTime(ptsUs * 1000L)
                                                   inSurf.swapBuffers()
+                                                  renderedOneFrame = true
                                               }
                                           }
                                           if ((decInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                                               decoderDone = true
                                               enc.signalEndOfInputStream()
+                                              break
                                           }
                                       }
-                                      else -> drainedDecoder = false
+                                      else -> break
                                   }
                               }
 
-                              // 3) Забираем сжатые пакеты из кодировщика -> пишем в MediaMuxer
+                              // 3) Забираем все готовые сжатые пакеты из кодировщика -> пишем в MediaMuxer
                               var drainedEncoder = true
                               while (!encoderDone && drainedEncoder) {
                                   if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
@@ -6509,21 +6751,29 @@ jobs:
                                   when {
                                       outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> drainedEncoder = false
                                       outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                                          madeProgress = true
                                           tryStartMuxerIfReady(enc.outputFormat)
                                       }
                                       outIdx >= 0 -> {
+                                          madeProgress = true
                                           val encodedBuf = enc.getOutputBuffer(outIdx)
                                           if (encodedBuf != null) {
                                               if ((encInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                                                   encInfo.size = 0
                                               }
                                               if (encInfo.size > 0 && muxerStarted && muxerVideoTrack >= 0) {
+                                                  var pts = encInfo.presentationTimeUs.coerceAtLeast(0L)
+                                                  if (pts <= lastVideoPtsUs) {
+                                                      pts = lastVideoPtsUs + 1L
+                                                  }
+                                                  encInfo.presentationTimeUs = pts
+                                                  lastVideoPtsUs = pts
                                                   encodedBuf.position(encInfo.offset)
                                                   encodedBuf.limit(encInfo.offset + encInfo.size)
                                                   mx.writeSampleData(muxerVideoTrack, encodedBuf, encInfo)
-                                                  if (durationUs > 0L && encInfo.presentationTimeUs > 0L) {
+                                                  if (durationUs > 0L && pts > 0L) {
                                                       val maxPct = if (muxerAudioTrack >= 0) 93 else 99
-                                                      val pct = ((encInfo.presentationTimeUs * maxPct) / durationUs).toInt().coerceIn(1, maxPct)
+                                                      val pct = ((pts * maxPct) / durationUs).toInt().coerceIn(1, maxPct)
                                                       if (pct > videoCompressPercent) {
                                                           videoCompressPercent = pct
                                                       }
@@ -6538,6 +6788,15 @@ jobs:
                                       else -> drainedEncoder = false
                                   }
                               }
+
+                              if (madeProgress) {
+                                  idleIterations = 0
+                              } else {
+                                  idleIterations++
+                                  if (idleIterations > 1500) {
+                                      throw IllegalStateException("Тайм-аут аппаратного кодировщика")
+                                  }
+                              }
                           }
 
                           // 4) Копируем оригинальную аудиодорожку напрямую (без перекодирования и потери качества звука!)
@@ -6547,14 +6806,19 @@ jobs:
                               audioExtractor = aExt
                               aExt.setDataSource(inputPath)
                               aExt.selectTrack(audioTrackIndex)
-                              val audioBuf = ByteBuffer.allocate(256 * 1024)
+                              val audioBuf = ByteBuffer.allocate(1024 * 1024)
                               val aInfo = MediaCodec.BufferInfo()
+                              var lastAudioPtsUs = -1L
                               while (true) {
                                   if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
                                   aInfo.offset = 0
-                                  aInfo.size = aExt.readSampleData(audioBuf, 0)
-                                  if (aInfo.size < 0) break
-                                  aInfo.presentationTimeUs = aExt.sampleTime
+                                  val sz = aExt.readSampleData(audioBuf, 0)
+                                  if (sz < 0) break
+                                  aInfo.size = sz
+                                  var aPts = aExt.sampleTime.coerceAtLeast(0L)
+                                  if (aPts <= lastAudioPtsUs) aPts = lastAudioPtsUs + 1L
+                                  aInfo.presentationTimeUs = aPts
+                                  lastAudioPtsUs = aPts
                                   aInfo.flags = if ((aExt.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
                                       MediaCodec.BUFFER_FLAG_KEY_FRAME
                                   } else {
@@ -6605,7 +6869,8 @@ jobs:
                           if (videoCompressCancelled) {
                               mapOf("ok" to false, "cancelled" to true, "error" to "Сжатие видео отменено")
                           } else {
-                              mapOf("ok" to false, "error" to (e.message ?: "Ошибка аппаратного сжатия видео"))
+                              val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+                              mapOf("ok" to false, "error" to "Ошибка аппаратного сжатия: $detail")
                           }
                       } finally {
                           try { decoder?.stop() } catch (_: Throwable) {}
@@ -6616,7 +6881,7 @@ jobs:
                           try { inputSurface?.release() } catch (_: Throwable) {}
                           try { glThread?.quitSafely() } catch (_: Throwable) {}
                           try { audioExtractor?.release() } catch (_: Throwable) {}
-                          try { extractor.release() } catch (_: Throwable) {}
+                          try { extractor?.release() } catch (_: Throwable) {}
                           try {
                               if (muxerStarted) muxer?.stop()
                           } catch (_: Throwable) {}
@@ -6633,9 +6898,16 @@ jobs:
 
                   init {
                       eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+                      if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
+                          throw IllegalStateException("EGL display unavailable")
+                      }
                       val version = IntArray(2)
-                      EGL14.eglInitialize(eglDisplay, version, 0, version, 1)
-                      val attribList = intArrayOf(
+                      if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+                          throw IllegalStateException("EGL init failed")
+                      }
+                      val configs = arrayOfNulls<EGLConfig>(1)
+                      val numConfigs = IntArray(1)
+                      val attribListRecordable = intArrayOf(
                           EGL14.EGL_RED_SIZE, 8,
                           EGL14.EGL_GREEN_SIZE, 8,
                           EGL14.EGL_BLUE_SIZE, 8,
@@ -6644,17 +6916,35 @@ jobs:
                           0x3142, 1, // EGL_RECORDABLE_ANDROID
                           EGL14.EGL_NONE
                       )
-                      val configs = arrayOfNulls<EGLConfig>(1)
-                      val numConfigs = IntArray(1)
-                      EGL14.eglChooseConfig(eglDisplay, attribList, 0, configs, 0, configs.size, numConfigs, 0)
+                      EGL14.eglChooseConfig(eglDisplay, attribListRecordable, 0, configs, 0, configs.size, numConfigs, 0)
+                      if (numConfigs[0] <= 0 || configs[0] == null) {
+                          val attribListFallback = intArrayOf(
+                              EGL14.EGL_RED_SIZE, 8,
+                              EGL14.EGL_GREEN_SIZE, 8,
+                              EGL14.EGL_BLUE_SIZE, 8,
+                              EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                              EGL14.EGL_NONE
+                          )
+                          EGL14.eglChooseConfig(eglDisplay, attribListFallback, 0, configs, 0, configs.size, numConfigs, 0)
+                      }
+                      val chosenConfig = configs[0]
+                          ?: throw IllegalStateException("EGL config not found")
                       val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-                      eglContext = EGL14.eglCreateContext(eglDisplay, configs[0], EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+                      eglContext = EGL14.eglCreateContext(eglDisplay, chosenConfig, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
+                      if (eglContext == EGL14.EGL_NO_CONTEXT) {
+                          throw IllegalStateException("EGL context failed")
+                      }
                       val surfAttribs = intArrayOf(EGL14.EGL_NONE)
-                      eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, configs[0], surface, surfAttribs, 0)
+                      eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, chosenConfig, surface, surfAttribs, 0)
+                      if (eglSurface == EGL14.EGL_NO_SURFACE) {
+                          throw IllegalStateException("EGL surface failed")
+                      }
                   }
 
                   fun makeCurrent() {
-                      EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
+                      if (!EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+                          throw IllegalStateException("EGL makeCurrent failed")
+                      }
                   }
 
                   fun swapBuffers(): Boolean {
@@ -6668,8 +6958,8 @@ jobs:
                   fun release() {
                       if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
                           EGL14.eglMakeCurrent(eglDisplay, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-                          EGL14.eglDestroySurface(eglDisplay, eglSurface)
-                          EGL14.eglDestroyContext(eglDisplay, eglContext)
+                          if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface)
+                          if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext)
                           EGL14.eglReleaseThread()
                           EGL14.eglTerminate(eglDisplay)
                       }
