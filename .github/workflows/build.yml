@@ -2738,24 +2738,104 @@ jobs:
                           target.parentFile?.mkdirs()
                           val tmp = File(target.parentFile, ".tmp_${System.currentTimeMillis()}_${target.name}")
                           val body = StringBuilder()
+
+                          fun mapFontToXml(raw: String): String {
+                              return when (raw.trim().lowercase(Locale.ROOT)) {
+                                  "" -> ""
+                                  "serif" -> "Georgia"
+                                  "monospace" -> "Courier New"
+                                  "cursive" -> "Comic Sans MS"
+                                  "sans-serif-condensed" -> "Arial Narrow"
+                                  "sans-serif-medium" -> "Segoe UI"
+                                  "sans-serif" -> "Calibri"
+                                  else -> raw.trim()
+                              }
+                          }
+
                           for (p in paragraphs) {
+                              val tableRows = p["tableRows"] as? List<*>
+                              if (tableRows != null && tableRows.isNotEmpty()) {
+                                  body.append("<w:tbl><w:tblPr>")
+                                  body.append("<w:tblW w:w=\"9000\" w:type=\"dxa\"/>")
+                                  body.append("<w:tblBorders>")
+                                  body.append("<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("<w:left w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("<w:bottom w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("<w:right w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("<w:insideH w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("<w:insideV w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"CBD5E1\"/>")
+                                  body.append("</w:tblBorders></w:tblPr>")
+                                  for ((rIdx, rowObj) in tableRows.withIndex()) {
+                                      val cells = (rowObj as? List<*>) ?: continue
+                                      body.append("<w:tr>")
+                                      for (cellObj in cells) {
+                                          val cellText = cellObj?.toString() ?: ""
+                                          body.append("<w:tc><w:tcPr>")
+                                          if (rIdx == 0) {
+                                              body.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEF2FF\"/>")
+                                          }
+                                          body.append("</w:tcPr><w:p><w:r><w:rPr>")
+                                          if (rIdx == 0) body.append("<w:b/>")
+                                          body.append("<w:sz w:val=\"22\"/></w:rPr><w:t xml:space=\"preserve\">")
+                                          body.append(xmlEscape(cellText))
+                                          body.append("</w:t></w:r></w:p></w:tc>")
+                                      }
+                                      body.append("</w:tr>")
+                                  }
+                                  body.append("</w:tbl>")
+                                  continue
+                              }
+
                               val txt = (p["text"] as? String) ?: ""
+                              val isPageBreak = (p["isPageBreak"] as? Boolean) == true || txt.trim() == "─── Разрыв страницы ───"
+                              if (isPageBreak) {
+                                  body.append("<w:p><w:r><w:br w:type=\"page\"/></w:r></w:p>")
+                                  continue
+                              }
+                              val isDivider = txt.trim() == "────────────────────────"
                               val isHeading = (p["isHeading"] as? Boolean) == true
                               val level = (p["level"] as? Number)?.toInt() ?: 0
                               val bold = (p["bold"] as? Boolean) == true || isHeading
                               val italic = (p["italic"] as? Boolean) == true
                               val underline = (p["underline"] as? Boolean) == true
-                              val align = (p["align"] as? String) ?: "left"
+                              val strike = (p["strike"] as? Boolean) == true
+                              val alignRaw = ((p["align"] as? String) ?: "left").lowercase(Locale.ROOT)
+                              val alignXml = when (alignRaw) {
+                                  "center" -> "center"
+                                  "right" -> "right"
+                                  "justify", "both" -> "both"
+                                  else -> "left"
+                              }
+                              val indentLevel = ((p["indent"] as? Number)?.toInt() ?: 0).coerceIn(0, 8)
+                              val lineSpacing = ((p["lineSpacing"] as? Number)?.toDouble() ?: 1.15).coerceIn(1.0, 3.0)
+                              val lineVal = (lineSpacing * 240.0).toInt().coerceIn(220, 720)
                               val sizeHalfPt = when {
-                                  isHeading && level <= 1 -> 36
-                                  isHeading && level == 2 -> 28
-                                  else -> ((p["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt() ?: 24).coerceIn(16, 72)
+                                  isHeading && level <= 1 -> 38
+                                  isHeading && level == 2 -> 30
+                                  isHeading && level >= 3 -> 26
+                                  else -> ((p["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt() ?: 24).coerceIn(14, 96)
                               }
+
                               body.append("<w:p><w:pPr>")
-                              if (align == "center" || align == "right" || align == "both") {
-                                  body.append("<w:jc w:val=\"").append(align).append("\"/>")
+                              if (isHeading && level in 1..3) {
+                                  body.append("<w:pStyle w:val=\"Heading").append(level).append("\"/>")
                               }
-                              body.append("<w:spacing w:after=\"120\"/></w:pPr>")
+                              if (alignXml != "left") {
+                                  body.append("<w:jc w:val=\"").append(alignXml).append("\"/>")
+                              }
+                              if (indentLevel > 0) {
+                                  body.append("<w:ind w:left=\"").append(indentLevel * 420).append("\"/>")
+                              }
+                              if (isDivider) {
+                                  body.append("<w:pBdr><w:bottom w:val=\"single\" w:sz=\"8\" w:space=\"4\" w:color=\"CBD5E1\"/></w:pBdr>")
+                              }
+                              body.append("<w:spacing w:after=\"120\" w:line=\"").append(lineVal).append("\" w:lineRule=\"auto\"/></w:pPr>")
+
+                              if (isDivider) {
+                                  body.append("</w:p>")
+                                  continue
+                              }
+
                               val rawRuns = p["runs"] as? List<*>
                               if (rawRuns != null && rawRuns.isNotEmpty()) {
                                   for (runObj in rawRuns) {
@@ -2766,21 +2846,13 @@ jobs:
                                       val rItalic = (rm["italic"] as? Boolean) == true
                                       val rUnderline = (rm["underline"] as? Boolean) == true
                                       val rStrike = (rm["strike"] as? Boolean) == true
-                                      val rColor = ((rm["color"] as? String) ?: "").replace("#", "").trim()
-                                      val rBg = ((rm["bgColor"] as? String) ?: "").replace("#", "").trim()
-                                      val rFontRaw = ((rm["fontFamily"] as? String) ?: "").trim()
-                                      val rFontXml = when (rFontRaw.lowercase()) {
-                                          "" -> ""
-                                          "serif" -> "Georgia"
-                                          "monospace" -> "Courier New"
-                                          "cursive" -> "Comic Sans MS"
-                                          "sans-serif-condensed" -> "Arial Narrow"
-                                          "sans-serif-medium" -> "Segoe UI"
-                                          "sans-serif" -> "Calibri"
-                                          else -> rFontRaw
-                                      }
+                                      val rSup = (rm["sup"] as? Boolean) == true
+                                      val rSub = (rm["sub"] as? Boolean) == true
+                                      val rColor = ((rm["color"] as? String) ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                      val rBg = ((rm["bgColor"] as? String) ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                      val rFontXml = mapFontToXml((rm["fontFamily"] as? String) ?: "")
                                       val rSz = ((rm["fontSize"] as? Number)?.toDouble()?.times(2.0)?.toInt()
-                                          ?: sizeHalfPt).coerceIn(16, 72)
+                                          ?: sizeHalfPt).coerceIn(14, 96)
                                       val rLines = rText.split("\n")
                                       for ((rIdx, rLine) in rLines.withIndex()) {
                                           if (rIdx > 0) body.append("<w:r><w:br/></w:r>")
@@ -2795,6 +2867,8 @@ jobs:
                                           if (rItalic) body.append("<w:i/>")
                                           if (rUnderline) body.append("<w:u w:val=\"single\"/>")
                                           if (rStrike) body.append("<w:strike/>")
+                                          if (rSup) body.append("<w:vertAlign w:val=\"superscript\"/>")
+                                          else if (rSub) body.append("<w:vertAlign w:val=\"subscript\"/>")
                                           if (rColor.length == 6) {
                                               body.append("<w:color w:val=\"").append(rColor).append("\"/>")
                                           }
@@ -2802,20 +2876,34 @@ jobs:
                                               body.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"").append(rBg).append("\"/>")
                                           }
                                           body.append("<w:sz w:val=\"").append(rSz).append("\"/>")
+                                          body.append("<w:szCs w:val=\"").append(rSz).append("\"/>")
                                           body.append("</w:rPr><w:t xml:space=\"preserve\">")
                                           body.append(xmlEscape(rLine))
                                           body.append("</w:t></w:r>")
                                       }
                                   }
                               } else {
+                                  val pColor = ((p["color"] as? String) ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                  val pBg = ((p["bgColor"] as? String) ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                  val pFontXml = mapFontToXml((p["fontFamily"] as? String) ?: "")
                                   val lines = txt.split("\n")
                                   for ((idx, line) in lines.withIndex()) {
                                       if (idx > 0) body.append("<w:r><w:br/></w:r>")
                                       body.append("<w:r><w:rPr>")
+                                      if (pFontXml.isNotEmpty()) {
+                                          val escFont = xmlEscape(pFontXml)
+                                          body.append("<w:rFonts w:ascii=\"").append(escFont)
+                                              .append("\" w:hAnsi=\"").append(escFont)
+                                              .append("\" w:cs=\"").append(escFont).append("\"/>")
+                                      }
                                       if (bold) body.append("<w:b/>")
                                       if (italic) body.append("<w:i/>")
                                       if (underline) body.append("<w:u w:val=\"single\"/>")
+                                      if (strike) body.append("<w:strike/>")
+                                      if (pColor.length == 6) body.append("<w:color w:val=\"").append(pColor).append("\"/>")
+                                      if (pBg.length == 6) body.append("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"").append(pBg).append("\"/>")
                                       body.append("<w:sz w:val=\"").append(sizeHalfPt).append("\"/>")
+                                      body.append("<w:szCs w:val=\"").append(sizeHalfPt).append("\"/>")
                                       body.append("</w:rPr><w:t xml:space=\"preserve\">")
                                       body.append(xmlEscape(line))
                                       body.append("</w:t></w:r>")
@@ -2826,19 +2914,32 @@ jobs:
                           val docXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                               "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
                               "<w:body>" + body.toString() + "<w:sectPr/></w:body></w:document>"
+                          val stylesXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                              "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">" +
+                              "<w:style w:type=\"paragraph\" w:styleId=\"Heading1\"><w:name w:val=\"heading 1\"/><w:rPr><w:b/><w:sz w:val=\"38\"/></w:rPr></w:style>" +
+                              "<w:style w:type=\"paragraph\" w:styleId=\"Heading2\"><w:name w:val=\"heading 2\"/><w:rPr><w:b/><w:sz w:val=\"30\"/></w:rPr></w:style>" +
+                              "<w:style w:type=\"paragraph\" w:styleId=\"Heading3\"><w:name w:val=\"heading 3\"/><w:rPr><w:b/><w:sz w:val=\"26\"/></w:rPr></w:style>" +
+                              "</w:styles>"
                           val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                               "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
                               "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
                               "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
                               "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>" +
+                              "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>" +
                               "</Types>"
                           val rootRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                               "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
                               "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>" +
                               "</Relationships>"
+                          val docRels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
+                              "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">" +
+                              "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>" +
+                              "</Relationships>"
                           ZipOutputStream(BufferedOutputStream(FileOutputStream(tmp))).use { zos ->
                               writeZipEntryUtf8(zos, "[Content_Types].xml", contentTypes)
                               writeZipEntryUtf8(zos, "_rels/.rels", rootRels)
+                              writeZipEntryUtf8(zos, "word/_rels/document.xml.rels", docRels)
+                              writeZipEntryUtf8(zos, "word/styles.xml", stylesXml)
                               writeZipEntryUtf8(zos, "word/document.xml", docXml)
                           }
                           if (target.exists()) target.delete()
@@ -2912,6 +3013,104 @@ jobs:
                       return out
                   }
 
+                  private fun applyColorTint(hex6: String, tint: Double?): String {
+                      if (tint == null || hex6.length != 6) return "#$hex6"
+                      val r = hex6.substring(0, 2).toIntOrNull(16) ?: return "#$hex6"
+                      val g = hex6.substring(2, 4).toIntOrNull(16) ?: return "#$hex6"
+                      val b = hex6.substring(4, 6).toIntOrNull(16) ?: return "#$hex6"
+                      fun adj(ch: Int): Int {
+                          val v = if (tint < 0.0) {
+                              ch * (1.0 + tint)
+                          } else {
+                              ch * (1.0 - tint) + 255.0 * tint
+                          }
+                          return v.toInt().coerceIn(0, 255)
+                      }
+                      return String.format(Locale.US, "#%02X%02X%02X", adj(r), adj(g), adj(b))
+                  }
+
+                  private fun xlsxIndexedColorHex(idx: Int): String? {
+                      val palette = arrayOf(
+                          "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+                          "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
+                          "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080",
+                          "9999FF", "993366", "FFFFCC", "CCFFFF", "660066", "FF8080", "0066CC", "CCCCFF",
+                          "000080", "FF00FF", "FFFF00", "00FFFF", "800080", "800000", "008080", "0000FF",
+                          "00CCFF", "CCFFFF", "CCFFCC", "FFFF99", "99CCFF", "FF99CC", "CC99FF", "FFCC99",
+                          "3366FF", "33CCCC", "99CC00", "FFCC00", "FF9900", "FF6600", "666699", "969696",
+                          "003366", "339966", "003300", "333300", "993300", "993366", "333399", "333333"
+                      )
+                      return if (idx in palette.indices) palette[idx] else null
+                  }
+
+                  private fun resolveXlsxColor(
+                      parser: XmlPullParser,
+                      themeColors: List<String>
+                  ): String? {
+                      val rgbRaw = parser.getAttributeValue(null, "rgb")?.trim()?.uppercase(Locale.ROOT)
+                      val themeIdx = parser.getAttributeValue(null, "theme")?.toIntOrNull()
+                      val tint = parser.getAttributeValue(null, "tint")?.toDoubleOrNull()
+                      val indexed = parser.getAttributeValue(null, "indexed")?.toIntOrNull()
+                      if (!rgbRaw.isNullOrEmpty() && rgbRaw != "00000000") {
+                          val hex6 = when {
+                              rgbRaw.length == 8 -> rgbRaw.substring(2)
+                              rgbRaw.length == 6 -> rgbRaw
+                              else -> ""
+                          }
+                          if (hex6.length == 6) return applyColorTint(hex6, tint)
+                      }
+                      if (themeIdx != null) {
+                          val defaultThemes = listOf(
+                              "FFFFFF", "000000", "E7E6E6", "44546A",
+                              "4472C4", "ED7D31", "A5A5A5", "FFC000",
+                              "5B9BD5", "70AD47", "0563C1", "954F72"
+                          )
+                          val base = themeColors.getOrNull(themeIdx)
+                              ?: defaultThemes.getOrNull(themeIdx)
+                          if (base != null && base.length == 6) {
+                              return applyColorTint(base, tint)
+                          }
+                      }
+                      if (indexed != null && indexed != 64 && indexed != 65) {
+                          val base = xlsxIndexedColorHex(indexed)
+                          if (base != null) return applyColorTint(base, tint)
+                      }
+                      return null
+                  }
+
+                  private fun parseXlsxCellRef(ref: String): Pair<Int, Int>? {
+                      var i = 0
+                      while (i < ref.length && (ref[i] in 'A'..'Z' || ref[i] in 'a'..'z')) i++
+                      if (i == 0 || i >= ref.length) return null
+                      val col = colLettersToIndex(ref.substring(0, i))
+                      val row = (ref.substring(i).toIntOrNull() ?: return null) - 1
+                      if (row < 0 || col < 0) return null
+                      return Pair(row, col)
+                  }
+
+                  private fun inferNumFmtKey(numFmtId: Int, customCode: String?): String {
+                      val code = (customCode ?: "").lowercase(Locale.ROOT)
+                      if (code.isNotEmpty()) {
+                          if (code.contains("%")) return "percent"
+                          if (code.contains("₽") || code.contains("руб")) return "currency_rub"
+                          if (code.contains("$")) return "currency_usd"
+                          if (code.contains("€")) return "currency_eur"
+                          if (code.contains("yy") || code.contains("dd") || code.contains("mm")) return "date"
+                          if (code == "@") return "text"
+                          if (code.contains("0.00")) return "number"
+                          if (code.contains("#,##0") || code == "0") return "integer"
+                      }
+                      return when (numFmtId) {
+                          1, 3 -> "integer"
+                          2, 4 -> "number"
+                          9, 10 -> "percent"
+                          14, 15, 16, 17, 22 -> "date"
+                          44, 43, 42, 41 -> "currency_rub"
+                          49 -> "text"
+                          else -> "auto"
+                      }
+                  }
+
                   private fun readSpreadsheetSheetsInternal(path: String): Map<String, Any> {
                       val sheetsOut = ArrayList<Map<String, Any>>()
                       try {
@@ -2931,11 +3130,291 @@ jobs:
                                   rows.add(parseCsvLine(ln, sep).take(50))
                               }
                               if (rows.isEmpty()) rows.add(listOf("", "", "", ""))
-                              sheetsOut.add(mapOf("name" to file.nameWithoutExtension.ifBlank { "Лист 1" }, "rows" to rows))
+                              sheetsOut.add(mapOf(
+                                  "name" to file.nameWithoutExtension.ifBlank { "Лист 1" },
+                                  "rows" to rows,
+                                  "styles" to emptyMap<String, Any>(),
+                                  "merges" to emptyList<Any>(),
+                                  "colWidths" to emptyMap<String, Any>(),
+                                  "rowHeights" to emptyMap<String, Any>(),
+                                  "frozenRows" to 0,
+                                  "frozenCols" to 0
+                              ))
                               return mapOf("sheets" to sheetsOut)
                           }
 
                           ZipFile(file).use { zip ->
+                              // 1. Parse xl/theme/theme1.xml for exact Google Sheets / Excel theme colors
+                              val themeMap = HashMap<String, String>()
+                              val themeEntry = zip.getEntry("xl/theme/theme1.xml")
+                              if (themeEntry != null) {
+                                  try {
+                                      val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                      zip.getInputStream(themeEntry).use { ins ->
+                                          parser.setInput(ins, "UTF-8")
+                                          var event = parser.eventType
+                                          var curThemeTag: String? = null
+                                          val knownSlots = setOf(
+                                              "lt1", "dk1", "lt2", "dk2",
+                                              "accent1", "accent2", "accent3", "accent4", "accent5", "accent6",
+                                              "hlink", "folHlink"
+                                          )
+                                          while (event != XmlPullParser.END_DOCUMENT) {
+                                              when (event) {
+                                                  XmlPullParser.START_TAG -> {
+                                                      val nm = parser.name.substringAfter(':')
+                                                      if (nm in knownSlots) {
+                                                          curThemeTag = nm
+                                                      } else if (curThemeTag != null && (nm == "srgbClr" || nm == "sysClr")) {
+                                                          val hex = (parser.getAttributeValue(null, "val")
+                                                              ?: parser.getAttributeValue(null, "lastClr") ?: "")
+                                                              .uppercase(Locale.ROOT)
+                                                          if (hex.length == 6 && !themeMap.containsKey(curThemeTag)) {
+                                                              themeMap[curThemeTag!!] = hex
+                                                          } else if (nm == "sysClr") {
+                                                              val lastClr = (parser.getAttributeValue(null, "lastClr") ?: "").uppercase(Locale.ROOT)
+                                                              if (lastClr.length == 6) themeMap[curThemeTag!!] = lastClr
+                                                          }
+                                                      }
+                                                  }
+                                                  XmlPullParser.END_TAG -> {
+                                                      val nm = parser.name.substringAfter(':')
+                                                      if (nm == curThemeTag) curThemeTag = null
+                                                  }
+                                              }
+                                              event = parser.next()
+                                          }
+                                      }
+                                  } catch (_: Throwable) {}
+                              }
+                              val themeColors = listOf(
+                                  themeMap["lt1"] ?: "FFFFFF",
+                                  themeMap["dk1"] ?: "000000",
+                                  themeMap["lt2"] ?: "E7E6E6",
+                                  themeMap["dk2"] ?: "44546A",
+                                  themeMap["accent1"] ?: "4472C4",
+                                  themeMap["accent2"] ?: "ED7D31",
+                                  themeMap["accent3"] ?: "A5A5A5",
+                                  themeMap["accent4"] ?: "FFC000",
+                                  themeMap["accent5"] ?: "5B9BD5",
+                                  themeMap["accent6"] ?: "70AD47",
+                                  themeMap["hlink"] ?: "0563C1",
+                                  themeMap["folHlink"] ?: "954F72"
+                              )
+
+                              // 2. Parse xl/styles.xml (numFmts, fonts, fills, borders, cellXfs)
+                              class XFont(
+                                  var bold: Boolean = false,
+                                  var italic: Boolean = false,
+                                  var underline: Boolean = false,
+                                  var strike: Boolean = false,
+                                  var fontSize: Double = 11.0,
+                                  var fontFamily: String = "",
+                                  var textColor: String = ""
+                              )
+                              class XFill(var bgColor: String = "")
+                              class XBorder(
+                                  var top: Boolean = false,
+                                  var bottom: Boolean = false,
+                                  var left: Boolean = false,
+                                  var right: Boolean = false,
+                                  var color: String = "",
+                                  var style: String = "thin"
+                              )
+                              class XXf(
+                                  var numFmtId: Int = 0,
+                                  var fontId: Int = 0,
+                                  var fillId: Int = 0,
+                                  var borderId: Int = 0,
+                                  var align: String = "",
+                                  var vAlign: String = "",
+                                  var wrapText: Boolean = false
+                              )
+
+                              val customNumFmts = HashMap<Int, String>()
+                              val xFonts = ArrayList<XFont>()
+                              val xFills = ArrayList<XFill>()
+                              val xBorders = ArrayList<XBorder>()
+                              val xCellXfs = ArrayList<XXf>()
+
+                              val stylesEntry = zip.getEntry("xl/styles.xml")
+                              if (stylesEntry != null) {
+                                  try {
+                                      val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                      zip.getInputStream(stylesEntry).use { ins ->
+                                          parser.setInput(ins, "UTF-8")
+                                          var event = parser.eventType
+                                          var section = ""
+                                          var curFont: XFont? = null
+                                          var curFill: XFill? = null
+                                          var curPatternType = ""
+                                          var curBorder: XBorder? = null
+                                          var curBorderSide = ""
+                                          var curXf: XXf? = null
+                                          while (event != XmlPullParser.END_DOCUMENT) {
+                                              when (event) {
+                                                  XmlPullParser.START_TAG -> {
+                                                      val nm = parser.name.substringAfter(':')
+                                                      when (nm) {
+                                                          "numFmts", "fonts", "fills", "borders", "cellXfs", "cellStyleXfs" -> section = nm
+                                                          "numFmt" -> {
+                                                              if (section == "numFmts") {
+                                                                  val id = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull()
+                                                                  val code = parser.getAttributeValue(null, "formatCode")
+                                                                  if (id != null && code != null) customNumFmts[id] = code
+                                                              }
+                                                          }
+                                                          "font" -> if (section == "fonts") curFont = XFont()
+                                                          "b" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")
+                                                              it.bold = v != "0" && v != "false"
+                                                          }
+                                                          "i" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")
+                                                              it.italic = v != "0" && v != "false"
+                                                          }
+                                                          "u" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")
+                                                              it.underline = v != "none" && v != "0" && v != "false"
+                                                          }
+                                                          "strike" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")
+                                                              it.strike = v != "0" && v != "false"
+                                                          }
+                                                          "sz" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")?.toDoubleOrNull()
+                                                              if (v != null && v > 4.0) it.fontSize = v
+                                                          }
+                                                          "name" -> curFont?.let {
+                                                              val v = parser.getAttributeValue(null, "val")
+                                                              if (!v.isNullOrBlank()) it.fontFamily = v
+                                                          }
+                                                          "fill" -> if (section == "fills") {
+                                                              curFill = XFill()
+                                                              curPatternType = ""
+                                                          }
+                                                          "patternFill" -> if (curFill != null) {
+                                                              curPatternType = parser.getAttributeValue(null, "patternType") ?: ""
+                                                          }
+                                                          "fgColor" -> if (curFill != null && curPatternType != "none" && curPatternType != "gray125") {
+                                                              val hex = resolveXlsxColor(parser, themeColors)
+                                                              if (!hex.isNullOrEmpty()) curFill!!.bgColor = hex
+                                                          }
+                                                          "bgColor" -> if (curFill != null && curFill!!.bgColor.isEmpty() && curPatternType == "solid") {
+                                                              val hex = resolveXlsxColor(parser, themeColors)
+                                                              if (!hex.isNullOrEmpty()) curFill!!.bgColor = hex
+                                                          }
+                                                          "border" -> if (section == "borders") {
+                                                              curBorder = XBorder()
+                                                              curBorderSide = ""
+                                                          }
+                                                          "top", "bottom", "left", "right" -> if (curBorder != null) {
+                                                              curBorderSide = nm
+                                                              val bStyle = parser.getAttributeValue(null, "style") ?: ""
+                                                              if (bStyle.isNotEmpty() && bStyle != "none") {
+                                                                  when (nm) {
+                                                                      "top" -> curBorder!!.top = true
+                                                                      "bottom" -> curBorder!!.bottom = true
+                                                                      "left" -> curBorder!!.left = true
+                                                                      "right" -> curBorder!!.right = true
+                                                                  }
+                                                                  curBorder!!.style = bStyle
+                                                              }
+                                                          }
+                                                          "color" -> {
+                                                              val hex = resolveXlsxColor(parser, themeColors)
+                                                              if (!hex.isNullOrEmpty()) {
+                                                                  if (curFont != null) curFont!!.textColor = hex
+                                                                  else if (curBorder != null && curBorderSide.isNotEmpty()) {
+                                                                      if (curBorder!!.color.isEmpty()) curBorder!!.color = hex
+                                                                  }
+                                                              }
+                                                          }
+                                                          "xf" -> if (section == "cellXfs") {
+                                                              curXf = XXf(
+                                                                  numFmtId = parser.getAttributeValue(null, "numFmtId")?.toIntOrNull() ?: 0,
+                                                                  fontId = parser.getAttributeValue(null, "fontId")?.toIntOrNull() ?: 0,
+                                                                  fillId = parser.getAttributeValue(null, "fillId")?.toIntOrNull() ?: 0,
+                                                                  borderId = parser.getAttributeValue(null, "borderId")?.toIntOrNull() ?: 0
+                                                              )
+                                                          }
+                                                          "alignment" -> curXf?.let {
+                                                              val h = parser.getAttributeValue(null, "horizontal") ?: ""
+                                                              val v = parser.getAttributeValue(null, "vertical") ?: ""
+                                                              val w = parser.getAttributeValue(null, "wrapText")
+                                                              if (h.isNotEmpty()) it.align = h
+                                                              if (v.isNotEmpty()) it.vAlign = v
+                                                              if (w == "1" || w == "true") it.wrapText = true
+                                                          }
+                                                      }
+                                                  }
+                                                  XmlPullParser.END_TAG -> {
+                                                      val nm = parser.name.substringAfter(':')
+                                                      when (nm) {
+                                                          "numFmts", "fonts", "fills", "borders", "cellXfs", "cellStyleXfs" -> section = ""
+                                                          "font" -> { curFont?.let { xFonts.add(it) }; curFont = null }
+                                                          "fill" -> { curFill?.let { xFills.add(it) }; curFill = null; curPatternType = "" }
+                                                          "border" -> { curBorder?.let { xBorders.add(it) }; curBorder = null; curBorderSide = "" }
+                                                          "top", "bottom", "left", "right" -> curBorderSide = ""
+                                                          "xf" -> if (section == "cellXfs") { curXf?.let { xCellXfs.add(it) }; curXf = null }
+                                                      }
+                                                  }
+                                              }
+                                              event = parser.next()
+                                          }
+                                      }
+                                  } catch (_: Throwable) {}
+                              }
+
+                              fun buildStyleMapForXf(xfIdx: Int): Map<String, Any>? {
+                                  val xf = xCellXfs.getOrNull(xfIdx) ?: return null
+                                  val font = xFonts.getOrNull(xf.fontId)
+                                  val fill = xFills.getOrNull(xf.fillId)
+                                  val border = xBorders.getOrNull(xf.borderId)
+                                  val m = HashMap<String, Any>()
+                                  if (font != null) {
+                                      if (font.bold) m["bold"] = true
+                                      if (font.italic) m["italic"] = true
+                                      if (font.underline) m["underline"] = true
+                                      if (font.strike) m["strike"] = true
+                                      if (font.fontSize > 4.0 && kotlin.math.abs(font.fontSize - 11.0) > 0.1) {
+                                          m["fontSize"] = font.fontSize
+                                      }
+                                      if (font.fontFamily.isNotEmpty()) m["fontFamily"] = font.fontFamily
+                                      if (font.textColor.isNotEmpty()) m["textColor"] = font.textColor
+                                  }
+                                  if (fill != null && fill.bgColor.isNotEmpty()) {
+                                      m["bgColor"] = fill.bgColor
+                                  }
+                                  if (border != null && (border.top || border.bottom || border.left || border.right)) {
+                                      if (border.top) m["borderTop"] = true
+                                      if (border.bottom) m["borderBottom"] = true
+                                      if (border.left) m["borderLeft"] = true
+                                      if (border.right) m["borderRight"] = true
+                                      if (border.color.isNotEmpty()) m["borderColor"] = border.color
+                                      if (border.style.isNotEmpty()) m["borderStyle"] = border.style
+                                  }
+                                  val normAlign = when (xf.align.lowercase(Locale.ROOT)) {
+                                      "center", "centercontinuous" -> "center"
+                                      "right" -> "right"
+                                      "left" -> "left"
+                                      else -> ""
+                                  }
+                                  if (normAlign.isNotEmpty()) m["align"] = normAlign
+                                  val normVAlign = when (xf.vAlign.lowercase(Locale.ROOT)) {
+                                      "top" -> "top"
+                                      "bottom" -> "bottom"
+                                      "center" -> "center"
+                                      else -> ""
+                                  }
+                                  if (normVAlign.isNotEmpty()) m["vAlign"] = normVAlign
+                                  if (xf.wrapText) m["wrapText"] = true
+                                  val fmtKey = inferNumFmtKey(xf.numFmtId, customNumFmts[xf.numFmtId])
+                                  if (fmtKey != "auto") m["numFmt"] = fmtKey
+                                  return if (m.isEmpty()) null else m
+                              }
+
+                              // 3. Parse xl/sharedStrings.xml
                               val sharedStrings = ArrayList<String>()
                               val ssEntry = zip.getEntry("xl/sharedStrings.xml")
                               if (ssEntry != null) {
@@ -2945,20 +3424,23 @@ jobs:
                                       var event = parser.eventType
                                       var inSi = false
                                       var inT = false
+                                      var inRPh = false
                                       val cur = StringBuilder()
                                       while (event != XmlPullParser.END_DOCUMENT) {
                                           when (event) {
                                               XmlPullParser.START_TAG -> {
                                                   val nm = parser.name.substringAfter(':')
                                                   if (nm == "si") { inSi = true; cur.setLength(0) }
-                                                  else if (inSi && nm == "t") { inT = true }
+                                                  else if (nm == "rPh") { inRPh = true }
+                                                  else if (inSi && !inRPh && nm == "t") { inT = true }
                                               }
                                               XmlPullParser.TEXT -> {
-                                                  if (inSi && inT) cur.append(parser.text ?: "")
+                                                  if (inSi && inT && !inRPh) cur.append(parser.text ?: "")
                                               }
                                               XmlPullParser.END_TAG -> {
                                                   val nm = parser.name.substringAfter(':')
                                                   if (nm == "t") inT = false
+                                                  else if (nm == "rPh") inRPh = false
                                                   else if (nm == "si") {
                                                       sharedStrings.add(cur.toString())
                                                       inSi = false
@@ -2970,7 +3452,32 @@ jobs:
                                   }
                               }
 
-                              val sheetNames = ArrayList<String>()
+                              // 4. Resolve workbook sheets & relationship targets (supports Google Sheets non-sequential rIds)
+                              val rIdToTarget = HashMap<String, String>()
+                              val wbRelsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
+                              if (wbRelsEntry != null) {
+                                  try {
+                                      val parser = XmlPullParserFactory.newInstance().newPullParser()
+                                      zip.getInputStream(wbRelsEntry).use { ins ->
+                                          parser.setInput(ins, "UTF-8")
+                                          var event = parser.eventType
+                                          while (event != XmlPullParser.END_DOCUMENT) {
+                                              if (event == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "Relationship") {
+                                                  val id = parser.getAttributeValue(null, "Id") ?: ""
+                                                  val tgt = parser.getAttributeValue(null, "Target") ?: ""
+                                                  if (id.isNotEmpty() && tgt.isNotEmpty()) {
+                                                      val norm = if (tgt.startsWith("/")) tgt.substring(1)
+                                                      else if (tgt.startsWith("xl/")) tgt else "xl/$tgt"
+                                                      rIdToTarget[id] = norm
+                                                  }
+                                              }
+                                              event = parser.next()
+                                          }
+                                      }
+                                  } catch (_: Throwable) {}
+                              }
+
+                              val orderedSheets = ArrayList<Pair<String, java.util.zip.ZipEntry>>()
                               val wbEntry = zip.getEntry("xl/workbook.xml")
                               if (wbEntry != null) {
                                   val parser = XmlPullParserFactory.newInstance().newPullParser()
@@ -2979,24 +3486,49 @@ jobs:
                                       var event = parser.eventType
                                       while (event != XmlPullParser.END_DOCUMENT) {
                                           if (event == XmlPullParser.START_TAG && parser.name.substringAfter(':') == "sheet") {
-                                              val sName = parser.getAttributeValue(null, "name") ?: "Лист ${sheetNames.size + 1}"
-                                              sheetNames.add(sName)
+                                              val sName = parser.getAttributeValue(null, "name") ?: "Лист ${orderedSheets.size + 1}"
+                                              var rId = ""
+                                              for (ai in 0 until parser.attributeCount) {
+                                                  val an = parser.getAttributeName(ai)
+                                                  if (an == "id" || an.endsWith(":id")) {
+                                                      rId = parser.getAttributeValue(ai) ?: ""
+                                                      break
+                                                  }
+                                              }
+                                              val targetPath = rIdToTarget[rId]
+                                              val ze = if (targetPath != null) zip.getEntry(targetPath) else null
+                                              if (ze != null) orderedSheets.add(Pair(sName, ze))
                                           }
                                           event = parser.next()
                                       }
                                   }
                               }
-
-                              val wsEntries = zip.entries().toList()
-                                  .filter { it.name.startsWith("xl/worksheets/sheet") && it.name.endsWith(".xml") }
-                                  .sortedBy {
-                                      Regex("sheet(\\d+)\\.xml").find(it.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999
+                              if (orderedSheets.isEmpty()) {
+                                  val wsEntries = zip.entries().toList()
+                                      .filter { it.name.startsWith("xl/worksheets/sheet") && it.name.endsWith(".xml") }
+                                      .sortedBy {
+                                          Regex("sheet(\\d+)\\.xml").find(it.name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 999
+                                      }
+                                  for ((i, ze) in wsEntries.withIndex()) {
+                                      orderedSheets.add(Pair("Лист ${i + 1}", ze))
                                   }
+                              }
 
-                              for ((sIdx, entry) in wsEntries.take(12).withIndex()) {
+                              // 5. Parse each worksheet: values, formulas, cell styles, merges, colWidths, rowHeights, frozen panes
+                              for ((sIdx, pair) in orderedSheets.take(16).withIndex()) {
+                                  val sName = pair.first
+                                  val entry = pair.second
                                   val rowMap = HashMap<Int, HashMap<Int, String>>()
+                                  val stylesMap = HashMap<String, Map<String, Any>>()
+                                  val mergesList = ArrayList<Map<String, Int>>()
+                                  val colWidths = HashMap<String, Double>()
+                                  val rowHeights = HashMap<String, Double>()
+                                  var frozenRows = 0
+                                  var frozenCols = 0
+                                  var tabColor = ""
                                   var maxRow = 0
                                   var maxCol = 0
+
                                   val parser = XmlPullParserFactory.newInstance().newPullParser()
                                   zip.getInputStream(entry).use { ins ->
                                       parser.setInput(ins, "UTF-8")
@@ -3004,6 +3536,7 @@ jobs:
                                       var curRowIdx = -1
                                       var curColIdx = 0
                                       var cellType = ""
+                                      var cellStyleIdx = -1
                                       var inV = false
                                       var inF = false
                                       var inT = false
@@ -3014,15 +3547,61 @@ jobs:
                                               XmlPullParser.START_TAG -> {
                                                   val nm = parser.name.substringAfter(':')
                                                   when (nm) {
+                                                      "tabColor" -> {
+                                                          val hex = resolveXlsxColor(parser, themeColors)
+                                                          if (!hex.isNullOrEmpty()) tabColor = hex
+                                                      }
+                                                      "pane" -> {
+                                                          val state = parser.getAttributeValue(null, "state") ?: ""
+                                                          if (state == "frozen" || state == "frozenSplit" || state.isEmpty()) {
+                                                              val ySplit = parser.getAttributeValue(null, "ySplit")?.toDoubleOrNull()?.toInt() ?: 0
+                                                              val xSplit = parser.getAttributeValue(null, "xSplit")?.toDoubleOrNull()?.toInt() ?: 0
+                                                              if (ySplit > 0) frozenRows = ySplit.coerceIn(0, 10)
+                                                              if (xSplit > 0) frozenCols = xSplit.coerceIn(0, 6)
+                                                          }
+                                                      }
+                                                      "col" -> {
+                                                          val cMin = (parser.getAttributeValue(null, "min")?.toIntOrNull() ?: 1) - 1
+                                                          val cMax = (parser.getAttributeValue(null, "max")?.toIntOrNull() ?: (cMin + 1)) - 1
+                                                          val wChars = parser.getAttributeValue(null, "width")?.toDoubleOrNull()
+                                                          if (wChars != null && wChars > 0.5) {
+                                                              val px = (wChars * 7.8 + 10.0).coerceIn(48.0, 340.0)
+                                                              for (ci in cMin..cMax.coerceAtMost(49)) {
+                                                                  if (ci in 0..49) colWidths["$ci"] = px
+                                                              }
+                                                          }
+                                                      }
+                                                      "mergeCell" -> {
+                                                          val ref = parser.getAttributeValue(null, "ref") ?: ""
+                                                          val parts = ref.split(":")
+                                                          if (parts.size == 2) {
+                                                              val p1 = parseXlsxCellRef(parts[0].trim())
+                                                              val p2 = parseXlsxCellRef(parts[1].trim())
+                                                              if (p1 != null && p2 != null && p1.first in 0..399 && p1.second in 0..49) {
+                                                                  val r1 = minOf(p1.first, p2.first)
+                                                                  val c1 = minOf(p1.second, p2.second)
+                                                                  val r2 = maxOf(p1.first, p2.first).coerceAtMost(399)
+                                                                  val c2 = maxOf(p1.second, p2.second).coerceAtMost(49)
+                                                                  mergesList.add(mapOf("r1" to r1, "c1" to c1, "r2" to r2, "c2" to c2))
+                                                                  if (r2 > maxRow) maxRow = r2
+                                                                  if (c2 > maxCol) maxCol = c2
+                                                              }
+                                                          }
+                                                      }
                                                       "row" -> {
                                                           val rAttr = parser.getAttributeValue(null, "r")?.toIntOrNull()
                                                           curRowIdx = if (rAttr != null) (rAttr - 1).coerceAtLeast(0) else (curRowIdx + 1)
                                                           curColIdx = 0
+                                                          val ht = parser.getAttributeValue(null, "ht")?.toDoubleOrNull()
+                                                          if (ht != null && ht > 4.0 && curRowIdx in 0..399) {
+                                                              rowHeights["$curRowIdx"] = (ht * 1.45).coerceIn(26.0, 180.0)
+                                                          }
                                                       }
                                                       "c" -> {
                                                           val ref = parser.getAttributeValue(null, "r") ?: ""
                                                           if (ref.isNotEmpty()) curColIdx = colLettersToIndex(ref)
                                                           cellType = parser.getAttributeValue(null, "t") ?: ""
+                                                          cellStyleIdx = parser.getAttributeValue(null, "s")?.toIntOrNull() ?: -1
                                                           valBuf.setLength(0)
                                                           fBuf.setLength(0)
                                                       }
@@ -3051,9 +3630,16 @@ jobs:
                                                                   val ssIdx = rawV.trim().toIntOrNull() ?: -1
                                                                   if (ssIdx in sharedStrings.indices) sharedStrings[ssIdx] else rawV
                                                               }
+                                                              cellType == "b" -> if (rawV.trim() == "1") "TRUE" else "FALSE"
                                                               else -> rawV
                                                           }
                                                           if (curRowIdx in 0..399 && curColIdx in 0..49) {
+                                                              val stMap = if (cellStyleIdx >= 0) buildStyleMapForXf(cellStyleIdx) else null
+                                                              if (stMap != null) {
+                                                                  stylesMap["$curRowIdx:$curColIdx"] = stMap
+                                                                  if (curRowIdx > maxRow) maxRow = curRowIdx
+                                                                  if (curColIdx > maxCol) maxCol = curColIdx
+                                                              }
                                                               if (resolved.isNotEmpty()) {
                                                                   rowMap.getOrPut(curRowIdx) { HashMap() }[curColIdx] = resolved
                                                                   if (curRowIdx > maxRow) maxRow = curRowIdx
@@ -3061,6 +3647,7 @@ jobs:
                                                               }
                                                           }
                                                           curColIdx++
+                                                          cellStyleIdx = -1
                                                       }
                                                   }
                                               }
@@ -3079,13 +3666,31 @@ jobs:
                                       }
                                       rows.add(rowList)
                                   }
-                                  val sName = sheetNames.getOrNull(sIdx) ?: "Лист ${sIdx + 1}"
-                                  sheetsOut.add(mapOf("name" to sName, "rows" to rows))
+                                  val sheetOut = HashMap<String, Any>()
+                                  sheetOut["name"] = sName
+                                  sheetOut["rows"] = rows
+                                  sheetOut["styles"] = stylesMap
+                                  sheetOut["merges"] = mergesList
+                                  sheetOut["colWidths"] = colWidths
+                                  sheetOut["rowHeights"] = rowHeights
+                                  sheetOut["frozenRows"] = frozenRows
+                                  sheetOut["frozenCols"] = frozenCols
+                                  if (tabColor.isNotEmpty()) sheetOut["tabColor"] = tabColor
+                                  sheetsOut.add(sheetOut)
                               }
                           }
                       } catch (_: Throwable) {}
                       if (sheetsOut.isEmpty()) {
-                          sheetsOut.add(mapOf("name" to "Лист 1", "rows" to List(12) { List(6) { "" } }))
+                          sheetsOut.add(mapOf(
+                              "name" to "Лист 1",
+                              "rows" to List(16) { List(8) { "" } },
+                              "styles" to emptyMap<String, Any>(),
+                              "merges" to emptyList<Any>(),
+                              "colWidths" to emptyMap<String, Any>(),
+                              "rowHeights" to emptyMap<String, Any>(),
+                              "frozenRows" to 0,
+                              "frozenCols" to 0
+                          ))
                       }
                       return mapOf("sheets" to sheetsOut)
                   }
@@ -3123,6 +3728,161 @@ jobs:
                               listOf(mapOf("name" to "Лист 1", "rows" to listOf(listOf(""))))
                           } else sheets
 
+                          // Dynamic OOXML styles pool (preserves 100% of fills, fonts, colors, borders, alignments, wrap, numFmts)
+                          val customNumFmtMap = LinkedHashMap<String, Int>()
+                          var nextCustomNumFmtId = 164
+                          fun resolveNumFmtId(fmtKey: String): Int {
+                              val code = when (fmtKey) {
+                                  "integer" -> return 3
+                                  "number" -> return 4
+                                  "percent" -> return 10
+                                  "text" -> return 49
+                                  "date" -> "dd.mm.yyyy"
+                                  "currency_rub" -> "#,##0.00\" ₽\""
+                                  "currency_usd" -> "$#,##0.00"
+                                  "currency_eur" -> "€#,##0.00"
+                                  else -> return 0
+                              }
+                              return customNumFmtMap.getOrPut(code) { nextCustomNumFmtId++ }
+                          }
+
+                          fun cleanHex6(raw: Any?): String {
+                              val s = (raw?.toString() ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                              return when {
+                                  s.length == 6 -> s
+                                  s.length == 8 -> s.substring(2)
+                                  else -> ""
+                              }
+                          }
+
+                          val fontPool = ArrayList<String>()
+                          val fontIndex = HashMap<String, Int>()
+                          fontPool.add("<font><sz val=\"11\"/><name val=\"Calibri\"/></font>")
+                          fontIndex["default"] = 0
+
+                          fun getFontId(st: Map<*, *>): Int {
+                              val bold = st["bold"] == true
+                              val italic = st["italic"] == true
+                              val underline = st["underline"] == true
+                              val strike = st["strike"] == true
+                              val sz = ((st["fontSize"] as? Number)?.toDouble() ?: 11.0).coerceIn(6.0, 72.0)
+                              val family = ((st["fontFamily"] as? String) ?: "Calibri").ifBlank { "Calibri" }
+                              val color = cleanHex6(st["textColor"])
+                              if (!bold && !italic && !underline && !strike && kotlin.math.abs(sz - 11.0) < 0.1 && family == "Calibri" && color.isEmpty()) {
+                                  return 0
+                              }
+                              val key = "$bold|$italic|$underline|$strike|$sz|$family|$color"
+                              return fontIndex.getOrPut(key) {
+                                  val sb = StringBuilder("<font>")
+                                  if (bold) sb.append("<b/>")
+                                  if (italic) sb.append("<i/>")
+                                  if (underline) sb.append("<u/>")
+                                  if (strike) sb.append("<strike/>")
+                                  sb.append("<sz val=\"").append(String.format(Locale.US, "%.1f", sz).removeSuffix(".0")).append("\"/>")
+                                  if (color.isNotEmpty()) sb.append("<color rgb=\"FF").append(color).append("\"/>")
+                                  sb.append("<name val=\"").append(xmlEscape(family)).append("\"/>")
+                                  sb.append("</font>")
+                                  fontPool.add(sb.toString())
+                                  fontPool.size - 1
+                              }
+                          }
+
+                          val fillPool = ArrayList<String>()
+                          val fillIndex = HashMap<String, Int>()
+                          // OOXML requires fills[0]=none and fills[1]=gray125!
+                          fillPool.add("<fill><patternFill patternType=\"none\"/></fill>")
+                          fillPool.add("<fill><patternFill patternType=\"gray125\"/></fill>")
+                          fillIndex[""] = 0
+
+                          fun getFillId(st: Map<*, *>): Int {
+                              val bg = cleanHex6(st["bgColor"])
+                              if (bg.isEmpty()) return 0
+                              return fillIndex.getOrPut(bg) {
+                                  fillPool.add(
+                                      "<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF$bg\"/><bgColor indexed=\"64\"/></patternFill></fill>"
+                                  )
+                                  fillPool.size - 1
+                              }
+                          }
+
+                          val borderPool = ArrayList<String>()
+                          val borderIndex = HashMap<String, Int>()
+                          borderPool.add("<border><left/><right/><top/><bottom/><diagonal/></border>")
+                          borderIndex["none"] = 0
+
+                          fun getBorderId(st: Map<*, *>, legacyBorder: Boolean): Int {
+                              val top = st["borderTop"] == true || legacyBorder
+                              val bottom = st["borderBottom"] == true || legacyBorder
+                              val left = st["borderLeft"] == true || legacyBorder
+                              val right = st["borderRight"] == true || legacyBorder
+                              if (!top && !bottom && !left && !right) return 0
+                              val bStyleRaw = ((st["borderStyle"] as? String) ?: "thin").lowercase(Locale.ROOT)
+                              val bStyle = if (bStyleRaw in setOf("thin", "medium", "thick", "dashed", "dotted", "double")) bStyleRaw else "thin"
+                              val bColor = cleanHex6(st["borderColor"])
+                              val key = "$top|$bottom|$left|$right|$bStyle|$bColor"
+                              return borderIndex.getOrPut(key) {
+                                  fun sideXml(name: String, on: Boolean): String {
+                                      if (!on) return "<$name/>"
+                                      val colXml = if (bColor.isNotEmpty()) "<color rgb=\"FF$bColor\"/>" else "<color auto=\"1\"/>"
+                                      return "<$name style=\"$bStyle\">$colXml</$name>"
+                                  }
+                                  borderPool.add(
+                                      "<border>" +
+                                          sideXml("left", left) +
+                                          sideXml("right", right) +
+                                          sideXml("top", top) +
+                                          sideXml("bottom", bottom) +
+                                          "<diagonal/></border>"
+                                  )
+                                  borderPool.size - 1
+                              }
+                          }
+
+                          val xfPool = ArrayList<String>()
+                          val xfIndex = HashMap<String, Int>()
+                          xfPool.add("<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>")
+                          xfIndex["default"] = 0
+
+                          fun getStyleXfId(st: Map<*, *>?, legacyBorder: Boolean): Int {
+                              if (st == null && !legacyBorder) return 0
+                              val map = st ?: emptyMap<Any, Any>()
+                              val numFmtId = resolveNumFmtId((map["numFmt"] as? String) ?: "auto")
+                              val fontId = getFontId(map)
+                              val fillId = getFillId(map)
+                              val borderId = getBorderId(map, legacyBorder)
+                              val align = ((map["align"] as? String) ?: "").lowercase(Locale.ROOT)
+                              val vAlign = ((map["vAlign"] as? String) ?: "").lowercase(Locale.ROOT)
+                              val wrapText = map["wrapText"] == true
+                              if (numFmtId == 0 && fontId == 0 && fillId == 0 && borderId == 0 && align.isEmpty() && vAlign.isEmpty() && !wrapText) {
+                                  return 0
+                              }
+                              val key = "$numFmtId|$fontId|$fillId|$borderId|$align|$vAlign|$wrapText"
+                              return xfIndex.getOrPut(key) {
+                                  val sb = StringBuilder("<xf numFmtId=\"").append(numFmtId)
+                                      .append("\" fontId=\"").append(fontId)
+                                      .append("\" fillId=\"").append(fillId)
+                                      .append("\" borderId=\"").append(borderId)
+                                      .append("\" xfId=\"0\"")
+                                  if (numFmtId != 0) sb.append(" applyNumberFormat=\"1\"")
+                                  if (fontId != 0) sb.append(" applyFont=\"1\"")
+                                  if (fillId != 0) sb.append(" applyFill=\"1\"")
+                                  if (borderId != 0) sb.append(" applyBorder=\"1\"")
+                                  val hasAlign = align in setOf("left", "center", "right") ||
+                                      vAlign in setOf("top", "center", "bottom") || wrapText
+                                  if (hasAlign) {
+                                      sb.append(" applyAlignment=\"1\"><alignment")
+                                      if (align in setOf("left", "center", "right")) sb.append(" horizontal=\"").append(align).append("\"")
+                                      if (vAlign in setOf("top", "center", "bottom")) sb.append(" vertical=\"").append(vAlign).append("\"")
+                                      if (wrapText) sb.append(" wrapText=\"1\"")
+                                      sb.append("/></xf>")
+                                  } else {
+                                      sb.append("/>")
+                                  }
+                                  xfPool.add(sb.toString())
+                                  xfPool.size - 1
+                              }
+                          }
+
                           val ctOverrides = StringBuilder()
                           val wbSheets = StringBuilder()
                           val wbRels = StringBuilder()
@@ -3136,20 +3896,48 @@ jobs:
                                   wbRels.append("<Relationship Id=\"rId").append(num).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet").append(num).append(".xml\"/>")
 
                                   val rows = (sheet["rows"] as? List<*>) ?: emptyList<Any>()
+                                  val rawStyles = (sheet["styles"] as? Map<*, *>) ?: emptyMap<Any, Any>()
                                   val rawBorders = (sheet["borders"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+                                  val rawMerges = (sheet["merges"] as? List<*>) ?: emptyList<Any>()
+                                  val rawColWidths = (sheet["colWidths"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+                                  val rawRowHeights = (sheet["rowHeights"] as? Map<*, *>) ?: emptyMap<Any, Any>()
+                                  val frozenRows = ((sheet["frozenRows"] as? Number)?.toInt() ?: 0).coerceIn(0, 10)
+                                  val frozenCols = ((sheet["frozenCols"] as? Number)?.toInt() ?: 0).coerceIn(0, 6)
+                                  val tabColorHex = cleanHex6(sheet["tabColor"])
+
+                                  // Determine row/col extent including styled empty cells
+                                  var totalRows = rows.size
+                                  var totalCols = 0
+                                  for (rowObj in rows) {
+                                      val sz = (rowObj as? List<*>)?.size ?: 0
+                                      if (sz > totalCols) totalCols = sz
+                                  }
+                                  for (k in rawStyles.keys) {
+                                      val parts = k.toString().split(":")
+                                      if (parts.size == 2) {
+                                          val r = parts[0].toIntOrNull() ?: continue
+                                          val c = parts[1].toIntOrNull() ?: continue
+                                          if (r + 1 > totalRows) totalRows = r + 1
+                                          if (c + 1 > totalCols) totalCols = c + 1
+                                      }
+                                  }
+
                                   val sd = StringBuilder()
-                                  for ((rIdx, rowObj) in rows.withIndex()) {
-                                      val cols = (rowObj as? List<*>) ?: continue
+                                  for (rIdx in 0 until totalRows) {
+                                      val cols = (rows.getOrNull(rIdx) as? List<*>) ?: emptyList<Any>()
                                       val rowNum = rIdx + 1
                                       val rowSb = StringBuilder()
                                       var hasAny = false
-                                      for ((cIdx, cellObj) in cols.withIndex()) {
-                                          val raw = cellObj?.toString() ?: ""
-                                          val hasBorder = rawBorders["$rIdx:$cIdx"] == true
-                                          if (raw.isEmpty() && !hasBorder) continue
+                                      val rowCols = maxOf(cols.size, totalCols)
+                                      for (cIdx in 0 until rowCols) {
+                                          val raw = cols.getOrNull(cIdx)?.toString() ?: ""
+                                          val stMap = rawStyles["$rIdx:$cIdx"] as? Map<*, *>
+                                          val hasLegacyBorder = rawBorders["$rIdx:$cIdx"] == true
+                                          val xfId = getStyleXfId(stMap, hasLegacyBorder)
+                                          if (raw.isEmpty() && xfId == 0) continue
                                           hasAny = true
                                           val cellRef = "${indexToColLetters(cIdx)}$rowNum"
-                                          val styleAttr = if (hasBorder) " s=\"1\"" else ""
+                                          val styleAttr = if (xfId > 0) " s=\"$xfId\"" else ""
                                           if (raw.isEmpty()) {
                                               rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append("/>")
                                           } else if (raw.startsWith("=") && raw.length > 1) {
@@ -3157,36 +3945,113 @@ jobs:
                                                   .append(xmlEscape(raw.substring(1))).append("</f></c>")
                                           } else {
                                               val numVal = raw.replace(',', '.').toDoubleOrNull()
-                                              if (numVal != null && !raw.startsWith("0") || raw == "0") {
+                                              val isPlainNumber = numVal != null &&
+                                                  ((!raw.startsWith("0") && !raw.startsWith("+")) || raw == "0" || raw.startsWith("0.") || raw.startsWith("0,"))
+                                              if (isPlainNumber) {
                                                   rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append("><v>")
-                                                      .append(numVal ?: 0.0).append("</v></c>")
+                                                      .append(numVal).append("</v></c>")
                                               } else {
-                                                  rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append(" t=\"inlineStr\"><is><t>")
+                                                  rowSb.append("<c r=\"").append(cellRef).append("\"").append(styleAttr).append(" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
                                                       .append(xmlEscape(raw)).append("</t></is></c>")
                                               }
                                           }
                                       }
-                                      if (hasAny) {
-                                          sd.append("<row r=\"").append(rowNum).append("\">").append(rowSb).append("</row>")
+                                      val customHtPx = (rawRowHeights["$rIdx"] as? Number)?.toDouble()
+                                      if (hasAny || customHtPx != null) {
+                                          sd.append("<row r=\"").append(rowNum).append("\"")
+                                          if (customHtPx != null && customHtPx > 12.0) {
+                                              val htPt = (customHtPx / 1.45).coerceIn(12.0, 140.0)
+                                              sd.append(" ht=\"").append(String.format(Locale.US, "%.1f", htPt)).append("\" customHeight=\"1\"")
+                                          }
+                                          sd.append(">").append(rowSb).append("</row>")
                                       }
                                   }
+
+                                  val sheetPrXml = if (tabColorHex.isNotEmpty()) {
+                                      "<sheetPr><tabColor rgb=\"FF$tabColorHex\"/></sheetPr>"
+                                  } else ""
+
+                                  val sheetViewsXml = if (frozenRows > 0 || frozenCols > 0) {
+                                      val topLeft = "${indexToColLetters(frozenCols)}${frozenRows + 1}"
+                                      val paneAttrs = StringBuilder()
+                                      if (frozenCols > 0) paneAttrs.append(" xSplit=\"").append(frozenCols).append("\"")
+                                      if (frozenRows > 0) paneAttrs.append(" ySplit=\"").append(frozenRows).append("\"")
+                                      val activePane = when {
+                                          frozenRows > 0 && frozenCols > 0 -> "bottomRight"
+                                          frozenRows > 0 -> "bottomLeft"
+                                          else -> "topRight"
+                                      }
+                                      "<sheetViews><sheetView workbookViewId=\"0\"><pane$paneAttrs topLeftCell=\"$topLeft\" activePane=\"$activePane\" state=\"frozen\"/></sheetView></sheetViews>"
+                                  } else ""
+
+                                  val colsXml = StringBuilder()
+                                  if (rawColWidths.isNotEmpty()) {
+                                      val sortedCols = rawColWidths.entries
+                                          .mapNotNull { e ->
+                                              val c = e.key.toString().toIntOrNull()
+                                              val px = (e.value as? Number)?.toDouble()
+                                              if (c != null && px != null && px > 20.0) Pair(c, px) else null
+                                          }
+                                          .sortedBy { it.first }
+                                      if (sortedCols.isNotEmpty()) {
+                                          colsXml.append("<cols>")
+                                          for ((ci, px) in sortedCols) {
+                                              val wChars = ((px - 10.0) / 7.8).coerceIn(5.0, 60.0)
+                                              colsXml.append("<col min=\"").append(ci + 1)
+                                                  .append("\" max=\"").append(ci + 1)
+                                                  .append("\" width=\"").append(String.format(Locale.US, "%.2f", wChars))
+                                                  .append("\" customWidth=\"1\"/>")
+                                          }
+                                          colsXml.append("</cols>")
+                                      }
+                                  }
+
+                                  val mergesXml = StringBuilder()
+                                  val validMerges = rawMerges.mapNotNull { mObj ->
+                                      val m = mObj as? Map<*, *> ?: return@mapNotNull null
+                                      val r1 = (m["r1"] as? Number)?.toInt() ?: return@mapNotNull null
+                                      val c1 = (m["c1"] as? Number)?.toInt() ?: return@mapNotNull null
+                                      val r2 = (m["r2"] as? Number)?.toInt() ?: return@mapNotNull null
+                                      val c2 = (m["c2"] as? Number)?.toInt() ?: return@mapNotNull null
+                                      if (r1 == r2 && c1 == c2) return@mapNotNull null
+                                      "${indexToColLetters(c1)}${r1 + 1}:${indexToColLetters(c2)}${r2 + 1}"
+                                  }
+                                  if (validMerges.isNotEmpty()) {
+                                      mergesXml.append("<mergeCells count=\"").append(validMerges.size).append("\">")
+                                      for (ref in validMerges) {
+                                          mergesXml.append("<mergeCell ref=\"").append(ref).append("\"/>")
+                                      }
+                                      mergesXml.append("</mergeCells>")
+                                  }
+
                                   val sheetXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                                       "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-                                      "<sheetData>" + sd.toString() + "</sheetData></worksheet>"
+                                      sheetPrXml + sheetViewsXml + colsXml.toString() +
+                                      "<sheetData>" + sd.toString() + "</sheetData>" +
+                                      mergesXml.toString() +
+                                      "</worksheet>"
                                   writeZipEntryUtf8(zos, "xl/worksheets/sheet$num.xml", sheetXml)
                               }
 
                               val stylesRelId = safeSheets.size + 1
                               wbRels.append("<Relationship Id=\"rId$stylesRelId\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>")
+
+                              val numFmtsXml = if (customNumFmtMap.isNotEmpty()) {
+                                  val sb = StringBuilder("<numFmts count=\"").append(customNumFmtMap.size).append("\">")
+                                  for ((code, id) in customNumFmtMap) {
+                                      sb.append("<numFmt numFmtId=\"").append(id).append("\" formatCode=\"").append(xmlEscape(code)).append("\"/>")
+                                  }
+                                  sb.append("</numFmts>").toString()
+                              } else ""
+
                               val stylesXml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
                                   "<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">" +
-                                  "<fonts count=\"1\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>" +
-                                  "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>" +
-                                  "<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border>" +
-                                  "<border><left style=\"thin\"><color auto=\"1\"/></left><right style=\"thin\"><color auto=\"1\"/></right><top style=\"thin\"><color auto=\"1\"/></top><bottom style=\"thin\"><color auto=\"1\"/></bottom><diagonal/></border></borders>" +
+                                  numFmtsXml +
+                                  "<fonts count=\"${fontPool.size}\">${fontPool.joinToString("")}</fonts>" +
+                                  "<fills count=\"${fillPool.size}\">${fillPool.joinToString("")}</fills>" +
+                                  "<borders count=\"${borderPool.size}\">${borderPool.joinToString("")}</borders>" +
                                   "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>" +
-                                  "<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>" +
-                                  "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\"/></cellXfs>" +
+                                  "<cellXfs count=\"${xfPool.size}\">${xfPool.joinToString("")}</cellXfs>" +
                                   "</styleSheet>"
 
                               val contentTypes = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>" +
@@ -6030,6 +6895,25 @@ jobs:
                       return paragraphs
                   }
 
+                  private fun mapWordHighlightColor(name: String): String {
+                      return when (name.lowercase(Locale.ROOT)) {
+                          "yellow" -> "#FEF08A"
+                          "green" -> "#BBF7D0"
+                          "cyan" -> "#A5F3FC"
+                          "magenta" -> "#F5D0FE"
+                          "blue" -> "#BFDBFE"
+                          "red" -> "#FECACA"
+                          "darkblue" -> "#93C5FD"
+                          "darkcyan" -> "#67E8F9"
+                          "darkgreen" -> "#86EFAC"
+                          "darkmagenta" -> "#E9D5FF"
+                          "darkred" -> "#FCA5A5"
+                          "darkyellow" -> "#FDE047"
+                          "darkgray", "lightgray" -> "#E2E8F0"
+                          else -> ""
+                      }
+                  }
+
                   private fun parseDocxZipToParagraphs(file: File): List<Map<String, Any>> {
                       val paragraphs = ArrayList<Map<String, Any>>()
                       openZipFileSafe(file).use { zip ->
@@ -6047,42 +6931,195 @@ jobs:
                               val parser = factory.newPullParser()
                               parser.setInput(xmlBytes.inputStream(), "UTF-8")
 
+                              fun attrVal(name: String): String? {
+                                  for (i in 0 until parser.attributeCount) {
+                                      if (parser.getAttributeName(i) == name) return parser.getAttributeValue(i)
+                                  }
+                                  return null
+                              }
+
+                              var inTable = false
+                              val curTableRows = ArrayList<List<String>>()
+                              var curTableRow = ArrayList<String>()
+                              var inTableCell = false
+                              val curCellBuf = StringBuilder()
+
                               var inParagraph = false
+                              var inPPr = false
+                              var inRun = false
+                              var inRPr = false
                               var isHeading = false
                               var headingLevel = 0
+                              var paraAlign = "left"
+                              var paraIndent = 0
+                              var paraLineSpacing = 1.15
+                              var isListPara = false
+                              var hasPageBreak = false
                               val paraBuf = StringBuilder()
+                              val paraRuns = ArrayList<Map<String, Any>>()
+
+                              // Current run formatting
+                              var rBold = false
+                              var rItalic = false
+                              var rUnderline = false
+                              var rStrike = false
+                              var rSup = false
+                              var rSub = false
+                              var rColor = ""
+                              var rBg = ""
+                              var rFont = ""
+                              var rSize = 0.0
+                              val runTextBuf = StringBuilder()
 
                               var eventType = parser.eventType
                               while (eventType != XmlPullParser.END_DOCUMENT) {
                                   when (eventType) {
                                       XmlPullParser.START_TAG -> {
                                           when (parser.name) {
-                                              "p", "h" -> {
+                                              "tbl" -> {
+                                                  inTable = true
+                                                  curTableRows.clear()
+                                              }
+                                              "tr" -> if (inTable) curTableRow = ArrayList()
+                                              "tc" -> if (inTable) {
+                                                  inTableCell = true
+                                                  curCellBuf.setLength(0)
+                                              }
+                                              "p", "h" -> if (!inTableCell) {
                                                   inParagraph = true
                                                   isHeading = parser.name == "h"
                                                   headingLevel = if (isHeading) 1 else 0
+                                                  paraAlign = "left"
+                                                  paraIndent = 0
+                                                  paraLineSpacing = 1.15
+                                                  isListPara = false
+                                                  hasPageBreak = false
                                                   paraBuf.setLength(0)
+                                                  paraRuns.clear()
                                               }
-                                              "pStyle" -> {
-                                                  val styleVal = (0 until parser.attributeCount)
-                                                      .firstOrNull { parser.getAttributeName(it) == "val" }
-                                                      ?.let { parser.getAttributeValue(it) } ?: ""
-                                                  val low = styleVal.lowercase(Locale.ROOT)
+                                              "pPr" -> if (inParagraph) inPPr = true
+                                              "r" -> if (inParagraph) {
+                                                  inRun = true
+                                                  rBold = false
+                                                  rItalic = false
+                                                  rUnderline = false
+                                                  rStrike = false
+                                                  rSup = false
+                                                  rSub = false
+                                                  rColor = ""
+                                                  rBg = ""
+                                                  rFont = ""
+                                                  rSize = 0.0
+                                                  runTextBuf.setLength(0)
+                                              }
+                                              "rPr" -> if (inRun) inRPr = true
+                                              "pStyle" -> if (inPPr) {
+                                                  val low = (attrVal("val") ?: "").lowercase(Locale.ROOT)
                                                   if (low.contains("heading") || low.contains("title") || low.contains("заголовок")) {
                                                       isHeading = true
                                                       headingLevel = low.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 3) ?: 1
                                                   }
                                               }
+                                              "jc" -> if (inPPr) {
+                                                  val v = (attrVal("val") ?: "").lowercase(Locale.ROOT)
+                                                  paraAlign = when (v) {
+                                                      "center" -> "center"
+                                                      "right", "end" -> "right"
+                                                      "both", "distribute" -> "justify"
+                                                      else -> "left"
+                                                  }
+                                              }
+                                              "ind" -> if (inPPr) {
+                                                  val leftTwips = (attrVal("left") ?: attrVal("start"))?.toIntOrNull() ?: 0
+                                                  if (leftTwips >= 300) {
+                                                      paraIndent = (leftTwips / 420).coerceIn(1, 6)
+                                                  }
+                                              }
+                                              "spacing" -> if (inPPr) {
+                                                  val line = attrVal("line")?.toIntOrNull() ?: 0
+                                                  if (line in 200..720) {
+                                                      paraLineSpacing = (line / 240.0).coerceIn(1.0, 2.5)
+                                                  }
+                                              }
+                                              "numPr" -> if (inPPr) isListPara = true
+                                              "b" -> if (inRPr) {
+                                                  val v = attrVal("val")
+                                                  rBold = v != "0" && v != "false"
+                                              }
+                                              "i" -> if (inRPr) {
+                                                  val v = attrVal("val")
+                                                  rItalic = v != "0" && v != "false"
+                                              }
+                                              "u" -> if (inRPr) {
+                                                  val v = attrVal("val")
+                                                  rUnderline = v != "none" && v != "0" && v != "false"
+                                              }
+                                              "strike", "dstrike" -> if (inRPr) {
+                                                  val v = attrVal("val")
+                                                  rStrike = v != "0" && v != "false"
+                                              }
+                                              "vertAlign" -> if (inRPr) {
+                                                  val v = (attrVal("val") ?: "").lowercase(Locale.ROOT)
+                                                  if (v == "superscript") rSup = true
+                                                  else if (v == "subscript") rSub = true
+                                              }
+                                              "color" -> if (inRPr) {
+                                                  val v = (attrVal("val") ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                                  if (v.length == 6 && v != "AUTO") rColor = "#$v"
+                                              }
+                                              "highlight" -> if (inRPr) {
+                                                  val v = attrVal("val") ?: ""
+                                                  val hex = mapWordHighlightColor(v)
+                                                  if (hex.isNotEmpty()) rBg = hex
+                                              }
+                                              "shd" -> if (inRPr) {
+                                                  val fill = (attrVal("fill") ?: "").replace("#", "").trim().uppercase(Locale.ROOT)
+                                                  if (fill.length == 6 && fill != "AUTO" && fill != "FFFFFF") {
+                                                      rBg = "#$fill"
+                                                  }
+                                              }
+                                              "sz" -> if (inRPr) {
+                                                  val halfPt = attrVal("val")?.toDoubleOrNull()
+                                                  if (halfPt != null && halfPt >= 10.0) rSize = halfPt / 2.0
+                                              }
+                                              "rFonts" -> if (inRPr) {
+                                                  val f = attrVal("ascii") ?: attrVal("hAnsi") ?: attrVal("cs") ?: ""
+                                                  if (f.isNotBlank()) rFont = f
+                                              }
                                               "t" -> {
-                                                  if (inParagraph) {
+                                                  if (inTableCell) {
                                                       try {
                                                           val txt = parser.nextText()
-                                                          if (txt != null) paraBuf.append(txt)
+                                                          if (txt != null) curCellBuf.append(txt)
+                                                      } catch (_: Throwable) {}
+                                                  } else if (inParagraph) {
+                                                      try {
+                                                          val txt = parser.nextText()
+                                                          if (txt != null) {
+                                                              paraBuf.append(txt)
+                                                              if (inRun) runTextBuf.append(txt)
+                                                          }
                                                       } catch (_: Throwable) {}
                                                   }
                                               }
-                                              "tab" -> if (inParagraph) paraBuf.append("    ")
-                                              "br", "cr" -> if (inParagraph) paraBuf.append("\n")
+                                              "tab" -> {
+                                                  if (inTableCell) curCellBuf.append(" ")
+                                                  else if (inParagraph) {
+                                                      paraBuf.append("    ")
+                                                      if (inRun) runTextBuf.append("    ")
+                                                  }
+                                              }
+                                              "br", "cr" -> {
+                                                  val brType = (attrVal("type") ?: "").lowercase(Locale.ROOT)
+                                                  if (brType == "page" && inParagraph) {
+                                                      hasPageBreak = true
+                                                  } else if (inTableCell) {
+                                                      curCellBuf.append(" ")
+                                                  } else if (inParagraph) {
+                                                      paraBuf.append("\n")
+                                                      if (inRun) runTextBuf.append("\n")
+                                                  }
+                                              }
                                           }
                                       }
                                       XmlPullParser.TEXT -> {
@@ -6092,23 +7129,94 @@ jobs:
                                           }
                                       }
                                       XmlPullParser.END_TAG -> {
-                                          if ((parser.name == "p" || parser.name == "h") && inParagraph) {
-                                              val text = paraBuf.toString().trimEnd()
-                                              if (text.isNotBlank()) {
-                                                  paragraphs.add(mapOf(
-                                                      "text" to text,
-                                                      "isHeading" to isHeading,
-                                                      "level" to headingLevel
-                                                  ))
+                                          when (parser.name) {
+                                              "pPr" -> inPPr = false
+                                              "rPr" -> inRPr = false
+                                              "r" -> if (inRun) {
+                                                  val rTxt = runTextBuf.toString()
+                                                  if (rTxt.isNotEmpty()) {
+                                                      val rm = HashMap<String, Any>()
+                                                      rm["text"] = rTxt
+                                                      if (rBold) rm["bold"] = true
+                                                      if (rItalic) rm["italic"] = true
+                                                      if (rUnderline) rm["underline"] = true
+                                                      if (rStrike) rm["strike"] = true
+                                                      if (rSup) rm["sup"] = true
+                                                      if (rSub) rm["sub"] = true
+                                                      if (rColor.isNotEmpty()) rm["color"] = rColor
+                                                      if (rBg.isNotEmpty()) rm["bgColor"] = rBg
+                                                      if (rFont.isNotEmpty()) rm["fontFamily"] = rFont
+                                                      if (rSize > 0.0) rm["fontSize"] = rSize
+                                                      paraRuns.add(rm)
+                                                  }
+                                                  inRun = false
                                               }
-                                              inParagraph = false
+                                              "tc" -> if (inTableCell) {
+                                                  curTableRow.add(curCellBuf.toString().trim())
+                                                  inTableCell = false
+                                              }
+                                              "tr" -> if (inTable) {
+                                                  if (curTableRow.isNotEmpty()) {
+                                                      curTableRows.add(ArrayList(curTableRow))
+                                                  }
+                                              }
+                                              "tbl" -> if (inTable) {
+                                                  if (curTableRows.isNotEmpty()) {
+                                                      val summary = curTableRows.joinToString("\n") { it.joinToString(" | ") }
+                                                      paragraphs.add(mapOf(
+                                                          "text" to summary,
+                                                          "isHeading" to false,
+                                                          "level" to 0,
+                                                          "align" to "left",
+                                                          "tableRows" to ArrayList(curTableRows)
+                                                      ))
+                                                  }
+                                                  inTable = false
+                                              }
+                                              "p", "h" -> if (inParagraph && !inTableCell) {
+                                                  val rawText = paraBuf.toString().trimEnd()
+                                                  if (hasPageBreak && rawText.isBlank()) {
+                                                      paragraphs.add(mapOf(
+                                                          "text" to "─── Разрыв страницы ───",
+                                                          "isHeading" to false,
+                                                          "level" to 0,
+                                                          "isPageBreak" to true,
+                                                          "align" to "center"
+                                                      ))
+                                                  } else if (rawText.isNotBlank()) {
+                                                      val textOut = if (isListPara && !rawText.trimStart().startsWith("•") &&
+                                                          !Regex("^\\d+[.)]\\s").containsMatchIn(rawText.trimStart())) {
+                                                          "• $rawText"
+                                                      } else rawText
+                                                      val pMap = HashMap<String, Any>()
+                                                      pMap["text"] = textOut
+                                                      pMap["isHeading"] = isHeading
+                                                      pMap["level"] = headingLevel
+                                                      pMap["align"] = paraAlign
+                                                      if (paraIndent > 0) pMap["indent"] = paraIndent
+                                                      if (kotlin.math.abs(paraLineSpacing - 1.15) > 0.05) pMap["lineSpacing"] = paraLineSpacing
+                                                      if (paraRuns.isNotEmpty()) {
+                                                          if (textOut != rawText && textOut.startsWith("• ")) {
+                                                              val prefRun = HashMap<String, Any>()
+                                                              prefRun["text"] = "• "
+                                                              val allRuns = ArrayList<Map<String, Any>>()
+                                                              allRuns.add(prefRun)
+                                                              allRuns.addAll(paraRuns)
+                                                              pMap["runs"] = allRuns
+                                                          } else {
+                                                              pMap["runs"] = ArrayList(paraRuns)
+                                                          }
+                                                      }
+                                                      paragraphs.add(pMap)
+                                                  }
+                                                  inParagraph = false
+                                              }
                                           }
                                       }
                                   }
                                   eventType = parser.next()
                               }
                           } catch (_: Throwable) {
-                              // Резервный парсер XML на случай нестандартных тегов
                               val xmlStr = String(xmlBytes, Charsets.UTF_8)
                               val pSplit = xmlStr.split(Regex("</w:p>|</text:p>|</text:h>"))
                               val tagRe = Regex("<[^>]+>")
@@ -6317,7 +7425,7 @@ jobs:
                               val miniFat = IntArray(miniFatRaw.size / 4) { idx -> i32(miniFatRaw, idx * 4) }
 
                               var rootMiniStream = ByteArray(0)
-                              data class OleEntry(val name: String, val startSec: Int, val size: Int)
+                              class OleEntry(val name: String, val startSec: Int, val size: Int)
                               val entries = ArrayList<OleEntry>()
                               val entryCount = dirBytes.size / 128
                               for (i in 0 until entryCount) {
