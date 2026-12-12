@@ -4722,7 +4722,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     Widget inner;
     if (entry.isDirectory) {
       final subFv = folderVisualForName(entry.name);
-      final subPal = subFv != null ? (kPalette[subFv.colorKey] ?? accentPal) : accentPal;
+      final subPal = kPalette[subFv.colorKey] ?? accentPal;
       inner = Container(
         decoration: BoxDecoration(
           gradient: LinearGradient(
@@ -4736,7 +4736,7 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
         ),
         child: Center(
           child: Icon(
-            subFv?.icon ?? Icons.folder_rounded,
+            subFv.icon,
             color: Colors.white.withAlpha(235),
             size: (cardW * 0.52).clamp(11.0, 26.0),
           ),
@@ -4892,10 +4892,10 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
 
   Widget _buildWindowsFolderPreview(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final FolderVisual? fv = widget.folderVisual ?? folderVisualForName(widget.item.name);
+    final FolderVisual fv = widget.folderVisual ?? folderVisualForName(widget.item.name);
     final entries = _folderPreview?.entries ?? const <_FolderPreviewEntry>[];
     final hasPreviews = entries.isNotEmpty;
-    final hasThematicIcon = fv != null && fv.icon != Icons.folder_rounded;
+    final hasThematicIcon = fv.icon != Icons.folder_rounded;
 
     Widget folderScene(double boxW, double boxH) {
       // Фирменная пропорция папки Windows (1.14 : 1) по центру доступного фрейма
@@ -19485,9 +19485,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ),
     );
   }
-
-  static const List<({FileCategory? cat, String label, IconData icon, Color color})>
-      _fileTypeFilterTabs = kUniversalFileTypeFilterTabs;
 
   bool _matchesTypeTabFilter(FileCategory itemCat, FileCategory? filter) =>
       matchesUniversalFileTypeFilter(itemCat, filter);
@@ -34427,7 +34424,7 @@ class _OfficeSpreadsheetEditorScreenState
         }
       }
       _selEndRow = _minR + vals.length - 1;
-      _selEndCol = _minC + math.max(1, maxClipCols) - 1;
+      _selEndCol = _minC + math.max<int>(1, maxClipCols) - 1;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
       _dirty = true;
     });
