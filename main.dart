@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1452,6 +1453,139 @@ const List<FileTag> kDefaultTags = [
   FileTag(id: 'work', name: '#Работа', colorKey: 'blue'),
   FileTag(id: 'trip', name: '#Поездка', colorKey: 'violet'),
 ];
+
+const List<({FileCategory? cat, String label, IconData icon, Color color})>
+    kUniversalFileTypeFilterTabs = [
+  (cat: null, label: 'Все', icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
+  (cat: FileCategory.image, label: 'Фото', icon: Icons.photo_library_rounded, color: Color(0xFFF43F5E)),
+  (cat: FileCategory.video, label: 'Видео', icon: Icons.videocam_rounded, color: Color(0xFF8B5CF6)),
+  (cat: FileCategory.doc, label: 'Документы', icon: Icons.description_rounded, color: Color(0xFF2563EB)),
+  (cat: FileCategory.audio, label: 'Аудио', icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
+  (cat: FileCategory.archive, label: 'Архивы', icon: Icons.folder_zip_rounded, color: Color(0xFFF59E0B)),
+  (cat: FileCategory.apk, label: 'APK', icon: Icons.android_rounded, color: Color(0xFFF97316)),
+  (cat: FileCategory.other, label: 'Другое', icon: Icons.insert_drive_file_rounded, color: Color(0xFF64748B)),
+];
+
+bool matchesUniversalFileTypeFilter(FileCategory itemCat, FileCategory? filter) {
+  if (filter == null) return true;
+  if (filter == FileCategory.other) {
+    return itemCat == FileCategory.other ||
+        itemCat == FileCategory.junk ||
+        itemCat == FileCategory.folder;
+  }
+  return itemCat == filter;
+}
+
+Map<FileCategory, int> computeFileTypeFilterCounts(Iterable<FileCategory> categories) {
+  final counts = <FileCategory, int>{};
+  for (final cat in categories) {
+    final bucket = (cat == FileCategory.junk || cat == FileCategory.folder)
+        ? FileCategory.other
+        : cat;
+    counts[bucket] = (counts[bucket] ?? 0) + 1;
+  }
+  return counts;
+}
+
+class UniversalFileCategoryFilterBar extends StatelessWidget {
+  final bool isDark;
+  final FileCategory? selectedCategory;
+  final int totalCount;
+  final Map<FileCategory, int> typeCounts;
+  final ValueChanged<FileCategory?> onSelect;
+  final EdgeInsetsGeometry padding;
+
+  const UniversalFileCategoryFilterBar({
+    super.key,
+    required this.isDark,
+    required this.selectedCategory,
+    required this.totalCount,
+    required this.typeCounts,
+    required this.onSelect,
+    this.padding = EdgeInsets.zero,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: padding,
+        itemCount: kUniversalFileTypeFilterTabs.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (_, i) {
+          final tab = kUniversalFileTypeFilterTabs[i];
+          final active = selectedCategory == tab.cat;
+          final count = tab.cat == null ? totalCount : (typeCounts[tab.cat] ?? 0);
+          return InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => onSelect(tab.cat),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: active
+                    ? tab.color
+                    : (isDark ? const Color(0xFF161B26) : Colors.white),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: active
+                      ? tab.color
+                      : (isDark
+                          ? Colors.white.withAlpha(24)
+                          : Colors.grey.withAlpha(55)),
+                  width: 1.1,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    tab.icon,
+                    size: 16,
+                    color: active ? Colors.white : tab.color,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    tab.label,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w900 : FontWeight.w700,
+                      color: active
+                          ? Colors.white
+                          : (isDark
+                              ? Colors.white.withAlpha(230)
+                              : const Color(0xFF1E293B)),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? Colors.white.withAlpha(52)
+                          : tab.color.withAlpha(isDark ? 42 : 24),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w900,
+                        color: active ? Colors.white : tab.color,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
 
 class TreemapNode {
   final String path;
@@ -3678,6 +3812,7 @@ class ThumbnailCache {
       }
       return false;
     });
+    FolderPreviewCache.invalidatePath(path);
     revision++;
   }
 
@@ -3825,8 +3960,427 @@ class ThumbnailCache {
       }
     }
     _pendingNormal.clear();
+    FolderPreviewCache.clear();
     revision++;
   }
+}
+
+class _FolderPreviewEntry {
+  final String path;
+  final String name;
+  final bool isDirectory;
+  final FileCategory category;
+  final String ext;
+  final Uint8List? thumbBytes;
+
+  const _FolderPreviewEntry({
+    required this.path,
+    required this.name,
+    required this.isDirectory,
+    required this.category,
+    required this.ext,
+    this.thumbBytes,
+  });
+}
+
+class _FolderPreviewInfo {
+  final List<_FolderPreviewEntry> entries;
+  final int totalChildren;
+
+  const _FolderPreviewInfo({
+    required this.entries,
+    required this.totalChildren,
+  });
+
+  bool get isEmpty => entries.isEmpty && totalChildren == 0;
+}
+
+class FolderPreviewCache {
+  static final Map<String, _FolderPreviewInfo> _cache = {};
+  static final Map<String, Future<_FolderPreviewInfo>> _inFlight = {};
+  static final List<Completer<void>> _waiters = [];
+  static int _activeScans = 0;
+  static const int _maxConcurrentScans = 3;
+  static const int _maxCacheEntries = 240;
+
+  static _FolderPreviewInfo? peek(String folderPath) => _cache[folderPath];
+
+  static void invalidatePath(String path) {
+    final parent = Directory(path).parent.path;
+    _cache.remove(path);
+    _cache.remove(parent);
+    _cache.removeWhere((k, _) => k.startsWith('$path/'));
+    _inFlight.remove(path);
+    _inFlight.remove(parent);
+  }
+
+  static void clear() {
+    _cache.clear();
+    _inFlight.clear();
+  }
+
+  static int _priorityFor(FileCategory cat, String ext, bool isDir) {
+    if (isDir) return 20;
+    if (cat == FileCategory.image) return 100;
+    if (cat == FileCategory.video) return 90;
+    if (ext == 'pdf') return 82;
+    if (cat == FileCategory.audio) return 72;
+    if (cat == FileCategory.doc || isDocumentReadable(ext) || isSpreadsheetExt(ext)) return 66;
+    if (cat == FileCategory.archive) return 52;
+    if (cat == FileCategory.apk) return 46;
+    return 34;
+  }
+
+  static String? _thumbTypeForEntry(FileCategory cat, String ext) {
+    if (cat == FileCategory.video) return 'video';
+    if (cat == FileCategory.audio) return 'audio';
+    if (ext == 'pdf') return 'pdf';
+    if (cat == FileCategory.apk) return 'apk';
+    if (cat == FileCategory.doc || isDocumentReadable(ext) || isSpreadsheetExt(ext)) {
+      return 'doc';
+    }
+    return null;
+  }
+
+  static String _extOf(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot <= 0 || dot == name.length - 1) return '';
+    return name.substring(dot + 1).toLowerCase();
+  }
+
+  static String _baseName(String path) {
+    final idx = path.lastIndexOf('/');
+    return idx >= 0 ? path.substring(idx + 1) : path;
+  }
+
+  static Future<void> _acquireSlot() async {
+    if (_activeScans < _maxConcurrentScans) {
+      _activeScans++;
+      return;
+    }
+    final c = Completer<void>();
+    _waiters.add(c);
+    await c.future;
+  }
+
+  static void _releaseSlot() {
+    if (_waiters.isNotEmpty) {
+      final next = _waiters.removeAt(0);
+      if (!next.isCompleted) next.complete();
+    } else if (_activeScans > 0) {
+      _activeScans--;
+    }
+  }
+
+  static Future<_FolderPreviewInfo> load(
+    String folderPath, {
+    bool Function()? isAlive,
+  }) {
+    final cached = _cache[folderPath];
+    if (cached != null) return Future.value(cached);
+    final pending = _inFlight[folderPath];
+    if (pending != null) return pending;
+
+    final future = _scanFolder(folderPath, isAlive: isAlive);
+    _inFlight[folderPath] = future;
+    future.whenComplete(() => _inFlight.remove(folderPath));
+    return future;
+  }
+
+  static Future<_FolderPreviewInfo> _scanFolder(
+    String folderPath, {
+    bool Function()? isAlive,
+  }) async {
+    await _acquireSlot();
+    try {
+      if (isAlive != null && !isAlive()) {
+        return const _FolderPreviewInfo(entries: [], totalChildren: 0);
+      }
+      final dir = Directory(folderPath);
+      if (!await dir.exists()) {
+        const empty = _FolderPreviewInfo(entries: [], totalChildren: 0);
+        _store(folderPath, empty);
+        return empty;
+      }
+
+      final candidates = <({
+        String path,
+        String name,
+        bool isDir,
+        FileCategory cat,
+        String ext,
+        int priority,
+      })>[];
+      final subDirs = <String>[];
+      int totalVisible = 0;
+
+      try {
+        await for (final entity in dir.list(followLinks: false)) {
+          final name = _baseName(entity.path);
+          if (name.isEmpty || name.startsWith('.')) continue;
+          totalVisible++;
+          final isDir = entity is Directory;
+          final cat = detectCategory(name, isDir);
+          final ext = isDir ? '' : _extOf(name);
+          if (isDir) {
+            if (subDirs.length < 3) subDirs.add(entity.path);
+          }
+          candidates.add((
+            path: entity.path,
+            name: name,
+            isDir: isDir,
+            cat: cat,
+            ext: ext,
+            priority: _priorityFor(cat, ext, isDir),
+          ));
+          if (candidates.length >= 48) break;
+        }
+      } catch (_) {}
+
+      // Как в Windows Explorer: если внутри папки только подпапки (например DCIM -> Camera),
+      // аккуратно заглядываем на 1 уровень глубже за 1–2 живыми превью-файлами.
+      final hasDirectFile = candidates.any((c) => !c.isDir);
+      if (!hasDirectFile && subDirs.isNotEmpty) {
+        for (final subPath in subDirs.take(2)) {
+          if (isAlive != null && !isAlive()) break;
+          int nestedChecked = 0;
+          try {
+            await for (final subEntity in Directory(subPath).list(followLinks: false)) {
+              if (subEntity is Directory) continue;
+              final name = _baseName(subEntity.path);
+              if (name.isEmpty || name.startsWith('.')) continue;
+              final cat = detectCategory(name, false);
+              final ext = _extOf(name);
+              candidates.add((
+                path: subEntity.path,
+                name: name,
+                isDir: false,
+                cat: cat,
+                ext: ext,
+                priority: _priorityFor(cat, ext, false) - 2,
+              ));
+              nestedChecked++;
+              if (nestedChecked >= 16) break;
+            }
+          } catch (_) {}
+        }
+      }
+
+      candidates.sort((a, b) => b.priority.compareTo(a.priority));
+      final picked = candidates.take(2).toList();
+
+      final entries = <_FolderPreviewEntry>[];
+      for (final p in picked) {
+        Uint8List? thumb;
+        if (!p.isDir && p.cat != FileCategory.image) {
+          final tType = _thumbTypeForEntry(p.cat, p.ext);
+          if (tType != null) {
+            thumb = ThumbnailCache.peekAnySize(p.path, tType);
+            if (thumb == null && (isAlive == null || isAlive())) {
+              thumb = await ThumbnailCache.loadBytes(
+                p.path,
+                tType,
+                maxSize: 160,
+                isAlive: isAlive,
+              );
+            }
+          }
+        }
+        entries.add(_FolderPreviewEntry(
+          path: p.path,
+          name: p.name,
+          isDirectory: p.isDir,
+          category: p.cat,
+          ext: p.ext,
+          thumbBytes: thumb,
+        ));
+      }
+
+      final info = _FolderPreviewInfo(
+        entries: entries,
+        totalChildren: totalVisible,
+      );
+      _store(folderPath, info);
+      return info;
+    } catch (_) {
+      return const _FolderPreviewInfo(entries: [], totalChildren: 0);
+    } finally {
+      _releaseSlot();
+    }
+  }
+
+  static void _store(String key, _FolderPreviewInfo info) {
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = info;
+  }
+}
+
+class _WindowsFolderBackPainter extends CustomPainter {
+  final Color primary;
+  final Color secondary;
+
+  const _WindowsFolderBackPainter({
+    required this.primary,
+    required this.secondary,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final r = (w * 0.105).clamp(4.0, 14.0);
+    final tabW = w * 0.43;
+    final tabTop = h * 0.03;
+    final bodyTop = h * 0.165;
+
+    final path = Path()
+      ..moveTo(r, tabTop)
+      ..lineTo(tabW - r * 0.65, tabTop)
+      ..quadraticBezierTo(tabW + r * 0.15, tabTop, tabW + r * 0.65, bodyTop - r * 0.12)
+      ..lineTo(tabW + r * 1.05, bodyTop)
+      ..lineTo(w - r, bodyTop)
+      ..quadraticBezierTo(w, bodyTop, w, bodyTop + r)
+      ..lineTo(w, h - r)
+      ..quadraticBezierTo(w, h, w - r, h)
+      ..lineTo(r, h)
+      ..quadraticBezierTo(0, h, 0, h - r)
+      ..lineTo(0, tabTop + r)
+      ..quadraticBezierTo(0, tabTop, r, tabTop)
+      ..close();
+
+    final backTopColor = Color.lerp(primary, const Color(0xFF0F172A), 0.18)!;
+    final backBottomColor = Color.lerp(secondary, const Color(0xFF090D16), 0.34)!;
+    final paint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [backTopColor, backBottomColor],
+      ).createShader(Rect.fromLTWH(0, 0, w, h));
+
+    canvas.drawPath(path, paint);
+
+    // Внутренний карман папки (тёмный глубинный контур, на фоне которого карточки ярко читаются)
+    final pocketRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.055, bodyTop + h * 0.04, w * 0.89, h * 0.72),
+      Radius.circular(r * 0.75),
+    );
+    canvas.drawRRect(
+      pocketRect,
+      Paint()..color = Colors.black.withAlpha(46),
+    );
+
+    // Тонкий световой контур по верхнему краю ярлычка папки
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (w * 0.018).clamp(0.8, 1.5)
+      ..color = Colors.white.withAlpha(65);
+    canvas.drawPath(path, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _WindowsFolderBackPainter oldDelegate) =>
+      oldDelegate.primary != primary || oldDelegate.secondary != secondary;
+}
+
+class _WindowsFolderFrontPainter extends CustomPainter {
+  final Color primary;
+  final Color secondary;
+  final bool hasPreviews;
+
+  const _WindowsFolderFrontPainter({
+    required this.primary,
+    required this.secondary,
+    required this.hasPreviews,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final r = (w * 0.105).clamp(4.0, 14.0);
+    // Когда внутри есть превью-листы, передняя створка чуть ниже, чтобы миниатюры отлично просматривались как в Windows 11
+    final flapTop = h * (hasPreviews ? 0.455 : 0.33);
+    final shoulderX = w * 0.36;
+    final notchDrop = h * 0.055;
+
+    final path = Path()
+      ..moveTo(r, flapTop)
+      ..lineTo(shoulderX - r * 0.5, flapTop)
+      ..quadraticBezierTo(shoulderX + r * 0.2, flapTop, shoulderX + r * 0.65, flapTop + notchDrop * 0.55)
+      ..quadraticBezierTo(shoulderX + r * 1.1, flapTop + notchDrop, shoulderX + r * 1.75, flapTop + notchDrop)
+      ..lineTo(w - r, flapTop + notchDrop)
+      ..quadraticBezierTo(w, flapTop + notchDrop, w, flapTop + notchDrop + r)
+      ..lineTo(w, h - r)
+      ..quadraticBezierTo(w, h, w - r, h)
+      ..lineTo(r, h)
+      ..quadraticBezierTo(0, h, 0, h - r)
+      ..lineTo(0, flapTop + r)
+      ..quadraticBezierTo(0, flapTop, r, flapTop)
+      ..close();
+
+    // Мягкая тень передней створки поверх выступающих превью-карточек
+    canvas.drawShadow(path, Colors.black.withAlpha(115), (w * 0.07).clamp(2.5, 7.0), false);
+
+    final topHighlight = Color.lerp(primary, Colors.white, 0.14)!;
+    final flapPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          topHighlight.withAlpha(246),
+          primary.withAlpha(248),
+          secondary.withAlpha(252),
+        ],
+        stops: const [0.0, 0.46, 1.0],
+      ).createShader(Rect.fromLTWH(0, flapTop, w, h - flapTop));
+    canvas.drawPath(path, flapPaint);
+
+    // Стеклянный глянцевый блик сверху створки (фирменный эффект Fluent/Windows)
+    final glossPath = Path()
+      ..moveTo(r * 0.8, flapTop + (h * 0.014))
+      ..lineTo(shoulderX - r * 0.5, flapTop + (h * 0.014))
+      ..quadraticBezierTo(
+        shoulderX + r * 0.2,
+        flapTop + (h * 0.014),
+        shoulderX + r * 0.65,
+        flapTop + notchDrop * 0.55 + (h * 0.014),
+      )
+      ..quadraticBezierTo(
+        shoulderX + r * 1.1,
+        flapTop + notchDrop + (h * 0.014),
+        shoulderX + r * 1.75,
+        flapTop + notchDrop + (h * 0.014),
+      )
+      ..lineTo(w - r * 0.8, flapTop + notchDrop + (h * 0.014));
+
+    canvas.drawPath(
+      glossPath,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeWidth = (w * 0.024).clamp(1.0, 2.2)
+        ..color = Colors.white.withAlpha(125),
+    );
+
+    // Нижняя объёмная тень-кромка
+    final bottomEdge = RRect.fromRectAndCorners(
+      Rect.fromLTWH(0, h - (h * 0.065), w, h * 0.065),
+      bottomLeft: Radius.circular(r),
+      bottomRight: Radius.circular(r),
+    );
+    canvas.drawRRect(
+      bottomEdge,
+      Paint()..color = Colors.black.withAlpha(32),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _WindowsFolderFrontPainter oldDelegate) =>
+      oldDelegate.primary != primary ||
+      oldDelegate.secondary != secondary ||
+      oldDelegate.hasPreviews != hasPreviews;
 }
 
 class FileThumbnailWidget extends StatefulWidget {
@@ -3854,6 +4408,7 @@ class FileThumbnailWidget extends StatefulWidget {
 class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   Uint8List? _thumbBytes;
   String? _textSnippet;
+  _FolderPreviewInfo? _folderPreview;
   bool _requested = false;
   Timer? _loadDebounce;
   int _thumbRevision = ThumbnailCache.revision;
@@ -3883,9 +4438,12 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
       _thumbRevision = ThumbnailCache.revision;
       _loadDebounce?.cancel();
       _loadDebounce = null;
-      if (fileMutated || _thumbBytes == null) {
+      if (fileMutated ||
+          (widget.item.isDirectory && (_folderPreview == null || cacheChanged)) ||
+          (!widget.item.isDirectory && _thumbBytes == null)) {
         _thumbBytes = null;
         _textSnippet = null;
+        _folderPreview = null;
         _requested = false;
         _loadIfNeeded();
       }
@@ -3907,11 +4465,31 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
   }
 
   void _loadIfNeeded() {
-    if (_requested || widget.item.isDirectory) return;
+    if (_requested) return;
     _requested = true;
     _thumbRevision = ThumbnailCache.revision;
 
     final item = widget.item;
+    if (item.isDirectory) {
+      final cachedFolder = FolderPreviewCache.peek(item.path);
+      if (cachedFolder != null) {
+        _folderPreview = cachedFolder;
+        return;
+      }
+      _loadDebounce?.cancel();
+      _loadDebounce = Timer(const Duration(milliseconds: 70), () {
+        if (!mounted || widget.item.path != item.path) return;
+        FolderPreviewCache.load(
+          item.path,
+          isAlive: () => mounted && widget.item.path == item.path,
+        ).then((info) {
+          if (!mounted || widget.item.path != item.path) return;
+          setState(() => _folderPreview = info);
+        });
+      });
+      return;
+    }
+
     final ext = item.extension;
     final thumbType = _thumbTypeFor(item, ext);
     if (thumbType == null) return;
@@ -4134,10 +4712,318 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
     );
   }
 
+  Widget _buildFolderPeekCard(_FolderPreviewEntry entry, double cardW, double cardH) {
+    final borderR = (cardW * 0.14).clamp(3.0, 8.5);
+    final accentKey = defaultColorKeyForCategory(entry.category, entry.name);
+    final accentPal = kPalette[accentKey] ?? kPalette['blue']!;
+    final showBadge = cardW >= 26;
+    final extUpper = entry.ext.toUpperCase();
+
+    Widget inner;
+    if (entry.isDirectory) {
+      final subFv = folderVisualForName(entry.name);
+      final subPal = subFv != null ? (kPalette[subFv.colorKey] ?? accentPal) : accentPal;
+      inner = Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color.lerp(subPal.primary, Colors.white, 0.22)!,
+              subPal.secondary,
+            ],
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            subFv?.icon ?? Icons.folder_rounded,
+            color: Colors.white.withAlpha(235),
+            size: (cardW * 0.52).clamp(11.0, 26.0),
+          ),
+        ),
+      );
+    } else if (entry.category == FileCategory.image) {
+      inner = Image.file(
+        File(entry.path),
+        fit: BoxFit.cover,
+        cacheWidth: 180,
+        gaplessPlayback: true,
+        filterQuality: FilterQuality.low,
+        errorBuilder: (_, _, _) => Container(
+          decoration: BoxDecoration(gradient: accentPal.gradient),
+          child: Center(
+            child: Icon(
+              Icons.image_rounded,
+              color: Colors.white.withAlpha(220),
+              size: (cardW * 0.45).clamp(10.0, 22.0),
+            ),
+          ),
+        ),
+      );
+    } else if (entry.thumbBytes != null) {
+      inner = Stack(
+        fit: StackFit.expand,
+        children: [
+          Container(color: entry.ext == 'pdf' ? Colors.white : Colors.black),
+          Image.memory(
+            entry.thumbBytes!,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.low,
+          ),
+          if (entry.category == FileCategory.video)
+            Center(
+              child: Container(
+                width: (cardW * 0.42).clamp(12.0, 24.0),
+                height: (cardW * 0.42).clamp(12.0, 24.0),
+                decoration: BoxDecoration(
+                  color: Colors.black.withAlpha(160),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white.withAlpha(190), width: 1),
+                ),
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  color: Colors.white,
+                  size: (cardW * 0.28).clamp(8.0, 16.0),
+                ),
+              ),
+            ),
+        ],
+      );
+    } else {
+      // Мини-лист документа / аудио / архива / APK в стиле Windows Explorer
+      final sheetStripeColor = entry.ext == 'pdf'
+          ? const Color(0xFFDC2626)
+          : isSpreadsheetExt(entry.ext)
+              ? const Color(0xFF16A34A)
+              : (entry.ext == 'doc' || entry.ext == 'docx')
+                  ? const Color(0xFF2563EB)
+                  : accentPal.primary;
+      inner = Container(
+        color: const Color(0xFFF8FAFC),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: (cardH * 0.24).clamp(4.0, 14.0),
+              color: sheetStripeColor,
+              alignment: Alignment.center,
+              child: showBadge && extUpper.isNotEmpty
+                  ? Text(
+                      extUpper.length > 4 ? extUpper.substring(0, 4) : extUpper,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: (cardW * 0.17).clamp(5.5, 9.0),
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 0.2,
+                      ),
+                    )
+                  : null,
+            ),
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.all((cardW * 0.11).clamp(2.0, 5.5)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      height: (cardH * 0.08).clamp(1.6, 3.4),
+                      width: cardW * 0.62,
+                      decoration: BoxDecoration(
+                        color: sheetStripeColor.withAlpha(140),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    SizedBox(height: (cardH * 0.07).clamp(1.5, 3.0)),
+                    Container(
+                      height: (cardH * 0.075).clamp(1.4, 3.0),
+                      width: cardW * 0.78,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF94A3B8).withAlpha(145),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    if (cardH >= 28) ...[
+                      SizedBox(height: (cardH * 0.07).clamp(1.5, 3.0)),
+                      Container(
+                        height: (cardH * 0.075).clamp(1.4, 3.0),
+                        width: cardW * 0.48,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFCBD5E1),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      width: cardW,
+      height: cardH,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(borderR),
+        border: Border.all(
+          color: Colors.white.withAlpha(235),
+          width: (cardW * 0.036).clamp(1.0, 2.0),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withAlpha(78),
+            blurRadius: (cardW * 0.12).clamp(2.0, 6.0),
+            offset: const Offset(0, 1.5),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular((borderR - 1).clamp(2.0, 7.5)),
+        child: inner,
+      ),
+    );
+  }
+
+  Widget _buildWindowsFolderPreview(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final FolderVisual? fv = widget.folderVisual ?? folderVisualForName(widget.item.name);
+    final entries = _folderPreview?.entries ?? const <_FolderPreviewEntry>[];
+    final hasPreviews = entries.isNotEmpty;
+    final hasThematicIcon = fv != null && fv.icon != Icons.folder_rounded;
+
+    Widget folderScene(double boxW, double boxH) {
+      // Фирменная пропорция папки Windows (1.14 : 1) по центру доступного фрейма
+      final maxFolderW = boxW * (widget.fill ? 0.86 : 0.96);
+      final maxFolderH = boxH * (widget.fill ? 0.80 : 0.90);
+      double fw = maxFolderW;
+      double fh = fw / 1.14;
+      if (fh > maxFolderH) {
+        fh = maxFolderH;
+        fw = fh * 1.14;
+      }
+
+      final cardW = fw * (entries.length >= 2 ? 0.50 : 0.58);
+      final cardH = fh * 0.62;
+      final emblemSize = (fh * (hasPreviews ? 0.25 : 0.36)).clamp(12.0, 34.0);
+
+      return Center(
+        child: SizedBox(
+          width: fw,
+          height: fh,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              // 1. Задняя стенка папки с ярлычком слева сверху
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _WindowsFolderBackPainter(
+                    primary: widget.palette.primary,
+                    secondary: widget.palette.secondary,
+                  ),
+                ),
+              ),
+
+              // 2. Выглядывающие из папки превью-карточки (как в проводнике Windows 10/11)
+              if (entries.length >= 2) ...[
+                Positioned(
+                  left: fw * 0.10,
+                  top: fh * 0.145,
+                  child: Transform.rotate(
+                    angle: -0.09,
+                    child: _buildFolderPeekCard(entries[1], cardW, cardH),
+                  ),
+                ),
+                Positioned(
+                  right: fw * 0.095,
+                  top: fh * 0.115,
+                  child: Transform.rotate(
+                    angle: 0.075,
+                    child: _buildFolderPeekCard(entries[0], cardW * 1.04, cardH * 1.03),
+                  ),
+                ),
+              ] else if (entries.length == 1)
+                Positioned(
+                  left: (fw - cardW) * 0.5,
+                  top: fh * 0.125,
+                  child: Transform.rotate(
+                    angle: -0.035,
+                    child: _buildFolderPeekCard(entries[0], cardW, cardH),
+                  ),
+                ),
+
+              // 3. Передняя объёмная створка папки с характерным скосом и бликом
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _WindowsFolderFrontPainter(
+                    primary: widget.palette.primary,
+                    secondary: widget.palette.secondary,
+                    hasPreviews: hasPreviews,
+                  ),
+                ),
+              ),
+
+              // 4. Аккуратная тематическая эмблема на передней створке (Telegram, WhatsApp, Фото, Музыка и т.д.)
+              if (hasThematicIcon)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: fh * (hasPreviews ? 0.54 : 0.42),
+                  bottom: fh * 0.08,
+                  child: Center(
+                    child: Opacity(
+                      opacity: hasPreviews ? 0.90 : 0.95,
+                      child: _buildEmblemIcon(emblemSize, fv),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (widget.fill) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(widget.borderRadius),
+        child: Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                widget.palette.primary.withAlpha(isDark ? 36 : 24),
+                widget.palette.secondary.withAlpha(isDark ? 20 : 12),
+              ],
+            ),
+          ),
+          child: LayoutBuilder(
+            builder: (_, constraints) {
+              final w = constraints.maxWidth.isFinite ? constraints.maxWidth : widget.size;
+              final h = constraints.maxHeight.isFinite ? constraints.maxHeight : widget.size;
+              return folderScene(w, h);
+            },
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: folderScene(widget.size, widget.size),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    if (item.isDirectory) return _buildFallbackBox();
+    if (item.isDirectory) return _buildWindowsFolderPreview(context);
 
     // 1. Настоящие фотографии (на весь фрейм)
     if (item.category == FileCategory.image) {
@@ -5154,8 +6040,158 @@ class _DiagonalSheenPainter extends CustomPainter {
 }
 
 /* =========================================================================
-   5. КОРНЕВОЕ ПРИЛОЖЕНИЕ И КРАСИВАЯ АНИМИРОВАННАЯ ЗАСТАВКА
+   5. КОРНЕВОЕ ПРИЛОЖЕНИЕ, РУССКАЯ ЛОКАЛИЗАЦИЯ И АНИМИРОВАННАЯ ЗАСТАВКА
    ========================================================================= */
+
+class _RuMaterialLocalizations extends DefaultMaterialLocalizations {
+  const _RuMaterialLocalizations();
+
+  @override
+  String get cutButtonLabel => 'Вырезать';
+
+  @override
+  String get copyButtonLabel => 'Копировать';
+
+  @override
+  String get pasteButtonLabel => 'Вставить';
+
+  @override
+  String get selectAllButtonLabel => 'Выбрать всё';
+
+  @override
+  String get deleteButtonTooltip => 'Удалить';
+
+  @override
+  String get cancelButtonLabel => 'Отмена';
+
+  @override
+  String get okButtonLabel => 'ОК';
+
+  @override
+  String get closeButtonLabel => 'Закрыть';
+
+  @override
+  String get closeButtonTooltip => 'Закрыть';
+
+  @override
+  String get backButtonTooltip => 'Назад';
+
+  @override
+  String get moreButtonTooltip => 'Ещё';
+
+  @override
+  String get searchFieldLabel => 'Поиск';
+
+  @override
+  String get shareButtonLabel => 'Поделиться';
+
+  @override
+  String get lookUpButtonLabel => 'Найти';
+
+  @override
+  String get searchWebButtonLabel => 'Найти в сети';
+
+  @override
+  String get scanTextButtonLabel => 'Сканировать текст';
+}
+
+class _RuLocalizationsDelegate
+    extends LocalizationsDelegate<MaterialLocalizations> {
+  const _RuLocalizationsDelegate();
+
+  @override
+  bool isSupported(Locale locale) => true;
+
+  @override
+  Future<MaterialLocalizations> load(Locale locale) {
+    return SynchronousFuture<MaterialLocalizations>(
+      const _RuMaterialLocalizations(),
+    );
+  }
+
+  @override
+  bool shouldReload(_RuLocalizationsDelegate old) => false;
+}
+
+/// Универсальное русскоязычное контекстное меню выделения текста
+/// для ячеек таблиц, формульной строки и редактора документов.
+Widget buildRussianTextContextMenu(
+  BuildContext context,
+  EditableTextState editableTextState, {
+  VoidCallback? onClearText,
+  VoidCallback? onClearRange,
+  String? clearRangeLabel,
+}) {
+  final rawItems = editableTextState.contextMenuButtonItems;
+  final localizedItems = <ContextMenuButtonItem>[];
+  for (final item in rawItems) {
+    String? ruLabel = item.label;
+    switch (item.type) {
+      case ContextMenuButtonType.cut:
+        ruLabel = 'Вырезать';
+        break;
+      case ContextMenuButtonType.copy:
+        ruLabel = 'Копировать';
+        break;
+      case ContextMenuButtonType.paste:
+        ruLabel = 'Вставить';
+        break;
+      case ContextMenuButtonType.selectAll:
+        ruLabel = 'Выбрать всё';
+        break;
+      case ContextMenuButtonType.delete:
+        ruLabel = 'Удалить';
+        break;
+      case ContextMenuButtonType.share:
+        ruLabel = 'Поделиться';
+        break;
+      case ContextMenuButtonType.lookUp:
+        ruLabel = 'Найти';
+        break;
+      case ContextMenuButtonType.searchWeb:
+        ruLabel = 'Найти в сети';
+        break;
+      case ContextMenuButtonType.liveTextInput:
+        ruLabel = 'Сканировать текст';
+        break;
+      case ContextMenuButtonType.custom:
+        break;
+    }
+    localizedItems.add(
+      ContextMenuButtonItem(
+        onPressed: item.onPressed,
+        type: item.type,
+        label: ruLabel,
+      ),
+    );
+  }
+  if (onClearText != null) {
+    localizedItems.add(
+      ContextMenuButtonItem(
+        label: 'Очистить',
+        onPressed: () {
+          ContextMenuController.removeAny();
+          onClearText();
+        },
+      ),
+    );
+  }
+  if (onClearRange != null) {
+    localizedItems.add(
+      ContextMenuButtonItem(
+        label: clearRangeLabel ?? 'Очистить диапазон',
+        onPressed: () {
+          ContextMenuController.removeAny();
+          onClearRange();
+        },
+      ),
+    );
+  }
+  return AdaptiveTextSelectionToolbar.buttonItems(
+    anchors: editableTextState.contextMenuAnchors,
+    buttonItems: localizedItems,
+  );
+}
 
 class ProvodnikApp extends StatefulWidget {
   const ProvodnikApp({super.key});
@@ -5207,6 +6243,12 @@ class _ProvodnikAppState extends State<ProvodnikApp> {
     return MaterialApp(
       title: 'Проводник',
       debugShowCheckedModeBanner: false,
+      locale: const Locale('ru', 'RU'),
+      supportedLocales: const [Locale('ru', 'RU'), Locale('en', 'US')],
+      localizationsDelegates: const [
+        _RuLocalizationsDelegate(),
+        DefaultWidgetsLocalizations.delegate,
+      ],
       themeMode: _themeMode,
       theme: ThemeData(
         useMaterial3: true,
@@ -5581,6 +6623,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   int _tabIndex = 0; // 0 Обзор, 1 Файлы, 2 Загрузки, 3 Очистка, 4 Корзина
   FileCategory? _activeCategoryFilter;
+  int? _filterReturnTabIndex;
   bool _isGridView = true;
   String _sortBy = 'date'; // 'date' | 'name' | 'size' (по умолчанию свежие сверху)
   bool _sortAsc = false;
@@ -5718,6 +6761,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   List<FileTag> _tags = List<FileTag>.from(kDefaultTags);
   Map<String, List<String>> _fileTags = {};
   String? _activeTagFilterId;
+  FileCategory? _tagCategoryFilter;
   Map<String, FolderVisual> _dirFolderVisuals = {};
 
   // Личный «Сейф» (.ProvodnikVault + .nomedia + PIN / отпечаток)
@@ -8637,6 +9681,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _tabIndex = 1;
       _activeCategoryFilter = null;
       _activeTagFilterId = null;
+      _tagCategoryFilter = null;
       _selectedPaths.clear();
       _searchQuery = '';
       _searchController.clear();
@@ -8681,6 +9726,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _tabIndex = 1;
       _activeCategoryFilter = null;
       _activeTagFilterId = null;
+      _tagCategoryFilter = null;
       _searchQuery = '';
       _searchController.clear();
     });
@@ -8708,6 +9754,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _tabIndex = 1;
       _activeCategoryFilter = null;
       _activeTagFilterId = null;
+      _tagCategoryFilter = null;
       _searchQuery = '';
       _searchController.clear();
     });
@@ -16438,6 +17485,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 _tabIndex = 1;
                                 _activeCategoryFilter = null;
                                 _activeTagFilterId = null;
+                                _tagCategoryFilter = null;
                                 _searchQuery = '';
                                 _searchController.clear();
                               });
@@ -16607,6 +17655,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       _tabIndex = 1;
                       _activeCategoryFilter = null;
                       _activeTagFilterId = null;
+                      _tagCategoryFilter = null;
                     });
                     _loadDirectory(vol.path);
                   },
@@ -17125,8 +18174,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   onPressed: () {
                     setState(() {
+                      _filterReturnTabIndex = _tabIndex;
                       _activeCategoryFilter = null;
                       _activeTagFilterId = tag.id;
+                      _tagCategoryFilter = null;
                       _tabIndex = 1;
                     });
                   },
@@ -17158,6 +18209,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               return GestureDetector(
                 onTap: () {
                   setState(() {
+                    _filterReturnTabIndex = _tabIndex;
+                    _activeTagFilterId = null;
+                    _tagCategoryFilter = null;
                     _activeCategoryFilter = c.$1;
                     _tabIndex = 1;
                   });
@@ -17506,8 +18560,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           )
         : null;
 
+    final List<ExplorerItem> tagBaseItems =
+        activeTag != null ? _itemsForTag(activeTag.id) : const [];
+    final Map<FileCategory, int> tagTypeCounts = activeTag != null
+        ? computeFileTypeFilterCounts(tagBaseItems.map((e) => e.category))
+        : const {};
+
     final items = activeTag != null
-        ? _itemsForTag(activeTag.id)
+        ? (_tagCategoryFilter == null
+            ? tagBaseItems
+            : tagBaseItems
+                .where((e) => _matchesTypeTabFilter(e.category, _tagCategoryFilter))
+                .toList())
         : _activeCategoryFilter != null
             ? _sortedItems(
                 _indexedFiles
@@ -17533,42 +18597,56 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               key: const ValueKey('files_top_header_slot'),
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Баннер активного тега / Избранного
-                if (activeTag != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                gradient: activeTag.palette.gradient,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () => setState(() => _activeTagFilterId = null),
-                    icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
-                  ),
-                  Icon(
-                    activeTag.isFavorite ? Icons.star_rounded : Icons.label_rounded,
-                    color: Colors.white,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${activeTag.name} (${items.length})',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
+                // Баннер активного тега / Избранного + универсальный фильтр по типам файлов
+                if (activeTag != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        gradient: activeTag.palette.gradient,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        children: [
+                          IconButton(
+                            onPressed: _exitCategoryOrTagFilter,
+                            icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                          ),
+                          Icon(
+                            activeTag.isFavorite ? Icons.star_rounded : Icons.label_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _tagCategoryFilter == null
+                                  ? '${activeTag.name} (${items.length})'
+                                  : '${activeTag.name} (${items.length}/${tagBaseItems.length})',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
-            ),
-          )
+                  if (tagBaseItems.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                      child: _buildFileCategoryFilterBar(
+                        isDark: isDark,
+                        selectedCategory: _tagCategoryFilter,
+                        totalCount: tagBaseItems.length,
+                        typeCounts: tagTypeCounts,
+                        onSelect: (cat) => setState(() => _tagCategoryFilter = cat),
+                      ),
+                    ),
+                ]
         // Баннер активной категории или переключатель накопителей + хлебные крошки
         else if (_activeCategoryFilter != null)
           Padding(
@@ -17583,7 +18661,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               child: Row(
                 children: [
                   IconButton(
-                    onPressed: () => setState(() => _activeCategoryFilter = null),
+                    onPressed: _exitCategoryOrTagFilter,
                     icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
                   ),
                   const SizedBox(width: 4),
@@ -17819,14 +18897,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       const SizedBox(height: 8),
                       Text(
                         activeTag != null
-                            ? 'С тегом «${activeTag.name}» пока нет файлов'
+                            ? (_tagCategoryFilter != null && tagBaseItems.isNotEmpty
+                                ? 'В этой категории с тегом «${activeTag.name}» файлов нет'
+                                : 'С тегом «${activeTag.name}» пока нет файлов')
                             : 'Здесь пока пусто',
+                        textAlign: TextAlign.center,
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
                           color: Colors.grey.shade500,
                         ),
                       ),
-                      if (activeTag != null) ...[
+                      if (activeTag != null && _tagCategoryFilter != null && tagBaseItems.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        FilledButton.tonal(
+                          onPressed: () => setState(() => _tagCategoryFilter = null),
+                          child: Text('Показать все (${tagBaseItems.length})'),
+                        ),
+                      ] else if (activeTag != null) ...[
                         const SizedBox(height: 4),
                         Text(
                           'Нажмите ⋮ на любом файле → «Теги и Избранное»',
@@ -17841,7 +18928,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   child: _isGridView
                       ? GridView.builder(
                           key: PageStorageKey<String>(
-                            'files_grid_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}',
+                            'files_grid_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}_${_tagCategoryFilter?.name}',
                           ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           gridDelegate:
@@ -17862,7 +18949,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         )
                       : ListView.builder(
                           key: PageStorageKey<String>(
-                            'files_list_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}',
+                            'files_list_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}_${_tagCategoryFilter?.name}',
                           ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
                           itemCount: items.length,
@@ -18400,26 +19487,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   static const List<({FileCategory? cat, String label, IconData icon, Color color})>
-      _fileTypeFilterTabs = [
-    (cat: null, label: 'Все', icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
-    (cat: FileCategory.image, label: 'Фото', icon: Icons.photo_library_rounded, color: Color(0xFFF43F5E)),
-    (cat: FileCategory.video, label: 'Видео', icon: Icons.videocam_rounded, color: Color(0xFF8B5CF6)),
-    (cat: FileCategory.doc, label: 'Документы', icon: Icons.description_rounded, color: Color(0xFF2563EB)),
-    (cat: FileCategory.audio, label: 'Аудио', icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
-    (cat: FileCategory.archive, label: 'Архивы', icon: Icons.folder_zip_rounded, color: Color(0xFFF59E0B)),
-    (cat: FileCategory.apk, label: 'APK', icon: Icons.android_rounded, color: Color(0xFFF97316)),
-    (cat: FileCategory.other, label: 'Другое', icon: Icons.insert_drive_file_rounded, color: Color(0xFF64748B)),
-  ];
+      _fileTypeFilterTabs = kUniversalFileTypeFilterTabs;
 
-  bool _matchesTypeTabFilter(FileCategory itemCat, FileCategory? filter) {
-    if (filter == null) return true;
-    if (filter == FileCategory.other) {
-      return itemCat == FileCategory.other ||
-          itemCat == FileCategory.junk ||
-          itemCat == FileCategory.folder;
-    }
-    return itemCat == filter;
-  }
+  bool _matchesTypeTabFilter(FileCategory itemCat, FileCategory? filter) =>
+      matchesUniversalFileTypeFilter(itemCat, filter);
 
   Widget _buildFileCategoryFilterBar({
     required bool isDark,
@@ -18428,81 +19499,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     required Map<FileCategory, int> typeCounts,
     required ValueChanged<FileCategory?> onSelect,
   }) {
-    return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: _fileTypeFilterTabs.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (_, i) {
-          final tab = _fileTypeFilterTabs[i];
-          final active = selectedCategory == tab.cat;
-          final count = tab.cat == null ? totalCount : (typeCounts[tab.cat] ?? 0);
-          return InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => onSelect(tab.cat),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 180),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: active
-                    ? tab.color
-                    : (isDark ? const Color(0xFF161B26) : Colors.white),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: active
-                      ? tab.color
-                      : (isDark
-                          ? Colors.white.withAlpha(24)
-                          : Colors.grey.withAlpha(55)),
-                  width: 1.1,
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    tab.icon,
-                    size: 16,
-                    color: active ? Colors.white : tab.color,
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    tab.label,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: active ? FontWeight.w900 : FontWeight.w700,
-                      color: active
-                          ? Colors.white
-                          : (isDark
-                              ? Colors.white.withAlpha(230)
-                              : const Color(0xFF1E293B)),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? Colors.white.withAlpha(52)
-                          : tab.color.withAlpha(isDark ? 42 : 24),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w900,
-                        color: active ? Colors.white : tab.color,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
+    return UniversalFileCategoryFilterBar(
+      isDark: isDark,
+      selectedCategory: selectedCategory,
+      totalCount: totalCount,
+      typeCounts: typeCounts,
+      onSelect: onSelect,
     );
   }
 
@@ -24819,6 +25821,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     return true;
   }
 
+  void _exitCategoryOrTagFilter() {
+    final returnTab = _filterReturnTabIndex;
+    setState(() {
+      _activeTagFilterId = null;
+      _tagCategoryFilter = null;
+      _activeCategoryFilter = null;
+      _filterReturnTabIndex = null;
+      if (returnTab != null && returnTab != _tabIndex) {
+        _tabIndex = returnTab;
+      }
+    });
+  }
+
   void _handleBackNavigation() {
     if (_isSelectionMode) {
       _clearSelection();
@@ -24833,12 +25848,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       setState(() => _searchQuery = '');
       return;
     }
-    if (_activeTagFilterId != null) {
-      setState(() => _activeTagFilterId = null);
-      return;
-    }
-    if (_activeCategoryFilter != null) {
-      setState(() => _activeCategoryFilter = null);
+    if (_activeTagFilterId != null || _activeCategoryFilter != null) {
+      _exitCategoryOrTagFilter();
       return;
     }
     if (_tabIndex == 1) {
@@ -24975,6 +25986,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     if (idx != 1) {
                       _activeCategoryFilter = null;
                       _activeTagFilterId = null;
+                      _filterReturnTabIndex = null;
                     }
                     if (_searchQuery.isNotEmpty) {
                       _searchQuery = '';
@@ -25121,6 +26133,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   bool _isWorkingZip = false;
   String _vaultSortBy = 'date';
   bool _vaultSortAsc = false;
+  FileCategory? _vaultCategoryFilter;
 
   bool get _isSelecting => _selectedIds.isNotEmpty;
 
@@ -25177,8 +26190,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
     return _sortedVaultItems().where((e) => _selectedIds.contains(e.id)).toList();
   }
 
-  List<VaultItem> _sortedVaultItems() {
-    final list = List<VaultItem>.from(_items);
+  List<VaultItem> _sortedVaultItems({bool applyCategoryFilter = true}) {
+    final list = _items
+        .where((v) => !applyCategoryFilter || matchesUniversalFileTypeFilter(v.category, _vaultCategoryFilter))
+        .toList();
     list.sort((a, b) {
       if (_vaultSortBy == 'size') {
         final cmp = b.sizeBytes.compareTo(a.sizeBytes);
@@ -25985,6 +27000,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final vaultTypeCounts = computeFileTypeFilterCounts(_items.map((e) => e.category));
     final sortedItems = _sortedVaultItems();
     final totalBytes = sortedItems.fold<int>(0, (s, e) => s + e.sizeBytes);
     final hasPin = widget.getHasPin();
@@ -26040,7 +27056,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   ],
                 ),
                 actions: [
-                  if (sortedItems.isNotEmpty)
+                  if (_items.isNotEmpty)
                     IconButton(
                       onPressed: () => setState(() => _isGridView = !_isGridView),
                       icon: Icon(
@@ -26082,9 +27098,11 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          sortedItems.isEmpty
+                          _items.isEmpty
                               ? 'Сейф пуст'
-                              : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                              : _vaultCategoryFilter != null
+                                  ? '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} из ${_items.length} • ${formatBytes(totalBytes)}'
+                                  : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -26122,6 +27140,17 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                 ],
               ),
             ),
+            if (_items.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: UniversalFileCategoryFilterBar(
+                  isDark: isDark,
+                  selectedCategory: _vaultCategoryFilter,
+                  totalCount: _items.length,
+                  typeCounts: vaultTypeCounts,
+                  onSelect: (cat) => setState(() => _vaultCategoryFilter = cat),
+                ),
+              ),
             if (sortedItems.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
@@ -26208,18 +27237,33 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.lock_outline_rounded, size: 58, color: Colors.grey.shade400),
+                            Icon(
+                              _items.isNotEmpty && _vaultCategoryFilter != null
+                                  ? Icons.filter_alt_off_rounded
+                                  : Icons.lock_outline_rounded,
+                              size: 58,
+                              color: Colors.grey.shade400,
+                            ),
                             const SizedBox(height: 12),
-                            const Text(
-                              'Личных файлов пока нет',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                            Text(
+                              _items.isNotEmpty && _vaultCategoryFilter != null
+                                  ? 'В этой категории в Сейфе файлов нет'
+                                  : 'Личных файлов пока нет',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                             ),
                             const SizedBox(height: 6),
-                            Text(
-                              'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
-                            ),
+                            if (_items.isNotEmpty && _vaultCategoryFilter != null)
+                              FilledButton.tonal(
+                                onPressed: () => setState(() => _vaultCategoryFilter = null),
+                                child: Text('Показать все (${_items.length})'),
+                              )
+                            else
+                              Text(
+                                'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+                              ),
                           ],
                         ),
                       ),
@@ -28870,7 +29914,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 }
 
 /* =========================================================================
-   11.55. ВСТРОЕННАЯ ЧИТАЛКА ДОКУМЕНТОВ (DOCX, DOC, RTF, TXT, MD) С МАСШТАБОМ
+   11.55. РЕДАКТОР И ЧИТАЛКА ДОКУМЕНТОВ (GOOGLE DOCS / DOCX, DOC, RTF, TXT, MD)
    ========================================================================= */
 
 class _DocRichRun {
@@ -28880,6 +29924,8 @@ class _DocRichRun {
   bool italic;
   bool underline;
   bool strike;
+  bool sup;
+  bool sub;
   Color? color;
   Color? bgColor;
   double fontScale;
@@ -28892,6 +29938,8 @@ class _DocRichRun {
     this.italic = false,
     this.underline = false,
     this.strike = false,
+    this.sup = false,
+    this.sub = false,
     this.color,
     this.bgColor,
     this.fontScale = 1.0,
@@ -28903,6 +29951,8 @@ class _DocRichRun {
       !italic &&
       !underline &&
       !strike &&
+      !sup &&
+      !sub &&
       color == null &&
       bgColor == null &&
       fontFamily == null &&
@@ -28913,6 +29963,8 @@ class _DocRichRun {
       italic == o.italic &&
       underline == o.underline &&
       strike == o.strike &&
+      sup == o.sup &&
+      sub == o.sub &&
       color == o.color &&
       bgColor == o.bgColor &&
       fontFamily == o.fontFamily &&
@@ -28925,6 +29977,8 @@ class _DocRichRun {
         italic: italic,
         underline: underline,
         strike: strike,
+        sup: sup,
+        sub: sub,
         color: color,
         bgColor: bgColor,
         fontScale: fontScale,
@@ -28937,6 +29991,41 @@ class _DocRichRun {
     final g = (c.g * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
     final b = (c.b * 255.0).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
     return '$r$g$b'.toUpperCase();
+  }
+
+  static Color? parseHexColor(dynamic raw) {
+    if (raw == null) return null;
+    final s = raw.toString().replaceAll('#', '').trim().toUpperCase();
+    if (s.length == 6) {
+      final v = int.tryParse('FF$s', radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    if (s.length == 8) {
+      final v = int.tryParse(s, radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    return null;
+  }
+
+  static String? mapXmlFontToFlutter(String? xmlFont) {
+    if (xmlFont == null || xmlFont.trim().isEmpty) return null;
+    final low = xmlFont.trim().toLowerCase();
+    if (low.contains('georgia') || low.contains('times') || low.contains('garamond') || low == 'serif') {
+      return 'serif';
+    }
+    if (low.contains('courier') || low.contains('consolas') || low.contains('mono')) {
+      return 'monospace';
+    }
+    if (low.contains('comic') || low.contains('cursive') || low.contains('script')) {
+      return 'cursive';
+    }
+    if (low.contains('narrow') || low.contains('condensed')) {
+      return 'sans-serif-condensed';
+    }
+    if (low.contains('segoe') || low.contains('medium')) {
+      return 'sans-serif-medium';
+    }
+    return null;
   }
 }
 
@@ -28964,7 +30053,6 @@ class _RichDocEditingController extends TextEditingController {
     final oldText = _prevText;
     if (newText == oldText) return;
 
-    // Вычисляем изменённый диапазон через общий префикс и суффикс
     int prefix = 0;
     final minLen = math.min(oldText.length, newText.length);
     while (prefix < minLen && oldText.codeUnitAt(prefix) == newText.codeUnitAt(prefix)) {
@@ -28988,7 +30076,6 @@ class _RichDocEditingController extends TextEditingController {
       } else if (r.start >= oldEnd) {
         updated.add(r.copy(start: r.start + delta, end: r.end + delta));
       } else {
-        // Пересечение с редактируемым участком
         if (r.start < prefix) {
           updated.add(r.copy(start: r.start, end: prefix));
         }
@@ -28998,7 +30085,6 @@ class _RichDocEditingController extends TextEditingController {
       }
     }
 
-    // Если вставлены новые символы и активен стиль ввода — применяем его ТОЛЬКО к вставленному фрагменту
     if (newEnd > prefix && !typingStyle.isPlain) {
       updated.add(typingStyle.copy(start: prefix, end: newEnd));
     }
@@ -29042,6 +30128,21 @@ class _RichDocEditingController extends TextEditingController {
     runs = nextRuns;
     _normalizeRuns(text.length);
     notifyListeners();
+  }
+
+  void clearStyleInRange(int start, int end) {
+    applyStyleToRange(start, end, (r) {
+      r.bold = false;
+      r.italic = false;
+      r.underline = false;
+      r.strike = false;
+      r.sup = false;
+      r.sub = false;
+      r.color = null;
+      r.bgColor = null;
+      r.fontScale = 1.0;
+      r.fontFamily = null;
+    });
   }
 
   _DocRichRun styleAt(int offset) {
@@ -29106,7 +30207,9 @@ class _RichDocEditingController extends TextEditingController {
     final safeStart = sliceStart.clamp(0, text.length);
     final safeEnd = sliceEnd.clamp(safeStart, text.length);
     final baseSize = baseStyle.fontSize ?? 16.5;
-    final headingBoost = headingLevel == 1 ? 5.5 : (headingLevel == 2 ? 3.5 : 0.0);
+    final headingBoost = headingLevel == 1
+        ? 6.0
+        : (headingLevel == 2 ? 3.5 : (headingLevel == 3 ? 1.8 : 0.0));
 
     final children = <InlineSpan>[];
     int pos = safeStart;
@@ -29132,11 +30235,12 @@ class _RichDocEditingController extends TextEditingController {
         final decs = <TextDecoration>[];
         if (r.underline) decs.add(TextDecoration.underline);
         if (r.strike) decs.add(TextDecoration.lineThrough);
+        final scriptScale = (r.sup || r.sub) ? 0.78 : 1.0;
         children.add(TextSpan(
           text: text.substring(a, b),
           style: baseStyle.copyWith(
             fontFamily: r.fontFamily ?? baseStyle.fontFamily,
-            fontSize: (baseSize * r.fontScale) + headingBoost,
+            fontSize: ((baseSize * r.fontScale) + headingBoost) * scriptScale,
             fontWeight: (r.bold || headingLevel > 0) ? FontWeight.w800 : FontWeight.w400,
             fontStyle: r.italic ? FontStyle.italic : FontStyle.normal,
             decoration: decs.isEmpty ? TextDecoration.none : TextDecoration.combine(decs),
@@ -29172,6 +30276,8 @@ class _RichDocEditingController extends TextEditingController {
         'italic': r?.italic ?? false,
         'underline': r?.underline ?? false,
         'strike': r?.strike ?? false,
+        if (r?.sup == true) 'sup': true,
+        if (r?.sub == true) 'sub': true,
         'fontSize': baseFontSize * (r?.fontScale ?? 1.0),
       };
       final effFont = r?.fontFamily ?? defaultFontFamily;
@@ -29232,7 +30338,12 @@ class _DocParagraph {
   bool bold;
   bool italic;
   bool underline;
-  String align; // 'left' | 'center' | 'right'
+  String align; // 'left' | 'center' | 'right' | 'justify'
+  int indent; // 0..6
+  double lineSpacing; // 1.0 | 1.15 | 1.5 | 2.0
+  bool isPageBreak;
+  List<List<String>>? tableRows;
+  List<Map<String, dynamic>>? loadedRuns;
 
   _DocParagraph({
     required this.text,
@@ -29242,6 +30353,11 @@ class _DocParagraph {
     this.italic = false,
     this.underline = false,
     this.align = 'left',
+    this.indent = 0,
+    this.lineSpacing = 1.15,
+    this.isPageBreak = false,
+    this.tableRows,
+    this.loadedRuns,
   });
 
   _DocParagraph copy() => _DocParagraph(
@@ -29252,6 +30368,10 @@ class _DocParagraph {
         italic: italic,
         underline: underline,
         align: align,
+        indent: indent,
+        lineSpacing: lineSpacing,
+        isPageBreak: isPageBreak,
+        tableRows: tableRows?.map((r) => List<String>.from(r)).toList(),
       );
 
   Map<String, dynamic> toJson(double fontSize, {List<Map<String, dynamic>>? runs}) => {
@@ -29262,6 +30382,10 @@ class _DocParagraph {
         'italic': italic,
         'underline': underline,
         'align': align,
+        if (indent > 0) 'indent': indent,
+        'lineSpacing': lineSpacing,
+        if (isPageBreak) 'isPageBreak': true,
+        if (tableRows != null && tableRows!.isNotEmpty) 'tableRows': tableRows,
         'fontSize': fontSize,
         if (runs != null && runs.isNotEmpty) 'runs': runs,
       };
@@ -29315,15 +30439,19 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   int _selectedIdx = 0;
   final List<_DocSnapshot> _undoStack = [];
   final List<_DocSnapshot> _redoStack = [];
-  double _fontSize = 16.5;
+  double _fontSize = 16.0;
+  double _docLineSpacing = 1.35;
+  bool _printLayout = false;
   final TransformationController _pageZoomCtrl = TransformationController();
   double _pageScale = 1.0;
   String? _docFontFamily;
   String _readerTheme = 'auto'; // auto | light | sepia | dark
   bool _searchVisible = false;
+  bool _replaceVisible = false;
   String _query = '';
   bool _allowPop = false;
   final TextEditingController _searchCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
   final _RichDocEditingController _fullDocCtrl = _RichDocEditingController();
   final FocusNode _fullDocFocus = FocusNode();
 
@@ -29359,6 +30487,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   void dispose() {
     _fullDocCtrl.removeListener(_onCursorOrSelectionMoved);
     _searchCtrl.dispose();
+    _replaceCtrl.dispose();
     _fullDocCtrl.dispose();
     _fullDocFocus.dispose();
     _pageZoomCtrl.dispose();
@@ -29427,7 +30556,34 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       for (int i = 0; i < _paragraphs.length; i++) {
         final p = _paragraphs[i];
         final len = p.text.length;
-        if (len > 0 && (p.bold || p.italic || p.underline)) {
+        if (p.loadedRuns != null && p.loadedRuns!.isNotEmpty) {
+          int localPos = 0;
+          for (final rm in p.loadedRuns!) {
+            final rTxt = (rm['text'] as String?) ?? '';
+            if (rTxt.isEmpty) continue;
+            final rStart = offset + localPos;
+            final rEnd = math.min(offset + len, rStart + rTxt.length);
+            localPos += rTxt.length;
+            if (rEnd <= rStart) continue;
+            final rSz = (rm['fontSize'] as num?)?.toDouble();
+            final scale = (rSz != null && rSz >= 8.0) ? (rSz / 12.0).clamp(0.7, 2.2) : 1.0;
+            final run = _DocRichRun(
+              start: rStart,
+              end: rEnd,
+              bold: rm['bold'] == true,
+              italic: rm['italic'] == true,
+              underline: rm['underline'] == true,
+              strike: rm['strike'] == true,
+              sup: rm['sup'] == true,
+              sub: rm['sub'] == true,
+              color: _DocRichRun.parseHexColor(rm['color']),
+              bgColor: _DocRichRun.parseHexColor(rm['bgColor']),
+              fontScale: scale,
+              fontFamily: _DocRichRun.mapXmlFontToFlutter(rm['fontFamily'] as String?),
+            );
+            if (!run.isPlain) initRuns.add(run);
+          }
+        } else if (len > 0 && (p.bold || p.italic || p.underline)) {
           initRuns.add(_DocRichRun(
             start: offset,
             end: offset + len,
@@ -29459,11 +30615,25 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final next = <_DocParagraph>[];
     for (int i = 0; i < lines.length; i++) {
       final prev = i < _paragraphs.length ? _paragraphs[i] : null;
+      final lineStr = lines[i];
+      List<List<String>>? tRows = prev?.tableRows;
+      if (tRows != null) {
+        final parsedTableLines = lineStr
+            .split('\n')
+            .where((l) => l.contains('|'))
+            .map((l) => l.split('|').map((c) => c.trim()).toList())
+            .toList();
+        if (parsedTableLines.isEmpty) tRows = null;
+      }
       next.add(_DocParagraph(
-        text: lines[i],
+        text: lineStr,
         isHeading: prev?.isHeading ?? false,
         level: prev?.level ?? 0,
         align: prev?.align ?? 'left',
+        indent: prev?.indent ?? 0,
+        lineSpacing: prev?.lineSpacing ?? _docLineSpacing,
+        isPageBreak: lineStr.trim() == '─── Разрыв страницы ───',
+        tableRows: tRows,
       ));
     }
     if (next.isEmpty) {
@@ -29482,7 +30652,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
 
   void _pushUndo() {
     _undoStack.add(_captureSnapshot());
-    if (_undoStack.length > 35) _undoStack.removeAt(0);
+    if (_undoStack.length > 40) _undoStack.removeAt(0);
     _redoStack.clear();
   }
 
@@ -29519,12 +30689,41 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       for (final entry in rawList) {
         if (entry is Map) {
           final txt = (entry['text'] as String?) ?? '';
-          if (txt.trim().isEmpty) continue;
+          final isPb = entry['isPageBreak'] == true;
+          List<List<String>>? tRows;
+          if (entry['tableRows'] is List) {
+            final rows = <List<String>>[];
+            for (final r in (entry['tableRows'] as List)) {
+              if (r is List) {
+                rows.add(r.map((e) => e?.toString() ?? '').toList());
+              }
+            }
+            if (rows.isNotEmpty) tRows = rows;
+          }
+          if (txt.trim().isEmpty && !isPb && tRows == null) continue;
+          List<Map<String, dynamic>>? runsList;
+          if (entry['runs'] is List) {
+            runsList = [];
+            for (final r in (entry['runs'] as List)) {
+              if (r is Map) {
+                runsList.add(Map<String, dynamic>.from(r));
+              }
+            }
+          }
+          final alignRaw = (entry['align'] as String?) ?? 'left';
+          final indent = (entry['indent'] as num?)?.toInt() ?? 0;
+          final ls = (entry['lineSpacing'] as num?)?.toDouble() ?? 1.15;
           parsed.add(_DocParagraph(
             text: txt,
             isHeading: entry['isHeading'] == true,
             level: (entry['level'] as num?)?.toInt() ?? 0,
             bold: entry['isHeading'] == true,
+            align: alignRaw,
+            indent: indent.clamp(0, 6),
+            lineSpacing: ls.clamp(1.0, 2.5),
+            isPageBreak: isPb,
+            tableRows: tRows,
+            loadedRuns: runsList,
           ));
         }
       }
@@ -29570,11 +30769,11 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       final lineRuns = _fullDocCtrl.exportRunsForLine(
         offset,
         lineEnd,
-        _fontSize,
+        _fontSize * 0.75,
         headingBold: p.isHeading,
         defaultFontFamily: _docFontFamily,
       );
-      result.add(p.toJson(_fontSize, runs: lineRuns));
+      result.add(p.toJson(_fontSize * 0.75, runs: lineRuns));
       offset = lineEnd + 1;
     }
     return result;
@@ -29709,6 +30908,11 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     return count;
   }
 
+  int get _charCountWithSpaces => _paragraphs.fold<int>(0, (s, p) => s + p.text.length);
+
+  int get _charCountNoSpaces =>
+      _paragraphs.fold<int>(0, (s, p) => s + p.text.replaceAll(RegExp(r'\s+'), '').length);
+
   void _applyInlineStyle(void Function(_DocRichRun r) mutate) {
     final sel = _fullDocCtrl.selection;
     if (sel.isValid && !sel.isCollapsed && sel.end > sel.start) {
@@ -29722,6 +30926,33 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         mutate(_fullDocCtrl.typingStyle);
       });
     }
+  }
+
+  void _clearFormatting() {
+    _pushUndo();
+    final sel = _fullDocCtrl.selection;
+    setState(() {
+      if (sel.isValid && !sel.isCollapsed && sel.end > sel.start) {
+        _fullDocCtrl.clearStyleInRange(sel.start, sel.end);
+      } else {
+        final idx = _paragraphIndexAtCursor();
+        final (a, b) = _lineBounds(idx);
+        _fullDocCtrl.clearStyleInRange(a, b);
+        _fullDocCtrl.typingStyle = _DocRichRun(start: 0, end: 0);
+        if (idx < _paragraphs.length) {
+          _paragraphs[idx].isHeading = false;
+          _paragraphs[idx].level = 0;
+          _paragraphs[idx].align = 'left';
+          _paragraphs[idx].indent = 0;
+          _paragraphs[idx].lineSpacing = 1.15;
+          _syncHeadingLevels();
+        }
+      }
+      _dirty = true;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Форматирование очищено')),
+    );
   }
 
   Future<void> _cutSelection() async {
@@ -29758,15 +30989,23 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final clip = data?.text ?? '';
     if (clip.isEmpty || !mounted) return;
+    _insertTextAtCursor(clip);
+  }
+
+  void _insertTextAtCursor(String snippet) {
     _pushUndo();
     final sel = _fullDocCtrl.selection;
-    final start = sel.isValid ? sel.start.clamp(0, _fullDocCtrl.text.length) : _fullDocCtrl.text.length;
-    final end = sel.isValid ? sel.end.clamp(start, _fullDocCtrl.text.length) : start;
-    final nextText = _fullDocCtrl.text.replaceRange(start, end, clip);
+    final start = sel.isValid
+        ? sel.start.clamp(0, _fullDocCtrl.text.length)
+        : _fullDocCtrl.text.length;
+    final end = sel.isValid
+        ? sel.end.clamp(start, _fullDocCtrl.text.length)
+        : start;
+    final nextText = _fullDocCtrl.text.replaceRange(start, end, snippet);
     _fullDocCtrl.handleTextEdited(nextText);
     _fullDocCtrl.value = TextEditingValue(
       text: nextText,
-      selection: TextSelection.collapsed(offset: start + clip.length),
+      selection: TextSelection.collapsed(offset: start + snippet.length),
     );
     _fullDocCtrl.syncPrevText();
     setState(() {
@@ -29775,25 +31014,409 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     });
   }
 
+  void _replaceMatches({required bool all}) {
+    final needle = _searchCtrl.text;
+    final repl = _replaceCtrl.text;
+    if (needle.isEmpty) return;
+    final cur = _fullDocCtrl.text;
+    final lowerCur = cur.toLowerCase();
+    final lowerNeedle = needle.toLowerCase();
+    if (!lowerCur.contains(lowerNeedle)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Совпадений не найдено')),
+      );
+      return;
+    }
+    _pushUndo();
+    String nextText;
+    int replacedCount = 0;
+    if (all) {
+      final re = RegExp(RegExp.escape(needle), caseSensitive: false);
+      nextText = cur.replaceAllMapped(re, (_) {
+        replacedCount++;
+        return repl;
+      });
+    } else {
+      final pos = lowerCur.indexOf(lowerNeedle);
+      nextText = cur.replaceRange(pos, pos + needle.length, repl);
+      replacedCount = 1;
+    }
+    _fullDocCtrl.handleTextEdited(nextText);
+    _fullDocCtrl.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextText.length),
+    );
+    _fullDocCtrl.syncPrevText();
+    setState(() {
+      _syncParagraphsFromFullDoc(nextText);
+      _dirty = true;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Заменено совпадений: $replacedCount')),
+    );
+  }
+
+  Future<void> _showInsertMenu() async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Вставить в документ',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const Icon(Icons.table_chart_rounded, color: Color(0xFF16A34A)),
+                title: const Text('Таблица (строки × столбцы)', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showInsertTableDialog();
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.checklist_rounded, color: Color(0xFF2563EB)),
+                title: const Text('Чек-лист (список задач)', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertTextAtCursor('\n☐ Задача 1\n☐ Задача 2\n☐ Задача 3');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.horizontal_rule_rounded, color: Color(0xFF64748B)),
+                title: const Text('Горизонтальная линия', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertTextAtCursor('\n────────────────────────\n');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.calendar_today_rounded, color: Color(0xFFD97706)),
+                title: const Text('Текущая дата и время', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  final now = DateTime.now();
+                  final stamp =
+                      '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year} '
+                      '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                  _insertTextAtCursor(stamp);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.format_quote_rounded, color: Color(0xFF7C3AED)),
+                title: const Text('Цитата', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertTextAtCursor('\n❝ Текст цитаты ❞\n');
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.insert_page_break_rounded, color: Color(0xFF0EA5E9)),
+                title: const Text('Разрыв страницы', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertTextAtCursor('\n─── Разрыв страницы ───\n');
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showInsertTableDialog() async {
+    int rows = 3;
+    int cols = 3;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text('Вставить таблицу', style: TextStyle(fontWeight: FontWeight.w800)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Строк:', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: rows > 2 ? () => setD(() => rows--) : null,
+                        icon: const Icon(Icons.remove_circle_outline_rounded),
+                      ),
+                      Text('$rows', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                      IconButton(
+                        onPressed: rows < 10 ? () => setD(() => rows++) : null,
+                        icon: const Icon(Icons.add_circle_outline_rounded),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Столбцов:', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Row(
+                    children: [
+                      IconButton(
+                        onPressed: cols > 2 ? () => setD(() => cols--) : null,
+                        icon: const Icon(Icons.remove_circle_outline_rounded),
+                      ),
+                      Text('$cols', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+                      IconButton(
+                        onPressed: cols < 6 ? () => setD(() => cols++) : null,
+                        icon: const Icon(Icons.add_circle_outline_rounded),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Вставить')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    _pushUndo();
+    final tableData = List.generate(
+      rows,
+      (r) => List.generate(cols, (c) => r == 0 ? 'Столбец ${c + 1}' : 'Ячейка ${r}_${c + 1}'),
+    );
+    final summary = tableData.map((r) => r.join(' | ')).join('  ||  ');
+    setState(() {
+      final insertIdx = (_selectedIdx + 1).clamp(0, _paragraphs.length);
+      _paragraphs.insert(
+        insertIdx,
+        _DocParagraph(text: summary, tableRows: tableData),
+      );
+      _syncFullDocFromParagraphs(preserveCursor: true);
+      _dirty = true;
+    });
+  }
+
+  Future<void> _showDocumentOutline() async {
+    final headings = <(int idx, _DocParagraph p)>[];
+    for (int i = 0; i < _paragraphs.length; i++) {
+      if (_paragraphs[i].isHeading) headings.add((i, _paragraphs[i]));
+    }
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Структура документа',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 8),
+              if (headings.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(
+                    'Заголовков (H1, H2, H3) пока нет. Выделите строку в редакторе и нажмите H1, H2 или H3.',
+                    style: TextStyle(color: Colors.grey.shade500),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: headings.length,
+                    itemBuilder: (_, i) {
+                      final h = headings[i];
+                      final lvl = h.$2.level.clamp(1, 3);
+                      return ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.only(left: (lvl - 1) * 16.0),
+                        leading: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF6366F1).withAlpha(30),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'H$lvl',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF6366F1),
+                            ),
+                          ),
+                        ),
+                        title: Text(
+                          h.$2.text,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          final (start, _) = _lineBounds(h.$1);
+                          setState(() {
+                            _selectedIdx = h.$1;
+                            if (_editMode) {
+                              _fullDocCtrl.selection = TextSelection.collapsed(offset: start);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showDocumentStats() async {
+    final words = _wordCount;
+    final charsAll = _charCountWithSpaces;
+    final charsNoSp = _charCountNoSpaces;
+    final readMin = math.max(1, (words / 180.0).ceil());
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: const Row(
+          children: [
+            Icon(Icons.analytics_rounded, color: Color(0xFF3B82F6)),
+            SizedBox(width: 8),
+            Text('Статистика документа', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _statRow('Слов', '$words'),
+            _statRow('Символов (с пробелами)', '$charsAll'),
+            _statRow('Символов (без пробелов)', '$charsNoSp'),
+            _statRow('Абзацев', '${_paragraphs.length}'),
+            _statRow('Время чтения', '~$readMin мин.'),
+          ],
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Готово')),
+        ],
+      ),
+    );
+  }
+
+  Widget _statRow(String label, String value) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: TextStyle(color: Colors.grey.shade600, fontWeight: FontWeight.w600)),
+          Text(value, style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 15)),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickLineSpacing() async {
+    const options = [(1.0, 'Одинарный (1.0)'), (1.15, 'Стандартный (1.15)'), (1.5, 'Полуторный (1.5)'), (2.0, 'Двойной (2.0)')];
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Межстрочный интервал', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              for (final opt in options)
+                ListTile(
+                  title: Text(opt.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  trailing: (_docLineSpacing - opt.$1).abs() < 0.1
+                      ? const Icon(Icons.check_circle_rounded, color: Color(0xFF3B82F6))
+                      : null,
+                  onTap: () {
+                    setState(() {
+                      _docLineSpacing = opt.$1;
+                      if (_selectedIdx < _paragraphs.length) {
+                        _paragraphs[_selectedIdx].lineSpacing = opt.$1;
+                      }
+                      _dirty = true;
+                    });
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickInlineColor({required bool isHighlight}) async {
     final swatches = isHighlight
         ? <(String, Color?)>[
-            ('Без маркера', null),
+            ('Нет', null),
             ('Жёлтый', const Color(0xFFFEF08A)),
-            ('Зелёный', const Color(0xFFBBF7D0)),
+            ('Лимон', const Color(0xFFFDE68A)),
+            ('Мята', const Color(0xFFBBF7D0)),
+            ('Салат', const Color(0xFFD9F99D)),
             ('Голубой', const Color(0xFFBAE6FD)),
+            ('Бирюза', const Color(0xFFA5F3FC)),
+            ('Синий', const Color(0xFFBFDBFE)),
             ('Розовый', const Color(0xFFFECDD3)),
-            ('Оранжевый', const Color(0xFFFED7AA)),
-            ('Сиреневый', const Color(0xFFE9D5FF)),
+            ('Алый', const Color(0xFFFECACA)),
+            ('Персик', const Color(0xFFFED7AA)),
+            ('Лаванда', const Color(0xFFE9D5FF)),
+            ('Фуксия', const Color(0xFFF5D0FE)),
+            ('Серый', const Color(0xFFE2E8F0)),
           ]
         : <(String, Color?)>[
             ('Авто', null),
-            ('Красный', const Color(0xFFDC2626)),
-            ('Синий', const Color(0xFF2563EB)),
-            ('Зелёный', const Color(0xFF059669)),
-            ('Оранжевый', const Color(0xFFD97706)),
-            ('Фиолетовый', const Color(0xFF7C3AED)),
+            ('Чёрный', const Color(0xFF0F172A)),
             ('Серый', const Color(0xFF64748B)),
+            ('Красный', const Color(0xFFDC2626)),
+            ('Бордо', const Color(0xFF991B1B)),
+            ('Оранж', const Color(0xFFEA580C)),
+            ('Янтарь', const Color(0xFFD97706)),
+            ('Зелёный', const Color(0xFF16A34A)),
+            ('Изумруд', const Color(0xFF059669)),
+            ('Тил', const Color(0xFF0D9488)),
+            ('Бирюза', const Color(0xFF0891B2)),
+            ('Голубой', const Color(0xFF0284C7)),
+            ('Синий', const Color(0xFF2563EB)),
+            ('Индиго', const Color(0xFF4F46E5)),
+            ('Фиолет', const Color(0xFF7C3AED)),
+            ('Пурпур', const Color(0xFF9333EA)),
+            ('Розовый', const Color(0xFFDB2777)),
+            ('Коричн', const Color(0xFF92400E)),
           ];
     await showModalBottomSheet(
       context: context,
@@ -29809,24 +31432,24 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             children: [
               Text(
                 isHighlight
-                    ? 'Маркер (выделение цветом)'
-                    : 'Цвет выделенного текста',
+                    ? 'Цвет выделения (маркер)'
+                    : 'Цвет текста',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 4),
               Text(
                 _hasSelection
-                    ? 'Применится только к выделенному фрагменту'
-                    : 'Применится к тексту, который вы напечатаете далее',
+                    ? 'Применится к выделенному фрагменту'
+                    : 'Применится к дальнейшему вводу',
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 10,
-                runSpacing: 10,
+                spacing: 8,
+                runSpacing: 8,
                 children: swatches.map((sw) {
                   return InkWell(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     onTap: () {
                       _applyInlineStyle((r) {
                         if (isHighlight) {
@@ -29838,17 +31461,17 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                       Navigator.pop(ctx);
                     },
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                       decoration: BoxDecoration(
                         color: sw.$2 ?? Colors.grey.withAlpha(30),
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(10),
                         border: Border.all(color: Colors.grey.withAlpha(80)),
                       ),
                       child: Text(
                         sw.$1,
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          fontSize: 13,
+                          fontSize: 12.5,
                           color: isHighlight && sw.$2 != null
                               ? const Color(0xFF0F172A)
                               : (!isHighlight && sw.$2 != null ? Colors.white : null),
@@ -29866,11 +31489,12 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   }
 
   static const List<(String label, String? family, String sample)> _basicFonts = [
-    ('Стандартный (Sans)', null, 'Абвгд 123 — чистый шрифт без засечек'),
-    ('С засечками (Serif)', 'serif', 'Абвгд 123 — книжный классический шрифт'),
-    ('Моноширинный (Mono)', 'monospace', 'Абвгд 123 — фиксированная ширина'),
-    ('Рукописный (Cursive)', 'cursive', 'Абвгд 123 — мягкий курсивный стиль'),
-    ('Сжатый (Condensed)', 'sans-serif-condensed', 'Абвгд 123 — компактный набор'),
+    ('Calibri / Sans (Стандартный)', null, 'Абвгд 123 — чистый шрифт без засечек'),
+    ('Arial / Medium', 'sans-serif-medium', 'Абвгд 123 — выразительный гротеск'),
+    ('Times New Roman / Serif', 'serif', 'Абвгд 123 — классический с засечками'),
+    ('Courier New / Mono', 'monospace', 'Абвгд 123 — моноширинный код'),
+    ('Comic Sans / Cursive', 'cursive', 'Абвгд 123 — рукописный мягкий стиль'),
+    ('Arial Narrow / Condensed', 'sans-serif-condensed', 'Абвгд 123 — компактный набор'),
   ];
 
   Future<void> _pickFontFamily() async {
@@ -29885,95 +31509,97 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Шрифт документа',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                _hasSelection
-                    ? 'Применится только к выделенному фрагменту'
-                    : 'Применится ко всему документу и дальнейшему вводу',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-              ),
-              const SizedBox(height: 12),
-              ..._basicFonts.map((f) {
-                final selected = currentFamily == f.$2;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () {
-                      if (_hasSelection) {
-                        _applyInlineStyle((r) => r.fontFamily = f.$2);
-                      } else {
-                        setState(() {
-                          _docFontFamily = f.$2;
-                          _fullDocCtrl.typingStyle.fontFamily = f.$2;
-                          _dirty = true;
-                        });
-                      }
-                      Navigator.pop(ctx);
-                    },
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? const Color(0xFF3B82F6).withAlpha(28)
-                            : Colors.grey.withAlpha(18),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Шрифт документа',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _hasSelection
+                      ? 'Применится только к выделенному фрагменту'
+                      : 'Применится ко всему документу и дальнейшему вводу',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                ),
+                const SizedBox(height: 12),
+                ..._basicFonts.map((f) {
+                  final selected = currentFamily == f.$2;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () {
+                        if (_hasSelection) {
+                          _applyInlineStyle((r) => r.fontFamily = f.$2);
+                        } else {
+                          setState(() {
+                            _docFontFamily = f.$2;
+                            _fullDocCtrl.typingStyle.fontFamily = f.$2;
+                            _dirty = true;
+                          });
+                        }
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
                           color: selected
-                              ? const Color(0xFF3B82F6)
-                              : Colors.grey.withAlpha(55),
-                          width: selected ? 1.6 : 1.0,
+                              ? const Color(0xFF3B82F6).withAlpha(28)
+                              : Colors.grey.withAlpha(18),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: selected
+                                ? const Color(0xFF3B82F6)
+                                : Colors.grey.withAlpha(55),
+                            width: selected ? 1.6 : 1.0,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    f.$1,
+                                    style: TextStyle(
+                                      fontFamily: f.$2,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: selected ? const Color(0xFF3B82F6) : null,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    f.$3,
+                                    style: TextStyle(
+                                      fontFamily: f.$2,
+                                      fontSize: 12,
+                                      color: Colors.grey.shade500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (selected)
+                              const Icon(
+                                Icons.check_circle_rounded,
+                                color: Color(0xFF3B82F6),
+                                size: 20,
+                              ),
+                          ],
                         ),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  f.$1,
-                                  style: TextStyle(
-                                    fontFamily: f.$2,
-                                    fontSize: 14.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: selected ? const Color(0xFF3B82F6) : null,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  f.$3,
-                                  style: TextStyle(
-                                    fontFamily: f.$2,
-                                    fontSize: 12.2,
-                                    color: Colors.grey.shade500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (selected)
-                            const Icon(
-                              Icons.check_circle_rounded,
-                              color: Color(0xFF3B82F6),
-                              size: 20,
-                            ),
-                        ],
-                      ),
                     ),
-                  ),
-                );
-              }),
-            ],
+                  );
+                }),
+              ],
+            ),
           ),
         ),
       ),
@@ -30007,8 +31633,16 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       nextText = _fullDocCtrl.text.replaceRange(start, start + prefix.length, '');
       nextCursor = math.max(start, _fullDocCtrl.selection.baseOffset - prefix.length);
     } else {
-      nextText = _fullDocCtrl.text.replaceRange(start, start, prefix);
-      nextCursor = _fullDocCtrl.selection.baseOffset + prefix.length;
+      String actualPrefix = prefix;
+      if (prefix == '1. ' && idx > 0) {
+        final prevMatch = RegExp(r'^(\d+)\.\s').firstMatch(_paragraphs[idx - 1].text);
+        if (prevMatch != null) {
+          final prevN = int.tryParse(prevMatch.group(1) ?? '1') ?? 1;
+          actualPrefix = '${prevN + 1}. ';
+        }
+      }
+      nextText = _fullDocCtrl.text.replaceRange(start, start, actualPrefix);
+      nextCursor = _fullDocCtrl.selection.baseOffset + actualPrefix.length;
     }
     _fullDocCtrl.handleTextEdited(nextText);
     _fullDocCtrl.value = TextEditingValue(
@@ -30022,6 +31656,33 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     });
   }
 
+  void _toggleChecklistItem(int paraIdx) {
+    if (paraIdx < 0 || paraIdx >= _paragraphs.length) return;
+    final t = _paragraphs[paraIdx].text;
+    if (!t.startsWith('☐ ') && !t.startsWith('☑ ')) return;
+    _pushUndo();
+    setState(() {
+      _paragraphs[paraIdx].text =
+          t.startsWith('☐ ') ? '☑ ${t.substring(2)}' : '☐ ${t.substring(2)}';
+      _syncFullDocFromParagraphs(preserveCursor: true);
+      _dirty = true;
+    });
+  }
+
+  TextAlign _toTextAlign(String align) {
+    switch (align) {
+      case 'center':
+        return TextAlign.center;
+      case 'right':
+        return TextAlign.right;
+      case 'justify':
+      case 'both':
+        return TextAlign.justify;
+      default:
+        return TextAlign.left;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final sysDark = Theme.of(context).brightness == Brightness.dark;
@@ -30031,7 +31692,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         ? const Color(0xFFF5ECD8)
         : effectiveTheme == 'dark'
             ? const Color(0xFF101622)
-            : const Color(0xFFFAFBFD);
+            : const Color(0xFFF1F5F9);
     final paperColor = effectiveTheme == 'sepia'
         ? const Color(0xFFFCF6E8)
         : effectiveTheme == 'dark'
@@ -30055,9 +31716,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             _selectedIdx < _paragraphs.length)
         ? _paragraphs[_selectedIdx]
         : null;
-    final activeAlign = activePara?.align == 'center'
-        ? TextAlign.center
-        : (activePara?.align == 'right' ? TextAlign.right : TextAlign.left);
+    final activeAlign = _toTextAlign(activePara?.align ?? 'left');
 
     final sel = _fullDocCtrl.selection;
     final selStart = sel.isValid ? sel.start : 0;
@@ -30066,6 +31725,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final isItalicActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.italic);
     final isUnderlineActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.underline);
     final isStrikeActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.strike);
+    final isSupActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sup);
+    final isSubActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sub);
     final probeRun = _hasSelection ? _fullDocCtrl.styleAt(selEnd) : _fullDocCtrl.typingStyle;
 
     return PopScope(
@@ -30111,7 +31772,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                         height: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.save_rounded, size: 25, color: Color(0xFF10B981)),
+                    : const Icon(Icons.save_rounded, size: 24, color: Color(0xFF10B981)),
               ),
             IconButton(
               onPressed: () {
@@ -30137,7 +31798,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               tooltip: _editMode ? 'Режим чтения' : 'Редактировать документ',
               icon: Icon(
                 _editMode ? Icons.menu_book_rounded : Icons.edit_rounded,
-                size: 24,
+                size: 23,
                 color: _editMode ? const Color(0xFF3B82F6) : null,
               ),
             ),
@@ -30146,36 +31807,116 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 setState(() {
                   _searchVisible = !_searchVisible;
                   if (!_searchVisible) {
+                    _replaceVisible = false;
                     _query = '';
                     _searchCtrl.clear();
                   }
                 });
               },
-              tooltip: 'Поиск по тексту',
+              tooltip: 'Найти и заменить',
               icon: Icon(
                 _searchVisible ? Icons.search_off_rounded : Icons.search_rounded,
               ),
             ),
-            IconButton(
-              onPressed: _cycleTheme,
-              tooltip: 'Тема чтения',
-              icon: Icon(
-                effectiveTheme == 'sepia'
-                    ? Icons.auto_stories_rounded
-                    : effectiveTheme == 'dark'
-                        ? Icons.dark_mode_rounded
-                        : Icons.light_mode_rounded,
-              ),
-            ),
-            IconButton(
-              onPressed: widget.onSendWifi,
-              tooltip: 'Отправить по Wi-Fi',
-              icon: const Icon(Icons.wifi_tethering_rounded),
-            ),
-            IconButton(
-              onPressed: widget.onShare,
-              tooltip: 'Поделиться',
-              icon: const Icon(Icons.share_rounded),
+            PopupMenuButton<String>(
+              tooltip: 'Инструменты Google Документов',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (v) {
+                switch (v) {
+                  case 'outline':
+                    _showDocumentOutline();
+                    break;
+                  case 'stats':
+                    _showDocumentStats();
+                    break;
+                  case 'replace':
+                    setState(() {
+                      _searchVisible = true;
+                      _replaceVisible = true;
+                    });
+                    break;
+                  case 'print':
+                    setState(() => _printLayout = !_printLayout);
+                    break;
+                  case 'theme':
+                    _cycleTheme();
+                    break;
+                  case 'wifi':
+                    widget.onSendWifi();
+                    break;
+                  case 'share':
+                    widget.onShare();
+                    break;
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'outline',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.toc_rounded, color: Color(0xFF6366F1)),
+                    title: Text('Структура документа'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'stats',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.analytics_outlined, color: Color(0xFF3B82F6)),
+                    title: Text('Статистика (слова и символы)'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'replace',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.find_replace_rounded, color: Color(0xFF10B981)),
+                    title: Text('Найти и заменить'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'print',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      _printLayout ? Icons.check_box_rounded : Icons.article_outlined,
+                      color: const Color(0xFF0EA5E9),
+                    ),
+                    title: const Text('Разметка страницы (A4)'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'theme',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.palette_outlined, color: Color(0xFFD97706)),
+                    title: Text('Сменить тему чтения'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'wifi',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.wifi_tethering_rounded),
+                    title: Text('Отправить по Wi-Fi'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'share',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.share_rounded),
+                    title: Text('Поделиться'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -30242,30 +31983,92 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 : Column(
                     children: [
                       if (_searchVisible)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-                          child: TextField(
-                            controller: _searchCtrl,
-                            autofocus: true,
-                            decoration: InputDecoration(
-                              hintText: 'Найти в документе...',
-                              prefixIcon: const Icon(Icons.search_rounded, size: 22),
-                              suffixText: q.isEmpty ? null : '${visibleIndices.length} совп.',
-                              filled: true,
-                              isDense: true,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                borderSide: BorderSide.none,
+                        Container(
+                          margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: paperColor,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Colors.grey.withAlpha(55)),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _searchCtrl,
+                                      autofocus: true,
+                                      contextMenuBuilder: (ctx, st) =>
+                                          buildRussianTextContextMenu(ctx, st),
+                                      decoration: InputDecoration(
+                                        hintText: 'Найти в документе...',
+                                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                                        suffixText: q.isEmpty ? null : '${visibleIndices.length} абз.',
+                                        filled: true,
+                                        isDense: true,
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(12),
+                                          borderSide: BorderSide.none,
+                                        ),
+                                      ),
+                                      onChanged: (v) => setState(() => _query = v),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  IconButton(
+                                    tooltip: 'Показать замену',
+                                    onPressed: () => setState(() => _replaceVisible = !_replaceVisible),
+                                    icon: Icon(
+                                      Icons.find_replace_rounded,
+                                      color: _replaceVisible ? const Color(0xFF3B82F6) : null,
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ),
-                            onChanged: (v) => setState(() => _query = v),
+                              if (_replaceVisible) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _replaceCtrl,
+                                        contextMenuBuilder: (ctx, st) =>
+                                            buildRussianTextContextMenu(ctx, st),
+                                        decoration: InputDecoration(
+                                          hintText: 'Заменить на...',
+                                          prefixIcon: const Icon(Icons.edit_note_rounded, size: 20),
+                                          filled: true,
+                                          isDense: true,
+                                          border: OutlineInputBorder(
+                                            borderRadius: BorderRadius.circular(12),
+                                            borderSide: BorderSide.none,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    FilledButton.tonal(
+                                      onPressed: () => _replaceMatches(all: false),
+                                      child: const Text('1'),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    FilledButton(
+                                      onPressed: () => _replaceMatches(all: true),
+                                      child: const Text('Все'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
                           ),
                         ),
-                      // Панель Word: форматирование ТОЛЬКО выделенного фрагмента (или ввода)
+                      // Полная панель инструментов Google Документов
                       if (_editMode && activePara != null)
                         Container(
                           margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                           decoration: BoxDecoration(
                             color: paperColor,
                             borderRadius: BorderRadius.circular(18),
@@ -30299,6 +32102,12 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   onTap: _redo,
                                 ),
                                 _wordIconBtn(
+                                  icon: Icons.add_box_rounded,
+                                  tooltip: 'Вставить (таблицу, чек-лист, дату, линию)',
+                                  groupColor: const Color(0xFF16A34A),
+                                  onTap: _showInsertMenu,
+                                ),
+                                _wordIconBtn(
                                   icon: Icons.content_cut_rounded,
                                   tooltip: 'Вырезать',
                                   groupColor: const Color(0xFF0D9488),
@@ -30314,11 +32123,10 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.content_paste_rounded,
-                                  tooltip: 'Вставить',
+                                  tooltip: 'Вставить из буфера',
                                   groupColor: const Color(0xFF0D9488),
                                   onTap: _pasteAtCursor,
                                 ),
-                                const SizedBox(width: 4),
                                 _wordFormatBtn(
                                   label: 'B',
                                   active: isBoldActive,
@@ -30347,37 +32155,59 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   strike: true,
                                   onTap: () => _applyInlineStyle((r) => r.strike = !isStrikeActive),
                                 ),
+                                _wordFormatBtn(
+                                  label: 'x²',
+                                  active: isSupActive,
+                                  groupColor: const Color(0xFF3B82F6),
+                                  onTap: () => _applyInlineStyle((r) {
+                                    r.sup = !isSupActive;
+                                    if (r.sup) r.sub = false;
+                                  }),
+                                ),
+                                _wordFormatBtn(
+                                  label: 'x₂',
+                                  active: isSubActive,
+                                  groupColor: const Color(0xFF3B82F6),
+                                  onTap: () => _applyInlineStyle((r) {
+                                    r.sub = !isSubActive;
+                                    if (r.sub) r.sup = false;
+                                  }),
+                                ),
                                 _wordIconBtn(
                                   icon: Icons.font_download_rounded,
-                                  tooltip: 'Шрифт документа',
+                                  tooltip: 'Шрифт',
                                   groupColor: const Color(0xFF3B82F6),
                                   active: (probeRun.fontFamily ?? _docFontFamily) != null,
                                   onTap: _pickFontFamily,
                                 ),
                                 _wordColorBtn(
                                   icon: Icons.format_color_text_rounded,
-                                  tooltip: 'Цвет выделенного текста',
+                                  tooltip: 'Цвет текста',
                                   swatchColor: probeRun.color ?? textColor,
                                   isDefaultSwatch: probeRun.color == null,
                                   onTap: () => _pickInlineColor(isHighlight: false),
                                 ),
                                 _wordColorBtn(
                                   icon: Icons.border_color_rounded,
-                                  tooltip: 'Маркер (выделение цветом)',
+                                  tooltip: 'Цвет выделения (маркер)',
                                   swatchColor: probeRun.bgColor,
                                   isDefaultSwatch: probeRun.bgColor == null,
                                   onTap: () => _pickInlineColor(isHighlight: true),
                                 ),
                                 _wordIconBtn(
+                                  icon: Icons.format_clear_rounded,
+                                  tooltip: 'Очистить форматирование',
+                                  groupColor: const Color(0xFFE11D48),
+                                  onTap: _clearFormatting,
+                                ),
+                                _wordIconBtn(
                                   icon: Icons.text_decrease_rounded,
-                                  tooltip: _hasSelection
-                                      ? 'Уменьшить выделенный текст'
-                                      : 'Меньше шрифт',
+                                  tooltip: 'Уменьшить шрифт',
                                   groupColor: const Color(0xFF3B82F6),
                                   onTap: () {
                                     if (_hasSelection) {
                                       _applyInlineStyle((r) {
-                                        r.fontScale = (r.fontScale - 0.15).clamp(0.75, 1.85);
+                                        r.fontScale = (r.fontScale - 0.15).clamp(0.7, 2.0);
                                       });
                                     } else {
                                       setState(() => _fontSize = (_fontSize - 1.5).clamp(10.0, 36.0));
@@ -30386,50 +32216,34 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.text_increase_rounded,
-                                  tooltip: _hasSelection
-                                      ? 'Увеличить выделенный текст'
-                                      : 'Больше шрифт',
+                                  tooltip: 'Увеличить шрифт',
                                   groupColor: const Color(0xFF3B82F6),
                                   onTap: () {
                                     if (_hasSelection) {
                                       _applyInlineStyle((r) {
-                                        r.fontScale = (r.fontScale + 0.15).clamp(0.75, 1.85);
+                                        r.fontScale = (r.fontScale + 0.15).clamp(0.7, 2.0);
                                       });
                                     } else {
                                       setState(() => _fontSize = (_fontSize + 1.5).clamp(10.0, 36.0));
                                     }
                                   },
                                 ),
-                                _wordFormatBtn(
-                                  label: 'H1',
-                                  active: activePara.isHeading && activePara.level == 1,
-                                  groupColor: const Color(0xFF8B5CF6),
-                                  bold: true,
-                                  onTap: () => _mutateParagraph((p) {
-                                    if (p.isHeading && p.level == 1) {
-                                      p.isHeading = false;
-                                      p.level = 0;
-                                    } else {
-                                      p.isHeading = true;
-                                      p.level = 1;
-                                    }
-                                  }),
-                                ),
-                                _wordFormatBtn(
-                                  label: 'H2',
-                                  active: activePara.isHeading && activePara.level == 2,
-                                  groupColor: const Color(0xFF8B5CF6),
-                                  bold: true,
-                                  onTap: () => _mutateParagraph((p) {
-                                    if (p.isHeading && p.level == 2) {
-                                      p.isHeading = false;
-                                      p.level = 0;
-                                    } else {
-                                      p.isHeading = true;
-                                      p.level = 2;
-                                    }
-                                  }),
-                                ),
+                                for (final hLvl in [1, 2, 3])
+                                  _wordFormatBtn(
+                                    label: 'H$hLvl',
+                                    active: activePara.isHeading && activePara.level == hLvl,
+                                    groupColor: const Color(0xFF8B5CF6),
+                                    bold: true,
+                                    onTap: () => _mutateParagraph((p) {
+                                      if (p.isHeading && p.level == hLvl) {
+                                        p.isHeading = false;
+                                        p.level = 0;
+                                      } else {
+                                        p.isHeading = true;
+                                        p.level = hLvl;
+                                      }
+                                    }),
+                                  ),
                                 _wordIconBtn(
                                   icon: Icons.format_list_bulleted_rounded,
                                   tooltip: 'Маркированный список',
@@ -30443,6 +32257,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   groupColor: const Color(0xFF10B981),
                                   active: RegExp(r'^\d+\.\s').hasMatch(activePara.text),
                                   onTap: () => _toggleLinePrefix('1. '),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.check_box_outlined,
+                                  tooltip: 'Чек-лист',
+                                  groupColor: const Color(0xFF10B981),
+                                  active: activePara.text.startsWith('☐ ') || activePara.text.startsWith('☑ '),
+                                  onTap: () => _toggleLinePrefix('☐ '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_left_rounded,
@@ -30465,20 +32286,48 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   active: activePara.align == 'right',
                                   onTap: () => _mutateParagraph((p) => p.align = 'right'),
                                 ),
+                                _wordIconBtn(
+                                  icon: Icons.format_align_justify_rounded,
+                                  tooltip: 'По ширине',
+                                  groupColor: const Color(0xFF0284C7),
+                                  active: activePara.align == 'justify' || activePara.align == 'both',
+                                  onTap: () => _mutateParagraph((p) => p.align = 'justify'),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.format_line_spacing_rounded,
+                                  tooltip: 'Межстрочный интервал',
+                                  groupColor: const Color(0xFF0284C7),
+                                  onTap: _pickLineSpacing,
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.format_indent_decrease_rounded,
+                                  tooltip: 'Уменьшить отступ',
+                                  groupColor: const Color(0xFF0284C7),
+                                  enabled: activePara.indent > 0,
+                                  onTap: () => _mutateParagraph((p) => p.indent = math.max(0, p.indent - 1)),
+                                ),
+                                _wordIconBtn(
+                                  icon: Icons.format_indent_increase_rounded,
+                                  tooltip: 'Увеличить отступ',
+                                  groupColor: const Color(0xFF0284C7),
+                                  enabled: activePara.indent < 6,
+                                  onTap: () => _mutateParagraph((p) => p.indent = math.min(6, p.indent + 1)),
+                                ),
                               ],
                             ),
                           ),
                         ),
-                      // Полноэкранный редактор с точечным форматированием выделенного текста ИЛИ режим чтения
-                      // Масштабирование двумя пальцами приближает экран к странице документа без переноса строк
+                      // Полноэкранный редактор / Режим чтения с поддержкой таблиц, отступов, чек-листов и A4
                       Expanded(
                         child: LayoutBuilder(
                           builder: (ctx, box) {
-                            final pageWidth = math.max(300.0, box.maxWidth);
+                            final pageWidth = _printLayout
+                                ? math.max(540.0, box.maxWidth)
+                                : math.max(300.0, box.maxWidth);
                             return InteractiveViewer(
                               transformationController: _pageZoomCtrl,
                               constrained: false,
-                              minScale: 0.75,
+                              minScale: 0.65,
                               maxScale: 3.5,
                               boundaryMargin: const EdgeInsets.symmetric(
                                 horizontal: 28,
@@ -30500,27 +32349,48 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 ),
                                 child: _editMode
                                     ? Container(
-                                        margin: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                                        padding: const EdgeInsets.fromLTRB(18, 16, 18, 48),
+                                        margin: EdgeInsets.fromLTRB(
+                                          _printLayout ? 24 : 12,
+                                          6,
+                                          _printLayout ? 24 : 12,
+                                          14,
+                                        ),
+                                        padding: EdgeInsets.fromLTRB(
+                                          18 + ((activePara?.indent ?? 0) * 18.0),
+                                          18,
+                                          18,
+                                          56,
+                                        ),
                                         decoration: BoxDecoration(
                                           color: paperColor,
-                                          borderRadius: BorderRadius.circular(18),
+                                          borderRadius: BorderRadius.circular(_printLayout ? 6 : 18),
                                           border: Border.all(
                                             color: const Color(0xFF3B82F6).withAlpha(65),
                                           ),
+                                          boxShadow: _printLayout
+                                              ? [
+                                                  BoxShadow(
+                                                    color: Colors.black.withAlpha(32),
+                                                    blurRadius: 16,
+                                                    offset: const Offset(0, 6),
+                                                  ),
+                                                ]
+                                              : null,
                                         ),
                                         child: TextField(
                                           controller: _fullDocCtrl,
                                           focusNode: _fullDocFocus,
                                           maxLines: null,
-                                          minLines: 22,
+                                          minLines: 24,
                                           keyboardType: TextInputType.multiline,
                                           textInputAction: TextInputAction.newline,
                                           textAlign: activeAlign,
+                                          contextMenuBuilder: (ctx, editableState) =>
+                                              buildRussianTextContextMenu(ctx, editableState),
                                           style: TextStyle(
                                             fontFamily: _docFontFamily,
                                             fontSize: _fontSize,
-                                            height: 1.58,
+                                            height: (activePara?.lineSpacing ?? _docLineSpacing).clamp(1.0, 2.5) * 1.25,
                                             color: textColor,
                                           ),
                                           decoration: const InputDecoration(
@@ -30540,8 +32410,26 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                           },
                                         ),
                                       )
-                                    : Padding(
-                                        padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
+                                    : Container(
+                                        margin: _printLayout
+                                            ? const EdgeInsets.fromLTRB(20, 10, 20, 24)
+                                            : EdgeInsets.zero,
+                                        padding: _printLayout
+                                            ? const EdgeInsets.fromLTRB(28, 28, 28, 36)
+                                            : const EdgeInsets.fromLTRB(14, 8, 14, 28),
+                                        decoration: _printLayout
+                                            ? BoxDecoration(
+                                                color: paperColor,
+                                                borderRadius: BorderRadius.circular(6),
+                                                boxShadow: [
+                                                  BoxShadow(
+                                                    color: Colors.black.withAlpha(30),
+                                                    blurRadius: 14,
+                                                    offset: const Offset(0, 6),
+                                                  ),
+                                                ],
+                                              )
+                                            : null,
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.stretch,
                                           mainAxisSize: MainAxisSize.min,
@@ -30550,16 +32438,91 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                               Builder(
                                                 builder: (_) {
                                                   final p = _paragraphs[paraIdx];
+                                                  if (p.isPageBreak || p.text.trim() == '─── Разрыв страницы ───') {
+                                                    return Padding(
+                                                      padding: const EdgeInsets.symmetric(vertical: 14),
+                                                      child: Row(
+                                                        children: [
+                                                          Expanded(child: Divider(color: Colors.grey.withAlpha(110))),
+                                                          Padding(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                                                            child: Text(
+                                                              'Разрыв страницы',
+                                                              style: TextStyle(
+                                                                fontSize: 11,
+                                                                fontWeight: FontWeight.w700,
+                                                                color: Colors.grey.shade500,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          Expanded(child: Divider(color: Colors.grey.withAlpha(110))),
+                                                        ],
+                                                      ),
+                                                    );
+                                                  }
+                                                  if (p.text.trim() == '────────────────────────') {
+                                                    return Padding(
+                                                      padding: const EdgeInsets.symmetric(vertical: 10),
+                                                      child: Divider(
+                                                        thickness: 1.5,
+                                                        color: Colors.grey.withAlpha(120),
+                                                      ),
+                                                    );
+                                                  }
+                                                  if (p.tableRows != null && p.tableRows!.isNotEmpty) {
+                                                    return Container(
+                                                      margin: const EdgeInsets.only(bottom: 12),
+                                                      decoration: BoxDecoration(
+                                                        color: paperColor,
+                                                        borderRadius: BorderRadius.circular(12),
+                                                        border: Border.all(color: Colors.grey.withAlpha(90)),
+                                                      ),
+                                                      clipBehavior: Clip.antiAlias,
+                                                      child: Table(
+                                                        border: TableBorder.all(
+                                                          color: Colors.grey.withAlpha(90),
+                                                          width: 0.9,
+                                                        ),
+                                                        children: [
+                                                          for (int r = 0; r < p.tableRows!.length; r++)
+                                                            TableRow(
+                                                              decoration: BoxDecoration(
+                                                                color: r == 0
+                                                                    ? const Color(0xFF3B82F6).withAlpha(28)
+                                                                    : Colors.transparent,
+                                                              ),
+                                                              children: [
+                                                                for (final cell in p.tableRows![r])
+                                                                  Padding(
+                                                                    padding: const EdgeInsets.symmetric(
+                                                                      horizontal: 8,
+                                                                      vertical: 7,
+                                                                    ),
+                                                                    child: Text(
+                                                                      cell,
+                                                                      style: TextStyle(
+                                                                        fontSize: _fontSize * 0.88,
+                                                                        fontWeight: r == 0
+                                                                            ? FontWeight.w800
+                                                                            : FontWeight.w500,
+                                                                        color: textColor,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                              ],
+                                                            ),
+                                                        ],
+                                                      ),
+                                                    );
+                                                  }
+                                                  final isCheckItem =
+                                                      p.text.startsWith('☐ ') || p.text.startsWith('☑ ');
                                                   final (lineStart, lineEnd) = _lineBounds(paraIdx);
-                                                  final textAlign = p.align == 'center'
-                                                      ? TextAlign.center
-                                                      : (p.align == 'right'
-                                                          ? TextAlign.right
-                                                          : TextAlign.left);
+                                                  final textAlign = _toTextAlign(p.align);
                                                   final baseStyle = TextStyle(
                                                     fontFamily: _docFontFamily,
                                                     fontSize: _fontSize,
-                                                    height: 1.55,
+                                                    height: p.lineSpacing.clamp(1.0, 2.5) * 1.28,
                                                     color: textColor,
                                                   );
                                                   final span = lineEnd > lineStart
@@ -30572,20 +32535,60 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                                               : 0,
                                                         )
                                                       : TextSpan(text: ' ', style: baseStyle);
+                                                  final childWidget = isCheckItem
+                                                      ? InkWell(
+                                                          borderRadius: BorderRadius.circular(10),
+                                                          onTap: () => _toggleChecklistItem(paraIdx),
+                                                          child: Row(
+                                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                                            children: [
+                                                              Icon(
+                                                                p.text.startsWith('☑ ')
+                                                                    ? Icons.check_box_rounded
+                                                                    : Icons.check_box_outline_blank_rounded,
+                                                                color: p.text.startsWith('☑ ')
+                                                                    ? const Color(0xFF10B981)
+                                                                    : Colors.grey,
+                                                                size: 20,
+                                                              ),
+                                                              const SizedBox(width: 8),
+                                                              Expanded(
+                                                                child: Text(
+                                                                  p.text.substring(2),
+                                                                  style: baseStyle.copyWith(
+                                                                    decoration: p.text.startsWith('☑ ')
+                                                                        ? TextDecoration.lineThrough
+                                                                        : TextDecoration.none,
+                                                                    color: p.text.startsWith('☑ ')
+                                                                        ? Colors.grey
+                                                                        : textColor,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        )
+                                                      : SelectableText.rich(
+                                                          span,
+                                                          textAlign: textAlign,
+                                                          contextMenuBuilder: (ctx, editableState) =>
+                                                              buildRussianTextContextMenu(ctx, editableState),
+                                                        );
                                                   return Container(
-                                                    margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 10),
-                                                    padding: const EdgeInsets.symmetric(
-                                                      horizontal: 16,
-                                                      vertical: 10,
+                                                    margin: EdgeInsets.only(bottom: p.isHeading ? 8 : 9),
+                                                    padding: EdgeInsets.fromLTRB(
+                                                      16 + p.indent * 18.0,
+                                                      _printLayout ? 4 : 10,
+                                                      16,
+                                                      _printLayout ? 4 : 10,
                                                     ),
-                                                    decoration: BoxDecoration(
-                                                      color: paperColor,
-                                                      borderRadius: BorderRadius.circular(14),
-                                                    ),
-                                                    child: SelectableText.rich(
-                                                      span,
-                                                      textAlign: textAlign,
-                                                    ),
+                                                    decoration: _printLayout
+                                                        ? null
+                                                        : BoxDecoration(
+                                                            color: paperColor,
+                                                            borderRadius: BorderRadius.circular(14),
+                                                          ),
+                                                    child: childWidget,
                                                   );
                                                 },
                                               ),
@@ -30597,7 +32600,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           },
                         ),
                       ),
-                      // Панель управления масштабом страницы и размером шрифта
+                      // Нижняя строка статуса и масштаба
                       SafeArea(
                         top: false,
                         child: Container(
@@ -30617,18 +32620,21 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           child: Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  _editMode && _hasSelection
-                                      ? 'Выделено: ${selEnd - selStart} симв.'
-                                      : 'Абзацев: ${visibleIndices.length} • $_wordCount слов',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: _editMode && _hasSelection
-                                        ? const Color(0xFF3B82F6)
-                                        : Colors.grey.shade500,
+                                child: InkWell(
+                                  onTap: _showDocumentStats,
+                                  child: Text(
+                                    _editMode && _hasSelection
+                                        ? 'Выделено: ${selEnd - selStart} симв.'
+                                        : 'Абзацев: ${visibleIndices.length} • $_wordCount слов • $_charCountWithSpaces симв.',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: _editMode && _hasSelection
+                                          ? const Color(0xFF3B82F6)
+                                          : Colors.grey.shade500,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -30645,24 +32651,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                       color: const Color(0xFF3B82F6).withAlpha(28),
                                       borderRadius: BorderRadius.circular(10),
                                     ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const Icon(
-                                          Icons.zoom_in_rounded,
-                                          size: 14,
-                                          color: Color(0xFF3B82F6),
-                                        ),
-                                        const SizedBox(width: 3),
-                                        Text(
-                                          '${(_pageScale * 100).round()}%',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
-                                            fontSize: 11.5,
-                                            color: Color(0xFF3B82F6),
-                                          ),
-                                        ),
-                                      ],
+                                    child: Text(
+                                      '${(_pageScale * 100).round()}%',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 11.5,
+                                        color: Color(0xFF3B82F6),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -30679,15 +32674,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                               ),
                               InkWell(
                                 borderRadius: BorderRadius.circular(8),
-                                onTap: () => setState(() => _fontSize = 16.5),
+                                onTap: () => setState(() => _fontSize = 16.0),
                                 child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
                                   child: Text(
-                                    '${((_fontSize / 16.5) * 100).round()}%',
+                                    '${_fontSize.round()}pt',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
-                                      fontSize: 12.5,
+                                      fontSize: 12,
                                       color: Color(0xFF6366F1),
                                     ),
                                   ),
@@ -30721,15 +32715,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     bool enabled = true,
   }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 2.5),
       child: Tooltip(
         message: tooltip,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
           onTap: enabled ? onTap : null,
           child: Container(
-            width: 42,
-            height: 40,
+            width: 40,
+            height: 38,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: active
@@ -30737,7 +32731,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                   : (enabled
                       ? groupColor.withAlpha(24)
                       : Colors.grey.withAlpha(14)),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(
                 color: active
                     ? groupColor
@@ -30749,7 +32743,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             ),
             child: Icon(
               icon,
-              size: 21,
+              size: 20,
               color: active
                   ? Colors.white
                   : (enabled ? groupColor : Colors.grey.withAlpha(110)),
@@ -30769,28 +32763,28 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   }) {
     final effectiveSwatch = swatchColor ?? Colors.grey.withAlpha(130);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 2.5),
       child: Tooltip(
         message: tooltip,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(11),
           onTap: onTap,
           child: Container(
-            width: 42,
-            height: 40,
+            width: 40,
+            height: 38,
             padding: const EdgeInsets.symmetric(vertical: 4),
             decoration: BoxDecoration(
               color: Colors.grey.withAlpha(26),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(color: Colors.grey.withAlpha(70), width: 1),
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 18),
+                Icon(icon, size: 17),
                 const SizedBox(height: 2.5),
                 Container(
-                  width: 24,
+                  width: 22,
                   height: 6,
                   decoration: BoxDecoration(
                     color: isDefaultSwatch && swatchColor == null
@@ -30827,17 +32821,17 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     if (underline) decs.add(TextDecoration.underline);
     if (strike) decs.add(TextDecoration.lineThrough);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 2.5),
       child: InkWell(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(11),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 42, minHeight: 40),
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 38),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active ? groupColor : groupColor.withAlpha(24),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(11),
             border: Border.all(
               color: active ? groupColor : groupColor.withAlpha(65),
               width: 1,
@@ -30846,7 +32840,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 15.5,
+              fontSize: 14.5,
               fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
               fontStyle: italic ? FontStyle.italic : FontStyle.normal,
               decoration: decs.isEmpty ? TextDecoration.none : TextDecoration.combine(decs),
@@ -30865,30 +32859,273 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
 
 class _CellStyle {
   bool bold;
-  bool italic = false;
-  bool underline = false;
-  String align = 'left'; // 'left' | 'center' | 'right'
+  bool italic;
+  bool underline;
+  bool strike;
+  double fontSize;
+  String? fontFamily;
+  String align; // 'left' | 'center' | 'right'
+  String vAlign; // 'top' | 'center' | 'bottom'
+  bool wrapText;
+  String numFmt; // '' | 'int' | 'number' | 'rub' | 'usd' | 'eur' | 'percent' | 'date' | 'text'
   Color? bgColor;
   Color? textColor;
-  bool borderTop = false;
-  bool borderBottom = false;
-  bool borderLeft = false;
-  bool borderRight = false;
+  bool borderTop;
+  bool borderBottom;
+  bool borderLeft;
+  bool borderRight;
+  Color? borderColor;
+  String borderStyle; // 'thin' | 'medium' | 'dashed' | 'double'
 
-  _CellStyle({this.bold = false});
+  _CellStyle({
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+    this.strike = false,
+    this.fontSize = 11.0,
+    this.fontFamily,
+    this.align = 'left',
+    this.vAlign = 'center',
+    this.wrapText = false,
+    this.numFmt = '',
+    this.bgColor,
+    this.textColor,
+    this.borderTop = false,
+    this.borderBottom = false,
+    this.borderLeft = false,
+    this.borderRight = false,
+    this.borderColor,
+    this.borderStyle = 'thin',
+  });
 
   bool get hasAnyBorder => borderTop || borderBottom || borderLeft || borderRight;
+
+  bool get isDefault =>
+      !bold &&
+      !italic &&
+      !underline &&
+      !strike &&
+      (fontSize - 11.0).abs() < 0.1 &&
+      (fontFamily == null || fontFamily!.isEmpty) &&
+      align == 'left' &&
+      vAlign == 'center' &&
+      !wrapText &&
+      numFmt.isEmpty &&
+      bgColor == null &&
+      textColor == null &&
+      !hasAnyBorder &&
+      borderColor == null;
+
+  _CellStyle copy() => _CellStyle(
+        bold: bold,
+        italic: italic,
+        underline: underline,
+        strike: strike,
+        fontSize: fontSize,
+        fontFamily: fontFamily,
+        align: align,
+        vAlign: vAlign,
+        wrapText: wrapText,
+        numFmt: numFmt,
+        bgColor: bgColor,
+        textColor: textColor,
+        borderTop: borderTop,
+        borderBottom: borderBottom,
+        borderLeft: borderLeft,
+        borderRight: borderRight,
+        borderColor: borderColor,
+        borderStyle: borderStyle,
+      );
+
+  static Color? parseHex(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final clean = raw.trim().replaceAll('#', '');
+    if (clean.length == 6) {
+      final v = int.tryParse('FF$clean', radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    if (clean.length == 8) {
+      final v = int.tryParse(clean, radix: 16);
+      return v != null ? Color(v) : null;
+    }
+    return null;
+  }
+
+  static String? colorToHex(Color? c) {
+    if (c == null) return null;
+    final r = (c.r * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final g = (c.g * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    final b = (c.b * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0');
+    return '#${(r + g + b).toUpperCase()}';
+  }
+
+  static _CellStyle fromMap(Map<dynamic, dynamic> m) {
+    final fs = m['fontSize'];
+    final parsedFs = fs is num ? fs.toDouble().clamp(7.0, 48.0) : 11.0;
+    return _CellStyle(
+      bold: m['bold'] == true,
+      italic: m['italic'] == true,
+      underline: m['underline'] == true,
+      strike: m['strike'] == true,
+      fontSize: parsedFs,
+      fontFamily: (m['fontFamily'] as String?)?.trim().isNotEmpty == true
+          ? (m['fontFamily'] as String).trim()
+          : null,
+      align: (m['align'] as String?) ?? 'left',
+      vAlign: (m['vAlign'] as String?) ?? 'center',
+      wrapText: m['wrapText'] == true,
+      numFmt: (m['numFmt'] as String?) ?? '',
+      bgColor: parseHex(m['bgColor'] as String?),
+      textColor: parseHex(m['textColor'] as String?),
+      borderTop: m['borderTop'] == true,
+      borderBottom: m['borderBottom'] == true,
+      borderLeft: m['borderLeft'] == true,
+      borderRight: m['borderRight'] == true,
+      borderColor: parseHex(m['borderColor'] as String?),
+      borderStyle: (m['borderStyle'] as String?) ?? 'thin',
+    );
+  }
+
+  Map<String, dynamic> toMap() => {
+        if (bold) 'bold': true,
+        if (italic) 'italic': true,
+        if (underline) 'underline': true,
+        if (strike) 'strike': true,
+        if ((fontSize - 11.0).abs() >= 0.1) 'fontSize': fontSize,
+        if (fontFamily != null && fontFamily!.isNotEmpty) 'fontFamily': fontFamily,
+        if (align != 'left') 'align': align,
+        if (vAlign != 'center') 'vAlign': vAlign,
+        if (wrapText) 'wrapText': true,
+        if (numFmt.isNotEmpty) 'numFmt': numFmt,
+        if (bgColor != null) 'bgColor': colorToHex(bgColor),
+        if (textColor != null) 'textColor': colorToHex(textColor),
+        if (borderTop) 'borderTop': true,
+        if (borderBottom) 'borderBottom': true,
+        if (borderLeft) 'borderLeft': true,
+        if (borderRight) 'borderRight': true,
+        if (borderColor != null) 'borderColor': colorToHex(borderColor),
+        if (borderStyle != 'thin') 'borderStyle': borderStyle,
+      };
+}
+
+class _CellMerge {
+  final int r1;
+  final int c1;
+  final int r2;
+  final int c2;
+
+  const _CellMerge({
+    required this.r1,
+    required this.c1,
+    required this.r2,
+    required this.c2,
+  });
+
+  bool contains(int r, int c) => r >= r1 && r <= r2 && c >= c1 && c <= c2;
+  bool isOrigin(int r, int c) => r == r1 && c == c1;
+  bool overlaps(int a1, int b1, int a2, int b2) =>
+      !(r2 < a1 || r1 > a2 || c2 < b1 || c1 > b2);
+
+  Map<String, int> toMap() => {'r1': r1, 'c1': c1, 'r2': r2, 'c2': c2};
+}
+
+class _CondFormatRule {
+  final int r1;
+  final int c1;
+  final int r2;
+  final int c2;
+  final String op; // 'gt' | 'lt' | 'eq' | 'contains' | 'notEmpty'
+  final String value;
+  final Color bgColor;
+  final Color? textColor;
+
+  const _CondFormatRule({
+    required this.r1,
+    required this.c1,
+    required this.r2,
+    required this.c2,
+    required this.op,
+    required this.value,
+    required this.bgColor,
+    this.textColor,
+  });
+
+  bool matches(int r, int c, String displayVal) {
+    if (r < r1 || r > r2 || c < c1 || c > c2) return false;
+    final clean = displayVal.trim();
+    if (op == 'notEmpty') return clean.isNotEmpty;
+    if (op == 'contains') {
+      return value.isNotEmpty && clean.toLowerCase().contains(value.toLowerCase());
+    }
+    if (op == 'eq') {
+      return clean.toLowerCase() == value.trim().toLowerCase();
+    }
+    final numVal = double.tryParse(clean.replaceAll(RegExp(r'[\s₽$€%]'), '').replaceAll(',', '.'));
+    final cmpVal = double.tryParse(value.trim().replaceAll(',', '.'));
+    if (numVal == null || cmpVal == null) return false;
+    if (op == 'gt') return numVal > cmpVal;
+    if (op == 'lt') return numVal < cmpVal;
+    return false;
+  }
+}
+
+class _SheetSnapshot {
+  final List<List<String>> rows;
+  final Map<String, _CellStyle> styles;
+  final List<_CellMerge> merges;
+  final Map<int, double> colWidths;
+  final Map<int, double> rowHeights;
+
+  _SheetSnapshot({
+    required this.rows,
+    required this.styles,
+    required this.merges,
+    required this.colWidths,
+    required this.rowHeights,
+  });
 }
 
 class _SpreadsheetSheetData {
   String name;
   List<List<String>> rows;
   Map<String, _CellStyle> styles;
+  List<_CellMerge> merges;
+  Map<int, double> colWidths;
+  Map<int, double> rowHeights;
+  int frozenRows;
+  int frozenCols;
+  Color? tabColor;
+  List<_CondFormatRule> condRules;
+
   _SpreadsheetSheetData({
     required this.name,
     required this.rows,
     Map<String, _CellStyle>? styles,
-  }) : styles = styles ?? {};
+    List<_CellMerge>? merges,
+    Map<int, double>? colWidths,
+    Map<int, double>? rowHeights,
+    this.frozenRows = 0,
+    this.frozenCols = 0,
+    this.tabColor,
+    List<_CondFormatRule>? condRules,
+  })  : styles = styles ?? {},
+        merges = merges ?? [],
+        colWidths = colWidths ?? {},
+        rowHeights = rowHeights ?? {},
+        condRules = condRules ?? [];
+
+  _SpreadsheetSheetData deepCopy(String newName) => _SpreadsheetSheetData(
+        name: newName,
+        rows: rows.map((r) => List<String>.from(r)).toList(),
+        styles: styles.map((k, v) => MapEntry(k, v.copy())),
+        merges: List<_CellMerge>.from(merges),
+        colWidths: Map<int, double>.from(colWidths),
+        rowHeights: Map<int, double>.from(rowHeights),
+        frozenRows: frozenRows,
+        frozenCols: frozenCols,
+        tabColor: tabColor,
+        condRules: List<_CondFormatRule>.from(condRules),
+      );
 }
 
 class OfficeSpreadsheetEditorScreen extends StatefulWidget {
@@ -30932,9 +33169,93 @@ class _OfficeSpreadsheetEditorScreenState
   double _gridScale = 1.0;
   double _baseGridScale = 1.0;
   final Set<int> _gridPointers = <int>{};
-  final List<List<List<String>>> _undoStack = [];
+  final List<_SheetSnapshot> _undoStack = [];
+  final List<_SheetSnapshot> _redoStack = [];
   final TextEditingController _formulaCtrl = TextEditingController();
   final FocusNode _formulaFocus = FocusNode();
+  final ScrollController _gridHScroll = ScrollController();
+  final ScrollController _gridVScroll = ScrollController();
+
+  // Внутренний буфер обмена диапазона (значения + стили)
+  List<List<String>>? _clipValues;
+  List<List<_CellStyle?>>? _clipStyles;
+
+  // Фильтр строк и поиск
+  String _rowFilterQuery = '';
+  int? _rowFilterCol;
+  bool _showFindBar = false;
+  final TextEditingController _findCtrl = TextEditingController();
+  final TextEditingController _replaceCtrl = TextEditingController();
+  List<(int, int)> _findMatches = [];
+  int _findMatchIdx = 0;
+
+  // Перетаскивание маркера выделения диапазона (как в Excel / Google Sheets)
+  bool _isDraggingHandle = false;
+  Offset _dragAccum = Offset.zero;
+  int _dragStartEndRow = 0;
+  int _dragStartEndCol = 0;
+
+  static const double _baseRowNumW = 46.0;
+  static const double _baseColW = 108.0;
+  static const double _baseRowH = 40.0;
+  static const double _baseHeaderH = 34.0;
+
+  static const List<String> _sheetFonts = [
+    'По умолчанию',
+    'Roboto',
+    'Arial',
+    'Times New Roman',
+    'Courier New',
+    'Georgia',
+  ];
+
+  static const List<(String, Color?)> _fillSwatches = [
+    ('Нет', null),
+    ('Белый', Color(0xFFFFFFFF)),
+    ('Св. серый', Color(0xFFF1F5F9)),
+    ('Серый', Color(0xFFE2E8F0)),
+    ('Т. серый', Color(0xFF94A3B8)),
+    ('Графит', Color(0xFF334155)),
+    ('Крем', Color(0xFFFEF9C3)),
+    ('Жёлтый', Color(0xFFFEF08A)),
+    ('Янтарь', Color(0xFFFDE68A)),
+    ('Персик', Color(0xFFFED7AA)),
+    ('Мята', Color(0xFFD1FAE5)),
+    ('Зелёный', Color(0xFFBBF7D0)),
+    ('Изумруд', Color(0xFF86EFAC)),
+    ('Бирюза', Color(0xFFA5F3FC)),
+    ('Небо', Color(0xFFBAE6FD)),
+    ('Голубой', Color(0xFFBFDBFE)),
+    ('Индиго', Color(0xFFC7D2FE)),
+    ('Сирень', Color(0xFFE9D5FF)),
+    ('Лаванда', Color(0xFFF5D0FE)),
+    ('Розовый', Color(0xFFFECDD3)),
+    ('Коралл', Color(0xFFFECACA)),
+    ('Т. зелёный', Color(0xFF166534)),
+    ('Т. синий', Color(0xFF1E3A8A)),
+    ('Т. бордо', Color(0xFF881337)),
+  ];
+
+  static const List<(String, Color?)> _textSwatches = [
+    ('Авто', null),
+    ('Чёрный', Color(0xFF0F172A)),
+    ('Графит', Color(0xFF334155)),
+    ('Серый', Color(0xFF64748B)),
+    ('Белый', Color(0xFFFFFFFF)),
+    ('Красный', Color(0xFFDC2626)),
+    ('Малина', Color(0xFFE11D48)),
+    ('Оранж', Color(0xFFEA580C)),
+    ('Янтарь', Color(0xFFD97706)),
+    ('Зелёный', Color(0xFF15803D)),
+    ('Изумруд', Color(0xFF059669)),
+    ('Тил', Color(0xFF0F766E)),
+    ('Циан', Color(0xFF0284C7)),
+    ('Синий', Color(0xFF1D4ED8)),
+    ('Индиго', Color(0xFF4338CA)),
+    ('Фиолет', Color(0xFF7C3AED)),
+    ('Пурпур', Color(0xFFA21CAF)),
+    ('Коричн.', Color(0xFF78350F)),
+  ];
 
   String get _currentExt {
     final i = _currentName.lastIndexOf('.');
@@ -30967,6 +33288,10 @@ class _OfficeSpreadsheetEditorScreenState
   void dispose() {
     _formulaCtrl.dispose();
     _formulaFocus.dispose();
+    _findCtrl.dispose();
+    _replaceCtrl.dispose();
+    _gridHScroll.dispose();
+    _gridVScroll.dispose();
     super.dispose();
   }
 
@@ -30991,15 +33316,79 @@ class _OfficeSpreadsheetEditorScreenState
   String _styleKey(int r, int c) => '$r:$c';
 
   _CellStyle _styleFor(int r, int c) {
-    return _sheet.styles[_styleKey(r, c)] ?? _CellStyle(bold: r == 0);
+    return _sheet.styles[_styleKey(r, c)] ?? _CellStyle();
+  }
+
+  double _colWidthPx(int c) {
+    final raw = _sheet.colWidths[c] ?? _baseColW;
+    return (raw.clamp(48.0, 340.0)) * _gridScale;
+  }
+
+  double _rowHeightPx(int r) {
+    final raw = _sheet.rowHeights[r] ?? _baseRowH;
+    return (raw.clamp(24.0, 180.0)) * _gridScale;
+  }
+
+  _CellMerge? _mergeCovering(int r, int c) {
+    for (final m in _sheet.merges) {
+      if (m.contains(r, c)) return m;
+    }
+    return null;
+  }
+
+  _SheetSnapshot _captureSnapshot() => _SheetSnapshot(
+        rows: _sheet.rows.map((r) => List<String>.from(r)).toList(),
+        styles: _sheet.styles.map((k, v) => MapEntry(k, v.copy())),
+        merges: List<_CellMerge>.from(_sheet.merges),
+        colWidths: Map<int, double>.from(_sheet.colWidths),
+        rowHeights: Map<int, double>.from(_sheet.rowHeights),
+      );
+
+  void _restoreSnapshot(_SheetSnapshot snap) {
+    _sheet.rows = snap.rows.map((r) => List<String>.from(r)).toList();
+    _sheet.styles = snap.styles.map((k, v) => MapEntry(k, v.copy()));
+    _sheet.merges = List<_CellMerge>.from(snap.merges);
+    _sheet.colWidths = Map<int, double>.from(snap.colWidths);
+    _sheet.rowHeights = Map<int, double>.from(snap.rowHeights);
+    _selRow = _selRow.clamp(0, math.max(0, _sheet.rows.length - 1));
+    final maxC = _sheet.rows.isNotEmpty ? _sheet.rows.first.length - 1 : 0;
+    _selCol = _selCol.clamp(0, math.max(0, maxC));
+    _selEndRow = _selRow;
+    _selEndCol = _selCol;
+    _formulaCtrl.text = _cellRaw(_selRow, _selCol);
+  }
+
+  void _pushUndo() {
+    _undoStack.add(_captureSnapshot());
+    if (_undoStack.length > 35) _undoStack.removeAt(0);
+    _redoStack.clear();
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    _redoStack.add(_captureSnapshot());
+    setState(() {
+      _restoreSnapshot(_undoStack.removeLast());
+      _dirty = true;
+    });
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add(_captureSnapshot());
+    setState(() {
+      _restoreSnapshot(_redoStack.removeLast());
+      _dirty = true;
+    });
   }
 
   void _mutateStyle(void Function(_CellStyle s) fn) {
+    _pushUndo();
     setState(() {
       for (int r = _minR; r <= _maxR; r++) {
         for (int c = _minC; c <= _maxC; c++) {
           final key = _styleKey(r, c);
-          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle(bold: r == 0));
+          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle());
           fn(st);
         }
       }
@@ -31007,12 +33396,15 @@ class _OfficeSpreadsheetEditorScreenState
     });
   }
 
-  void _applyRangeBorders(String mode) {
+  void _applyRangeBorders(String mode, {Color? color, String? style}) {
+    _pushUndo();
     setState(() {
       for (int r = _minR; r <= _maxR; r++) {
         for (int c = _minC; c <= _maxC; c++) {
           final key = _styleKey(r, c);
-          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle(bold: r == 0));
+          final st = _sheet.styles.putIfAbsent(key, () => _CellStyle());
+          if (color != null) st.borderColor = color;
+          if (style != null) st.borderStyle = style;
           if (mode == 'all') {
             st.borderTop = true;
             st.borderBottom = true;
@@ -31023,11 +33415,22 @@ class _OfficeSpreadsheetEditorScreenState
             if (r == _maxR) st.borderBottom = true;
             if (c == _minC) st.borderLeft = true;
             if (c == _maxC) st.borderRight = true;
+          } else if (mode == 'inner') {
+            if (r > _minR) st.borderTop = true;
+            if (r < _maxR) st.borderBottom = true;
+            if (c > _minC) st.borderLeft = true;
+            if (c < _maxC) st.borderRight = true;
+          } else if (mode == 'top') {
+            if (r == _minR) st.borderTop = true;
           } else if (mode == 'bottom') {
-            st.borderBottom = true;
+            if (r == _maxR) st.borderBottom = true;
+          } else if (mode == 'left') {
+            if (c == _minC) st.borderLeft = true;
+          } else if (mode == 'right') {
+            if (c == _maxC) st.borderRight = true;
           } else if (mode == 'topBottom') {
-            st.borderTop = true;
-            st.borderBottom = true;
+            if (r == _minR) st.borderTop = true;
+            if (r == _maxR) st.borderBottom = true;
           } else if (mode == 'clear') {
             st.borderTop = false;
             st.borderBottom = false;
@@ -31041,106 +33444,194 @@ class _OfficeSpreadsheetEditorScreenState
   }
 
   Future<void> _showBordersSheet() async {
+    Color? pickedColor = _styleFor(_selRow, _selCol).borderColor;
+    String pickedStyle = _styleFor(_selRow, _selCol).borderStyle;
+    const borderPalette = <(String, Color?)>[
+      ('Авто', null),
+      ('Чёрный', Color(0xFF0F172A)),
+      ('Серый', Color(0xFF64748B)),
+      ('Зелёный', Color(0xFF15803D)),
+      ('Синий', Color(0xFF1D4ED8)),
+      ('Красный', Color(0xFFDC2626)),
+      ('Оранж', Color(0xFFD97706)),
+    ];
     await showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Границы и таблица ($_selectionRefLabel)',
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'Подсказка: удерживайте ячейку или включите «Диапазон», чтобы выделить область таблицы.',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FilledButton.icon(
-                    onPressed: () {
-                      _applyRangeBorders('all');
-                      Navigator.pop(ctx);
-                    },
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF16A34A),
-                      foregroundColor: Colors.white,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Границы и таблица ($_selectionRefLabel)',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Потяните маркер в правом нижнем углу выделения, чтобы выбрать диапазон.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                ),
+                const SizedBox(height: 12),
+                const Text('Стиль линии',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final entry in const [
+                      ('thin', 'Тонкая'),
+                      ('medium', 'Толстая'),
+                      ('dashed', 'Пунктир'),
+                      ('double', 'Двойная'),
+                    ])
+                      ChoiceChip(
+                        label: Text(entry.$2),
+                        selected: pickedStyle == entry.$1,
+                        onSelected: (_) => setModalState(() => pickedStyle = entry.$1),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('Цвет границы',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: borderPalette.map((sw) {
+                    final sel = pickedColor == sw.$2;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => setModalState(() => pickedColor = sw.$2),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: (sw.$2 ?? Colors.grey).withAlpha(sel ? 45 : 18),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: sel ? const Color(0xFF16A34A) : Colors.grey.withAlpha(80),
+                            width: sel ? 2 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 12,
+                              height: 12,
+                              decoration: BoxDecoration(
+                                color: sw.$2 ?? const Color(0xFF334155),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(sw.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('all', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: const Icon(Icons.border_all_rounded, size: 18),
+                      label: const Text('Все границы'),
                     ),
-                    icon: const Icon(Icons.border_all_rounded, size: 18),
-                    label: const Text('Все границы (Таблица)'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      _applyRangeBorders('outer');
-                      Navigator.pop(ctx);
-                    },
-                    icon: const Icon(Icons.border_outer_rounded, size: 18),
-                    label: const Text('Внешняя рамка'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      _applyRangeBorders('bottom');
-                      Navigator.pop(ctx);
-                    },
-                    icon: const Icon(Icons.border_bottom_rounded, size: 18),
-                    label: const Text('Нижняя граница'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      _applyRangeBorders('topBottom');
-                      Navigator.pop(ctx);
-                    },
-                    icon: const Icon(Icons.border_horizontal_rounded, size: 18),
-                    label: const Text('Верхняя и нижняя'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      _applyRangeBorders('clear');
-                      Navigator.pop(ctx);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: const Color(0xFFE11D48),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('outer', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_outer_rounded, size: 18),
+                      label: const Text('Внешняя рамка'),
                     ),
-                    icon: const Icon(Icons.border_clear_rounded, size: 18),
-                    label: const Text('Без границ'),
-                  ),
-                ],
-              ),
-            ],
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('inner', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_inner_rounded, size: 18),
+                      label: const Text('Внутренние'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('top', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_top_rounded, size: 18),
+                      label: const Text('Верхняя'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('bottom', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_bottom_rounded, size: 18),
+                      label: const Text('Нижняя'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('left', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_left_rounded, size: 18),
+                      label: const Text('Левая'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('right', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_right_rounded, size: 18),
+                      label: const Text('Правая'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('topBottom', color: pickedColor, style: pickedStyle);
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.border_horizontal_rounded, size: 18),
+                      label: const Text('Верх и низ'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        _applyRangeBorders('clear');
+                        Navigator.pop(ctx);
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE11D48),
+                      ),
+                      icon: const Icon(Icons.border_clear_rounded, size: 18),
+                      label: const Text('Убрать границы'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
     );
-  }
-
-  void _pushUndo() {
-    final snap = _sheet.rows.map((r) => List<String>.from(r)).toList();
-    _undoStack.add(snap);
-    if (_undoStack.length > 25) _undoStack.removeAt(0);
-  }
-
-  void _undo() {
-    if (_undoStack.isEmpty) return;
-    setState(() {
-      _sheet.rows = _undoStack.removeLast();
-      _selRow = _selRow.clamp(0, math.max(0, _sheet.rows.length - 1));
-      final maxC = _sheet.rows.isNotEmpty ? _sheet.rows.first.length - 1 : 0;
-      _selCol = _selCol.clamp(0, math.max(0, maxC));
-      _selEndRow = _selRow;
-      _selEndCol = _selCol;
-      _formulaCtrl.text = _cellRaw(_selRow, _selCol);
-      _dirty = true;
-    });
   }
 
   Future<void> _load() async {
@@ -31151,7 +33642,7 @@ class _OfficeSpreadsheetEditorScreenState
       final name = (s['name'] as String?) ?? 'Лист ${loaded.length + 1}';
       final rawRows = s['rows'];
       final rows = <List<String>>[];
-      int maxCols = 6;
+      int maxCols = 8;
       if (rawRows is List) {
         for (final r in rawRows) {
           if (r is List) {
@@ -31161,7 +33652,69 @@ class _OfficeSpreadsheetEditorScreenState
           }
         }
       }
-      while (rows.length < 15) {
+      final parsedStyles = <String, _CellStyle>{};
+      final rawStyles = s['styles'];
+      if (rawStyles is Map) {
+        rawStyles.forEach((k, v) {
+          if (k is String && v is Map) {
+            final st = _CellStyle.fromMap(v);
+            parsedStyles[k] = st;
+            final parts = k.split(':');
+            if (parts.length == 2) {
+              final rr = int.tryParse(parts[0]) ?? 0;
+              final cc = int.tryParse(parts[1]) ?? 0;
+              if (cc + 1 > maxCols) maxCols = cc + 1;
+              while (rows.length <= rr) {
+                rows.add(List.filled(maxCols, ''));
+              }
+            }
+          }
+        });
+      }
+      final parsedMerges = <_CellMerge>[];
+      final rawMerges = s['merges'];
+      if (rawMerges is List) {
+        for (final m in rawMerges) {
+          if (m is Map) {
+            final r1 = (m['r1'] as num?)?.toInt() ?? 0;
+            final c1 = (m['c1'] as num?)?.toInt() ?? 0;
+            final r2 = (m['r2'] as num?)?.toInt() ?? r1;
+            final c2 = (m['c2'] as num?)?.toInt() ?? c1;
+            if (r2 >= r1 && c2 >= c1 && (r2 > r1 || c2 > c1)) {
+              parsedMerges.add(_CellMerge(r1: r1, c1: c1, r2: r2, c2: c2));
+              if (c2 + 1 > maxCols) maxCols = c2 + 1;
+              while (rows.length <= r2) {
+                rows.add(List.filled(maxCols, ''));
+              }
+            }
+          }
+        }
+      }
+      final parsedColW = <int, double>{};
+      final rawColW = s['colWidths'];
+      if (rawColW is Map) {
+        rawColW.forEach((k, v) {
+          final idx = int.tryParse(k.toString());
+          if (idx != null && v is num && v > 0) {
+            parsedColW[idx] = v.toDouble().clamp(48.0, 340.0);
+          }
+        });
+      }
+      final parsedRowH = <int, double>{};
+      final rawRowH = s['rowHeights'];
+      if (rawRowH is Map) {
+        rawRowH.forEach((k, v) {
+          final idx = int.tryParse(k.toString());
+          if (idx != null && v is num && v > 0) {
+            parsedRowH[idx] = v.toDouble().clamp(24.0, 180.0);
+          }
+        });
+      }
+      final frozenRows = (s['frozenRows'] as num?)?.toInt() ?? 0;
+      final frozenCols = (s['frozenCols'] as num?)?.toInt() ?? 0;
+      final tabColor = _CellStyle.parseHex(s['tabColor'] as String?);
+
+      while (rows.length < 20) {
         rows.add(List.filled(maxCols, ''));
       }
       for (final r in rows) {
@@ -31169,12 +33722,22 @@ class _OfficeSpreadsheetEditorScreenState
           r.add('');
         }
       }
-      loaded.add(_SpreadsheetSheetData(name: name, rows: rows));
+      loaded.add(_SpreadsheetSheetData(
+        name: name,
+        rows: rows,
+        styles: parsedStyles,
+        merges: parsedMerges,
+        colWidths: parsedColW,
+        rowHeights: parsedRowH,
+        frozenRows: frozenRows,
+        frozenCols: frozenCols,
+        tabColor: tabColor,
+      ));
     }
     if (loaded.isEmpty) {
       loaded.add(_SpreadsheetSheetData(
         name: 'Лист 1',
-        rows: List.generate(15, (_) => List.filled(6, '')),
+        rows: List.generate(20, (_) => List.filled(8, '')),
       ));
     }
     if (!mounted) return;
@@ -31185,6 +33748,8 @@ class _OfficeSpreadsheetEditorScreenState
       _selCol = 0;
       _selEndRow = 0;
       _selEndCol = 0;
+      _undoStack.clear();
+      _redoStack.clear();
       _loading = false;
       _formulaCtrl.text = _cellRaw(0, 0);
     });
@@ -31202,7 +33767,7 @@ class _OfficeSpreadsheetEditorScreenState
   }
 
   (int, int)? _parseCellRef(String ref) {
-    final m = RegExp(r'^([A-Za-z]+)(\d+)$').firstMatch(ref.trim());
+    final m = RegExp(r'^\$?([A-Za-z]+)\$?(\d+)$').firstMatch(ref.trim());
     if (m == null) return null;
     final letters = m.group(1)!.toUpperCase();
     final rowNum = int.tryParse(m.group(2)!);
@@ -31221,96 +33786,377 @@ class _OfficeSpreadsheetEditorScreenState
   }
 
   double _evalCellNum(int r, int c, int depth) {
-    if (depth > 8) return 0;
-    final val = _displayCell(r, c, depth + 1);
-    return double.tryParse(val.replaceAll(',', '.')) ?? 0;
+    if (depth > 10) return 0;
+    final val = _evalFormulaRaw(r, c, depth + 1);
+    return double.tryParse(val.replaceAll(' ', '').replaceAll(',', '.')) ?? 0;
+  }
+
+  List<String> _splitFormulaArgs(String args) {
+    final out = <String>[];
+    final buf = StringBuffer();
+    int paren = 0;
+    bool inQuote = false;
+    for (int i = 0; i < args.length; i++) {
+      final ch = args[i];
+      if (ch == '"') {
+        inQuote = !inQuote;
+        buf.write(ch);
+      } else if (!inQuote && ch == '(') {
+        paren++;
+        buf.write(ch);
+      } else if (!inQuote && ch == ')') {
+        paren = math.max(0, paren - 1);
+        buf.write(ch);
+      } else if (!inQuote && paren == 0 && (ch == ';' || ch == ',')) {
+        out.add(buf.toString().trim());
+        buf.clear();
+      } else {
+        buf.write(ch);
+      }
+    }
+    final tail = buf.toString().trim();
+    if (tail.isNotEmpty) out.add(tail);
+    return out;
+  }
+
+  List<String> _expandRangeStrings(String arg, int depth) {
+    final p = arg.trim();
+    if (p.contains(':')) {
+      final bounds = p.split(':');
+      final a = _parseCellRef(bounds[0]);
+      final b = bounds.length > 1 ? _parseCellRef(bounds[1]) : null;
+      if (a != null && b != null) {
+        final res = <String>[];
+        for (int rr = math.min(a.$1, b.$1); rr <= math.max(a.$1, b.$1); rr++) {
+          for (int cc = math.min(a.$2, b.$2); cc <= math.max(a.$2, b.$2); cc++) {
+            res.add(_evalFormulaRaw(rr, cc, depth + 1));
+          }
+        }
+        return res;
+      }
+    }
+    final cell = _parseCellRef(p);
+    if (cell != null) return [_evalFormulaRaw(cell.$1, cell.$2, depth + 1)];
+    if (p.startsWith('"') && p.endsWith('"') && p.length >= 2) {
+      return [p.substring(1, p.length - 1)];
+    }
+    return [p];
+  }
+
+  List<double> _collectRangeNums(List<String> parts, int depth) {
+    final nums = <double>[];
+    for (final p in parts) {
+      for (final s in _expandRangeStrings(p, depth)) {
+        final clean = s.trim().replaceAll(' ', '').replaceAll(',', '.');
+        if (clean.isEmpty) continue;
+        final d = double.tryParse(clean);
+        if (d != null) nums.add(d);
+      }
+    }
+    return nums;
+  }
+
+  String _formatNumPlain(double v) {
+    if (v.isNaN || v.isInfinite) return '#ДЕЛ/0!';
+    if ((v - v.roundToDouble()).abs() < 1e-9) return v.round().toString();
+    final s = v.toStringAsFixed(4);
+    return s.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  bool _evalCondition(String condExpr, int depth) {
+    final ops = ['>=', '<=', '<>', '!=', '=', '>', '<'];
+    for (final op in ops) {
+      final idx = condExpr.indexOf(op);
+      if (idx > 0) {
+        final leftRaw = condExpr.substring(0, idx).trim();
+        final rightRaw = condExpr.substring(idx + op.length).trim();
+        final lv = _evalSubExpr(leftRaw, depth + 1);
+        final rv = _evalSubExpr(rightRaw, depth + 1);
+        final ln = double.tryParse(lv.replaceAll(',', '.'));
+        final rn = double.tryParse(rv.replaceAll(',', '.'));
+        if (ln != null && rn != null) {
+          if (op == '>=') return ln >= rn;
+          if (op == '<=') return ln <= rn;
+          if (op == '<>' || op == '!=') return (ln - rn).abs() > 1e-9;
+          if (op == '=') return (ln - rn).abs() <= 1e-9;
+          if (op == '>') return ln > rn;
+          if (op == '<') return ln < rn;
+        }
+        final ls = lv.toLowerCase();
+        final rs = rv.toLowerCase();
+        if (op == '=') return ls == rs;
+        if (op == '<>' || op == '!=') return ls != rs;
+        if (op == '>') return ls.compareTo(rs) > 0;
+        if (op == '<') return ls.compareTo(rs) < 0;
+        if (op == '>=') return ls.compareTo(rs) >= 0;
+        if (op == '<=') return ls.compareTo(rs) <= 0;
+      }
+    }
+    final v = _evalSubExpr(condExpr, depth + 1).toLowerCase();
+    return v.isNotEmpty && v != '0' && v != 'false' && v != 'ложь';
+  }
+
+  bool _matchesCriterion(String cellVal, String criterion) {
+    var crit = criterion.trim();
+    if (crit.startsWith('"') && crit.endsWith('"') && crit.length >= 2) {
+      crit = crit.substring(1, crit.length - 1);
+    }
+    for (final op in const ['>=', '<=', '<>', '!=', '>', '<', '=']) {
+      if (crit.startsWith(op)) {
+        final rhs = crit.substring(op.length).trim();
+        final ln = double.tryParse(cellVal.replaceAll(',', '.'));
+        final rn = double.tryParse(rhs.replaceAll(',', '.'));
+        if (ln != null && rn != null) {
+          if (op == '>=') return ln >= rn;
+          if (op == '<=') return ln <= rn;
+          if (op == '<>' || op == '!=') return (ln - rn).abs() > 1e-9;
+          if (op == '>') return ln > rn;
+          if (op == '<') return ln < rn;
+          if (op == '=') return (ln - rn).abs() <= 1e-9;
+        }
+        if (op == '=') return cellVal.toLowerCase() == rhs.toLowerCase();
+        if (op == '<>' || op == '!=') return cellVal.toLowerCase() != rhs.toLowerCase();
+        return false;
+      }
+    }
+    final ln = double.tryParse(cellVal.replaceAll(',', '.'));
+    final rn = double.tryParse(crit.replaceAll(',', '.'));
+    if (ln != null && rn != null) return (ln - rn).abs() <= 1e-9;
+    return cellVal.trim().toLowerCase() == crit.toLowerCase();
+  }
+
+  String _evalSubExpr(String expr, int depth) {
+    final t = expr.trim();
+    if (t.isEmpty || depth > 10) return '';
+    if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+      return t.substring(1, t.length - 1);
+    }
+    final fnMatch = RegExp(r'^([A-Za-zА-Яа-яЁё0-9_.]+)\((.*)\)$', dotAll: true)
+        .firstMatch(t);
+    if (fnMatch != null) {
+      final fn = fnMatch.group(1)!.toUpperCase();
+      final rawArgs = fnMatch.group(2)!.trim();
+      final args = _splitFormulaArgs(rawArgs);
+      if (fn == 'TODAY' || fn == 'СЕГОДНЯ') {
+        final now = DateTime.now();
+        return '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}';
+      }
+      if (fn == 'NOW' || fn == 'ТДАТА') {
+        final now = DateTime.now();
+        return '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      }
+      if (fn == 'SUM' || fn == 'СУММ') {
+        final nums = _collectRangeNums(args, depth);
+        return _formatNumPlain(nums.fold<double>(0, (s, x) => s + x));
+      }
+      if (fn == 'AVERAGE' || fn == 'AVG' || fn == 'СРЗНАЧ') {
+        final nums = _collectRangeNums(args, depth);
+        return nums.isEmpty
+            ? '0'
+            : _formatNumPlain(nums.fold<double>(0, (s, x) => s + x) / nums.length);
+      }
+      if (fn == 'MIN' || fn == 'МИН') {
+        final nums = _collectRangeNums(args, depth);
+        return nums.isEmpty ? '0' : _formatNumPlain(nums.reduce(math.min));
+      }
+      if (fn == 'MAX' || fn == 'МАКС') {
+        final nums = _collectRangeNums(args, depth);
+        return nums.isEmpty ? '0' : _formatNumPlain(nums.reduce(math.max));
+      }
+      if (fn == 'MEDIAN' || fn == 'МЕДИАНА') {
+        final nums = _collectRangeNums(args, depth)..sort();
+        if (nums.isEmpty) return '0';
+        final mid = nums.length ~/ 2;
+        final med = nums.length.isOdd ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2.0;
+        return _formatNumPlain(med);
+      }
+      if (fn == 'COUNT' || fn == 'СЧЁТ' || fn == 'СЧЕТ') {
+        return _collectRangeNums(args, depth).length.toString();
+      }
+      if (fn == 'COUNTA' || fn == 'СЧЁТЗ' || fn == 'СЧЕТЗ') {
+        int c = 0;
+        for (final a in args) {
+          for (final v in _expandRangeStrings(a, depth)) {
+            if (v.trim().isNotEmpty) c++;
+          }
+        }
+        return c.toString();
+      }
+      if ((fn == 'COUNTIF' || fn == 'СЧЁТЕСЛИ' || fn == 'СЧЕТЕСЛИ') && args.length >= 2) {
+        final vals = _expandRangeStrings(args[0], depth);
+        int c = 0;
+        for (final v in vals) {
+          if (_matchesCriterion(v, args[1])) c++;
+        }
+        return c.toString();
+      }
+      if ((fn == 'SUMIF' || fn == 'СУММЕСЛИ') && args.length >= 2) {
+        final condVals = _expandRangeStrings(args[0], depth);
+        final sumVals = args.length >= 3 ? _expandRangeStrings(args[2], depth) : condVals;
+        double total = 0;
+        for (int i = 0; i < condVals.length && i < sumVals.length; i++) {
+          if (_matchesCriterion(condVals[i], args[1])) {
+            total += double.tryParse(sumVals[i].replaceAll(',', '.')) ?? 0;
+          }
+        }
+        return _formatNumPlain(total);
+      }
+      if ((fn == 'IF' || fn == 'ЕСЛИ') && args.length >= 2) {
+        final ok = _evalCondition(args[0], depth + 1);
+        if (ok) return _evalSubExpr(args[1], depth + 1);
+        return args.length >= 3 ? _evalSubExpr(args[2], depth + 1) : 'ЛОЖЬ';
+      }
+      if ((fn == 'ROUND' || fn == 'ОКРУГЛ') && args.isNotEmpty) {
+        final v = double.tryParse(_evalSubExpr(args[0], depth + 1).replaceAll(',', '.')) ?? 0;
+        final d = args.length >= 2
+            ? (int.tryParse(_evalSubExpr(args[1], depth + 1)) ?? 0).clamp(0, 6)
+            : 0;
+        final factor = math.pow(10, d).toDouble();
+        return _formatNumPlain((v * factor).round() / factor);
+      }
+      if (fn == 'ABS' && args.isNotEmpty) {
+        final v = double.tryParse(_evalSubExpr(args[0], depth + 1).replaceAll(',', '.')) ?? 0;
+        return _formatNumPlain(v.abs());
+      }
+      if ((fn == 'SQRT' || fn == 'КОРЕНЬ') && args.isNotEmpty) {
+        final v = double.tryParse(_evalSubExpr(args[0], depth + 1).replaceAll(',', '.')) ?? 0;
+        return v < 0 ? '#ЧИСЛО!' : _formatNumPlain(math.sqrt(v));
+      }
+      if ((fn == 'POWER' || fn == 'СТЕПЕНЬ') && args.length >= 2) {
+        final b = double.tryParse(_evalSubExpr(args[0], depth + 1).replaceAll(',', '.')) ?? 0;
+        final e = double.tryParse(_evalSubExpr(args[1], depth + 1).replaceAll(',', '.')) ?? 1;
+        return _formatNumPlain(math.pow(b, e).toDouble());
+      }
+      if (fn == 'CONCAT' || fn == 'CONCATENATE' || fn == 'СЦЕПИТЬ') {
+        return args.map((a) => _expandRangeStrings(a, depth).join()).join();
+      }
+      if ((fn == 'LEN' || fn == 'ДЛСТР') && args.isNotEmpty) {
+        return _evalSubExpr(args[0], depth + 1).length.toString();
+      }
+      if ((fn == 'UPPER' || fn == 'ПРОПИСН') && args.isNotEmpty) {
+        return _evalSubExpr(args[0], depth + 1).toUpperCase();
+      }
+      if ((fn == 'LOWER' || fn == 'СТРОЧН') && args.isNotEmpty) {
+        return _evalSubExpr(args[0], depth + 1).toLowerCase();
+      }
+    }
+    final singleRef = _parseCellRef(t);
+    if (singleRef != null) return _evalFormulaRaw(singleRef.$1, singleRef.$2, depth + 1);
+    final replaced = t.replaceAllMapped(
+      RegExp(r'\$?([A-Za-z]+)\$?(\d+)'),
+      (m) {
+        final rc = _parseCellRef(m.group(0)!);
+        if (rc == null) return '0';
+        return _evalCellNum(rc.$1, rc.$2, depth + 1).toString();
+      },
+    );
+    final numRes = _evalArithmeticWithParens(replaced);
+    if (numRes != null) return _formatNumPlain(numRes);
+    return t;
+  }
+
+  String _evalFormulaRaw(int r, int c, [int depth = 0]) {
+    final raw = _cellRaw(r, c).trim();
+    if (!raw.startsWith('=') || depth > 10) return raw;
+    try {
+      return _evalSubExpr(raw.substring(1).trim(), depth + 1);
+    } catch (_) {
+      return raw;
+    }
   }
 
   String _displayCell(int r, int c, [int depth = 0]) {
-    final raw = _cellRaw(r, c).trim();
-    if (!raw.startsWith('=') || depth > 8) return raw;
-    try {
-      final expr = raw.substring(1).trim();
-      final fnMatch = RegExp(
-        r'^(SUM|СУММ|AVERAGE|AVG|СРЗНАЧ|MIN|МИН|MAX|МАКС|COUNT|СЧЁТ)\(([^)]+)\)$',
-        caseSensitive: false,
-      ).firstMatch(expr);
-      if (fnMatch != null) {
-        final fn = fnMatch.group(1)!.toUpperCase();
-        final arg = fnMatch.group(2)!.trim();
-        final nums = <double>[];
-        for (final part in arg.split(RegExp(r'[,;]'))) {
-          final p = part.trim();
-          if (p.contains(':')) {
-            final bounds = p.split(':');
-            final a = _parseCellRef(bounds[0]);
-            final b = bounds.length > 1 ? _parseCellRef(bounds[1]) : null;
-            if (a != null && b != null) {
-              for (int rr = math.min(a.$1, b.$1); rr <= math.max(a.$1, b.$1); rr++) {
-                for (int cc = math.min(a.$2, b.$2); cc <= math.max(a.$2, b.$2); cc++) {
-                  final rawItem = _cellRaw(rr, cc).trim();
-                  if (rawItem.isNotEmpty) {
-                    nums.add(_evalCellNum(rr, cc, depth + 1));
-                  }
-                }
-              }
-            }
-          } else {
-            final cell = _parseCellRef(p);
-            if (cell != null) {
-              nums.add(_evalCellNum(cell.$1, cell.$2, depth + 1));
-            } else {
-              final d = double.tryParse(p.replaceAll(',', '.'));
-              if (d != null) nums.add(d);
-            }
-          }
-        }
-        double res = 0;
-        if (fn == 'SUM' || fn == 'СУММ') {
-          res = nums.fold<double>(0, (s, x) => s + x);
-        } else if (fn == 'AVERAGE' || fn == 'AVG' || fn == 'СРЗНАЧ') {
-          res = nums.isEmpty ? 0 : nums.fold<double>(0, (s, x) => s + x) / nums.length;
-        } else if (fn == 'MIN' || fn == 'МИН') {
-          res = nums.isEmpty ? 0 : nums.reduce(math.min);
-        } else if (fn == 'MAX' || fn == 'МАКС') {
-          res = nums.isEmpty ? 0 : nums.reduce(math.max);
-        } else if (fn == 'COUNT' || fn == 'СЧЁТ') {
-          res = nums.length.toDouble();
-        }
-        return res == res.roundToDouble()
-            ? res.toInt().toString()
-            : res.toStringAsFixed(2);
+    final rawVal = _evalFormulaRaw(r, c, depth);
+    if (rawVal.isEmpty) return '';
+    final fmt = _styleFor(r, c).numFmt;
+    if (fmt.isEmpty || fmt == 'text') return rawVal;
+    final numVal = double.tryParse(rawVal.replaceAll(' ', '').replaceAll(',', '.'));
+    if (numVal == null) return rawVal;
+    String fmtGrouped(double n, int decimals) {
+      final neg = n < 0;
+      final absStr = n.abs().toStringAsFixed(decimals);
+      final parts = absStr.split('.');
+      final intPart = parts[0];
+      final sb = StringBuffer();
+      for (int i = 0; i < intPart.length; i++) {
+        if (i > 0 && (intPart.length - i) % 3 == 0) sb.write(' ');
+        sb.write(intPart[i]);
       }
+      final dec = decimals > 0 ? ',${parts[1]}' : '';
+      return '${neg ? '-' : ''}${sb.toString()}$dec';
+    }
+    switch (fmt) {
+      case 'int':
+        return fmtGrouped(numVal, 0);
+      case 'number':
+        return fmtGrouped(numVal, 2);
+      case 'rub':
+        return '${fmtGrouped(numVal, 2)} ₽';
+      case 'usd':
+        return '\$${fmtGrouped(numVal, 2)}';
+      case 'eur':
+        return '${fmtGrouped(numVal, 2)} €';
+      case 'percent':
+        final pct = numVal.abs() <= 1.0 && rawVal.contains('.') ? numVal * 100.0 : numVal;
+        return '${fmtGrouped(pct, 1)}%';
+      default:
+        return rawVal;
+    }
+  }
 
-      // Простые арифметические формулы вида =B2*C2, =A1+B1-C1/2
-      final replaced = expr.replaceAllMapped(
-        RegExp(r'\b([A-Za-z]+\d+)\b'),
-        (m) {
-          final rc = _parseCellRef(m.group(1)!);
-          if (rc == null) return '0';
-          return _evalCellNum(rc.$1, rc.$2, depth + 1).toString();
-        },
-      );
-      final val = _evalSimpleArithmetic(replaced);
-      if (val != null) {
-        return val == val.roundToDouble()
-            ? val.toInt().toString()
-            : val.toStringAsFixed(2);
-      }
-    } catch (_) {}
-    return raw;
+  double? _evalArithmeticWithParens(String input) {
+    var expr = input.replaceAll(' ', '').replaceAll(',', '.');
+    int guard = 0;
+    while (expr.contains('(') && guard < 20) {
+      guard++;
+      final m = RegExp(r'\(([^()]+)\)').firstMatch(expr);
+      if (m == null) break;
+      final inner = _evalSimpleArithmetic(m.group(1)!);
+      if (inner == null) return null;
+      expr = expr.replaceRange(m.start, m.end, inner.toString());
+    }
+    return _evalSimpleArithmetic(expr);
   }
 
   double? _evalSimpleArithmetic(String input) {
     final clean = input.replaceAll(' ', '').replaceAll(',', '.');
-    final tokens = RegExp(r'(\d+(?:\.\d+)?|[+\-*/])')
-        .allMatches(clean)
-        .map((m) => m.group(0)!)
-        .toList();
+    if (clean.isEmpty) return null;
+    final tokens = <String>[];
+    int idx = 0;
+    while (idx < clean.length) {
+      final ch = clean[idx];
+      if ((ch == '+' || ch == '-') &&
+          (tokens.isEmpty ||
+              tokens.last == '+' ||
+              tokens.last == '-' ||
+              tokens.last == '*' ||
+              tokens.last == '/')) {
+        int end = idx + 1;
+        while (end < clean.length &&
+            (RegExp(r'[0-9.]').hasMatch(clean[end]))) {
+          end++;
+        }
+        if (end == idx + 1) return null;
+        tokens.add(clean.substring(idx, end));
+        idx = end;
+      } else if (RegExp(r'[0-9.]').hasMatch(ch)) {
+        int end = idx + 1;
+        while (end < clean.length && RegExp(r'[0-9.]').hasMatch(clean[end])) {
+          end++;
+        }
+        tokens.add(clean.substring(idx, end));
+        idx = end;
+      } else if (ch == '+' || ch == '-' || ch == '*' || ch == '/' || ch == '^') {
+        tokens.add(ch);
+        idx++;
+      } else {
+        return null;
+      }
+    }
     if (tokens.isEmpty) return null;
     final vals = <double>[];
     final ops = <String>[];
-    double? first = double.tryParse(tokens.first);
+    final first = double.tryParse(tokens.first);
     if (first == null) return null;
     vals.add(first);
     int i = 1;
@@ -31318,10 +34164,12 @@ class _OfficeSpreadsheetEditorScreenState
       final op = tokens[i];
       final rhs = double.tryParse(tokens[i + 1]);
       if (rhs == null) return null;
-      if (op == '*') {
+      if (op == '^') {
+        vals[vals.length - 1] = math.pow(vals.last, rhs).toDouble();
+      } else if (op == '*') {
         vals[vals.length - 1] = vals.last * rhs;
       } else if (op == '/') {
-        vals[vals.length - 1] = rhs == 0 ? 0 : vals.last / rhs;
+        vals[vals.length - 1] = rhs == 0 ? double.nan : vals.last / rhs;
       } else if (op == '+' || op == '-') {
         ops.add(op);
         vals.add(rhs);
@@ -31339,16 +34187,19 @@ class _OfficeSpreadsheetEditorScreenState
   }
 
   void _selectCell(int r, int c, {bool focusInput = false, bool extendRange = false}) {
+    final merge = _mergeCovering(r, c);
+    final targetR = merge != null ? merge.r1 : r;
+    final targetC = merge != null ? merge.c1 : c;
     setState(() {
       if (extendRange || _rangeSelectMode) {
-        _selEndRow = r;
-        _selEndCol = c;
+        _selEndRow = merge != null ? merge.r2 : r;
+        _selEndCol = merge != null ? merge.c2 : c;
       } else {
-        _selRow = r;
-        _selCol = c;
-        _selEndRow = r;
-        _selEndCol = c;
-        _formulaCtrl.text = _cellRaw(r, c);
+        _selRow = targetR;
+        _selCol = targetC;
+        _selEndRow = merge != null ? merge.r2 : targetR;
+        _selEndCol = merge != null ? merge.c2 : targetC;
+        _formulaCtrl.text = _cellRaw(targetR, targetC);
         _formulaCtrl.selection = TextSelection.collapsed(
           offset: _formulaCtrl.text.length,
         );
@@ -31357,6 +34208,38 @@ class _OfficeSpreadsheetEditorScreenState
     if (focusInput && !extendRange && !_rangeSelectMode) {
       _formulaFocus.requestFocus();
     }
+  }
+
+  void _selectFullColumn(int c) {
+    setState(() {
+      _selRow = 0;
+      _selCol = c;
+      _selEndRow = math.max(0, _sheet.rows.length - 1);
+      _selEndCol = c;
+      _formulaCtrl.text = _cellRaw(0, c);
+    });
+  }
+
+  void _selectFullRow(int r) {
+    final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 1;
+    setState(() {
+      _selRow = r;
+      _selCol = 0;
+      _selEndRow = r;
+      _selEndCol = math.max(0, cols - 1);
+      _formulaCtrl.text = _cellRaw(r, 0);
+    });
+  }
+
+  void _selectEntireSheet() {
+    final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 1;
+    setState(() {
+      _selRow = 0;
+      _selCol = 0;
+      _selEndRow = math.max(0, _sheet.rows.length - 1);
+      _selEndCol = math.max(0, cols - 1);
+      _formulaCtrl.text = _cellRaw(0, 0);
+    });
   }
 
   void _updateSelectedCell(String value) {
@@ -31390,12 +34273,15 @@ class _OfficeSpreadsheetEditorScreenState
     _pushUndo();
     setState(() {
       final header = _sheet.rows.first;
-      final data = _sheet.rows.sublist(1);
-      final nonEmpty = data.where((r) => r.any((c) => c.trim().isNotEmpty)).toList();
-      final empty = data.where((r) => !r.any((c) => c.trim().isNotEmpty)).toList();
+      final indexed = <(int, List<String>)>[];
+      for (int r = 1; r < _sheet.rows.length; r++) {
+        indexed.add((r, _sheet.rows[r]));
+      }
+      final nonEmpty = indexed.where((e) => e.$2.any((c) => c.trim().isNotEmpty)).toList();
+      final empty = indexed.where((e) => !e.$2.any((c) => c.trim().isNotEmpty)).toList();
       nonEmpty.sort((a, b) {
-        final av = _selCol < a.length ? a[_selCol].trim() : '';
-        final bv = _selCol < b.length ? b[_selCol].trim() : '';
+        final av = _selCol < a.$2.length ? a.$2[_selCol].trim() : '';
+        final bv = _selCol < b.$2.length ? b.$2[_selCol].trim() : '';
         final an = double.tryParse(av.replaceAll(',', '.'));
         final bn = double.tryParse(bv.replaceAll(',', '.'));
         int cmp;
@@ -31406,7 +34292,24 @@ class _OfficeSpreadsheetEditorScreenState
         }
         return ascending ? cmp : -cmp;
       });
-      _sheet.rows = [header, ...nonEmpty, ...empty];
+      final newOrder = [0, ...nonEmpty.map((e) => e.$1), ...empty.map((e) => e.$1)];
+      final oldStyles = Map<String, _CellStyle>.from(_sheet.styles);
+      final nextStyles = <String, _CellStyle>{};
+      final nextRowH = <int, double>{};
+      final cols = _sheet.rows.first.length;
+      for (int newR = 0; newR < newOrder.length; newR++) {
+        final oldR = newOrder[newR];
+        if (_sheet.rowHeights.containsKey(oldR)) {
+          nextRowH[newR] = _sheet.rowHeights[oldR]!;
+        }
+        for (int c = 0; c < cols; c++) {
+          final st = oldStyles['$oldR:$c'];
+          if (st != null) nextStyles['$newR:$c'] = st;
+        }
+      }
+      _sheet.rows = [header, ...nonEmpty.map((e) => e.$2), ...empty.map((e) => e.$2)];
+      _sheet.styles = nextStyles;
+      _sheet.rowHeights = nextRowH;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
       _dirty = true;
     });
@@ -31427,11 +34330,266 @@ class _OfficeSpreadsheetEditorScreenState
     });
   }
 
+  void _clearSelectedFormatting() {
+    _pushUndo();
+    setState(() {
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          _sheet.styles.remove(_styleKey(r, c));
+        }
+      }
+      _dirty = true;
+    });
+  }
+
+  void _clearSelectedAll() {
+    _pushUndo();
+    setState(() {
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          if (r < _sheet.rows.length && c < _sheet.rows[r].length) {
+            _sheet.rows[r][c] = '';
+          }
+          _sheet.styles.remove(_styleKey(r, c));
+        }
+      }
+      _formulaCtrl.text = '';
+      _dirty = true;
+    });
+  }
+
+  void _copySelectedRange({bool cut = false}) {
+    final vals = <List<String>>[];
+    final stls = <List<_CellStyle?>>[];
+    final tsvLines = <String>[];
+    for (int r = _minR; r <= _maxR; r++) {
+      final rowVals = <String>[];
+      final rowStls = <_CellStyle?>[];
+      for (int c = _minC; c <= _maxC; c++) {
+        rowVals.add(_cellRaw(r, c));
+        rowStls.add(_sheet.styles[_styleKey(r, c)]?.copy());
+      }
+      vals.add(rowVals);
+      stls.add(rowStls);
+      tsvLines.add(rowVals.join('\t'));
+    }
+    _clipValues = vals;
+    _clipStyles = stls;
+    Clipboard.setData(ClipboardData(text: tsvLines.join('\n')));
+    if (cut) {
+      _clearSelectedCell();
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(cut
+            ? 'Вырезан диапазон $_selectionRefLabel'
+            : 'Скопирован диапазон $_selectionRefLabel'),
+        duration: const Duration(milliseconds: 1400),
+      ),
+    );
+  }
+
+  Future<void> _pasteIntoSelection({bool valuesOnly = false}) async {
+    List<List<String>>? vals = _clipValues;
+    List<List<_CellStyle?>>? stls = valuesOnly ? null : _clipStyles;
+    if (vals == null || vals.isEmpty) {
+      final sysClip = await Clipboard.getData('text/plain');
+      final text = sysClip?.text ?? '';
+      if (text.isEmpty) return;
+      vals = text.split('\n').map((l) => l.split('\t')).toList();
+      stls = null;
+    }
+    _pushUndo();
+    setState(() {
+      final needRows = _minR + vals!.length;
+      final maxClipCols = vals.fold<int>(0, (m, r) => math.max(m, r.length));
+      final needCols = math.max(
+        _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 8,
+        _minC + maxClipCols,
+      );
+      for (final row in _sheet.rows) {
+        while (row.length < needCols) {
+          row.add('');
+        }
+      }
+      while (_sheet.rows.length < needRows) {
+        _sheet.rows.add(List.filled(needCols, ''));
+      }
+      for (int dr = 0; dr < vals.length; dr++) {
+        for (int dc = 0; dc < vals[dr].length; dc++) {
+          final rr = _minR + dr;
+          final cc = _minC + dc;
+          _sheet.rows[rr][cc] = vals[dr][dc];
+          if (stls != null && dr < stls.length && dc < stls[dr].length) {
+            final st = stls[dr][dc];
+            if (st != null) _sheet.styles[_styleKey(rr, cc)] = st.copy();
+          }
+        }
+      }
+      _selEndRow = _minR + vals.length - 1;
+      _selEndCol = _minC + math.max(1, maxClipCols) - 1;
+      _formulaCtrl.text = _cellRaw(_selRow, _selCol);
+      _dirty = true;
+    });
+  }
+
+  void _fillDownSelection() {
+    if (_maxR <= _minR) return;
+    _pushUndo();
+    setState(() {
+      for (int c = _minC; c <= _maxC; c++) {
+        final src = _cellRaw(_minR, c);
+        final srcStyle = _sheet.styles[_styleKey(_minR, c)];
+        for (int r = _minR + 1; r <= _maxR; r++) {
+          _sheet.rows[r][c] = src;
+          if (srcStyle != null) {
+            _sheet.styles[_styleKey(r, c)] = srcStyle.copy();
+          }
+        }
+      }
+      _dirty = true;
+    });
+  }
+
+  void _toggleMergeSelection() {
+    final existing = _sheet.merges.where((m) => m.overlaps(_minR, _minC, _maxR, _maxC)).toList();
+    if (existing.isNotEmpty) {
+      _pushUndo();
+      setState(() {
+        _sheet.merges.removeWhere((m) => m.overlaps(_minR, _minC, _maxR, _maxC));
+        _dirty = true;
+      });
+      return;
+    }
+    if (!_hasRange) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Выделите несколько ячеек, чтобы объединить их')),
+      );
+      return;
+    }
+    _pushUndo();
+    setState(() {
+      String kept = '';
+      for (int r = _minR; r <= _maxR; r++) {
+        for (int c = _minC; c <= _maxC; c++) {
+          if (kept.isEmpty && _cellRaw(r, c).trim().isNotEmpty) {
+            kept = _cellRaw(r, c);
+          }
+          if (r != _minR || c != _minC) {
+            _sheet.rows[r][c] = '';
+          }
+        }
+      }
+      _sheet.rows[_minR][_minC] = kept;
+      _sheet.merges.add(_CellMerge(r1: _minR, c1: _minC, r2: _maxR, c2: _maxC));
+      _dirty = true;
+    });
+  }
+
+  void _autoFitColumn(int col) {
+    _pushUndo();
+    double maxChars = 6;
+    for (int r = 0; r < _sheet.rows.length; r++) {
+      final txt = _displayCell(r, col);
+      if (txt.length > maxChars) maxChars = txt.length.toDouble();
+    }
+    setState(() {
+      _sheet.colWidths[col] = (maxChars * 8.4 + 28.0).clamp(64.0, 290.0);
+      _dirty = true;
+    });
+  }
+
+  void _insertRowAt(int atRow) {
+    _pushUndo();
+    final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 8;
+    setState(() {
+      _sheet.rows.insert(atRow, List.filled(cols, ''));
+      final nextStyles = <String, _CellStyle>{};
+      _sheet.styles.forEach((k, v) {
+        final parts = k.split(':');
+        if (parts.length == 2) {
+          final r = int.parse(parts[0]);
+          final c = int.parse(parts[1]);
+          nextStyles['${r >= atRow ? r + 1 : r}:$c'] = v;
+        }
+      });
+      _sheet.styles = nextStyles;
+      final nextRowH = <int, double>{};
+      _sheet.rowHeights.forEach((r, h) {
+        nextRowH[r >= atRow ? r + 1 : r] = h;
+      });
+      _sheet.rowHeights = nextRowH;
+      _sheet.merges = _sheet.merges
+          .map((m) => _CellMerge(
+                r1: m.r1 >= atRow ? m.r1 + 1 : m.r1,
+                c1: m.c1,
+                r2: m.r2 >= atRow ? m.r2 + 1 : m.r2,
+                c2: m.c2,
+              ))
+          .toList();
+      _dirty = true;
+    });
+  }
+
+  void _insertColAt(int atCol) {
+    _pushUndo();
+    setState(() {
+      for (final row in _sheet.rows) {
+        row.insert(atCol, '');
+      }
+      final nextStyles = <String, _CellStyle>{};
+      _sheet.styles.forEach((k, v) {
+        final parts = k.split(':');
+        if (parts.length == 2) {
+          final r = int.parse(parts[0]);
+          final c = int.parse(parts[1]);
+          nextStyles['$r:${c >= atCol ? c + 1 : c}'] = v;
+        }
+      });
+      _sheet.styles = nextStyles;
+      final nextColW = <int, double>{};
+      _sheet.colWidths.forEach((c, w) {
+        nextColW[c >= atCol ? c + 1 : c] = w;
+      });
+      _sheet.colWidths = nextColW;
+      _sheet.merges = _sheet.merges
+          .map((m) => _CellMerge(
+                r1: m.r1,
+                c1: m.c1 >= atCol ? m.c1 + 1 : m.c1,
+                r2: m.r2,
+                c2: m.c2 >= atCol ? m.c2 + 1 : m.c2,
+              ))
+          .toList();
+      _dirty = true;
+    });
+  }
+
   void _deleteSelectedRow() {
     if (_sheet.rows.length <= 2) return;
     _pushUndo();
+    final target = _selRow;
     setState(() {
-      _sheet.rows.removeAt(_selRow);
+      _sheet.rows.removeAt(target);
+      final nextStyles = <String, _CellStyle>{};
+      _sheet.styles.forEach((k, v) {
+        final parts = k.split(':');
+        if (parts.length == 2) {
+          final r = int.parse(parts[0]);
+          final c = int.parse(parts[1]);
+          if (r < target) nextStyles['$r:$c'] = v;
+          if (r > target) nextStyles['${r - 1}:$c'] = v;
+        }
+      });
+      _sheet.styles = nextStyles;
+      _sheet.merges.removeWhere((m) => m.r1 <= target && m.r2 >= target);
+      _sheet.merges = _sheet.merges
+          .map((m) => _CellMerge(
+                r1: m.r1 > target ? m.r1 - 1 : m.r1,
+                c1: m.c1,
+                r2: m.r2 > target ? m.r2 - 1 : m.r2,
+                c2: m.c2,
+              ))
+          .toList();
       _selRow = _selRow.clamp(0, _sheet.rows.length - 1);
       _selEndRow = _selRow;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
@@ -31442,10 +34600,31 @@ class _OfficeSpreadsheetEditorScreenState
   void _deleteSelectedCol() {
     if (_sheet.rows.isEmpty || _sheet.rows.first.length <= 2) return;
     _pushUndo();
+    final target = _selCol;
     setState(() {
       for (final r in _sheet.rows) {
-        if (_selCol < r.length) r.removeAt(_selCol);
+        if (target < r.length) r.removeAt(target);
       }
+      final nextStyles = <String, _CellStyle>{};
+      _sheet.styles.forEach((k, v) {
+        final parts = k.split(':');
+        if (parts.length == 2) {
+          final r = int.parse(parts[0]);
+          final c = int.parse(parts[1]);
+          if (c < target) nextStyles['$r:$c'] = v;
+          if (c > target) nextStyles['$r:${c - 1}'] = v;
+        }
+      });
+      _sheet.styles = nextStyles;
+      _sheet.merges.removeWhere((m) => m.c1 <= target && m.c2 >= target);
+      _sheet.merges = _sheet.merges
+          .map((m) => _CellMerge(
+                r1: m.r1,
+                c1: m.c1 > target ? m.c1 - 1 : m.c1,
+                r2: m.r2,
+                c2: m.c2 > target ? m.c2 - 1 : m.c2,
+              ))
+          .toList();
       _selCol = _selCol.clamp(0, _sheet.rows.first.length - 1);
       _selEndCol = _selCol;
       _formulaCtrl.text = _cellRaw(_selRow, _selCol);
@@ -31454,31 +34633,16 @@ class _OfficeSpreadsheetEditorScreenState
   }
 
   Future<void> _pickCellColor({required bool isBg}) async {
-    final swatches = isBg
-        ? <(String, Color?)>[
-            ('Без заливки', null),
-            ('Жёлтый', const Color(0xFFFEF08A)),
-            ('Зелёный', const Color(0xFFBBF7D0)),
-            ('Голубой', const Color(0xFFBAE6FD)),
-            ('Розовый', const Color(0xFFFECDD3)),
-            ('Фиолетовый', const Color(0xFFE9D5FF)),
-            ('Серый', const Color(0xFFE2E8F0)),
-          ]
-        : <(String, Color?)>[
-            ('Авто', null),
-            ('Зелёный', const Color(0xFF15803D)),
-            ('Красный', const Color(0xFFDC2626)),
-            ('Синий', const Color(0xFF1D4ED8)),
-            ('Оранжевый', const Color(0xFFD97706)),
-            ('Фиолетовый', const Color(0xFF7C3AED)),
-          ];
+    final swatches = isBg ? _fillSwatches : _textSwatches;
     await showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => SafeArea(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -31486,42 +34650,44 @@ class _OfficeSpreadsheetEditorScreenState
             children: [
               Text(
                 isBg
-                    ? 'Заливка ($_selectionRefLabel)'
+                    ? 'Заливка ячеек ($_selectionRefLabel)'
                     : 'Цвет текста ($_selectionRefLabel)',
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 12),
               Wrap(
-                spacing: 10,
-                runSpacing: 10,
+                spacing: 8,
+                runSpacing: 8,
                 children: swatches.map((sw) {
+                  final bg = sw.$2;
+                  final darkInk = bg == null || bg.computeLuminance() > 0.42;
                   return InkWell(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(12),
                     onTap: () {
                       _mutateStyle((s) {
                         if (isBg) {
-                          s.bgColor = sw.$2;
+                          s.bgColor = bg;
                         } else {
-                          s.textColor = sw.$2;
+                          s.textColor = bg;
                         }
                       });
                       Navigator.pop(ctx);
                     },
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
                       decoration: BoxDecoration(
-                        color: sw.$2 ?? Colors.grey.withAlpha(30),
+                        color: bg ?? Colors.grey.withAlpha(28),
                         borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.grey.withAlpha(80)),
+                        border: Border.all(color: Colors.grey.withAlpha(90)),
                       ),
                       child: Text(
                         sw.$1,
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
-                          fontSize: 13,
-                          color: isBg && sw.$2 != null
-                              ? const Color(0xFF0F172A)
-                              : (!isBg && sw.$2 != null ? Colors.white : null),
+                          fontSize: 12.5,
+                          color: bg == null
+                              ? null
+                              : (darkInk ? const Color(0xFF0F172A) : Colors.white),
                         ),
                       ),
                     ),
@@ -31613,13 +34779,28 @@ class _OfficeSpreadsheetEditorScreenState
     setState(() => _saving = true);
     final payload = _sheets.map((s) {
       final borders = <String, bool>{};
+      final stylesMap = <String, Map<String, dynamic>>{};
       for (final e in s.styles.entries) {
         if (e.value.hasAnyBorder) borders[e.key] = true;
+        if (!e.value.isDefault) {
+          stylesMap[e.key] = e.value.toMap();
+        }
       }
+      final colWidthsMap = <String, double>{};
+      s.colWidths.forEach((k, v) => colWidthsMap[k.toString()] = v);
+      final rowHeightsMap = <String, double>{};
+      s.rowHeights.forEach((k, v) => rowHeightsMap[k.toString()] = v);
       return {
         'name': s.name,
         'rows': s.rows,
+        if (stylesMap.isNotEmpty) 'styles': stylesMap,
         if (borders.isNotEmpty) 'borders': borders,
+        if (s.merges.isNotEmpty) 'merges': s.merges.map((m) => m.toMap()).toList(),
+        if (colWidthsMap.isNotEmpty) 'colWidths': colWidthsMap,
+        if (rowHeightsMap.isNotEmpty) 'rowHeights': rowHeightsMap,
+        if (s.frozenRows > 0) 'frozenRows': s.frozenRows,
+        if (s.frozenCols > 0) 'frozenCols': s.frozenCols,
+        if (s.tabColor != null) 'tabColor': _CellStyle.colorToHex(s.tabColor),
       };
     }).toList();
     String targetPath = _currentPath;
@@ -31653,6 +34834,1019 @@ class _OfficeSpreadsheetEditorScreenState
       );
     }
     return ok;
+  }
+
+  Future<void> _showRangeContextMenu() async {
+    final isMerged =
+        _sheet.merges.any((m) => m.overlaps(_minR, _minC, _maxR, _maxC));
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.grid_on_rounded, color: Color(0xFF16A34A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Диапазон $_selectionRefLabel',
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _clearSelectedCell();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFFE11D48),
+                      foregroundColor: Colors.white,
+                    ),
+                    icon: const Icon(Icons.backspace_rounded, size: 17),
+                    label: const Text('Очистить диапазон'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _clearSelectedFormatting();
+                    },
+                    icon: const Icon(Icons.format_clear_rounded, size: 17),
+                    label: const Text('Очистить стили'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _clearSelectedAll();
+                    },
+                    icon: const Icon(Icons.delete_sweep_rounded, size: 17),
+                    label: const Text('Очистить всё'),
+                  ),
+                ],
+              ),
+              const Divider(height: 22),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.content_cut_rounded),
+                title: const Text('Вырезать'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _copySelectedRange(cut: true);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.content_copy_rounded),
+                title: const Text('Копировать'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _copySelectedRange(cut: false);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.content_paste_rounded),
+                title: const Text('Вставить (текст и стили)'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pasteIntoSelection(valuesOnly: false);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.content_paste_go_rounded),
+                title: const Text('Вставить только значения'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _pasteIntoSelection(valuesOnly: true);
+                },
+              ),
+              if (_maxR > _minR)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.south_rounded),
+                  title: const Text('Заполнить вниз по верхней строке'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _fillDownSelection();
+                  },
+                ),
+              ListTile(
+                dense: true,
+                leading: Icon(isMerged ? Icons.call_split_rounded : Icons.merge_rounded),
+                title: Text(isMerged ? 'Разъединить ячейки' : 'Объединить ячейки'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _toggleMergeSelection();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.border_all_rounded),
+                title: const Text('Границы и цвет линий'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showBordersSheet();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.fit_screen_rounded),
+                title: Text('Автоподбор ширины столбца ${_colName(_selCol)}'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _autoFitColumn(_selCol);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.add_box_outlined),
+                title: const Text('Вставить строку выше'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertRowAt(_minR);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.view_column_rounded),
+                title: const Text('Вставить столбец слева'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertColAt(_minC);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showColumnHeaderMenu(int col) async {
+    _selectFullColumn(col);
+    double curW = _sheet.colWidths[col] ?? _baseColW;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Столбец ${_colName(col)}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('Ширина: ${curW.round()} px',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Expanded(
+                      child: Slider(
+                        value: curW.clamp(48.0, 320.0),
+                        min: 48,
+                        max: 320,
+                        onChanged: (v) {
+                          setModalState(() => curW = v);
+                          setState(() {
+                            _sheet.colWidths[col] = v;
+                            _dirty = true;
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.fit_screen_rounded),
+                  title: const Text('Автоподбор ширины'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _autoFitColumn(col);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.arrow_upward_rounded),
+                  title: const Text('Сортировать А → Я'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _sortBySelectedColumn(ascending: true);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.arrow_downward_rounded),
+                  title: const Text('Сортировать Я → А'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _sortBySelectedColumn(ascending: false);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.add_rounded),
+                  title: const Text('Вставить столбец слева'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _insertColAt(col);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.backspace_rounded, color: Color(0xFFE11D48)),
+                  title: const Text('Очистить столбец'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _clearSelectedCell();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                  title: const Text('Удалить столбец'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _deleteSelectedCol();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRowHeaderMenu(int row) async {
+    _selectFullRow(row);
+    double curH = _sheet.rowHeights[row] ?? _baseRowH;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Строка ${row + 1}',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text('Высота: ${curH.round()} px',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    Expanded(
+                      child: Slider(
+                        value: curH.clamp(24.0, 160.0),
+                        min: 24,
+                        max: 160,
+                        onChanged: (v) {
+                          setModalState(() => curH = v);
+                          setState(() {
+                            _sheet.rowHeights[row] = v;
+                            _dirty = true;
+                          });
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.add_rounded),
+                  title: const Text('Вставить строку выше'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _insertRowAt(row);
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.backspace_rounded, color: Color(0xFFE11D48)),
+                  title: const Text('Очистить строку'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _clearSelectedCell();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                  title: const Text('Удалить строку'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _deleteSelectedRow();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showNumberFormatSheet() async {
+    final cur = _styleFor(_selRow, _selCol).numFmt;
+    const formats = <(String, String, String)>[
+      ('', 'Авто', '1234.5'),
+      ('int', 'Целое число', '1 235'),
+      ('number', 'Число (0,00)', '1 234,50'),
+      ('rub', 'Рубли (₽)', '1 234,50 ₽'),
+      ('usd', 'Доллары (\$)', '\$1 234,50'),
+      ('eur', 'Евро (€)', '1 234,50 €'),
+      ('percent', 'Процент (%)', '45,0%'),
+      ('date', 'Дата', '12.12.2026'),
+      ('text', 'Обычный текст', 'Без форматирования'),
+    ];
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Формат чисел ($_selectionRefLabel)',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              for (final f in formats)
+                ListTile(
+                  dense: true,
+                  title: Text(f.$2, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Text(f.$3),
+                  trailing: cur == f.$1
+                      ? const Icon(Icons.check_circle_rounded, color: Color(0xFF16A34A))
+                      : null,
+                  onTap: () {
+                    _mutateStyle((s) => s.numFmt = f.$1);
+                    Navigator.pop(ctx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFontAndSizeSheet() async {
+    final curStyle = _styleFor(_selRow, _selCol);
+    double size = curStyle.fontSize;
+    String fam = curStyle.fontFamily ?? 'По умолчанию';
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Шрифт и размер ($_selectionRefLabel)',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text('Размер: ${size.round()} pt',
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Expanded(
+                      child: Slider(
+                        value: size.clamp(8.0, 36.0),
+                        min: 8,
+                        max: 36,
+                        divisions: 28,
+                        onChanged: (v) {
+                          setModalState(() => size = v);
+                          _mutateStyle((s) => s.fontSize = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: _sheetFonts.map((f) {
+                    final selected = fam == f;
+                    return ChoiceChip(
+                      label: Text(
+                        f,
+                        style: TextStyle(
+                          fontFamily: f == 'По умолчанию' ? null : f,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      selected: selected,
+                      onSelected: (_) {
+                        setModalState(() => fam = f);
+                        _mutateStyle((s) => s.fontFamily = f == 'По умолчанию' ? null : f);
+                      },
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFormulaPickerSheet() async {
+    final ref = _hasRange
+        ? _selectionRefLabel
+        : (_selRow > 0
+            ? '${_colName(_selCol)}1:${_colName(_selCol)}$_selRow'
+            : '${_colName(_selCol)}1:${_colName(_selCol)}10');
+    final templates = <(String, String, String)>[
+      ('SUM / СУММ', '=SUM($ref)', 'Сумма чисел в диапазоне'),
+      ('AVERAGE / СРЗНАЧ', '=AVERAGE($ref)', 'Среднее арифметическое'),
+      ('MIN / МИН', '=MIN($ref)', 'Минимальное значение'),
+      ('MAX / МАКС', '=MAX($ref)', 'Максимальное значение'),
+      ('MEDIAN / МЕДИАНА', '=MEDIAN($ref)', 'Медиана значений'),
+      ('COUNT / СЧЁТ', '=COUNT($ref)', 'Количество числовых ячеек'),
+      ('COUNTA / СЧЁТЗ', '=COUNTA($ref)', 'Количество непустых ячеек'),
+      ('COUNTIF / СЧЁТЕСЛИ', '=COUNTIF($ref; ">0")', 'Подсчёт по условию'),
+      ('SUMIF / СУММЕСЛИ', '=SUMIF($ref; ">0")', 'Сумма по условию'),
+      ('IF / ЕСЛИ', '=IF(${_colName(_selCol)}1>0; "Да"; "Нет")', 'Условие ЕСЛИ'),
+      ('ROUND / ОКРУГЛ', '=ROUND(${_colName(_selCol)}1; 2)', 'Округление числа'),
+      ('ABS', '=ABS(${_colName(_selCol)}1)', 'Модуль числа'),
+      ('SQRT / КОРЕНЬ', '=SQRT(${_colName(_selCol)}1)', 'Квадратный корень'),
+      ('CONCAT / СЦЕПИТЬ', '=CONCAT(A1; " "; B1)', 'Объединить текст'),
+      ('TODAY / СЕГОДНЯ', '=TODAY()', 'Текущая дата'),
+      ('NOW / ТДАТА', '=NOW()', 'Текущая дата и время'),
+    ];
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.68,
+          child: Column(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(18, 14, 18, 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.functions_rounded, color: Color(0xFF16A34A)),
+                    SizedBox(width: 8),
+                    Text(
+                      'Вставить функцию (Google Sheets)',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: templates.length,
+                  separatorBuilder: (_, _) => const Divider(height: 1),
+                  itemBuilder: (_, i) {
+                    final t = templates[i];
+                    return ListTile(
+                      dense: true,
+                      title: Text(t.$1, style: const TextStyle(fontWeight: FontWeight.w800)),
+                      subtitle: Text('${t.$3}  •  ${t.$2}'),
+                      trailing: const Icon(Icons.add_circle_outline_rounded,
+                          color: Color(0xFF16A34A)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _pushUndo();
+                        setState(() {
+                          _sheet.rows[_selRow][_selCol] = t.$2;
+                          _formulaCtrl.text = t.$2;
+                          _dirty = true;
+                        });
+                        _formulaFocus.requestFocus();
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFreezeSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Закрепление областей',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.view_headline_rounded),
+                title: const Text('Закрепить 1 строку (шапку)'),
+                trailing: _sheet.frozenRows == 1
+                    ? const Icon(Icons.check_rounded, color: Color(0xFF16A34A))
+                    : null,
+                onTap: () {
+                  setState(() {
+                    _sheet.frozenRows = 1;
+                    _dirty = true;
+                  });
+                  Navigator.pop(ctx);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.table_rows_rounded),
+                title: Text('Закрепить до текущей строки (${_selRow + 1})'),
+                onTap: () {
+                  setState(() {
+                    _sheet.frozenRows = _selRow + 1;
+                    _dirty = true;
+                  });
+                  Navigator.pop(ctx);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.view_column_rounded),
+                title: const Text('Закрепить 1 столбец'),
+                trailing: _sheet.frozenCols == 1
+                    ? const Icon(Icons.check_rounded, color: Color(0xFF16A34A))
+                    : null,
+                onTap: () {
+                  setState(() {
+                    _sheet.frozenCols = 1;
+                    _dirty = true;
+                  });
+                  Navigator.pop(ctx);
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.layers_clear_rounded, color: Color(0xFFE11D48)),
+                title: const Text('Снять закрепление'),
+                onTap: () {
+                  setState(() {
+                    _sheet.frozenRows = 0;
+                    _sheet.frozenCols = 0;
+                    _dirty = true;
+                  });
+                  Navigator.pop(ctx);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showFilterDialog() async {
+    final ctrl = TextEditingController(text: _rowFilterQuery);
+    int filterCol = _rowFilterCol ?? _selCol;
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text('Фильтр по столбцу ${_colName(filterCol)}'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          contextMenuBuilder: (c, st) => buildRussianTextContextMenu(c, st),
+          decoration: const InputDecoration(
+            hintText: 'Введите текст или число для показа строк...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              ctrl.clear();
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Сбросить'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Применить'),
+          ),
+        ],
+      ),
+    );
+    if (res == true && mounted) {
+      setState(() {
+        _rowFilterQuery = ctrl.text.trim();
+        _rowFilterCol = _rowFilterQuery.isEmpty ? null : filterCol;
+      });
+    }
+    ctrl.dispose();
+  }
+
+  Future<void> _showCondFormatSheet() async {
+    String op = 'gt';
+    final valCtrl = TextEditingController(text: '0');
+    Color pickedBg = const Color(0xFFBBF7D0);
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              16,
+              18,
+              18 + MediaQuery.of(ctx).viewInsets.bottom,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Условное форматирование ($_selectionRefLabel)',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final item in const [
+                      ('gt', 'Больше >'),
+                      ('lt', 'Меньше <'),
+                      ('eq', 'Равно ='),
+                      ('contains', 'Содержит'),
+                      ('notEmpty', 'Не пусто'),
+                    ])
+                      ChoiceChip(
+                        label: Text(item.$2),
+                        selected: op == item.$1,
+                        onSelected: (_) => setModalState(() => op = item.$1),
+                      ),
+                  ],
+                ),
+                if (op != 'notEmpty') ...[
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: valCtrl,
+                    contextMenuBuilder: (c, st) => buildRussianTextContextMenu(c, st),
+                    decoration: const InputDecoration(
+                      labelText: 'Значение условия',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final c in const [
+                      Color(0xFFBBF7D0),
+                      Color(0xFFFEF08A),
+                      Color(0xFFFECDD3),
+                      Color(0xFFBAE6FD),
+                      Color(0xFFE9D5FF),
+                    ])
+                      GestureDetector(
+                        onTap: () => setModalState(() => pickedBg = c),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: c,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: pickedBg == c
+                                  ? const Color(0xFF0F172A)
+                                  : Colors.grey.withAlpha(90),
+                              width: pickedBg == c ? 2.5 : 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (_sheet.condRules.isNotEmpty)
+                      TextButton(
+                        onPressed: () {
+                          setState(() => _sheet.condRules.clear());
+                          Navigator.pop(ctx);
+                        },
+                        child: Text(
+                          'Сбросить (${_sheet.condRules.length})',
+                          style: const TextStyle(color: Color(0xFFE11D48)),
+                        ),
+                      ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () {
+                        setState(() {
+                          _sheet.condRules.add(_CondFormatRule(
+                            r1: _minR,
+                            c1: _minC,
+                            r2: _maxR,
+                            c2: _maxC,
+                            op: op,
+                            value: valCtrl.text.trim(),
+                            bgColor: pickedBg,
+                            textColor: const Color(0xFF0F172A),
+                          ));
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF16A34A),
+                      ),
+                      child: const Text('Добавить правило'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    valCtrl.dispose();
+  }
+
+  void _runFindMatches() {
+    final q = _findCtrl.text.trim().toLowerCase();
+    final hits = <(int, int)>[];
+    if (q.isNotEmpty) {
+      for (int r = 0; r < _sheet.rows.length; r++) {
+        for (int c = 0; c < _sheet.rows[r].length; c++) {
+          if (_sheet.rows[r][c].toLowerCase().contains(q) ||
+              _displayCell(r, c).toLowerCase().contains(q)) {
+            hits.add((r, c));
+          }
+        }
+      }
+    }
+    setState(() {
+      _findMatches = hits;
+      _findMatchIdx = 0;
+      if (hits.isNotEmpty) {
+        _selRow = hits.first.$1;
+        _selCol = hits.first.$2;
+        _selEndRow = _selRow;
+        _selEndCol = _selCol;
+        _formulaCtrl.text = _cellRaw(_selRow, _selCol);
+      }
+    });
+  }
+
+  void _jumpFindMatch(int delta) {
+    if (_findMatches.isEmpty) return;
+    setState(() {
+      _findMatchIdx = (_findMatchIdx + delta) % _findMatches.length;
+      if (_findMatchIdx < 0) _findMatchIdx += _findMatches.length;
+      final hit = _findMatches[_findMatchIdx];
+      _selRow = hit.$1;
+      _selCol = hit.$2;
+      _selEndRow = _selRow;
+      _selEndCol = _selCol;
+      _formulaCtrl.text = _cellRaw(_selRow, _selCol);
+    });
+  }
+
+  void _replaceAllMatches() {
+    final q = _findCtrl.text;
+    if (q.isEmpty) return;
+    final rep = _replaceCtrl.text;
+    _pushUndo();
+    int count = 0;
+    setState(() {
+      for (int r = 0; r < _sheet.rows.length; r++) {
+        for (int c = 0; c < _sheet.rows[r].length; c++) {
+          if (_sheet.rows[r][c].toLowerCase().contains(q.toLowerCase())) {
+            _sheet.rows[r][c] = _sheet.rows[r][c].replaceAll(
+              RegExp(RegExp.escape(q), caseSensitive: false),
+              rep,
+            );
+            count++;
+          }
+        }
+      }
+      _formulaCtrl.text = _cellRaw(_selRow, _selCol);
+      if (count > 0) _dirty = true;
+    });
+    _runFindMatches();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Заменено ячеек: $count')),
+    );
+  }
+
+  Future<void> _showSheetTabMenu(int idx) async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Лист «${_sheets[idx].name}»',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.edit_rounded),
+                title: const Text('Переименовать лист'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final ctrl = TextEditingController(text: _sheets[idx].name);
+                  final ok = await showDialog<bool>(
+                    context: context,
+                    builder: (dCtx) => AlertDialog(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+                      title: const Text('Название листа'),
+                      content: TextField(
+                        controller: ctrl,
+                        autofocus: true,
+                        contextMenuBuilder: (c, st) => buildRussianTextContextMenu(c, st),
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(dCtx, false),
+                          child: const Text('Отмена'),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(dCtx, true),
+                          child: const Text('Сохранить'),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (ok == true && ctrl.text.trim().isNotEmpty && mounted) {
+                    setState(() {
+                      _sheets[idx].name = ctrl.text.trim();
+                      _dirty = true;
+                    });
+                  }
+                  ctrl.dispose();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.copy_all_rounded),
+                title: const Text('Дублировать лист'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    final copy = _sheets[idx].deepCopy('${_sheets[idx].name} (копия)');
+                    _sheets.insert(idx + 1, copy);
+                    _activeSheetIdx = idx + 1;
+                    _dirty = true;
+                  });
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Wrap(
+                  spacing: 8,
+                  children: _sheetTabColors.map((c) {
+                    return GestureDetector(
+                      onTap: () {
+                        setState(() {
+                          _sheets[idx].tabColor = c;
+                          _dirty = true;
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          color: c,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              if (_sheets.length > 1)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                  title: const Text('Удалить лист',
+                      style: TextStyle(color: Color(0xFFE11D48))),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _deleteSheet(idx);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _computeSelectionStats() {
+    int nonEmpty = 0;
+    final nums = <double>[];
+    for (int r = _minR; r <= _maxR; r++) {
+      for (int c = _minC; c <= _maxC; c++) {
+        final v = _evalFormulaRaw(r, c).trim();
+        if (v.isNotEmpty) {
+          nonEmpty++;
+          final d = double.tryParse(v.replaceAll(' ', '').replaceAll(',', '.'));
+          if (d != null) nums.add(d);
+        }
+      }
+    }
+    if (nums.isEmpty) {
+      return 'Выбрано: $_selectionRefLabel  •  Заполнено: $nonEmpty';
+    }
+    final sum = nums.fold<double>(0, (s, x) => s + x);
+    final avg = sum / nums.length;
+    final mn = nums.reduce(math.min);
+    final mx = nums.reduce(math.max);
+    return 'Сумма: ${_formatNumPlain(sum)}  •  Ср.: ${_formatNumPlain(avg)}  •  Мин: ${_formatNumPlain(mn)}  •  Макс: ${_formatNumPlain(mx)}  •  Кол-во: ${nums.length}';
   }
 
   Future<void> _confirmExitIfDirty() async {
@@ -31848,6 +36042,180 @@ class _OfficeSpreadsheetEditorScreenState
     );
   }
 
+  int _colAtHorizontalOffset(double xPx) {
+    final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 1;
+    double acc = 0;
+    for (int c = 0; c < cols; c++) {
+      final w = _colWidthPx(c);
+      if (xPx < acc + w) return c;
+      acc += w;
+    }
+    return cols - 1;
+  }
+
+  int _rowAtVerticalOffset(double yPx, List<int> visibleRows) {
+    double acc = 0;
+    for (int i = 0; i < visibleRows.length; i++) {
+      final h = _rowHeightPx(visibleRows[i]);
+      if (yPx < acc + h) return visibleRows[i];
+      acc += h;
+    }
+    return visibleRows.isNotEmpty ? visibleRows.last : 0;
+  }
+
+  double _colLeftPx(int col) {
+    double x = 0;
+    for (int c = 0; c < col; c++) {
+      x += _colWidthPx(c);
+    }
+    return x;
+  }
+
+  double _rowTopPx(int targetRow, List<int> visibleRows) {
+    double y = 0;
+    for (final r in visibleRows) {
+      if (r == targetRow) return y;
+      y += _rowHeightPx(r);
+    }
+    return y;
+  }
+
+  Widget _buildCellContent({
+    required int r,
+    required int c,
+    required double width,
+    required double height,
+    required bool isDark,
+    required Color tableBorderColor,
+    required Color gridLineColor,
+    required double cellPadH,
+    bool isMergeOverlay = false,
+  }) {
+    final st = _styleFor(r, c);
+    final displayText = _displayCell(r, c);
+    Color? condBg;
+    Color? condText;
+    for (final rule in _sheet.condRules) {
+      if (rule.matches(r, c, displayText)) {
+        condBg = rule.bgColor;
+        condText = rule.textColor;
+      }
+    }
+    final isAnchor = r == _selRow && c == _selCol;
+    final inSel = _isInSelection(r, c);
+    final isFindHit = _findMatches.any((p) => p.$1 == r && p.$2 == c);
+    final effectiveBg = condBg ?? st.bgColor;
+
+    final hAlign = st.align == 'center'
+        ? 0.0
+        : (st.align == 'right' ? 1.0 : -1.0);
+    final vAlign = st.vAlign == 'top'
+        ? -1.0
+        : (st.vAlign == 'bottom' ? 1.0 : 0.0);
+
+    final Color cellBg;
+    if (effectiveBg != null) {
+      cellBg = inSel
+          ? Color.alphaBlend(const Color(0xFF16A34A).withAlpha(42), effectiveBg)
+          : effectiveBg;
+    } else if (isFindHit) {
+      cellBg = const Color(0xFFFEF08A).withAlpha(isDark ? 95 : 175);
+    } else if (isAnchor) {
+      cellBg = const Color(0xFF16A34A).withAlpha(42);
+    } else if (inSel) {
+      cellBg = const Color(0xFF16A34A).withAlpha(24);
+    } else {
+      cellBg = isDark ? const Color(0xFF0E1420) : Colors.white;
+    }
+
+    final Color? cellTextColor;
+    if (condText != null) {
+      cellTextColor = condText;
+    } else if (st.textColor != null) {
+      cellTextColor = st.textColor;
+    } else if (effectiveBg != null) {
+      cellTextColor = effectiveBg.computeLuminance() > 0.45
+          ? const Color(0xFF0F172A)
+          : Colors.white;
+    } else {
+      cellTextColor = null;
+    }
+
+    final customBorderColor = st.borderColor ?? tableBorderColor;
+    final customBorderW = st.borderStyle == 'medium'
+        ? 2.2
+        : (st.borderStyle == 'double' ? 2.0 : 1.3);
+
+    BorderSide sideFor(bool customBorder, bool selEdge) {
+      if (selEdge) {
+        return const BorderSide(color: Color(0xFF16A34A), width: 2.0);
+      }
+      if (customBorder) {
+        return BorderSide(color: customBorderColor, width: customBorderW);
+      }
+      return BorderSide(color: gridLineColor, width: 0.6);
+    }
+
+    final merge = _mergeCovering(r, c);
+    final selTop = inSel && r == _minR;
+    final selBottom = inSel && (merge != null ? merge.r2 == _maxR : r == _maxR);
+    final selLeft = inSel && c == _minC;
+    final selRight = inSel && (merge != null ? merge.c2 == _maxC : c == _maxC);
+
+    final decorations = <TextDecoration>[];
+    if (st.underline) decorations.add(TextDecoration.underline);
+    if (st.strike) decorations.add(TextDecoration.lineThrough);
+
+    final scaledFont = ((st.fontSize + 1.5) * _gridScale).clamp(7.5, 36.0);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _selectCell(r, c),
+      onDoubleTap: () => _selectCell(r, c, focusInput: true),
+      onLongPress: () {
+        HapticFeedback.mediumImpact();
+        if (!_isInSelection(r, c)) {
+          _selectCell(r, c);
+        }
+        _showRangeContextMenu();
+      },
+      child: Container(
+        width: width,
+        height: height,
+        padding: EdgeInsets.symmetric(horizontal: cellPadH, vertical: 2),
+        alignment: Alignment(hAlign, vAlign),
+        decoration: BoxDecoration(
+          color: cellBg,
+          border: Border(
+            top: sideFor(st.borderTop, selTop),
+            bottom: sideFor(st.borderBottom, selBottom),
+            left: sideFor(st.borderLeft, selLeft),
+            right: sideFor(st.borderRight, selRight),
+          ),
+        ),
+        child: Text(
+          displayText,
+          maxLines: st.wrapText || isMergeOverlay ? null : 1,
+          softWrap: st.wrapText || isMergeOverlay,
+          overflow: st.wrapText ? TextOverflow.fade : TextOverflow.ellipsis,
+          textAlign: st.align == 'center'
+              ? TextAlign.center
+              : (st.align == 'right' ? TextAlign.right : TextAlign.left),
+          style: TextStyle(
+            fontSize: scaledFont,
+            fontFamily: st.fontFamily,
+            fontWeight: st.bold ? FontWeight.w800 : FontWeight.w500,
+            fontStyle: st.italic ? FontStyle.italic : FontStyle.normal,
+            decoration: decorations.isEmpty
+                ? TextDecoration.none
+                : TextDecoration.combine(decorations),
+            color: cellTextColor,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -31855,7 +36223,7 @@ class _OfficeSpreadsheetEditorScreenState
     final selStyle = _sheets.isNotEmpty ? _styleFor(_selRow, _selCol) : _CellStyle();
     final tableBorderColor =
         isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
-    final gridLineColor = Colors.grey.withAlpha(45);
+    final gridLineColor = Colors.grey.withAlpha(48);
 
     return PopScope(
       canPop: _allowPop || !_dirty,
@@ -31901,6 +36269,14 @@ class _OfficeSpreadsheetEditorScreenState
                   : const Icon(Icons.save_rounded, size: 25, color: Color(0xFF16A34A)),
             ),
             IconButton(
+              onPressed: () => setState(() => _showFindBar = !_showFindBar),
+              tooltip: 'Найти и заменить',
+              icon: Icon(
+                Icons.find_replace_rounded,
+                color: _showFindBar ? const Color(0xFF16A34A) : null,
+              ),
+            ),
+            IconButton(
               onPressed: _addRow,
               tooltip: 'Добавить строку',
               icon: const Icon(Icons.table_rows_rounded),
@@ -31926,50 +36302,173 @@ class _OfficeSpreadsheetEditorScreenState
             ? const Center(child: CircularProgressIndicator())
             : Column(
                 children: [
-                  // Строка формул fx (как в Excel / Google Таблицах)
+                  if (_showFindBar)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                      color: isDark ? const Color(0xFF1A2233) : const Color(0xFFE8F5E9),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _findCtrl,
+                                  contextMenuBuilder: (c, st) =>
+                                      buildRussianTextContextMenu(c, st),
+                                  decoration: InputDecoration(
+                                    hintText: 'Найти в таблице...',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
+                                  onChanged: (_) => _runFindMatches(),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                _findMatches.isEmpty
+                                    ? '0'
+                                    : '${_findMatchIdx + 1}/${_findMatches.length}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _jumpFindMatch(-1),
+                                icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => _jumpFindMatch(1),
+                                icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () => setState(() {
+                                  _showFindBar = false;
+                                  _findMatches = [];
+                                }),
+                                icon: const Icon(Icons.close_rounded),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _replaceCtrl,
+                                  contextMenuBuilder: (c, st) =>
+                                      buildRussianTextContextMenu(c, st),
+                                  decoration: InputDecoration(
+                                    hintText: 'Заменить на...',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 7,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(8),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              FilledButton(
+                                onPressed: _replaceAllMatches,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF16A34A),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                ),
+                                child: const Text('Заменить всё', style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  // Строка формул fx (как в Excel / Google Таблицах) с русским контекстным меню
                   Container(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+                    padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF151C28) : const Color(0xFFF1F5F9),
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF16A34A).withAlpha(38),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            cellRef,
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              fontSize: 12.5,
-                              color: Color(0xFF16A34A),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: _showRangeContextMenu,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF16A34A).withAlpha(38),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              cellRef,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 12.5,
+                                color: Color(0xFF16A34A),
+                              ),
                             ),
                           ),
                         ),
-                        const SizedBox(width: 8),
-                        const Text(
-                          'fx',
-                          style: TextStyle(
-                            fontStyle: FontStyle.italic,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF6366F1),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: _showFormulaPickerSheet,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF6366F1).withAlpha(26),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: const Text(
+                              'fx',
+                              style: TextStyle(
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xFF6366F1),
+                              ),
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: TextField(
                             controller: _formulaCtrl,
                             focusNode: _formulaFocus,
+                            contextMenuBuilder: (ctx, editableState) =>
+                                buildRussianTextContextMenu(
+                              ctx,
+                              editableState,
+                              onClearText: () {
+                                _formulaCtrl.clear();
+                                _updateSelectedCell('');
+                              },
+                              onClearRange: _clearSelectedCell,
+                            ),
                             decoration: InputDecoration(
                               hintText: 'Значение или формула (=SUM(A1:A5))',
                               isDense: true,
                               filled: true,
                               fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
                               contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 12,
+                                horizontal: 11,
                                 vertical: 9,
                               ),
                               border: OutlineInputBorder(
@@ -31983,10 +36482,10 @@ class _OfficeSpreadsheetEditorScreenState
                       ],
                     ),
                   ),
-                  // Панель инструментов Excel: диапазон, границы/таблица, стили, заливка, SUM, сортировка, удаление
+                  // Панель инструментов Google Таблиц / Excel
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+                    padding: const EdgeInsets.fromLTRB(10, 4, 10, 7),
                     decoration: BoxDecoration(
                       color: isDark ? const Color(0xFF151C28) : const Color(0xFFF1F5F9),
                       border: Border(
@@ -32005,6 +36504,13 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: _undo,
                           ),
                           _excelToolBtn(
+                            icon: Icons.redo_rounded,
+                            tooltip: 'Повторить',
+                            accent: const Color(0xFFD97706),
+                            enabled: _redoStack.isNotEmpty,
+                            onTap: _redo,
+                          ),
+                          _excelToolBtn(
                             icon: Icons.select_all_rounded,
                             tooltip: _rangeSelectMode
                                 ? 'Режим диапазона ВКЛ (нажмите конечную ячейку)'
@@ -32014,11 +36520,25 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: () => setState(() => _rangeSelectMode = !_rangeSelectMode),
                           ),
                           _excelToolBtn(
+                            icon: Icons.more_horiz_rounded,
+                            tooltip: 'Меню диапазона (Очистить, Копировать, Вставить)',
+                            accent: const Color(0xFF0284C7),
+                            onTap: _showRangeContextMenu,
+                          ),
+                          _excelToolBtn(
                             icon: Icons.border_all_rounded,
-                            tooltip: 'Границы / Сделать таблицу',
+                            tooltip: 'Границы / Таблица',
                             active: selStyle.hasAnyBorder,
                             accent: const Color(0xFF16A34A),
                             onTap: _showBordersSheet,
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.merge_rounded,
+                            tooltip: 'Объединить / Разъединить ячейки',
+                            active: _sheet.merges
+                                .any((m) => m.overlaps(_minR, _minC, _maxR, _maxC)),
+                            accent: const Color(0xFF16A34A),
+                            onTap: _toggleMergeSelection,
                           ),
                           _excelToolBtn(
                             label: 'B',
@@ -32045,6 +36565,34 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: () => _mutateStyle((s) => s.underline = !selStyle.underline),
                           ),
                           _excelToolBtn(
+                            icon: Icons.format_strikethrough_rounded,
+                            tooltip: 'Зачёркнутый',
+                            accent: const Color(0xFF4F46E5),
+                            active: selStyle.strike,
+                            onTap: () => _mutateStyle((s) => s.strike = !selStyle.strike),
+                          ),
+                          _excelToolBtn(
+                            label: '${selStyle.fontSize.round()}pt',
+                            tooltip: 'Шрифт и размер текста',
+                            accent: const Color(0xFF4F46E5),
+                            onTap: _showFontAndSizeSheet,
+                          ),
+                          _excelColorBtn(
+                            icon: Icons.format_color_fill_rounded,
+                            tooltip: 'Цвет заливки',
+                            swatchColor: selStyle.bgColor,
+                            isDefaultSwatch: selStyle.bgColor == null,
+                            onTap: () => _pickCellColor(isBg: true),
+                          ),
+                          _excelColorBtn(
+                            icon: Icons.format_color_text_rounded,
+                            tooltip: 'Цвет текста',
+                            swatchColor: selStyle.textColor ??
+                                (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)),
+                            isDefaultSwatch: selStyle.textColor == null,
+                            onTap: () => _pickCellColor(isBg: false),
+                          ),
+                          _excelToolBtn(
                             icon: Icons.format_align_left_rounded,
                             tooltip: 'По левому краю',
                             accent: const Color(0xFF0EA5E9),
@@ -32065,26 +36613,67 @@ class _OfficeSpreadsheetEditorScreenState
                             active: selStyle.align == 'right',
                             onTap: () => _mutateStyle((s) => s.align = 'right'),
                           ),
-                          _excelColorBtn(
-                            icon: Icons.format_color_fill_rounded,
-                            tooltip: 'Цвет заливки',
-                            swatchColor: selStyle.bgColor,
-                            isDefaultSwatch: selStyle.bgColor == null,
-                            onTap: () => _pickCellColor(isBg: true),
+                          _excelToolBtn(
+                            icon: selStyle.vAlign == 'top'
+                                ? Icons.vertical_align_top_rounded
+                                : (selStyle.vAlign == 'bottom'
+                                    ? Icons.vertical_align_bottom_rounded
+                                    : Icons.vertical_align_center_rounded),
+                            tooltip: 'Выравнивание по вертикали',
+                            accent: const Color(0xFF0EA5E9),
+                            onTap: () => _mutateStyle((s) {
+                              s.vAlign = s.vAlign == 'center'
+                                  ? 'top'
+                                  : (s.vAlign == 'top' ? 'bottom' : 'center');
+                            }),
                           ),
-                          _excelColorBtn(
-                            icon: Icons.format_color_text_rounded,
-                            tooltip: 'Цвет текста',
-                            swatchColor: selStyle.textColor ??
-                                (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)),
-                            isDefaultSwatch: selStyle.textColor == null,
-                            onTap: () => _pickCellColor(isBg: false),
+                          _excelToolBtn(
+                            icon: Icons.wrap_text_rounded,
+                            tooltip: 'Перенос текста по словам',
+                            accent: const Color(0xFF0EA5E9),
+                            active: selStyle.wrapText,
+                            onTap: () => _mutateStyle((s) => s.wrapText = !selStyle.wrapText),
+                          ),
+                          _excelToolBtn(
+                            label: '123',
+                            tooltip: 'Формат чисел (₽, %, Дата...)',
+                            accent: const Color(0xFF0D9488),
+                            active: selStyle.numFmt.isNotEmpty,
+                            onTap: _showNumberFormatSheet,
                           ),
                           _excelToolBtn(
                             label: 'Σ SUM',
                             tooltip: 'Вставить автосумму',
                             accent: const Color(0xFF10B981),
                             onTap: _insertAutoSum,
+                          ),
+                          _excelToolBtn(
+                            label: 'fx',
+                            tooltip: 'Все функции Google Таблиц',
+                            accent: const Color(0xFF6366F1),
+                            italic: true,
+                            onTap: _showFormulaPickerSheet,
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.ac_unit_rounded,
+                            tooltip: 'Закрепить строки / столбцы',
+                            accent: const Color(0xFF0284C7),
+                            active: _sheet.frozenRows > 0 || _sheet.frozenCols > 0,
+                            onTap: _showFreezeSheet,
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.filter_alt_rounded,
+                            tooltip: 'Фильтр строк',
+                            accent: const Color(0xFF8B5CF6),
+                            active: _rowFilterQuery.isNotEmpty,
+                            onTap: _showFilterDialog,
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.auto_awesome_rounded,
+                            tooltip: 'Условное форматирование',
+                            accent: const Color(0xFFEC4899),
+                            active: _sheet.condRules.isNotEmpty,
+                            onTap: _showCondFormatSheet,
                           ),
                           _excelToolBtn(
                             label: 'А→Я',
@@ -32099,8 +36688,20 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: () => _sortBySelectedColumn(ascending: false),
                           ),
                           _excelToolBtn(
+                            icon: Icons.content_copy_rounded,
+                            tooltip: 'Копировать диапазон',
+                            accent: const Color(0xFF0EA5E9),
+                            onTap: () => _copySelectedRange(cut: false),
+                          ),
+                          _excelToolBtn(
+                            icon: Icons.content_paste_rounded,
+                            tooltip: 'Вставить диапазон',
+                            accent: const Color(0xFF0EA5E9),
+                            onTap: () => _pasteIntoSelection(valuesOnly: false),
+                          ),
+                          _excelToolBtn(
                             icon: Icons.backspace_outlined,
-                            tooltip: 'Очистить выделенное',
+                            tooltip: 'Очистить диапазон',
                             accent: const Color(0xFFE11D48),
                             onTap: _clearSelectedCell,
                           ),
@@ -32120,22 +36721,83 @@ class _OfficeSpreadsheetEditorScreenState
                       ),
                     ),
                   ),
-                  // Прокручиваемая 2D-сетка ячеек с плавным масштабированием двумя пальцами
+                  if (_rowFilterQuery.isNotEmpty && _rowFilterCol != null)
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                      color: const Color(0xFF8B5CF6).withAlpha(28),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.filter_alt_rounded,
+                              size: 16, color: Color(0xFF7C3AED)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Фильтр по ${_colName(_rowFilterCol!)}: «$_rowFilterQuery»',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _rowFilterQuery = '';
+                              _rowFilterCol = null;
+                            }),
+                            child: const Text('Сбросить'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  // 2D-сетка таблицы с выделением диапазона маркером, объединёнными ячейками и стилями
                   Expanded(
                     child: Builder(
                       builder: (_) {
-                        final rowNumW = 44.0 * _gridScale;
-                        final colW = 112.0 * _gridScale;
-                        final headerH = 34.0 * _gridScale;
-                        final rowH = 40.0 * _gridScale;
-                        final headerFontSize = (12.5 * _gridScale).clamp(8.0, 24.0);
-                        final rowNumFontSize = (12.0 * _gridScale).clamp(7.5, 22.0);
-                        final cellFontSize = (13.0 * _gridScale).clamp(8.0, 26.0);
-                        final cellPadH = (7.0 * _gridScale).clamp(3.0, 14.0);
-                        final cornerIconSize = (16.0 * _gridScale).clamp(10.0, 28.0);
-                        final gridLockPhysics = _gridPointers.length >= 2
+                        final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 1;
+                        final visibleRows = <int>[];
+                        for (int r = 0; r < _sheet.rows.length; r++) {
+                          if (_rowFilterQuery.isEmpty ||
+                              _rowFilterCol == null ||
+                              r == 0) {
+                            visibleRows.add(r);
+                          } else {
+                            final cellVal = _displayCell(r, _rowFilterCol!).toLowerCase();
+                            if (cellVal.contains(_rowFilterQuery.toLowerCase())) {
+                              visibleRows.add(r);
+                            }
+                          }
+                        }
+
+                        final rowNumW = _baseRowNumW * _gridScale;
+                        final headerH = _baseHeaderH * _gridScale;
+                        final headerFontSize = (12.0 * _gridScale).clamp(8.0, 22.0);
+                        final rowNumFontSize = (11.5 * _gridScale).clamp(7.5, 20.0);
+                        final cellPadH = (6.5 * _gridScale).clamp(3.0, 14.0);
+                        final cornerIconSize = (16.0 * _gridScale).clamp(10.0, 26.0);
+                        final gridLockPhysics = (_gridPointers.length >= 2 || _isDraggingHandle)
                             ? const NeverScrollableScrollPhysics()
                             : null;
+
+                        double totalGridW = rowNumW;
+                        for (int c = 0; c < cols; c++) {
+                          totalGridW += _colWidthPx(c);
+                        }
+                        double totalRowsH = 0;
+                        for (final r in visibleRows) {
+                          totalRowsH += _rowHeightPx(r);
+                        }
+
+                        // Координаты правого нижнего угла выделения для перетаскиваемого маркера
+                        final handleVisible = visibleRows.contains(_maxR);
+                        final handleLeft = rowNumW +
+                            _colLeftPx(_maxC) +
+                            _colWidthPx(_maxC) -
+                            11;
+                        final handleTop = headerH +
+                            _rowTopPx(_maxR, visibleRows) +
+                            _rowHeightPx(_maxR) -
+                            11;
 
                         return Stack(
                           children: [
@@ -32171,177 +36833,270 @@ class _OfficeSpreadsheetEditorScreenState
                                   }
                                 },
                                 child: SingleChildScrollView(
+                                  controller: _gridHScroll,
                                   scrollDirection: Axis.horizontal,
                                   physics: gridLockPhysics,
-                                  child: SizedBox(
-                                    width: rowNumW + (_sheet.rows.first.length * colW),
-                                    child: ListView.builder(
-                                      physics: gridLockPhysics,
-                                      itemCount: _sheet.rows.length + 1,
-                                      itemBuilder: (_, idx) {
-                                        final cols = _sheet.rows.first.length;
-                                        if (idx == 0) {
-                                          return Row(
+                                  child: SingleChildScrollView(
+                                    controller: _gridVScroll,
+                                    physics: gridLockPhysics,
+                                    child: SizedBox(
+                                      width: totalGridW + 18,
+                                      height: headerH + totalRowsH + 24,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
                                             children: [
-                                              Container(
-                                                width: rowNumW,
-                                                height: headerH,
-                                                alignment: Alignment.center,
-                                                decoration: BoxDecoration(
-                                                  color: isDark
-                                                      ? const Color(0xFF1E293B)
-                                                      : const Color(0xFFE2E8F0),
-                                                  border: Border.all(
-                                                    color: Colors.grey.withAlpha(55),
-                                                    width: 0.6,
-                                                  ),
-                                                ),
-                                                child: Icon(
-                                                  Icons.table_chart_rounded,
-                                                  size: cornerIconSize,
-                                                  color: const Color(0xFF16A34A),
-                                                ),
-                                              ),
-                                              for (int c = 0; c < cols; c++)
-                                                Container(
-                                                  width: colW,
-                                                  height: headerH,
-                                                  alignment: Alignment.center,
-                                                  decoration: BoxDecoration(
-                                                    color: (c >= _minC && c <= _maxC)
-                                                        ? const Color(0xFF16A34A).withAlpha(45)
-                                                        : (isDark
+                                              // Шапка столбцов A, B, C...
+                                              Row(
+                                                children: [
+                                                  GestureDetector(
+                                                    onTap: _selectEntireSheet,
+                                                    child: Container(
+                                                      width: rowNumW,
+                                                      height: headerH,
+                                                      alignment: Alignment.center,
+                                                      decoration: BoxDecoration(
+                                                        color: isDark
                                                             ? const Color(0xFF1E293B)
-                                                            : const Color(0xFFE2E8F0)),
-                                                    border: Border.all(
-                                                      color: Colors.grey.withAlpha(55),
-                                                      width: 0.6,
+                                                            : const Color(0xFFE2E8F0),
+                                                        border: Border.all(
+                                                          color: Colors.grey.withAlpha(55),
+                                                          width: 0.6,
+                                                        ),
+                                                      ),
+                                                      child: Icon(
+                                                        Icons.select_all_rounded,
+                                                        size: cornerIconSize,
+                                                        color: const Color(0xFF16A34A),
+                                                      ),
                                                     ),
                                                   ),
-                                                  child: Text(
-                                                    _colName(c),
-                                                    style: TextStyle(
-                                                      fontWeight: FontWeight.w800,
-                                                      fontSize: headerFontSize,
+                                                  for (int c = 0; c < cols; c++)
+                                                    GestureDetector(
+                                                      onTap: () => _selectFullColumn(c),
+                                                      onLongPress: () {
+                                                        HapticFeedback.mediumImpact();
+                                                        _showColumnHeaderMenu(c);
+                                                      },
+                                                      child: Container(
+                                                        width: _colWidthPx(c),
+                                                        height: headerH,
+                                                        alignment: Alignment.center,
+                                                        decoration: BoxDecoration(
+                                                          color: (c >= _minC && c <= _maxC)
+                                                              ? const Color(0xFF16A34A).withAlpha(48)
+                                                              : (isDark
+                                                                  ? const Color(0xFF1E293B)
+                                                                  : const Color(0xFFE2E8F0)),
+                                                          border: Border(
+                                                            top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            bottom: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            right: BorderSide(
+                                                              color: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
+                                                                  ? const Color(0xFF0284C7)
+                                                                  : Colors.grey.withAlpha(55),
+                                                              width: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
+                                                                  ? 2.2
+                                                                  : 0.6,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          _colName(c),
+                                                          style: TextStyle(
+                                                            fontWeight: FontWeight.w800,
+                                                            fontSize: headerFontSize,
+                                                          ),
+                                                        ),
+                                                      ),
                                                     ),
-                                                  ),
+                                                ],
+                                              ),
+                                              // Строки таблицы
+                                              for (final r in visibleRows)
+                                                Row(
+                                                  children: [
+                                                    GestureDetector(
+                                                      onTap: () => _selectFullRow(r),
+                                                      onLongPress: () {
+                                                        HapticFeedback.mediumImpact();
+                                                        _showRowHeaderMenu(r);
+                                                      },
+                                                      child: Container(
+                                                        width: rowNumW,
+                                                        height: _rowHeightPx(r),
+                                                        alignment: Alignment.center,
+                                                        decoration: BoxDecoration(
+                                                          color: (r >= _minR && r <= _maxR)
+                                                              ? const Color(0xFF16A34A).withAlpha(48)
+                                                              : (isDark
+                                                                  ? const Color(0xFF161E2C)
+                                                                  : const Color(0xFFF1F5F9)),
+                                                          border: Border(
+                                                            top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            right: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                            bottom: BorderSide(
+                                                              color: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
+                                                                  ? const Color(0xFF0284C7)
+                                                                  : Colors.grey.withAlpha(55),
+                                                              width: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
+                                                                  ? 2.2
+                                                                  : 0.6,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          '${r + 1}',
+                                                          style: TextStyle(
+                                                            fontWeight: FontWeight.w700,
+                                                            fontSize: rowNumFontSize,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    for (int c = 0; c < cols; c++)
+                                                      Builder(
+                                                        builder: (_) {
+                                                          final m = _mergeCovering(r, c);
+                                                          if (m != null) {
+                                                            return SizedBox(
+                                                              width: _colWidthPx(c),
+                                                              height: _rowHeightPx(r),
+                                                            );
+                                                          }
+                                                          return _buildCellContent(
+                                                            r: r,
+                                                            c: c,
+                                                            width: _colWidthPx(c),
+                                                            height: _rowHeightPx(r),
+                                                            isDark: isDark,
+                                                            tableBorderColor: tableBorderColor,
+                                                            gridLineColor: gridLineColor,
+                                                            cellPadH: cellPadH,
+                                                          );
+                                                        },
+                                                      ),
+                                                  ],
                                                 ),
                                             ],
-                                          );
-                                        }
-                                        final r = idx - 1;
-                                        return Row(
-                                          children: [
-                                            Container(
-                                              width: rowNumW,
-                                              height: rowH,
-                                              alignment: Alignment.center,
-                                              decoration: BoxDecoration(
-                                                color: (r >= _minR && r <= _maxR)
-                                                    ? const Color(0xFF16A34A).withAlpha(45)
-                                                    : (isDark
-                                                        ? const Color(0xFF161E2C)
-                                                        : const Color(0xFFF1F5F9)),
-                                                border: Border.all(
-                                                  color: Colors.grey.withAlpha(55),
-                                                  width: 0.6,
-                                                ),
-                                              ),
-                                              child: Text(
-                                                '${r + 1}',
-                                                style: TextStyle(
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: rowNumFontSize,
-                                                ),
-                                              ),
-                                            ),
-                                            for (int c = 0; c < cols; c++)
+                                          ),
+                                          // Слой объединённых ячеек (Merged Cells)
+                                          for (final m in _sheet.merges)
+                                            if (visibleRows.contains(m.r1) &&
+                                                m.c1 < cols &&
+                                                m.r1 < _sheet.rows.length)
                                               Builder(
                                                 builder: (_) {
-                                                  final st = _styleFor(r, c);
-                                                  final isAnchor = r == _selRow && c == _selCol;
-                                                  final inSel = _isInSelection(r, c);
-                                                  final align = st.align == 'center'
-                                                      ? Alignment.center
-                                                      : (st.align == 'right'
-                                                          ? Alignment.centerRight
-                                                          : Alignment.centerLeft);
-                                                  final cellBg = st.bgColor ??
-                                                      (isAnchor
-                                                          ? const Color(0xFF16A34A).withAlpha(40)
-                                                          : (inSel
-                                                              ? const Color(0xFF16A34A).withAlpha(24)
-                                                              : (isDark
-                                                                  ? const Color(0xFF0E1420)
-                                                                  : Colors.white)));
-                                                  final cellTextColor = st.textColor ??
-                                                      (st.bgColor != null
-                                                          ? const Color(0xFF0F172A)
-                                                          : null);
-
-                                                  BorderSide sideFor(bool customBorder, bool selEdge) {
-                                                    if (selEdge) {
-                                                      return const BorderSide(
-                                                        color: Color(0xFF16A34A),
-                                                        width: 2.0,
-                                                      );
-                                                    }
-                                                    if (customBorder) {
-                                                      return BorderSide(
-                                                        color: tableBorderColor,
-                                                        width: 1.6,
-                                                      );
-                                                    }
-                                                    return BorderSide(color: gridLineColor, width: 0.6);
+                                                  double mw = 0;
+                                                  for (int cc = m.c1;
+                                                      cc <= math.min(m.c2, cols - 1);
+                                                      cc++) {
+                                                    mw += _colWidthPx(cc);
                                                   }
-
-                                                  return GestureDetector(
-                                                    onTap: () => _selectCell(r, c),
-                                                    onDoubleTap: () =>
-                                                        _selectCell(r, c, focusInput: true),
-                                                    onLongPress: () {
-                                                      HapticFeedback.selectionClick();
-                                                      _selectCell(r, c, extendRange: true);
-                                                    },
-                                                    child: Container(
-                                                      width: colW,
-                                                      height: rowH,
-                                                      padding: EdgeInsets.symmetric(horizontal: cellPadH),
-                                                      alignment: align,
-                                                      decoration: BoxDecoration(
-                                                        color: cellBg,
-                                                        border: Border(
-                                                          top: sideFor(st.borderTop, inSel && r == _minR),
-                                                          bottom: sideFor(st.borderBottom, inSel && r == _maxR),
-                                                          left: sideFor(st.borderLeft, inSel && c == _minC),
-                                                          right: sideFor(st.borderRight, inSel && c == _maxC),
-                                                        ),
-                                                      ),
-                                                      child: Text(
-                                                        _displayCell(r, c),
-                                                        maxLines: 1,
-                                                        overflow: TextOverflow.ellipsis,
-                                                        style: TextStyle(
-                                                          fontSize: cellFontSize,
-                                                          fontWeight: st.bold
-                                                              ? FontWeight.w800
-                                                              : FontWeight.w500,
-                                                          fontStyle: st.italic
-                                                              ? FontStyle.italic
-                                                              : FontStyle.normal,
-                                                          decoration: st.underline
-                                                              ? TextDecoration.underline
-                                                              : TextDecoration.none,
-                                                          color: cellTextColor,
-                                                        ),
-                                                      ),
+                                                  double mh = 0;
+                                                  for (int rr = m.r1;
+                                                      rr <= math.min(m.r2, _sheet.rows.length - 1);
+                                                      rr++) {
+                                                    if (visibleRows.contains(rr)) {
+                                                      mh += _rowHeightPx(rr);
+                                                    }
+                                                  }
+                                                  if (mw <= 0 || mh <= 0) {
+                                                    return const SizedBox.shrink();
+                                                  }
+                                                  return Positioned(
+                                                    left: rowNumW + _colLeftPx(m.c1),
+                                                    top: headerH + _rowTopPx(m.r1, visibleRows),
+                                                    child: _buildCellContent(
+                                                      r: m.r1,
+                                                      c: m.c1,
+                                                      width: mw,
+                                                      height: mh,
+                                                      isDark: isDark,
+                                                      tableBorderColor: tableBorderColor,
+                                                      gridLineColor: gridLineColor,
+                                                      cellPadH: cellPadH,
+                                                      isMergeOverlay: true,
                                                     ),
                                                   );
                                                 },
                                               ),
-                                          ],
-                                        );
-                                      },
+                                          // Перетаскиваемый маркер выделения диапазона (как в Excel / Google Sheets)
+                                          if (handleVisible)
+                                            Positioned(
+                                              left: handleLeft,
+                                              top: handleTop,
+                                              child: GestureDetector(
+                                                behavior: HitTestBehavior.opaque,
+                                                onPanStart: (_) {
+                                                  HapticFeedback.selectionClick();
+                                                  setState(() {
+                                                    _isDraggingHandle = true;
+                                                    _dragAccum = Offset.zero;
+                                                    _dragStartEndRow = _maxR;
+                                                    _dragStartEndCol = _maxC;
+                                                    _selRow = _minR;
+                                                    _selCol = _minC;
+                                                  });
+                                                },
+                                                onPanUpdate: (details) {
+                                                  _dragAccum += details.delta;
+                                                  final baseX = _colLeftPx(_dragStartEndCol) +
+                                                      _colWidthPx(_dragStartEndCol) * 0.5;
+                                                  final baseY = _rowTopPx(_dragStartEndRow, visibleRows) +
+                                                      _rowHeightPx(_dragStartEndRow) * 0.5;
+                                                  final nextC = _colAtHorizontalOffset(
+                                                    (baseX + _dragAccum.dx).clamp(0.0, totalGridW),
+                                                  );
+                                                  final nextR = _rowAtVerticalOffset(
+                                                    (baseY + _dragAccum.dy).clamp(0.0, totalRowsH),
+                                                    visibleRows,
+                                                  );
+                                                  if (nextR != _selEndRow || nextC != _selEndCol) {
+                                                    setState(() {
+                                                      _selEndRow = nextR;
+                                                      _selEndCol = nextC;
+                                                    });
+                                                  }
+                                                },
+                                                onPanEnd: (_) {
+                                                  setState(() => _isDraggingHandle = false);
+                                                },
+                                                onPanCancel: () {
+                                                  setState(() => _isDraggingHandle = false);
+                                                },
+                                                child: Container(
+                                                  width: 24,
+                                                  height: 24,
+                                                  alignment: Alignment.center,
+                                                  child: Container(
+                                                    width: 14,
+                                                    height: 14,
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFF16A34A),
+                                                      shape: BoxShape.circle,
+                                                      border: Border.all(
+                                                        color: Colors.white,
+                                                        width: 2.2,
+                                                      ),
+                                                      boxShadow: [
+                                                        BoxShadow(
+                                                          color: Colors.black.withAlpha(75),
+                                                          blurRadius: 4,
+                                                          offset: const Offset(0, 1),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -32391,7 +37146,29 @@ class _OfficeSpreadsheetEditorScreenState
                       },
                     ),
                   ),
-                  // Вкладки листов внизу (с возможностью удаления листа)
+                  // Строка быстрой статистики по выделенному диапазону (как в Google Таблицах)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: isDark ? const Color(0xFF111827) : const Color(0xFFEFF6EE),
+                      border: Border(
+                        top: BorderSide(color: Colors.grey.withAlpha(45)),
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Text(
+                        _computeSelectionStats(),
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark ? const Color(0xFF86EFAC) : const Color(0xFF166534),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Вкладки листов внизу (удержание: Переименовать / Дублировать / Цвет / Удалить)
                   SafeArea(
                     top: false,
                     child: Container(
@@ -32409,14 +37186,13 @@ class _OfficeSpreadsheetEditorScreenState
                           for (int i = 0; i < _sheets.length; i++)
                             Builder(
                               builder: (_) {
-                                final tabColor = _sheetTabColors[i % _sheetTabColors.length];
+                                final tabColor = _sheets[i].tabColor ??
+                                    _sheetTabColors[i % _sheetTabColors.length];
                                 final isActiveSheet = i == _activeSheetIdx;
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 8),
                                   child: Tooltip(
-                                    message: _sheets.length > 1
-                                        ? 'Удерживайте, чтобы удалить лист'
-                                        : _sheets[i].name,
+                                    message: 'Удерживайте для меню листа',
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(12),
                                       onTap: () {
@@ -32426,20 +37202,12 @@ class _OfficeSpreadsheetEditorScreenState
                                           _selCol = 0;
                                           _selEndRow = 0;
                                           _selEndCol = 0;
+                                          _rowFilterQuery = '';
+                                          _rowFilterCol = null;
                                           _formulaCtrl.text = _cellRaw(0, 0);
                                         });
                                       },
-                                      onLongPress: () {
-                                        if (_sheets.length <= 1) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(
-                                              content: Text('Нельзя удалить единственный лист'),
-                                            ),
-                                          );
-                                          return;
-                                        }
-                                        _deleteSheet(i);
-                                      },
+                                      onLongPress: () => _showSheetTabMenu(i),
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(horizontal: 14),
                                         alignment: Alignment.center,
@@ -39853,8 +44621,9 @@ class UniversalMultiSelectBar extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (_, constraints) {
-          // Первые 5 кнопок (Удалить, Поделиться, Wi-Fi, Теги, В Сейф / Из Сейфа) всегда целиком
-          // помещаются на ширине экрана; остальные (Перенести, В ZIP, Ещё) открываются свайпом.
+          // Первые 5 кнопок (Теги, Поделиться, Wi-Fi, В Сейф / Из Сейфа, Перенести) всегда целиком
+          // помещаются на ширине экрана; остальные (Сжать, В ZIP, Удалить, Ещё) открываются свайпом.
+          // «Теги» — крайняя слева, «Удалить» — предпоследняя справа перед «Ещё».
           final slotW = (constraints.maxWidth / 5.0).clamp(58.0, 74.0);
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
@@ -39862,10 +44631,10 @@ class UniversalMultiSelectBar extends StatelessWidget {
               children: [
                 btn(
                   width: slotW,
-                  icon: Icons.delete_outline_rounded,
-                  label: 'Удалить',
-                  color: const Color(0xFFE11D48),
-                  onTap: hasAny ? onDelete : null,
+                  icon: Icons.label_rounded,
+                  label: 'Теги',
+                  color: const Color(0xFFD97706),
+                  onTap: hasAny ? onTags : null,
                 ),
                 btn(
                   width: slotW,
@@ -39880,13 +44649,6 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   label: 'Wi-Fi',
                   color: const Color(0xFF0EA5E9),
                   onTap: hasFiles ? onWifi : null,
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.label_rounded,
-                  label: 'Теги',
-                  color: const Color(0xFFD97706),
-                  onTap: hasAny ? onTags : null,
                 ),
                 btn(
                   width: slotW,
@@ -39916,6 +44678,13 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   label: isWorkingZip ? 'ZIP...' : 'В ZIP',
                   color: const Color(0xFFF59E0B),
                   onTap: hasAny && !isWorkingZip ? onZip : null,
+                ),
+                btn(
+                  width: slotW,
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Удалить',
+                  color: const Color(0xFFE11D48),
+                  onTap: hasAny ? onDelete : null,
                 ),
                 btn(
                   width: slotW,
