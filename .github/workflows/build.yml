@@ -487,6 +487,8 @@ jobs:
           import android.view.Surface
           import android.view.TextureView
           import android.view.View
+          import android.view.WindowManager
+          import android.view.WindowManager
           import android.webkit.CookieManager
           import android.webkit.MimeTypeMap
           import android.webkit.WebStorage
@@ -666,6 +668,16 @@ jobs:
             ch.setMethodCallHandler { call, result ->
              try {
              when (call.method) {
+              "setKeepScreenOn" -> {
+               val enabled = call.argument<Boolean>("enabled") ?: false
+               runOnUiThread {
+                try {
+                 if (enabled) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } catch (_: Throwable) {}
+                result.success(true)
+               }
+              }
               "getPendingExternalIntent" -> {
                val payload = pendingExternalPayload
                pendingExternalPayload = null
@@ -8474,7 +8486,10 @@ jobs:
                   if (!mp.isPlaying) mp.start()
                  }
                 } catch (_: Exception) {}
-                container.post { result.success(true) }
+                container.post {
+                 container.keepScreenOn = true
+                 result.success(true)
+                }
                }
               }
               "pause" -> {
@@ -8485,7 +8500,10 @@ jobs:
                   mp.pause()
                  }
                 } catch (_: Exception) {}
-                container.post { result.success(true) }
+                container.post {
+                 container.keepScreenOn = false
+                 result.success(true)
+                }
                }
               }
               "seekTo" -> {
@@ -8691,6 +8709,7 @@ jobs:
                 }
                 if (autoPlay) {
                  readyPlayer.start()
+                 container.post { container.keepScreenOn = true }
                 }
                } catch (_: Exception) {
                 hasError = true
@@ -8698,10 +8717,14 @@ jobs:
               }
              }
              mp.setOnCompletionListener {
-              if (!looping) completed = true
+              if (!looping) {
+               completed = true
+               container.post { container.keepScreenOn = false }
+              }
              }
              mp.setOnErrorListener { _, _, _ ->
               hasError = true
+              container.post { container.keepScreenOn = false }
               videoExecutor.execute { releasePlayerOnExecutor() }
               true
              }
@@ -8763,6 +8786,7 @@ jobs:
            }
            override fun dispose() {
             disposed = true
+            container.post { container.keepScreenOn = false }
             channel.setMethodCallHandler(null)
             textureView.surfaceTextureListener = null
             try {
