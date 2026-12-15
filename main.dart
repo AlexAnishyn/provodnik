@@ -159,12 +159,6 @@ class NativeBridge {
     } catch (_) {}
   }
 
-  static Future<void> setKeepScreenOn(bool enabled) async {
-    try {
-      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
-    } catch (_) {}
-  }
-
   static Future<Map<String, dynamic>> createZip(
     List<String> paths,
     String outputPath,
