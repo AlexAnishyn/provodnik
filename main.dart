@@ -33196,22 +33196,34 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                           child: Row(
                             children: [
                               Expanded(
-                                child: InkWell(
-                                  onTap: _showDocumentStats,
-                                  child: Text(
-                                    _editMode && _hasSelection
-                                        ? 'Выделено: ${selEnd - selStart} симв.'
-                                        : 'Абзацев: ${visibleIndices.length} • $_wordCount слов • $_charCountWithSpaces симв.',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: _editMode && _hasSelection
-                                          ? const Color(0xFF3B82F6)
-                                          : Colors.grey.shade500,
-                                    ),
-                                  ),
+                                child: ValueListenableBuilder<int>(
+                                  valueListenable: _toolbarTick,
+                                  builder: (_, _, _) {
+                                    final sel = _fullDocCtrl.selection;
+                                    final hasSel = _editMode && _hasSelection && sel.isValid;
+                                    final selLen = hasSel ? (sel.end - sel.start).abs() : 0;
+                                    return InkWell(
+                                      onTap: _showDocumentStats,
+                                      child: Text(
+                                        hasSel
+                                            ? (AppL10n.isEn
+                                                ? 'Selected: $selLen chars'
+                                                : 'Выделено: $selLen симв.')
+                                            : (AppL10n.isEn
+                                                ? 'Paragraphs: ${visibleIndices.length} • $_wordCount words • $_charCountWithSpaces chars'
+                                                : 'Абзацев: ${visibleIndices.length} • $_wordCount слов • $_charCountWithSpaces симв.'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: hasSel
+                                              ? const Color(0xFF3B82F6)
+                                              : Colors.grey.shade500,
+                                        ),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
                               if ((_pageScale - 1.0).abs() > 0.03) ...[
