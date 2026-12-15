@@ -153,6 +153,18 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> setKeepScreenOn(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  static Future<void> setKeepScreenOn(bool enabled) async {
+    try {
+      await _channel.invokeMethod('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
   static Future<Map<String, dynamic>> createZip(
     List<String> paths,
     String outputPath,
@@ -1507,15 +1519,25 @@ class UniversalFileCategoryFilterBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final visibleTabs = [
+      for (final tab in kUniversalFileTypeFilterTabs)
+        if (tab.cat == null ||
+            (typeCounts[tab.cat] ?? 0) > 0 ||
+            selectedCategory == tab.cat)
+          tab,
+    ];
+    if (visibleTabs.length <= 1 && selectedCategory == null) {
+      return const SizedBox.shrink();
+    }
     return SizedBox(
       height: 44,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: padding,
-        itemCount: kUniversalFileTypeFilterTabs.length,
+        itemCount: visibleTabs.length,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
         itemBuilder: (_, i) {
-          final tab = kUniversalFileTypeFilterTabs[i];
+          final tab = visibleTabs[i];
           final active = selectedCategory == tab.cat;
           final count = tab.cat == null ? totalCount : (typeCounts[tab.cat] ?? 0);
           return InkWell(
@@ -1548,7 +1570,7 @@ class UniversalFileCategoryFilterBar extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    tab.label,
+                    tr(tab.label),
                     style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: active ? FontWeight.w900 : FontWeight.w700,
@@ -1978,29 +2000,37 @@ String formatDurationMs(int ms) {
    ========================================================================= */
 
 String formatBytes(int bytes) {
-  if (bytes <= 0) return '0 Б';
+  final en = AppL10n.isEn;
+  if (bytes <= 0) return en ? '0 B' : '0 Б';
   const kb = 1024;
   const mb = kb * 1024;
   const gb = mb * 1024;
   if (bytes >= gb) {
-    return '${(bytes / gb).toStringAsFixed(2).replaceAll('.', ',')} ГБ';
+    final s = (bytes / gb).toStringAsFixed(2);
+    return en ? '$s GB' : '${s.replaceAll('.', ',')} ГБ';
   }
   if (bytes >= mb) {
     final val = bytes / mb;
-    return '${val < 10 ? val.toStringAsFixed(1).replaceAll('.', ',') : val.round()} МБ';
+    final s = val < 10 ? val.toStringAsFixed(1) : '${val.round()}';
+    return en ? '$s MB' : '${s.replaceAll('.', ',')} МБ';
   }
   if (bytes >= kb) {
-    return '${(bytes / kb).round()} КБ';
+    return '${(bytes / kb).round()} ${en ? 'KB' : 'КБ'}';
   }
-  return '$bytes Б';
+  return '$bytes ${en ? 'B' : 'Б'}';
 }
 
 String formatGb(int bytes) {
   final gb = bytes <= 0 ? 0.0 : bytes / (1024 * 1024 * 1024);
-  return '${gb.toStringAsFixed(1).replaceAll('.', ',')} ГБ';
+  final s = gb.toStringAsFixed(1);
+  return AppL10n.isEn ? '$s GB' : '${s.replaceAll('.', ',')} ГБ';
 }
 
 String pluralize(int count, String one, String few, String many) {
+  if (AppL10n.isEn) {
+    final enWord = AppL10n.enPlural(one, count);
+    if (enWord != null) return '$count $enWord';
+  }
   final mod10 = count % 10;
   final mod100 = count % 100;
   if (mod10 == 1 && mod100 != 11) return '$count $one';
@@ -2011,15 +2041,16 @@ String pluralize(int count, String one, String few, String many) {
 }
 
 String formatDateRu(DateTime dt) {
+  final en = AppL10n.isEn;
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
   final date = DateTime(dt.year, dt.month, dt.day);
   final diff = today.difference(date).inDays;
   final hh = dt.hour.toString().padLeft(2, '0');
   final mm = dt.minute.toString().padLeft(2, '0');
-  if (diff == 0) return 'Сегодня, $hh:$mm';
-  if (diff == 1) return 'Вчера, $hh:$mm';
-  const months = [
+  if (diff == 0) return '${en ? 'Today' : 'Сегодня'}, $hh:$mm';
+  if (diff == 1) return '${en ? 'Yesterday' : 'Вчера'}, $hh:$mm';
+  const monthsRu = [
     '',
     'янв.',
     'фев.',
@@ -2034,10 +2065,28 @@ String formatDateRu(DateTime dt) {
     'нояб.',
     'дек.',
   ];
+  const monthsEn = [
+    '',
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  final months = en ? monthsEn : monthsRu;
   if (dt.year == now.year) {
-    return '${dt.day} ${months[dt.month]}';
+    return en ? '${months[dt.month]} ${dt.day}' : '${dt.day} ${months[dt.month]}';
   }
-  return '${dt.day} ${months[dt.month]} ${dt.year}';
+  return en
+      ? '${months[dt.month]} ${dt.day}, ${dt.year}'
+      : '${dt.day} ${months[dt.month]} ${dt.year}';
 }
 
 FileCategory detectCategory(String fileName, bool isDirectory) {
@@ -6040,8 +6089,176 @@ class _DiagonalSheenPainter extends CustomPainter {
 }
 
 /* =========================================================================
-   5. КОРНЕВОЕ ПРИЛОЖЕНИЕ, РУССКАЯ ЛОКАЛИЗАЦИЯ И АНИМИРОВАННАЯ ЗАСТАВКА
+   5. КОРНЕВОЕ ПРИЛОЖЕНИЕ, МУЛЬТИЯЗЫЧНОСТЬ (SYSTEM/RU/EN) И ЗАСТАВКА
    ========================================================================= */
+
+class AppL10n {
+  /// Режим выбора языка: 'system' (Как в системе), 'ru' (Русский), 'en' (English)
+  static final ValueNotifier<String> mode = ValueNotifier<String>('system');
+
+  static String get systemLanguageCode {
+    try {
+      return PlatformDispatcher.instance.locale.languageCode.toLowerCase();
+    } catch (_) {
+      return 'ru';
+    }
+  }
+
+  static String resolveEffectiveLang(String m, String sysLang) {
+    if (m == 'ru') return 'ru';
+    if (m == 'en') return 'en';
+    return sysLang.startsWith('ru') ? 'ru' : 'en';
+  }
+
+  static String get lang => resolveEffectiveLang(mode.value, systemLanguageCode);
+  static bool get isEn => lang == 'en';
+
+  static String get detectedSystemLanguageLabel {
+    final sysIsRu = systemLanguageCode.startsWith('ru');
+    if (isEn) {
+      return sysIsRu ? 'Russian' : 'English';
+    }
+    return sysIsRu ? 'Русский' : 'Английский';
+  }
+
+  static String tr(String ru) {
+    if (!isEn) return ru;
+    return _en[ru] ?? ru;
+  }
+
+  static String trStorage(String label) {
+    if (!isEn) return label;
+    if (label == 'Внутренняя память') return 'Internal storage';
+    if (label == 'SD-карта') return 'SD card';
+    return _en[label] ?? label;
+  }
+
+  static String? enPlural(String ruOne, int count) {
+    final pair = _enPlurals[ruOne];
+    if (pair == null) return null;
+    return count == 1 ? pair.$1 : pair.$2;
+  }
+
+  static const Map<String, (String, String)> _enPlurals = {
+    'файл': ('file', 'files'),
+    'папка': ('folder', 'folders'),
+    'элемент': ('item', 'items'),
+    'кандидат': ('candidate', 'candidates'),
+    'день': ('day', 'days'),
+    'группа': ('group', 'groups'),
+    'тег': ('tag', 'tags'),
+  };
+
+  static const Map<String, String> _en = {
+    'Проводник': 'Provodnik',
+    'Умный файловый менеджер': 'Smart file manager',
+    'Сменить тему': 'Switch theme',
+    'Язык приложения': 'App language',
+    'Как в системе': 'System default',
+    'Определяется автоматически по языку телефона':
+        'Follows your Android system language automatically',
+    'Русский': 'Русский',
+    'English': 'English',
+    'Интерфейс на русском языке': 'Russian interface',
+    'English interface': 'English interface',
+    'Обзор': 'Overview',
+    'Папки': 'Folders',
+    'Загрузки': 'Downloads',
+    'Очистка': 'Cleanup',
+    'Корзина': 'Trash',
+    'Создать': 'Create',
+    'Поиск в файлах': 'Search files',
+    'Диктуйте запрос... (микрофон активен)': 'Speak your query... (mic active)',
+    'Очистить поиск': 'Clear search',
+    'Остановить голосовой ввод': 'Stop voice input',
+    'Голосовой ввод (нажмите чтобы включить)': 'Voice input (tap to start)',
+    'Микрофон включён — говорите, запись не выключится сама':
+        'Mic is on — speak freely, tap Stop when finished',
+    'Стоп': 'Stop',
+    'Нужен доступ к файлам': 'File access required',
+    'Чтобы проводник мог показывать ваши папки, искать загрузки и очищать ненужные файлы, разрешите доступ ко всем файлам на устройстве.':
+        'Allow all-files access so Provodnik can browse folders, find downloads, and clean up unused files.',
+    'Разрешить доступ': 'Grant access',
+    'Я уже разрешил — обновить': 'Already granted — refresh',
+    'Внутренняя память': 'Internal storage',
+    'SD-карта': 'SD card',
+    'Сканирование данных...': 'Scanning storage...',
+    'Память в порядке!': 'Storage looks clean!',
+    'Идёт анализ памяти и кеша • Подождите...':
+        'Analyzing storage and cache • Please wait...',
+    'Давно неиспользуемых и временных файлов не найдено':
+        'No unused or temporary files found',
+    'Карта': 'Map',
+    'Дубликаты': 'Duplicates',
+    'Сейф': 'Vault',
+    'PIN / Палец': 'PIN / Biometrics',
+    'Wi-Fi обмен': 'Wi-Fi Share',
+    'С ПК по QR-коду': 'PC via QR code',
+    'По датам': 'By Date',
+    'Временная шкала': 'Timeline',
+    'Избранное и теги': 'Favorites & Tags',
+    'Тег': 'Tag',
+    'Категории': 'Categories',
+    'Недавно открытые': 'Recently opened',
+    'Все': 'All',
+    'Фото': 'Photos',
+    'Видео': 'Videos',
+    'Документы': 'Documents',
+    'Аудио': 'Audio',
+    'Архивы': 'Archives',
+    'APK': 'APK',
+    'Другое': 'Other',
+    'Папка': 'Folder',
+    'Теги': 'Tags',
+    'Поделиться': 'Share',
+    'Wi-Fi': 'Wi-Fi',
+    'В Сейф': 'Vault',
+    'Вернуть': 'Restore',
+    'Удалить': 'Delete',
+    'Перенести': 'Move',
+    'Сжать': 'Compress',
+    'В ZIP': 'ZIP',
+    'ZIP...': 'ZIP...',
+    'Ещё': 'More',
+    'Вырезать': 'Cut',
+    'Копировать': 'Copy',
+    'Вставить': 'Paste',
+    'Выбрать всё': 'Select all',
+    'Снять всё': 'Clear all',
+    'Найти': 'Look up',
+    'Найти в сети': 'Search web',
+    'Сканировать текст': 'Scan text',
+    'Очистить': 'Clear',
+    'Очистить диапазон': 'Clear range',
+    'Отмена': 'Cancel',
+    'ОК': 'OK',
+    'Закрыть': 'Close',
+    'Назад': 'Back',
+    'Готово': 'Done',
+    'Сохранить': 'Save',
+    'Применить': 'Apply',
+    'Сбросить': 'Reset',
+    'Слушать в мини-плеере': 'Play in mini player',
+    'Читать PDF': 'Read PDF',
+    'Открыть документ': 'Open document',
+    'Содержимое архива': 'Archive contents',
+    'Редактор': 'Editor',
+    'Личный Сейф': 'Private Vault',
+    'Нажмите 1 или 2 месяца для диапазона': 'Tap 1 or 2 months for range',
+    'Выберите месяц для перехода': 'Choose a month to jump to',
+    'Форматирование': 'Format',
+    'Текст': 'Text',
+    'Ячейка': 'Cell',
+    'Вставка и структура': 'Insert & structure',
+    'Светлый лист': 'Light sheet',
+    'Тёмный лист': 'Dark sheet',
+    'Вся система': 'All storage',
+    'Элемент восстановлен после сбоя': 'Recovered after an error',
+    'Удалить из Сейфа навсегда?': 'Delete from Vault permanently?',
+  };
+}
+
+String tr(String ru) => AppL10n.tr(ru);
 
 class _RuMaterialLocalizations extends DefaultMaterialLocalizations {
   const _RuMaterialLocalizations();
@@ -6104,6 +6321,11 @@ class _RuLocalizationsDelegate
 
   @override
   Future<MaterialLocalizations> load(Locale locale) {
+    if (locale.languageCode == 'en') {
+      return SynchronousFuture<MaterialLocalizations>(
+        const DefaultMaterialLocalizations(),
+      );
+    }
     return SynchronousFuture<MaterialLocalizations>(
       const _RuMaterialLocalizations(),
     );
@@ -6113,7 +6335,7 @@ class _RuLocalizationsDelegate
   bool shouldReload(_RuLocalizationsDelegate old) => false;
 }
 
-/// Универсальное русскоязычное контекстное меню выделения текста
+/// Универсальное локализованное контекстное меню выделения текста
 /// для ячеек таблиц, формульной строки и редактора документов.
 Widget buildRussianTextContextMenu(
   BuildContext context,
@@ -6128,31 +6350,31 @@ Widget buildRussianTextContextMenu(
     String? ruLabel = item.label;
     switch (item.type) {
       case ContextMenuButtonType.cut:
-        ruLabel = 'Вырезать';
+        ruLabel = tr('Вырезать');
         break;
       case ContextMenuButtonType.copy:
-        ruLabel = 'Копировать';
+        ruLabel = tr('Копировать');
         break;
       case ContextMenuButtonType.paste:
-        ruLabel = 'Вставить';
+        ruLabel = tr('Вставить');
         break;
       case ContextMenuButtonType.selectAll:
-        ruLabel = 'Выбрать всё';
+        ruLabel = tr('Выбрать всё');
         break;
       case ContextMenuButtonType.delete:
-        ruLabel = 'Удалить';
+        ruLabel = tr('Удалить');
         break;
       case ContextMenuButtonType.share:
-        ruLabel = 'Поделиться';
+        ruLabel = tr('Поделиться');
         break;
       case ContextMenuButtonType.lookUp:
-        ruLabel = 'Найти';
+        ruLabel = tr('Найти');
         break;
       case ContextMenuButtonType.searchWeb:
-        ruLabel = 'Найти в сети';
+        ruLabel = tr('Найти в сети');
         break;
       case ContextMenuButtonType.liveTextInput:
-        ruLabel = 'Сканировать текст';
+        ruLabel = tr('Сканировать текст');
         break;
       case ContextMenuButtonType.custom:
         break;
@@ -6168,7 +6390,7 @@ Widget buildRussianTextContextMenu(
   if (onClearText != null) {
     localizedItems.add(
       ContextMenuButtonItem(
-        label: 'Очистить',
+        label: tr('Очистить'),
         onPressed: () {
           ContextMenuController.removeAny();
           onClearText();
@@ -6179,7 +6401,7 @@ Widget buildRussianTextContextMenu(
   if (onClearRange != null) {
     localizedItems.add(
       ContextMenuButtonItem(
-        label: clearRangeLabel ?? 'Очистить диапазон',
+        label: clearRangeLabel != null ? tr(clearRangeLabel) : tr('Очистить диапазон'),
         onPressed: () {
           ContextMenuController.removeAny();
           onClearRange();
@@ -6200,29 +6422,57 @@ class ProvodnikApp extends StatefulWidget {
   State<ProvodnikApp> createState() => _ProvodnikAppState();
 }
 
-class _ProvodnikAppState extends State<ProvodnikApp> {
+class _ProvodnikAppState extends State<ProvodnikApp>
+    with WidgetsBindingObserver {
   ThemeMode _themeMode = ThemeMode.system;
+  String _localeMode = 'system';
   bool _showSplash = true;
 
   @override
   void initState() {
     super.initState();
-    _loadSavedTheme();
+    WidgetsBinding.instance.addObserver(this);
+    _loadSavedPrefs();
   }
 
-  Future<void> _loadSavedTheme() async {
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) {
+    if (_localeMode == 'system' && mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _loadSavedPrefs() async {
     try {
       final dir = await NativeBridge.getConfigDir();
       if (dir == null) return;
-      final file = File('$dir/provodnik_theme.txt');
-      if (await file.exists()) {
-        final v = (await file.readAsString()).trim();
-        if (!mounted) return;
-        setState(() {
-          if (v == 'dark') _themeMode = ThemeMode.dark;
-          if (v == 'light') _themeMode = ThemeMode.light;
-        });
+      final themeFile = File('$dir/provodnik_theme.txt');
+      ThemeMode? loadedTheme;
+      if (await themeFile.exists()) {
+        final v = (await themeFile.readAsString()).trim();
+        if (v == 'dark') loadedTheme = ThemeMode.dark;
+        if (v == 'light') loadedTheme = ThemeMode.light;
       }
+      final localeFile = File('$dir/provodnik_locale.txt');
+      String loadedLocale = 'system';
+      if (await localeFile.exists()) {
+        final lv = (await localeFile.readAsString()).trim();
+        if (lv == 'system' || lv == 'ru' || lv == 'en') {
+          loadedLocale = lv;
+        }
+      }
+      AppL10n.mode.value = loadedLocale;
+      if (!mounted) return;
+      setState(() {
+        if (loadedTheme != null) _themeMode = loadedTheme;
+        _localeMode = loadedLocale;
+      });
     } catch (_) {}
   }
 
@@ -6238,12 +6488,27 @@ class _ProvodnikAppState extends State<ProvodnikApp> {
     } catch (_) {}
   }
 
+  Future<void> _setLocaleMode(String nextMode) async {
+    if (nextMode != 'system' && nextMode != 'ru' && nextMode != 'en') return;
+    AppL10n.mode.value = nextMode;
+    setState(() => _localeMode = nextMode);
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir != null) {
+        await File('$dir/provodnik_locale.txt').writeAsString(nextMode);
+      }
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
+    final effectiveLang = AppL10n.lang;
     return MaterialApp(
-      title: 'Проводник',
+      title: effectiveLang == 'en' ? 'Provodnik' : 'Проводник',
       debugShowCheckedModeBanner: false,
-      locale: const Locale('ru', 'RU'),
+      locale: effectiveLang == 'en'
+          ? const Locale('en', 'US')
+          : const Locale('ru', 'RU'),
       supportedLocales: const [Locale('ru', 'RU'), Locale('en', 'US')],
       localizationsDelegates: const [
         _RuLocalizationsDelegate(),
@@ -6276,7 +6541,11 @@ class _ProvodnikAppState extends State<ProvodnikApp> {
                   if (mounted) setState(() => _showSplash = false);
                 },
               )
-            : ExplorerHomeScreen(onToggleTheme: _toggleTheme),
+            : ExplorerHomeScreen(
+                onToggleTheme: _toggleTheme,
+                localeMode: _localeMode,
+                onLocaleModeChanged: _setLocaleMode,
+              ),
       ),
     );
   }
@@ -6598,7 +6867,14 @@ class _SplashScreenState extends State<SplashScreen>
 
 class ExplorerHomeScreen extends StatefulWidget {
   final Future<void> Function(bool currentlyDark) onToggleTheme;
-  const ExplorerHomeScreen({super.key, required this.onToggleTheme});
+  final String localeMode;
+  final Future<void> Function(String nextMode) onLocaleModeChanged;
+  const ExplorerHomeScreen({
+    super.key,
+    required this.onToggleTheme,
+    this.localeMode = 'system',
+    required this.onLocaleModeChanged,
+  });
 
   @override
   State<ExplorerHomeScreen> createState() => _ExplorerHomeScreenState();
@@ -8101,8 +8377,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   String _searchHintForActiveTab() {
-    if (_voiceListening) return 'Диктуйте запрос... (микрофон активен)';
-    return 'Поиск в файлах';
+    if (_voiceListening) return tr('Диктуйте запрос... (микрофон активен)');
+    return tr('Поиск в файлах');
   }
 
   void _reapplySmartCleanupProtection() {
@@ -17144,15 +17420,173 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      UI: ШАПКА, БАННЕР ПЕРЕМЕЩЕНИЯ, ПРАВА ДОСТУПА
      ========================================================================= */
 
+  Future<void> _showLanguagePickerSheet(bool isDark) async {
+    final bg = isDark ? const Color(0xFF161B26) : Colors.white;
+    final current = widget.localeMode;
+    final detected = AppL10n.detectedSystemLanguageLabel;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: bg,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        Widget langTile({
+          required String code,
+          required IconData icon,
+          required Color accent,
+          required String title,
+          required String subtitle,
+        }) {
+          final selected = current == code;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: selected
+                  ? accent.withAlpha(isDark ? 42 : 24)
+                  : (isDark
+                      ? Colors.white.withAlpha(10)
+                      : const Color(0xFFF5F7FC)),
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onLocaleModeChanged(code);
+                },
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: selected
+                          ? accent
+                          : (isDark
+                              ? Colors.white.withAlpha(20)
+                              : Colors.black.withAlpha(16)),
+                      width: selected ? 1.5 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: accent.withAlpha(34),
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: Icon(icon, color: accent, size: 21),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.radio_button_unchecked_rounded,
+                        color: selected ? accent : Colors.grey.shade400,
+                        size: 22,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.language_rounded,
+                      color: Color(0xFF6366F1),
+                      size: 22,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      tr('Язык приложения'),
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                langTile(
+                  code: 'system',
+                  icon: Icons.phone_android_rounded,
+                  accent: const Color(0xFF6366F1),
+                  title: tr('Как в системе'),
+                  subtitle: AppL10n.isEn
+                      ? 'Auto-detected: $detected'
+                      : 'Определён язык телефона: $detected',
+                ),
+                langTile(
+                  code: 'ru',
+                  icon: Icons.translate_rounded,
+                  accent: const Color(0xFF0EA5E9),
+                  title: 'Русский',
+                  subtitle: tr('Интерфейс на русском языке'),
+                ),
+                langTile(
+                  code: 'en',
+                  icon: Icons.public_rounded,
+                  accent: const Color(0xFF10B981),
+                  title: 'English',
+                  subtitle: 'English interface',
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildHeader(bool isDark) {
     final totalFreeBytes = _volumes.fold<int>(0, (s, v) => s + v.freeBytes);
     final totalCapacityBytes = _volumes.fold<int>(0, (s, v) => s + v.totalBytes);
     final hasSd = _volumes.any((v) => v.isRemovable);
     final subtitle = totalCapacityBytes > 0
-        ? hasSd
-            ? 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)} (Память + SD)'
-            : 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)}'
-        : 'Умный файловый менеджер';
+        ? AppL10n.isEn
+            ? (hasSd
+                ? 'Free ${formatGb(totalFreeBytes)} of ${formatGb(totalCapacityBytes)} (Storage + SD)'
+                : 'Free ${formatGb(totalFreeBytes)} of ${formatGb(totalCapacityBytes)}')
+            : (hasSd
+                ? 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)} (Память + SD)'
+                : 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)}')
+        : tr('Умный файловый менеджер');
 
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -17170,11 +17604,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Text(
-                      'Проводник',
+                    Text(
+                      tr('Проводник'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w900,
                         height: 1.1,
@@ -17212,6 +17646,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ),
               IconButton.filledTonal(
+                onPressed: () => _showLanguagePickerSheet(isDark),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(38, 38),
+                  fixedSize: const Size(38, 38),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.language_rounded, size: 19),
+                tooltip: tr('Язык приложения'),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
                 onPressed: () => widget.onToggleTheme(isDark),
                 style: IconButton.styleFrom(
                   minimumSize: const Size(38, 38),
@@ -17223,7 +17669,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
                   size: 19,
                 ),
-                tooltip: 'Сменить тему',
+                tooltip: tr('Сменить тему'),
               ),
             ],
           ),
@@ -17249,7 +17695,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       IconButton(
                         icon: const Icon(Icons.close_rounded, size: 19),
                         visualDensity: VisualDensity.compact,
-                        tooltip: 'Очистить поиск',
+                        tooltip: tr('Очистить поиск'),
                         onPressed: () {
                           _searchController.clear();
                           if (_voiceListening) {
@@ -17273,8 +17719,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           onPressed: _toggleVoiceSearch,
                           visualDensity: VisualDensity.compact,
                           tooltip: _voiceListening
-                              ? 'Остановить голосовой ввод'
-                              : 'Голосовой ввод (нажмите чтобы включить)',
+                              ? tr('Остановить голосовой ввод')
+                              : tr('Голосовой ввод (нажмите чтобы включить)'),
                           icon: Icon(
                             _voiceListening
                                 ? Icons.stop_rounded
@@ -17330,7 +17776,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Микрофон включён — говорите, запись не выключится сама',
+                        tr('Микрофон включён — говорите, запись не выключится сама'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -17348,9 +17794,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         minimumSize: const Size(0, 28),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: const Text(
-                        'Стоп',
-                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
+                      child: Text(
+                        tr('Стоп'),
+                        style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 12),
                       ),
                     ),
                   ],
@@ -17551,14 +17997,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
             ),
             const SizedBox(height: 22),
-            const Text(
-              'Нужен доступ к файлам',
+            Text(
+              tr('Нужен доступ к файлам'),
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
+              style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w900),
             ),
             const SizedBox(height: 10),
             Text(
-              'Чтобы проводник мог показывать ваши папки, искать загрузки и очищать ненужные файлы, разрешите доступ ко всем файлам на устройстве.',
+              tr('Чтобы проводник мог показывать ваши папки, искать загрузки и очищать ненужные файлы, разрешите доступ ко всем файлам на устройстве.'),
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 13.5, color: Colors.grey.shade500, height: 1.45),
             ),
@@ -17572,15 +18018,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
               ),
               icon: const Icon(Icons.lock_open_rounded),
-              label: const Text(
-                'Разрешить доступ',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+              label: Text(
+                tr('Разрешить доступ'),
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
               ),
             ),
             const SizedBox(height: 12),
             TextButton(
               onPressed: _initExplorer,
-              child: const Text('Я уже разрешил — обновить'),
+              child: Text(tr('Я уже разрешил — обновить')),
             ),
           ],
         ),
@@ -17691,14 +18137,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    vol.label,
+                                    AppL10n.trStorage(vol.label),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 15,
                                     ),
                                   ),
                                   Text(
-                                    'Занято ${formatBytes(vol.usedBytes)} из ${formatBytes(vol.totalBytes)}',
+                                    AppL10n.isEn
+                                        ? 'Used ${formatBytes(vol.usedBytes)} of ${formatBytes(vol.totalBytes)}'
+                                        : 'Занято ${formatBytes(vol.usedBytes)} из ${formatBytes(vol.totalBytes)}',
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey.shade500,
@@ -17812,10 +18260,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               children: [
                                 Text(
                                   scanningNow
-                                      ? 'Сканирование данных...'
+                                      ? tr('Сканирование данных...')
                                       : hasJunk
-                                          ? 'Можно освободить ${formatBytes(cleanupBytes)}'
-                                          : 'Память в порядке!',
+                                          ? (AppL10n.isEn
+                                              ? 'Free up ${formatBytes(cleanupBytes)}'
+                                              : 'Можно освободить ${formatBytes(cleanupBytes)}')
+                                          : tr('Память в порядке!'),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 16,
@@ -17826,11 +18276,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 Text(
                                   scanningNow
                                       ? (_scannedEntriesCount > 0
-                                          ? 'Проверено $_scannedEntriesCount файлов • Подождите результата'
-                                          : 'Идёт анализ памяти и кеша • Подождите...')
+                                          ? (AppL10n.isEn
+                                              ? 'Scanned $_scannedEntriesCount files • Please wait'
+                                              : 'Проверено $_scannedEntriesCount файлов • Подождите результата')
+                                          : tr('Идёт анализ памяти и кеша • Подождите...'))
                                       : hasJunk
-                                          ? '${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} на очистку • С превью и подтверждением'
-                                          : 'Давно неиспользуемых и временных файлов не найдено',
+                                          ? (AppL10n.isEn
+                                              ? '${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} to clean • Preview & confirm'
+                                              : '${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} на очистку • С превью и подтверждением')
+                                          : tr('Давно неиспользуемых и временных файлов не найдено'),
                                   style: TextStyle(
                                     color: Colors.white.withAlpha(228),
                                     fontSize: 12,
@@ -17897,13 +18351,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const FittedBox(
+                        FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            'Карта',
+                            tr('Карта'),
                             maxLines: 1,
-                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
                           ),
                         ),
                         Text(
@@ -17954,13 +18408,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const FittedBox(
+                        FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            'Дубликаты',
+                            tr('Дубликаты'),
                             maxLines: 1,
-                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
                           ),
                         ),
                         Text(
@@ -18003,17 +18457,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const FittedBox(
+                        FittedBox(
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            'Сейф',
+                            tr('Сейф'),
                             maxLines: 1,
-                            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
+                            style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16.5),
                           ),
                         ),
                         Text(
-                          _vaultItems.isEmpty ? 'PIN / Палец' : '${_vaultItems.length} скрыто',
+                          _vaultItems.isEmpty
+                              ? tr('PIN / Палец')
+                              : (AppL10n.isEn
+                                  ? '${_vaultItems.length} hidden'
+                                  : '${_vaultItems.length} скрыто'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -18060,14 +18518,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Wi-Fi обмен',
+                              Text(
+                                tr('Wi-Fi обмен'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                               ),
                               Text(
-                                'С ПК по QR-коду',
+                                tr('С ПК по QR-коду'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
@@ -18112,14 +18570,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'По датам',
+                              Text(
+                                tr('По датам'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
                               ),
                               Text(
-                                'Временная шкала',
+                                tr('Временная шкала'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 10.5, color: Colors.grey.shade500),
@@ -18139,14 +18597,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Избранное и теги',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              Text(
+                tr('Избранное и теги'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
               ),
               TextButton.icon(
                 onPressed: _showCreateTagDialog,
                 icon: const Icon(Icons.add_rounded, size: 17),
-                label: const Text('Тег'),
+                label: Text(tr('Тег')),
               ),
             ],
           ),
@@ -18188,9 +18646,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           const SizedBox(height: 16),
 
           // Разноцветные категории
-          const Text(
-            'Категории',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+          Text(
+            tr('Категории'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 10),
           GridView.count(
@@ -18266,7 +18724,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              c.$2,
+                              tr(c.$2),
                               maxLines: 1,
                               style: const TextStyle(
                                 fontWeight: FontWeight.w900,
@@ -18297,19 +18755,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
-                'Недавно открытые',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
+              Text(
+                tr('Недавно открытые'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900),
               ),
               if (_recentOpenedFiles.length > 5)
                 TextButton(
                   onPressed: () => _showAllRecentOpenedSheet(isDark),
-                  child: Text('Все (${_recentOpenedFiles.length}) →'),
+                  child: Text('${tr('Все')} (${_recentOpenedFiles.length}) →'),
                 )
               else if (_recentOpenedFiles.isNotEmpty)
                 TextButton(
                   onPressed: _clearRecentOpenedFiles,
-                  child: const Text('Очистить'),
+                  child: Text(tr('Очистить')),
                 ),
             ],
           ),
@@ -18321,7 +18779,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 borderRadius: BorderRadius.circular(20),
               ),
               child: Text(
-                'Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.',
+                AppL10n.isEn
+                    ? 'No recently opened files yet.\nDocuments and media you open will appear here.'
+                    : 'Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey.shade500),
               ),
@@ -25964,9 +26424,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 backgroundColor: const Color(0xFF6366F1),
                 foregroundColor: Colors.white,
                 icon: const Icon(Icons.add_rounded),
-                label: const Text(
-                  'Создать',
-                  style: TextStyle(fontWeight: FontWeight.w700),
+                label: Text(
+                  tr('Создать'),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               )
             : null,
@@ -25993,20 +26453,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   unawaited(_syncTabOnSwitch(idx));
                 },
                 destinations: [
-                  const NavigationDestination(
-                    icon: Icon(Icons.dashboard_outlined),
-                    selectedIcon: Icon(Icons.dashboard_rounded),
-                    label: 'Обзор',
+                  NavigationDestination(
+                    icon: const Icon(Icons.dashboard_outlined),
+                    selectedIcon: const Icon(Icons.dashboard_rounded),
+                    label: tr('Обзор'),
                   ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.folder_outlined),
-                    selectedIcon: Icon(Icons.folder_rounded),
-                    label: 'Папки',
+                  NavigationDestination(
+                    icon: const Icon(Icons.folder_outlined),
+                    selectedIcon: const Icon(Icons.folder_rounded),
+                    label: tr('Папки'),
                   ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.download_outlined),
-                    selectedIcon: Icon(Icons.download_rounded),
-                    label: 'Загрузки',
+                  NavigationDestination(
+                    icon: const Icon(Icons.download_outlined),
+                    selectedIcon: const Icon(Icons.download_rounded),
+                    label: tr('Загрузки'),
                   ),
                   NavigationDestination(
                     icon: Badge(
@@ -26019,7 +26479,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       label: Text('${_cleanupCandidates.length}'),
                       child: const Icon(Icons.cleaning_services_rounded),
                     ),
-                    label: 'Очистка',
+                    label: tr('Очистка'),
                   ),
                   NavigationDestination(
                     icon: Badge(
@@ -26032,7 +26492,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       label: Text('${_trashItems.length}'),
                       child: const Icon(Icons.delete_rounded),
                     ),
-                    label: 'Корзина',
+                    label: tr('Корзина'),
                   ),
                 ],
               )
@@ -27362,11 +27822,13 @@ class _PinchZoomListener extends StatefulWidget {
   final Widget child;
   final VoidCallback onPinchStart;
   final ValueChanged<double> onPinchUpdate;
+  final VoidCallback? onPinchEnd;
 
   const _PinchZoomListener({
     required this.child,
     required this.onPinchStart,
     required this.onPinchUpdate,
+    this.onPinchEnd,
   });
 
   @override
@@ -27376,6 +27838,7 @@ class _PinchZoomListener extends StatefulWidget {
 class _PinchZoomListenerState extends State<_PinchZoomListener> {
   final Map<int, Offset> _pointers = <int, Offset>{};
   double? _initialDistance;
+  bool _pinching = false;
 
   double _currentDistance() {
     final pts = _pointers.values.toList(growable: false);
@@ -27389,6 +27852,7 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
       final d = _currentDistance();
       if (d > 8.0) {
         _initialDistance = d;
+        _pinching = true;
         widget.onPinchStart();
       }
     }
@@ -27404,6 +27868,7 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
         widget.onPinchUpdate(cur / base);
       } else if (cur > 8.0) {
         _initialDistance = cur;
+        _pinching = true;
         widget.onPinchStart();
       }
     }
@@ -27413,6 +27878,10 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
     _pointers.remove(pointer);
     if (_pointers.length < 2) {
       _initialDistance = null;
+      if (_pinching) {
+        _pinching = false;
+        widget.onPinchEnd?.call();
+      }
     }
   }
 
@@ -28062,6 +28531,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   bool _polling = false;
   bool _prepared = false;
   bool _isPlaying = false;
+  bool _screenAwake = false;
   bool _muted = false;
   bool _hasError = false;
   bool _showControls = true;
@@ -28080,6 +28550,12 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   late String _activeTitle;
   int _activeInitialPos = 0;
 
+  void _syncScreenAwake(bool keepOn) {
+    if (_screenAwake == keepOn) return;
+    _screenAwake = keepOn;
+    NativeBridge.setKeepScreenOn(keepOn);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -28092,6 +28568,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
 
   @override
   void dispose() {
+    _syncScreenAwake(false);
     _pollTimer?.cancel();
     _hudTimer?.cancel();
     _seekBadgeTimer?.cancel();
@@ -28129,9 +28606,11 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
         final raw = await _channel!.invokeMethod<Map<dynamic, dynamic>>('status');
         if (!mounted || raw == null) return;
         final completed = raw['completed'] == true;
+        final nowPlaying = raw['isPlaying'] == true;
+        _syncScreenAwake(nowPlaying);
         setState(() {
           _prepared = raw['prepared'] == true;
-          _isPlaying = raw['isPlaying'] == true;
+          _isPlaying = nowPlaying;
           _muted = raw['muted'] == true;
           _hasError = raw['error'] == true;
           _positionMs = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
@@ -28167,6 +28646,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     final nextItem = widget.playlist[nextIdx];
     _pollTimer?.cancel();
     _channel = null;
+    _syncScreenAwake(false);
     setState(() {
       _activePath = nextItem.path;
       _activeTitle = nextItem.name;
@@ -28186,11 +28666,13 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     if (ch == null || !_prepared) return;
     if (_isPlaying) {
       await ch.invokeMethod('pause');
+      _syncScreenAwake(false);
       if (mounted) setState(() => _isPlaying = false);
       _hudTimer?.cancel();
     } else {
       _handledComplete = false;
       await ch.invokeMethod('play');
+      _syncScreenAwake(true);
       if (mounted) setState(() => _isPlaying = true);
       _scheduleHudAutoHide();
     }
@@ -30031,11 +30513,22 @@ class _RichDocEditingController extends TextEditingController {
   Map<int, int> headingLevels = {};
   _DocRichRun typingStyle = _DocRichRun(start: 0, end: 0);
   String _prevText = '';
+  int _spanRevision = 0;
+  TextSpan? _cachedTextSpan;
+  String? _cachedSpanText;
+  TextStyle? _cachedSpanStyle;
+  int _cachedSpanRevision = -1;
+
+  void invalidateSpanCache() {
+    _spanRevision++;
+    _cachedTextSpan = null;
+  }
 
   void resetWithText(String newText, List<_DocRichRun> newRuns) {
     runs = newRuns.map((r) => r.copy()).toList();
     _normalizeRuns(newText.length);
     _prevText = newText;
+    invalidateSpanCache();
     value = TextEditingValue(
       text: newText,
       selection: TextSelection.collapsed(offset: newText.length),
@@ -30089,6 +30582,7 @@ class _RichDocEditingController extends TextEditingController {
     runs = updated;
     _normalizeRuns(newText.length);
     _prevText = newText;
+    invalidateSpanCache();
   }
 
   void applyStyleToRange(int start, int end, void Function(_DocRichRun r) mutate) {
@@ -30124,6 +30618,7 @@ class _RichDocEditingController extends TextEditingController {
     }
     runs = nextRuns;
     _normalizeRuns(text.length);
+    invalidateSpanCache();
     notifyListeners();
   }
 
@@ -30142,11 +30637,27 @@ class _RichDocEditingController extends TextEditingController {
     });
   }
 
+  int _lowerBoundRun(int offset) {
+    int lo = 0;
+    int hi = runs.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (runs[mid].end <= offset) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return lo;
+  }
+
   _DocRichRun styleAt(int offset) {
     final len = text.length;
-    if (len == 0) return typingStyle;
+    if (len == 0 || runs.isEmpty) return typingStyle;
     final probe = offset > 0 ? (offset - 1).clamp(0, len - 1) : 0;
-    for (final r in runs) {
+    final idx = _lowerBoundRun(probe);
+    if (idx < runs.length) {
+      final r = runs[idx];
       if (r.start <= probe && probe < r.end) return r;
     }
     return typingStyle;
@@ -30157,7 +30668,9 @@ class _RichDocEditingController extends TextEditingController {
     final e = end.clamp(0, text.length);
     if (e <= s) return pred(typingStyle);
     int pos = s;
-    for (final r in runs) {
+    for (int i = _lowerBoundRun(s); i < runs.length; i++) {
+      final r = runs[i];
+      if (r.start >= e) break;
       if (r.end <= pos) continue;
       if (r.start > pos) {
         if (!pred(_DocRichRun(start: pos, end: math.min(r.start, e)))) return false;
@@ -30311,20 +30824,52 @@ class _RichDocEditingController extends TextEditingController {
     if (text.isEmpty) {
       return TextSpan(style: base, text: '');
     }
-    final children = <InlineSpan>[];
-    int lineIdx = 0;
-    int lineStart = 0;
-    while (lineStart <= text.length) {
-      final nl = text.indexOf('\n', lineStart);
-      final lineEnd = nl == -1 ? text.length : nl;
-      final hLevel = headingLevels[lineIdx] ?? 0;
-      children.add(buildSpansForSlice(lineStart, lineEnd, base, headingLevel: hLevel));
-      if (nl == -1) break;
-      children.add(TextSpan(text: '\n', style: base));
-      lineStart = nl + 1;
-      lineIdx++;
+    if (_cachedTextSpan != null &&
+        _cachedSpanRevision == _spanRevision &&
+        _cachedSpanText == text &&
+        _cachedSpanStyle == base) {
+      return _cachedTextSpan!;
     }
-    return TextSpan(style: base, children: children);
+    final TextSpan built;
+    if (runs.isEmpty && headingLevels.isEmpty) {
+      built = TextSpan(style: base, text: text);
+    } else {
+      final children = <InlineSpan>[];
+      int lineIdx = 0;
+      int lineStart = 0;
+      while (lineStart <= text.length) {
+        final nl = text.indexOf('\n', lineStart);
+        final lineEnd = nl == -1 ? text.length : nl;
+        final hLevel = headingLevels[lineIdx] ?? 0;
+        if (runs.isEmpty) {
+          if (hLevel > 0) {
+            final baseSize = base.fontSize ?? 16.5;
+            final headingBoost = hLevel == 1 ? 6.0 : (hLevel == 2 ? 3.5 : 1.8);
+            children.add(TextSpan(
+              text: text.substring(lineStart, lineEnd),
+              style: base.copyWith(
+                fontSize: baseSize + headingBoost,
+                fontWeight: FontWeight.w800,
+              ),
+            ));
+          } else {
+            children.add(TextSpan(text: text.substring(lineStart, lineEnd), style: base));
+          }
+        } else {
+          children.add(buildSpansForSlice(lineStart, lineEnd, base, headingLevel: hLevel));
+        }
+        if (nl == -1) break;
+        children.add(TextSpan(text: '\n', style: base));
+        lineStart = nl + 1;
+        lineIdx++;
+      }
+      built = TextSpan(style: base, children: children);
+    }
+    _cachedTextSpan = built;
+    _cachedSpanText = text;
+    _cachedSpanStyle = base;
+    _cachedSpanRevision = _spanRevision;
+    return built;
   }
 }
 
@@ -30451,6 +30996,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   final TextEditingController _replaceCtrl = TextEditingController();
   final _RichDocEditingController _fullDocCtrl = _RichDocEditingController();
   final FocusNode _fullDocFocus = FocusNode();
+  final ValueNotifier<int> _toolbarTick = ValueNotifier<int>(0);
+  Timer? _cursorToolbarDebounce;
 
   String get _currentExt {
     final i = _currentName.lastIndexOf('.');
@@ -30482,7 +31029,9 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
 
   @override
   void dispose() {
+    _cursorToolbarDebounce?.cancel();
     _fullDocCtrl.removeListener(_onCursorOrSelectionMoved);
+    _toolbarTick.dispose();
     _searchCtrl.dispose();
     _replaceCtrl.dispose();
     _fullDocCtrl.dispose();
@@ -30495,9 +31044,11 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final text = _fullDocCtrl.text;
     if (text.isEmpty || _paragraphs.isEmpty) return 0;
     final offset = _fullDocCtrl.selection.baseOffset.clamp(0, text.length);
-    final before = text.substring(0, offset);
-    final idx = '\n'.allMatches(before).length;
-    return idx.clamp(0, math.max(0, _paragraphs.length - 1)).toInt();
+    int idx = 0;
+    for (int i = 0; i < offset; i++) {
+      if (text.codeUnitAt(i) == 10) idx++;
+    }
+    return idx.clamp(0, math.max<int>(0, _paragraphs.length - 1));
   }
 
   (int, int) _lineBounds(int lineIdx) {
@@ -30526,12 +31077,26 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         map[i] = _paragraphs[i].level > 0 ? _paragraphs[i].level : 1;
       }
     }
-    _fullDocCtrl.headingLevels = map;
+    final prev = _fullDocCtrl.headingLevels;
+    bool changed = prev.length != map.length;
+    if (!changed) {
+      for (final e in map.entries) {
+        if (prev[e.key] != e.value) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      _fullDocCtrl.headingLevels = map;
+      _fullDocCtrl.invalidateSpanCache();
+    }
   }
 
   void _onCursorOrSelectionMoved() {
     if (!_editMode || !mounted) return;
     final idx = _paragraphIndexAtCursor();
+    _selectedIdx = idx;
     if (!_hasSelection) {
       final off = _fullDocCtrl.selection.baseOffset;
       if (off >= 0 && off <= _fullDocCtrl.text.length) {
@@ -30541,7 +31106,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         }
       }
     }
-    setState(() => _selectedIdx = idx);
+    // Не вызываем setState на всём экране при движении курсора/маркера выделения:
+    // обновляем только панель форматирования через _toolbarTick с лёгким троттлингом.
+    if (_cursorToolbarDebounce == null || !_cursorToolbarDebounce!.isActive) {
+      _cursorToolbarDebounce = Timer(const Duration(milliseconds: 65), () {
+        if (mounted) _toolbarTick.value++;
+      });
+    }
   }
 
   void _syncFullDocFromParagraphs({bool preserveCursor = false, bool resetRuns = false}) {
@@ -31715,17 +32286,6 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         : null;
     final activeAlign = _toTextAlign(activePara?.align ?? 'left');
 
-    final sel = _fullDocCtrl.selection;
-    final selStart = sel.isValid ? sel.start : 0;
-    final selEnd = sel.isValid ? sel.end : 0;
-    final isBoldActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.bold);
-    final isItalicActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.italic);
-    final isUnderlineActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.underline);
-    final isStrikeActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.strike);
-    final isSupActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sup);
-    final isSubActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sub);
-    final probeRun = _hasSelection ? _fullDocCtrl.styleAt(selEnd) : _fullDocCtrl.typingStyle;
-
     return PopScope(
       canPop: _allowPop || !_dirty,
       onPopInvokedWithResult: (didPop, _) async {
@@ -32061,29 +32621,46 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                             ],
                           ),
                         ),
-                      // Полная панель инструментов Google Документов
-                      if (_editMode && activePara != null)
-                        Container(
-                          margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                          decoration: BoxDecoration(
-                            color: paperColor,
-                            borderRadius: BorderRadius.circular(18),
-                            border: Border.all(
-                              color: const Color(0xFF3B82F6).withAlpha(90),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withAlpha(18),
-                                blurRadius: 8,
-                                offset: const Offset(0, 3),
+                      // Полная панель инструментов Google Документов (изолирована ValueListenableBuilder,
+                      // чтобы движение курсора и маркера выделения не перерисовывало весь документ)
+                      if (_editMode && _paragraphs.isNotEmpty)
+                        ValueListenableBuilder<int>(
+                          valueListenable: _toolbarTick,
+                          builder: (_, _, _) {
+                            final curPara = (_selectedIdx >= 0 && _selectedIdx < _paragraphs.length)
+                                ? _paragraphs[_selectedIdx]
+                                : _paragraphs.first;
+                            final sel = _fullDocCtrl.selection;
+                            final selStart = sel.isValid ? sel.start : 0;
+                            final selEnd = sel.isValid ? sel.end : 0;
+                            final isBoldActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.bold);
+                            final isItalicActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.italic);
+                            final isUnderlineActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.underline);
+                            final isStrikeActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.strike);
+                            final isSupActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sup);
+                            final isSubActive = _fullDocCtrl.isRangeAll(selStart, selEnd, (r) => r.sub);
+                            final probeRun = _hasSelection ? _fullDocCtrl.styleAt(selEnd) : _fullDocCtrl.typingStyle;
+                            return Container(
+                              margin: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                              decoration: BoxDecoration(
+                                color: paperColor,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(
+                                  color: const Color(0xFF3B82F6).withAlpha(90),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withAlpha(18),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              children: [
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                child: Row(
+                                  children: [
                                 _wordIconBtn(
                                   icon: Icons.undo_rounded,
                                   tooltip: 'Отменить',
@@ -32228,7 +32805,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 for (final hLvl in [1, 2, 3])
                                   _wordFormatBtn(
                                     label: 'H$hLvl',
-                                    active: activePara.isHeading && activePara.level == hLvl,
+                                    active: curPara.isHeading && curPara.level == hLvl,
                                     groupColor: const Color(0xFF8B5CF6),
                                     bold: true,
                                     onTap: () => _mutateParagraph((p) {
@@ -32245,49 +32822,49 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   icon: Icons.format_list_bulleted_rounded,
                                   tooltip: 'Маркированный список',
                                   groupColor: const Color(0xFF10B981),
-                                  active: activePara.text.startsWith('• '),
+                                  active: curPara.text.startsWith('• '),
                                   onTap: () => _toggleLinePrefix('• '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_list_numbered_rounded,
                                   tooltip: 'Нумерованный список',
                                   groupColor: const Color(0xFF10B981),
-                                  active: RegExp(r'^\d+\.\s').hasMatch(activePara.text),
+                                  active: RegExp(r'^\d+\.\s').hasMatch(curPara.text),
                                   onTap: () => _toggleLinePrefix('1. '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.check_box_outlined,
                                   tooltip: 'Чек-лист',
                                   groupColor: const Color(0xFF10B981),
-                                  active: activePara.text.startsWith('☐ ') || activePara.text.startsWith('☑ '),
+                                  active: curPara.text.startsWith('☐ ') || curPara.text.startsWith('☑ '),
                                   onTap: () => _toggleLinePrefix('☐ '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_left_rounded,
                                   tooltip: 'По левому краю',
                                   groupColor: const Color(0xFF0284C7),
-                                  active: activePara.align == 'left',
+                                  active: curPara.align == 'left',
                                   onTap: () => _mutateParagraph((p) => p.align = 'left'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_center_rounded,
                                   tooltip: 'По центру',
                                   groupColor: const Color(0xFF0284C7),
-                                  active: activePara.align == 'center',
+                                  active: curPara.align == 'center',
                                   onTap: () => _mutateParagraph((p) => p.align = 'center'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_right_rounded,
                                   tooltip: 'По правому краю',
                                   groupColor: const Color(0xFF0284C7),
-                                  active: activePara.align == 'right',
+                                  active: curPara.align == 'right',
                                   onTap: () => _mutateParagraph((p) => p.align = 'right'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_justify_rounded,
                                   tooltip: 'По ширине',
                                   groupColor: const Color(0xFF0284C7),
-                                  active: activePara.align == 'justify' || activePara.align == 'both',
+                                  active: curPara.align == 'justify' || curPara.align == 'both',
                                   onTap: () => _mutateParagraph((p) => p.align = 'justify'),
                                 ),
                                 _wordIconBtn(
@@ -32300,19 +32877,21 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   icon: Icons.format_indent_decrease_rounded,
                                   tooltip: 'Уменьшить отступ',
                                   groupColor: const Color(0xFF0284C7),
-                                  enabled: activePara.indent > 0,
+                                  enabled: curPara.indent > 0,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.max(0, p.indent - 1)),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_indent_increase_rounded,
                                   tooltip: 'Увеличить отступ',
                                   groupColor: const Color(0xFF0284C7),
-                                  enabled: activePara.indent < 6,
+                                  enabled: curPara.indent < 6,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.min(6, p.indent + 1)),
                                 ),
                               ],
                             ),
                           ),
+                        );
+                          },
                         ),
                       // Полноэкранный редактор / Режим чтения с поддержкой таблиц, отступов, чек-листов и A4
                       Expanded(
@@ -33165,6 +33744,9 @@ class _OfficeSpreadsheetEditorScreenState
   bool _rangeSelectMode = false;
   double _gridScale = 1.0;
   double _baseGridScale = 1.0;
+  final ValueNotifier<double> _pinchPreviewFactor = ValueNotifier<double>(1.0);
+  final ValueNotifier<bool> _isPinchingNotifier = ValueNotifier<bool>(false);
+  bool _sheetLightPaper = false;
   final Set<int> _gridPointers = <int>{};
   final List<_SheetSnapshot> _undoStack = [];
   final List<_SheetSnapshot> _redoStack = [];
@@ -33184,6 +33766,7 @@ class _OfficeSpreadsheetEditorScreenState
   final TextEditingController _findCtrl = TextEditingController();
   final TextEditingController _replaceCtrl = TextEditingController();
   List<(int, int)> _findMatches = [];
+  Set<String> _findMatchKeys = <String>{};
   int _findMatchIdx = 0;
 
   // Перетаскивание маркера выделения диапазона (как в Excel / Google Sheets)
@@ -33283,6 +33866,8 @@ class _OfficeSpreadsheetEditorScreenState
 
   @override
   void dispose() {
+    _pinchPreviewFactor.dispose();
+    _isPinchingNotifier.dispose();
     _formulaCtrl.dispose();
     _formulaFocus.dispose();
     _findCtrl.dispose();
@@ -35657,6 +36242,7 @@ class _OfficeSpreadsheetEditorScreenState
     }
     setState(() {
       _findMatches = hits;
+      _findMatchKeys = {for (final h in hits) '${h.$1}:${h.$2}'};
       _findMatchIdx = 0;
       if (hits.isNotEmpty) {
         _selRow = hits.first.$1;
@@ -36077,6 +36663,53 @@ class _OfficeSpreadsheetEditorScreenState
     return y;
   }
 
+  double _wcagContrast(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    final hi = la > lb ? la : lb;
+    final lo = la > lb ? lb : la;
+    return (hi + 0.05) / (lo + 0.05);
+  }
+
+  /// Авто-адаптация цвета текста из Google Таблиц / Excel для ночного режима:
+  /// если ячейка не имеет собственной заливки, чёрный (#000000) или слишком тёмный
+  /// текст автоматически осветляется, сохраняя цветной оттенок и читаемость.
+  Color _adaptSpreadsheetTextColor(
+    Color raw,
+    Color effectiveCellBg, {
+    required bool hasExplicitBg,
+    required bool sheetDark,
+  }) {
+    if (!hasExplicitBg && sheetDark && raw.computeLuminance() < 0.22) {
+      final hsl = HSLColor.fromColor(raw);
+      if (hsl.saturation < 0.16) {
+        return const Color(0xFFF1F5F9);
+      }
+      final lifted = hsl
+          .withLightness(hsl.lightness < 0.74 ? 0.76 : hsl.lightness)
+          .toColor();
+      if (_wcagContrast(lifted, effectiveCellBg) >= 4.2) return lifted;
+      return const Color(0xFFF1F5F9);
+    }
+    if (_wcagContrast(raw, effectiveCellBg) < 3.2) {
+      return effectiveCellBg.computeLuminance() < 0.45
+          ? const Color(0xFFF8FAFC)
+          : const Color(0xFF0F172A);
+    }
+    return raw;
+  }
+
+  Color _adaptSpreadsheetBorderColor(
+    Color raw, {
+    required bool hasExplicitBg,
+    required bool sheetDark,
+  }) {
+    if (sheetDark && !hasExplicitBg && raw.computeLuminance() < 0.16) {
+      return const Color(0xFF64748B);
+    }
+    return raw;
+  }
+
   Widget _buildCellContent({
     required int r,
     required int c,
@@ -36100,7 +36733,7 @@ class _OfficeSpreadsheetEditorScreenState
     }
     final isAnchor = r == _selRow && c == _selCol;
     final inSel = _isInSelection(r, c);
-    final isFindHit = _findMatches.any((p) => p.$1 == r && p.$2 == c);
+    final isFindHit = _findMatchKeys.isNotEmpty && _findMatchKeys.contains('$r:$c');
     final effectiveBg = condBg ?? st.bgColor;
 
     final hAlign = st.align == 'center'
@@ -36118,27 +36751,49 @@ class _OfficeSpreadsheetEditorScreenState
     } else if (isFindHit) {
       cellBg = const Color(0xFFFEF08A).withAlpha(isDark ? 95 : 175);
     } else if (isAnchor) {
-      cellBg = const Color(0xFF16A34A).withAlpha(42);
+      cellBg = Color.alphaBlend(
+        const Color(0xFF16A34A).withAlpha(42),
+        isDark ? const Color(0xFF0E1420) : Colors.white,
+      );
     } else if (inSel) {
-      cellBg = const Color(0xFF16A34A).withAlpha(24);
+      cellBg = Color.alphaBlend(
+        const Color(0xFF16A34A).withAlpha(24),
+        isDark ? const Color(0xFF0E1420) : Colors.white,
+      );
     } else {
       cellBg = isDark ? const Color(0xFF0E1420) : Colors.white;
     }
 
-    final Color? cellTextColor;
+    final Color cellTextColor;
     if (condText != null) {
-      cellTextColor = condText;
+      cellTextColor = _adaptSpreadsheetTextColor(
+        condText,
+        cellBg,
+        hasExplicitBg: effectiveBg != null,
+        sheetDark: isDark,
+      );
     } else if (st.textColor != null) {
-      cellTextColor = st.textColor;
+      cellTextColor = _adaptSpreadsheetTextColor(
+        st.textColor!,
+        cellBg,
+        hasExplicitBg: effectiveBg != null,
+        sheetDark: isDark,
+      );
     } else if (effectiveBg != null) {
       cellTextColor = effectiveBg.computeLuminance() > 0.45
           ? const Color(0xFF0F172A)
           : Colors.white;
     } else {
-      cellTextColor = null;
+      cellTextColor = isDark ? const Color(0xFFF1F5F9) : const Color(0xFF0F172A);
     }
 
-    final customBorderColor = st.borderColor ?? tableBorderColor;
+    final customBorderColor = st.borderColor != null
+        ? _adaptSpreadsheetBorderColor(
+            st.borderColor!,
+            hasExplicitBg: effectiveBg != null,
+            sheetDark: isDark,
+          )
+        : tableBorderColor;
     final customBorderW = st.borderStyle == 'medium'
         ? 2.2
         : (st.borderStyle == 'double' ? 2.0 : 1.3);
@@ -36213,14 +36868,481 @@ class _OfficeSpreadsheetEditorScreenState
     );
   }
 
+  Future<void> _showFormatSheet() async {
+    int activeTab = 0; // 0 = Текст, 1 = Ячейка
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) {
+          final isDarkModal = Theme.of(ctx).brightness == Brightness.dark;
+          final st = _sheets.isNotEmpty ? _styleFor(_selRow, _selCol) : _CellStyle();
+          final mergedHere = _sheet.merges.any((m) => m.overlaps(_minR, _minC, _maxR, _maxC));
+
+          void applyAndRefresh(void Function(_CellStyle s) fn) {
+            _mutateStyle(fn);
+            setModal(() {});
+          }
+
+          Widget segTab(int idx, String title, IconData icon) {
+            final active = activeTab == idx;
+            return Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => setModal(() => activeTab = idx),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
+                    color: active ? const Color(0xFF16A34A) : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 17,
+                        color: active ? Colors.white : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13.5,
+                          color: active
+                              ? Colors.white
+                              : (isDarkModal ? Colors.white70 : const Color(0xFF334155)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }
+
+          Widget toggleChip({
+            String? text,
+            IconData? icon,
+            required bool active,
+            required VoidCallback onTap,
+            bool bold = false,
+            bool italic = false,
+            bool underline = false,
+          }) {
+            return Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: onTap,
+                child: Container(
+                  height: 44,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF16A34A).withAlpha(42)
+                        : (isDarkModal ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: active ? const Color(0xFF16A34A) : Colors.grey.withAlpha(45),
+                      width: active ? 1.5 : 1.0,
+                    ),
+                  ),
+                  child: icon != null
+                      ? Icon(
+                          icon,
+                          size: 20,
+                          color: active ? const Color(0xFF16A34A) : null,
+                        )
+                      : Text(
+                          text ?? '',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: bold ? FontWeight.w900 : FontWeight.w700,
+                            fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+                            decoration: underline ? TextDecoration.underline : null,
+                            color: active ? const Color(0xFF16A34A) : null,
+                          ),
+                        ),
+                ),
+              ),
+            );
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withAlpha(90),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      const Text(
+                        'Форматирование',
+                        style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                      ),
+                      const Spacer(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF16A34A).withAlpha(32),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _selectionRefLabel,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF16A34A),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: isDarkModal ? const Color(0xFF111827) : const Color(0xFFE2E8F0),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        segTab(0, 'Текст', Icons.text_fields_rounded),
+                        segTab(1, 'Ячейка', Icons.grid_on_rounded),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  if (activeTab == 0) ...[
+                    Row(
+                      children: [
+                        toggleChip(
+                          text: 'B',
+                          bold: true,
+                          active: st.bold,
+                          onTap: () => applyAndRefresh((s) => s.bold = !st.bold),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          text: 'I',
+                          italic: true,
+                          active: st.italic,
+                          onTap: () => applyAndRefresh((s) => s.italic = !st.italic),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          text: 'U',
+                          underline: true,
+                          active: st.underline,
+                          onTap: () => applyAndRefresh((s) => s.underline = !st.underline),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          icon: Icons.format_strikethrough_rounded,
+                          active: st.strike,
+                          onTap: () => applyAndRefresh((s) => s.strike = !st.strike),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        toggleChip(
+                          icon: Icons.format_align_left_rounded,
+                          active: st.align == 'left',
+                          onTap: () => applyAndRefresh((s) => s.align = 'left'),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          icon: Icons.format_align_center_rounded,
+                          active: st.align == 'center',
+                          onTap: () => applyAndRefresh((s) => s.align = 'center'),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          icon: Icons.format_align_right_rounded,
+                          active: st.align == 'right',
+                          onTap: () => applyAndRefresh((s) => s.align = 'right'),
+                        ),
+                        const SizedBox(width: 8),
+                        toggleChip(
+                          icon: st.vAlign == 'top'
+                              ? Icons.vertical_align_top_rounded
+                              : (st.vAlign == 'bottom'
+                                  ? Icons.vertical_align_bottom_rounded
+                                  : Icons.vertical_align_center_rounded),
+                          active: st.vAlign != 'center',
+                          onTap: () => applyAndRefresh((s) {
+                            s.vAlign = s.vAlign == 'center'
+                                ? 'top'
+                                : (s.vAlign == 'top' ? 'bottom' : 'center');
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.font_download_rounded, color: Color(0xFF4F46E5)),
+                      title: const Text('Шрифт и размер', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: Text(
+                        '${st.fontFamily ?? "По умолчанию"} • ${st.fontSize.round()} pt',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _showFontAndSizeSheet();
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.format_color_text_rounded, color: Color(0xFF0EA5E9)),
+                      title: const Text('Цвет текста', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: st.textColor ?? (isDarkModal ? Colors.white : const Color(0xFF0F172A)),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.grey.withAlpha(90)),
+                        ),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _pickCellColor(isBg: false);
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.format_clear_rounded, color: Color(0xFFE11D48)),
+                      title: const Text('Сбросить форматирование', style: TextStyle(fontWeight: FontWeight.w700)),
+                      onTap: () {
+                        applyAndRefresh((s) {
+                          s.bold = false;
+                          s.italic = false;
+                          s.underline = false;
+                          s.strike = false;
+                          s.textColor = null;
+                          s.bgColor = null;
+                          s.fontSize = 11.0;
+                          s.fontFamily = null;
+                          s.numFmt = '';
+                        });
+                      },
+                    ),
+                  ] else ...[
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.format_color_fill_rounded, color: Color(0xFF16A34A)),
+                      title: const Text('Цвет заливки', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          color: st.bgColor ?? Colors.transparent,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.grey.withAlpha(110)),
+                        ),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _pickCellColor(isBg: true);
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.border_all_rounded, color: Color(0xFF0EA5E9)),
+                      title: const Text('Границы таблицы', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _showBordersSheet();
+                      },
+                    ),
+                    SwitchListTile(
+                      dense: true,
+                      secondary: const Icon(Icons.wrap_text_rounded, color: Color(0xFF6366F1)),
+                      title: const Text('Перенос текста', style: TextStyle(fontWeight: FontWeight.w700)),
+                      value: st.wrapText,
+                      onChanged: (v) => applyAndRefresh((s) => s.wrapText = v),
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.merge_rounded, color: Color(0xFF10B981)),
+                      title: Text(
+                        mergedHere ? 'Разъединить ячейки' : 'Объединить ячейки',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      onTap: () {
+                        _toggleMergeSelection();
+                        setModal(() {});
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.pin_rounded, color: Color(0xFF0D9488)),
+                      title: const Text('Формат чисел (₽, %, Дата)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: Text(
+                        st.numFmt.isEmpty ? 'Авто' : st.numFmt,
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _showNumberFormatSheet();
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      leading: const Icon(Icons.auto_awesome_rounded, color: Color(0xFFEC4899)),
+                      title: const Text('Условное форматирование', style: TextStyle(fontWeight: FontWeight.w700)),
+                      trailing: Text(
+                        '${_sheet.condRules.length}',
+                        style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
+                      ),
+                      onTap: () async {
+                        Navigator.pop(ctx);
+                        await _showCondFormatSheet();
+                      },
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showInsertSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withAlpha(90),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  'Вставка и структура',
+                  style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
+                ),
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.table_rows_rounded, color: Color(0xFF16A34A)),
+                title: const Text('Добавить строку', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _addRow();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.view_column_rounded, color: Color(0xFF0EA5E9)),
+                title: const Text('Добавить столбец', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _addCol();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.functions_rounded, color: Color(0xFF6366F1)),
+                title: const Text('Вставить формулу (fx)', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _showFormulaPickerSheet();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.calculate_rounded, color: Color(0xFF10B981)),
+                title: const Text('Автосумма (Σ SUM)', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _insertAutoSum();
+                },
+              ),
+              const Divider(height: 12),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.playlist_remove_rounded, color: Color(0xFFE11D48)),
+                title: const Text('Удалить текущую строку', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _deleteSelectedRow();
+                },
+              ),
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFE11D48)),
+                title: const Text('Удалить текущий столбец', style: TextStyle(fontWeight: FontWeight.w700)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _deleteSelectedCol();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheetDark = isDark && !_sheetLightPaper;
     final cellRef = _selectionRefLabel;
     final selStyle = _sheets.isNotEmpty ? _styleFor(_selRow, _selCol) : _CellStyle();
     final tableBorderColor =
-        isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A);
-    final gridLineColor = Colors.grey.withAlpha(48);
+        sheetDark ? const Color(0xFF94A3B8) : const Color(0xFF0F172A);
+    final gridLineColor = sheetDark
+        ? Colors.white.withAlpha(28)
+        : Colors.grey.withAlpha(58);
 
     return PopScope(
       canPop: _allowPop || !_dirty,
@@ -36255,6 +37377,26 @@ class _OfficeSpreadsheetEditorScreenState
           ),
           actions: [
             IconButton(
+              onPressed: _undoStack.isNotEmpty ? _undo : null,
+              tooltip: 'Отменить',
+              icon: const Icon(Icons.undo_rounded, size: 22),
+            ),
+            IconButton(
+              onPressed: _redoStack.isNotEmpty ? _redo : null,
+              tooltip: 'Повторить',
+              icon: const Icon(Icons.redo_rounded, size: 22),
+            ),
+            IconButton(
+              onPressed: _showFormatSheet,
+              tooltip: 'Форматирование (Текст / Ячейка)',
+              icon: const Icon(Icons.format_color_text_rounded, size: 23),
+            ),
+            IconButton(
+              onPressed: _showInsertSheet,
+              tooltip: 'Вставить строку, столбец, формулу',
+              icon: const Icon(Icons.add_rounded, size: 25),
+            ),
+            IconButton(
               onPressed: _saving ? null : _save,
               tooltip: 'Сохранить таблицу',
               icon: _saving
@@ -36263,35 +37405,142 @@ class _OfficeSpreadsheetEditorScreenState
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.save_rounded, size: 25, color: Color(0xFF16A34A)),
+                  : const Icon(Icons.save_rounded, size: 24, color: Color(0xFF16A34A)),
             ),
-            IconButton(
-              onPressed: () => setState(() => _showFindBar = !_showFindBar),
-              tooltip: 'Найти и заменить',
-              icon: Icon(
-                Icons.find_replace_rounded,
-                color: _showFindBar ? const Color(0xFF16A34A) : null,
-              ),
-            ),
-            IconButton(
-              onPressed: _addRow,
-              tooltip: 'Добавить строку',
-              icon: const Icon(Icons.table_rows_rounded),
-            ),
-            IconButton(
-              onPressed: _addCol,
-              tooltip: 'Добавить столбец',
-              icon: const Icon(Icons.view_column_rounded),
-            ),
-            IconButton(
-              onPressed: widget.onSendWifi,
-              tooltip: 'Отправить по Wi-Fi',
-              icon: const Icon(Icons.wifi_tethering_rounded),
-            ),
-            IconButton(
-              onPressed: widget.onShare,
-              tooltip: 'Поделиться',
-              icon: const Icon(Icons.share_rounded),
+            PopupMenuButton<String>(
+              tooltip: 'Данные и вид таблицы',
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (v) {
+                switch (v) {
+                  case 'find':
+                    setState(() => _showFindBar = !_showFindBar);
+                    break;
+                  case 'paper':
+                    setState(() => _sheetLightPaper = !_sheetLightPaper);
+                    break;
+                  case 'sort_asc':
+                    _sortBySelectedColumn(ascending: true);
+                    break;
+                  case 'sort_desc':
+                    _sortBySelectedColumn(ascending: false);
+                    break;
+                  case 'filter':
+                    _showFilterDialog();
+                    break;
+                  case 'freeze':
+                    _showFreezeSheet();
+                    break;
+                  case 'cond':
+                    _showCondFormatSheet();
+                    break;
+                  case 'clear':
+                    _clearSelectedCell();
+                    break;
+                  case 'wifi':
+                    widget.onSendWifi();
+                    break;
+                  case 'share':
+                    widget.onShare();
+                    break;
+                }
+              },
+              itemBuilder: (_) => [
+                const PopupMenuItem(
+                  value: 'find',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.find_replace_rounded, color: Color(0xFF16A34A)),
+                    title: Text('Найти и заменить'),
+                  ),
+                ),
+                if (isDark)
+                  PopupMenuItem(
+                    value: 'paper',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(
+                        _sheetLightPaper ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                        color: const Color(0xFFF59E0B),
+                      ),
+                      title: Text(_sheetLightPaper ? 'Тёмный лист' : 'Светлый лист'),
+                    ),
+                  ),
+                const PopupMenuItem(
+                  value: 'sort_asc',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.sort_by_alpha_rounded, color: Color(0xFF8B5CF6)),
+                    title: Text('Сортировка А → Я'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'sort_desc',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.sort_rounded, color: Color(0xFF8B5CF6)),
+                    title: Text('Сортировка Я → А'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'filter',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.filter_alt_rounded, color: Color(0xFF6366F1)),
+                    title: Text('Фильтр строк'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'freeze',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.ac_unit_rounded, color: Color(0xFF0284C7)),
+                    title: Text('Закрепить строки / столбцы'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'cond',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.auto_awesome_rounded, color: Color(0xFFEC4899)),
+                    title: Text('Условное форматирование'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'clear',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.backspace_outlined, color: Color(0xFFE11D48)),
+                    title: Text('Очистить диапазон'),
+                  ),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  value: 'wifi',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.wifi_tethering_rounded, color: Color(0xFF0EA5E9)),
+                    title: Text('Отправить по Wi-Fi'),
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'share',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(Icons.share_rounded, color: Color(0xFF10B981)),
+                    title: Text('Поделиться'),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -36354,6 +37603,7 @@ class _OfficeSpreadsheetEditorScreenState
                                 onPressed: () => setState(() {
                                   _showFindBar = false;
                                   _findMatches = [];
+                                  _findMatchKeys = <String>{};
                                 }),
                                 icon: const Icon(Icons.close_rounded),
                               ),
@@ -36479,7 +37729,8 @@ class _OfficeSpreadsheetEditorScreenState
                       ],
                     ),
                   ),
-                  // Панель инструментов Google Таблиц / Excel
+                  // Компактная панель быстрого форматирования в стиле Google Таблиц
+                  // (остальные инструменты сгруппированы в «Форматирование A̲», «Вставка +» и «⋮»)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.fromLTRB(10, 4, 10, 7),
@@ -36494,48 +37745,11 @@ class _OfficeSpreadsheetEditorScreenState
                       child: Row(
                         children: [
                           _excelToolBtn(
-                            icon: Icons.undo_rounded,
-                            tooltip: 'Отменить',
-                            accent: const Color(0xFFD97706),
-                            enabled: _undoStack.isNotEmpty,
-                            onTap: _undo,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.redo_rounded,
-                            tooltip: 'Повторить',
-                            accent: const Color(0xFFD97706),
-                            enabled: _redoStack.isNotEmpty,
-                            onTap: _redo,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.select_all_rounded,
-                            tooltip: _rangeSelectMode
-                                ? 'Режим диапазона ВКЛ (нажмите конечную ячейку)'
-                                : 'Выделить диапазон ячеек',
-                            active: _rangeSelectMode,
-                            accent: const Color(0xFF0284C7),
-                            onTap: () => setState(() => _rangeSelectMode = !_rangeSelectMode),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.more_horiz_rounded,
-                            tooltip: 'Меню диапазона (Очистить, Копировать, Вставить)',
-                            accent: const Color(0xFF0284C7),
-                            onTap: _showRangeContextMenu,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.border_all_rounded,
-                            tooltip: 'Границы / Таблица',
-                            active: selStyle.hasAnyBorder,
+                            label: 'A̲',
+                            tooltip: 'Все настройки текста и ячейки',
                             accent: const Color(0xFF16A34A),
-                            onTap: _showBordersSheet,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.merge_rounded,
-                            tooltip: 'Объединить / Разъединить ячейки',
-                            active: _sheet.merges
-                                .any((m) => m.overlaps(_minR, _minC, _maxR, _maxC)),
-                            accent: const Color(0xFF16A34A),
-                            onTap: _toggleMergeSelection,
+                            bold: true,
+                            onTap: _showFormatSheet,
                           ),
                           _excelToolBtn(
                             label: 'B',
@@ -36554,25 +37768,18 @@ class _OfficeSpreadsheetEditorScreenState
                             onTap: () => _mutateStyle((s) => s.italic = !selStyle.italic),
                           ),
                           _excelToolBtn(
-                            label: 'U',
-                            tooltip: 'Подчёркнутый',
-                            accent: const Color(0xFF4F46E5),
-                            underline: true,
-                            active: selStyle.underline,
-                            onTap: () => _mutateStyle((s) => s.underline = !selStyle.underline),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.format_strikethrough_rounded,
-                            tooltip: 'Зачёркнутый',
-                            accent: const Color(0xFF4F46E5),
-                            active: selStyle.strike,
-                            onTap: () => _mutateStyle((s) => s.strike = !selStyle.strike),
-                          ),
-                          _excelToolBtn(
-                            label: '${selStyle.fontSize.round()}pt',
-                            tooltip: 'Шрифт и размер текста',
-                            accent: const Color(0xFF4F46E5),
-                            onTap: _showFontAndSizeSheet,
+                            icon: selStyle.align == 'center'
+                                ? Icons.format_align_center_rounded
+                                : (selStyle.align == 'right'
+                                    ? Icons.format_align_right_rounded
+                                    : Icons.format_align_left_rounded),
+                            tooltip: 'Выравнивание',
+                            accent: const Color(0xFF0EA5E9),
+                            onTap: () => _mutateStyle((s) {
+                              s.align = s.align == 'left'
+                                  ? 'center'
+                                  : (s.align == 'center' ? 'right' : 'left');
+                            }),
                           ),
                           _excelColorBtn(
                             icon: Icons.format_color_fill_rounded,
@@ -36585,135 +37792,59 @@ class _OfficeSpreadsheetEditorScreenState
                             icon: Icons.format_color_text_rounded,
                             tooltip: 'Цвет текста',
                             swatchColor: selStyle.textColor ??
-                                (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)),
+                                (sheetDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)),
                             isDefaultSwatch: selStyle.textColor == null,
                             onTap: () => _pickCellColor(isBg: false),
                           ),
                           _excelToolBtn(
-                            icon: Icons.format_align_left_rounded,
-                            tooltip: 'По левому краю',
-                            accent: const Color(0xFF0EA5E9),
-                            active: selStyle.align == 'left',
-                            onTap: () => _mutateStyle((s) => s.align = 'left'),
+                            icon: Icons.border_all_rounded,
+                            tooltip: 'Границы таблицы',
+                            active: selStyle.hasAnyBorder,
+                            accent: const Color(0xFF16A34A),
+                            onTap: _showBordersSheet,
                           ),
                           _excelToolBtn(
-                            icon: Icons.format_align_center_rounded,
-                            tooltip: 'По центру',
-                            accent: const Color(0xFF0EA5E9),
-                            active: selStyle.align == 'center',
-                            onTap: () => _mutateStyle((s) => s.align = 'center'),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.format_align_right_rounded,
-                            tooltip: 'По правому краю',
-                            accent: const Color(0xFF0EA5E9),
-                            active: selStyle.align == 'right',
-                            onTap: () => _mutateStyle((s) => s.align = 'right'),
-                          ),
-                          _excelToolBtn(
-                            icon: selStyle.vAlign == 'top'
-                                ? Icons.vertical_align_top_rounded
-                                : (selStyle.vAlign == 'bottom'
-                                    ? Icons.vertical_align_bottom_rounded
-                                    : Icons.vertical_align_center_rounded),
-                            tooltip: 'Выравнивание по вертикали',
-                            accent: const Color(0xFF0EA5E9),
-                            onTap: () => _mutateStyle((s) {
-                              s.vAlign = s.vAlign == 'center'
-                                  ? 'top'
-                                  : (s.vAlign == 'top' ? 'bottom' : 'center');
-                            }),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.wrap_text_rounded,
-                            tooltip: 'Перенос текста по словам',
-                            accent: const Color(0xFF0EA5E9),
-                            active: selStyle.wrapText,
-                            onTap: () => _mutateStyle((s) => s.wrapText = !selStyle.wrapText),
+                            icon: Icons.merge_rounded,
+                            tooltip: 'Объединить / Разъединить ячейки',
+                            active: _sheet.merges
+                                .any((m) => m.overlaps(_minR, _minC, _maxR, _maxC)),
+                            accent: const Color(0xFF16A34A),
+                            onTap: _toggleMergeSelection,
                           ),
                           _excelToolBtn(
                             label: '123',
-                            tooltip: 'Формат чисел (₽, %, Дата...)',
+                            tooltip: 'Формат чисел (₽, %, Дата)',
                             accent: const Color(0xFF0D9488),
                             active: selStyle.numFmt.isNotEmpty,
                             onTap: _showNumberFormatSheet,
                           ),
                           _excelToolBtn(
-                            label: 'Σ SUM',
-                            tooltip: 'Вставить автосумму',
-                            accent: const Color(0xFF10B981),
-                            onTap: _insertAutoSum,
-                          ),
-                          _excelToolBtn(
-                            label: 'fx',
-                            tooltip: 'Все функции Google Таблиц',
-                            accent: const Color(0xFF6366F1),
-                            italic: true,
-                            onTap: _showFormulaPickerSheet,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.ac_unit_rounded,
-                            tooltip: 'Закрепить строки / столбцы',
+                            icon: Icons.select_all_rounded,
+                            tooltip: _rangeSelectMode
+                                ? 'Режим диапазона ВКЛ (нажмите конечную ячейку)'
+                                : 'Выделить диапазон ячеек',
+                            active: _rangeSelectMode,
                             accent: const Color(0xFF0284C7),
-                            active: _sheet.frozenRows > 0 || _sheet.frozenCols > 0,
-                            onTap: _showFreezeSheet,
+                            onTap: () => setState(() => _rangeSelectMode = !_rangeSelectMode),
                           ),
                           _excelToolBtn(
-                            icon: Icons.filter_alt_rounded,
-                            tooltip: 'Фильтр строк',
-                            accent: const Color(0xFF8B5CF6),
-                            active: _rowFilterQuery.isNotEmpty,
-                            onTap: _showFilterDialog,
+                            icon: Icons.more_horiz_rounded,
+                            tooltip: 'Меню диапазона (Копировать, Вставить, Очистить)',
+                            accent: const Color(0xFF0284C7),
+                            onTap: _showRangeContextMenu,
                           ),
-                          _excelToolBtn(
-                            icon: Icons.auto_awesome_rounded,
-                            tooltip: 'Условное форматирование',
-                            accent: const Color(0xFFEC4899),
-                            active: _sheet.condRules.isNotEmpty,
-                            onTap: _showCondFormatSheet,
-                          ),
-                          _excelToolBtn(
-                            label: 'А→Я',
-                            tooltip: 'Сортировать столбец по возрастанию',
-                            accent: const Color(0xFF8B5CF6),
-                            onTap: () => _sortBySelectedColumn(ascending: true),
-                          ),
-                          _excelToolBtn(
-                            label: 'Я→А',
-                            tooltip: 'Сортировать столбец по убыванию',
-                            accent: const Color(0xFF8B5CF6),
-                            onTap: () => _sortBySelectedColumn(ascending: false),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.content_copy_rounded,
-                            tooltip: 'Копировать диапазон',
-                            accent: const Color(0xFF0EA5E9),
-                            onTap: () => _copySelectedRange(cut: false),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.content_paste_rounded,
-                            tooltip: 'Вставить диапазон',
-                            accent: const Color(0xFF0EA5E9),
-                            onTap: () => _pasteIntoSelection(valuesOnly: false),
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.backspace_outlined,
-                            tooltip: 'Очистить диапазон',
-                            accent: const Color(0xFFE11D48),
-                            onTap: _clearSelectedCell,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.playlist_remove_rounded,
-                            tooltip: 'Удалить строку',
-                            accent: const Color(0xFFE11D48),
-                            onTap: _deleteSelectedRow,
-                          ),
-                          _excelToolBtn(
-                            icon: Icons.delete_sweep_rounded,
-                            tooltip: 'Удалить столбец',
-                            accent: const Color(0xFFE11D48),
-                            onTap: _deleteSelectedCol,
-                          ),
+                          if (isDark)
+                            _excelToolBtn(
+                              icon: _sheetLightPaper
+                                  ? Icons.dark_mode_rounded
+                                  : Icons.light_mode_rounded,
+                              tooltip: _sheetLightPaper
+                                  ? 'Переключить на тёмный лист'
+                                  : 'Переключить на светлый лист (как в Google Таблицах)',
+                              active: _sheetLightPaper,
+                              accent: const Color(0xFFF59E0B),
+                              onTap: () => setState(() => _sheetLightPaper = !_sheetLightPaper),
+                            ),
                         ],
                       ),
                     ),
@@ -36747,9 +37878,11 @@ class _OfficeSpreadsheetEditorScreenState
                         ],
                       ),
                     ),
-                  // 2D-сетка таблицы с выделением диапазона маркером, объединёнными ячейками и стилями
+                  // 2D-сетка таблицы с плавным GPU-масштабированием (Transform.scale) без лагов при пинче
                   Expanded(
-                    child: Builder(
+                    child: ColoredBox(
+                      color: sheetDark ? const Color(0xFF0E1420) : Colors.white,
+                      child: Builder(
                       builder: (_) {
                         final cols = _sheet.rows.isNotEmpty ? _sheet.rows.first.length : 1;
                         final visibleRows = <int>[];
@@ -36796,6 +37929,274 @@ class _OfficeSpreadsheetEditorScreenState
                             _rowHeightPx(_maxR) -
                             11;
 
+                        final headerBgColor = sheetDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFE2E8F0);
+                        final rowHeaderBgColor = sheetDark
+                            ? const Color(0xFF161E2C)
+                            : const Color(0xFFF1F5F9);
+                        final headerTextColor = sheetDark
+                            ? const Color(0xFFE2E8F0)
+                            : const Color(0xFF1E293B);
+
+                        final gridContent = RepaintBoundary(
+                          child: SizedBox(
+                            width: totalGridW + 18,
+                            height: headerH + totalRowsH + 24,
+                            child: Stack(
+                              clipBehavior: Clip.none,
+                              children: [
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Шапка столбцов A, B, C...
+                                    Row(
+                                      children: [
+                                        GestureDetector(
+                                          onTap: _selectEntireSheet,
+                                          child: Container(
+                                            width: rowNumW,
+                                            height: headerH,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: headerBgColor,
+                                              border: Border.all(
+                                                color: Colors.grey.withAlpha(55),
+                                                width: 0.6,
+                                              ),
+                                            ),
+                                            child: Icon(
+                                              Icons.select_all_rounded,
+                                              size: cornerIconSize,
+                                              color: const Color(0xFF16A34A),
+                                            ),
+                                          ),
+                                        ),
+                                        for (int c = 0; c < cols; c++)
+                                          GestureDetector(
+                                            onTap: () => _selectFullColumn(c),
+                                            onLongPress: () {
+                                              HapticFeedback.mediumImpact();
+                                              _showColumnHeaderMenu(c);
+                                            },
+                                            child: Container(
+                                              width: _colWidthPx(c),
+                                              height: headerH,
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: (c >= _minC && c <= _maxC)
+                                                    ? const Color(0xFF16A34A).withAlpha(48)
+                                                    : headerBgColor,
+                                                border: Border(
+                                                  top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  bottom: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  right: BorderSide(
+                                                    color: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
+                                                        ? const Color(0xFF0284C7)
+                                                        : Colors.grey.withAlpha(55),
+                                                    width: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
+                                                        ? 2.2
+                                                        : 0.6,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                _colName(c),
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: headerFontSize,
+                                                  color: headerTextColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    // Строки таблицы
+                                    for (final r in visibleRows)
+                                      Row(
+                                        children: [
+                                          GestureDetector(
+                                            onTap: () => _selectFullRow(r),
+                                            onLongPress: () {
+                                              HapticFeedback.mediumImpact();
+                                              _showRowHeaderMenu(r);
+                                            },
+                                            child: Container(
+                                              width: rowNumW,
+                                              height: _rowHeightPx(r),
+                                              alignment: Alignment.center,
+                                              decoration: BoxDecoration(
+                                                color: (r >= _minR && r <= _maxR)
+                                                    ? const Color(0xFF16A34A).withAlpha(48)
+                                                    : rowHeaderBgColor,
+                                                border: Border(
+                                                  top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  right: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
+                                                  bottom: BorderSide(
+                                                    color: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
+                                                        ? const Color(0xFF0284C7)
+                                                        : Colors.grey.withAlpha(55),
+                                                    width: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
+                                                        ? 2.2
+                                                        : 0.6,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: Text(
+                                                '${r + 1}',
+                                                style: TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  fontSize: rowNumFontSize,
+                                                  color: headerTextColor,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          for (int c = 0; c < cols; c++)
+                                            Builder(
+                                              builder: (_) {
+                                                final m = _mergeCovering(r, c);
+                                                if (m != null) {
+                                                  return SizedBox(
+                                                    width: _colWidthPx(c),
+                                                    height: _rowHeightPx(r),
+                                                  );
+                                                }
+                                                return _buildCellContent(
+                                                  r: r,
+                                                  c: c,
+                                                  width: _colWidthPx(c),
+                                                  height: _rowHeightPx(r),
+                                                  isDark: sheetDark,
+                                                  tableBorderColor: tableBorderColor,
+                                                  gridLineColor: gridLineColor,
+                                                  cellPadH: cellPadH,
+                                                );
+                                              },
+                                            ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                                // Слой объединённых ячеек (Merged Cells)
+                                for (final m in _sheet.merges)
+                                  if (visibleRows.contains(m.r1) &&
+                                      m.c1 < cols &&
+                                      m.r1 < _sheet.rows.length)
+                                    Builder(
+                                      builder: (_) {
+                                        double mw = 0;
+                                        for (int cc = m.c1;
+                                            cc <= math.min(m.c2, cols - 1);
+                                            cc++) {
+                                          mw += _colWidthPx(cc);
+                                        }
+                                        double mh = 0;
+                                        for (int rr = m.r1;
+                                            rr <= math.min(m.r2, _sheet.rows.length - 1);
+                                            rr++) {
+                                          if (visibleRows.contains(rr)) {
+                                            mh += _rowHeightPx(rr);
+                                          }
+                                        }
+                                        if (mw <= 0 || mh <= 0) {
+                                          return const SizedBox.shrink();
+                                        }
+                                        return Positioned(
+                                          left: rowNumW + _colLeftPx(m.c1),
+                                          top: headerH + _rowTopPx(m.r1, visibleRows),
+                                          child: _buildCellContent(
+                                            r: m.r1,
+                                            c: m.c1,
+                                            width: mw,
+                                            height: mh,
+                                            isDark: sheetDark,
+                                            tableBorderColor: tableBorderColor,
+                                            gridLineColor: gridLineColor,
+                                            cellPadH: cellPadH,
+                                            isMergeOverlay: true,
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                // Перетаскиваемый маркер выделения диапазона (как в Excel / Google Sheets)
+                                if (handleVisible)
+                                  Positioned(
+                                    left: handleLeft,
+                                    top: handleTop,
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onPanStart: (_) {
+                                        HapticFeedback.selectionClick();
+                                        setState(() {
+                                          _isDraggingHandle = true;
+                                          _dragAccum = Offset.zero;
+                                          _dragStartEndRow = _maxR;
+                                          _dragStartEndCol = _maxC;
+                                          _selRow = _minR;
+                                          _selCol = _minC;
+                                        });
+                                      },
+                                      onPanUpdate: (details) {
+                                        _dragAccum += details.delta;
+                                        final baseX = _colLeftPx(_dragStartEndCol) +
+                                            _colWidthPx(_dragStartEndCol) * 0.5;
+                                        final baseY = _rowTopPx(_dragStartEndRow, visibleRows) +
+                                            _rowHeightPx(_dragStartEndRow) * 0.5;
+                                        final nextC = _colAtHorizontalOffset(
+                                          (baseX + _dragAccum.dx).clamp(0.0, totalGridW),
+                                        );
+                                        final nextR = _rowAtVerticalOffset(
+                                          (baseY + _dragAccum.dy).clamp(0.0, totalRowsH),
+                                          visibleRows,
+                                        );
+                                        if (nextR != _selEndRow || nextC != _selEndCol) {
+                                          setState(() {
+                                            _selEndRow = nextR;
+                                            _selEndCol = nextC;
+                                          });
+                                        }
+                                      },
+                                      onPanEnd: (_) {
+                                        setState(() => _isDraggingHandle = false);
+                                      },
+                                      onPanCancel: () {
+                                        setState(() => _isDraggingHandle = false);
+                                      },
+                                      child: Container(
+                                        width: 24,
+                                        height: 24,
+                                        alignment: Alignment.center,
+                                        child: Container(
+                                          width: 14,
+                                          height: 14,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFF16A34A),
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white,
+                                              width: 2.2,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withAlpha(75),
+                                                blurRadius: 4,
+                                                offset: const Offset(0, 1),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+
                         return Stack(
                           children: [
                             Listener(
@@ -36822,11 +38223,38 @@ class _OfficeSpreadsheetEditorScreenState
                                 }
                               },
                               child: _PinchZoomListener(
-                                onPinchStart: () => _baseGridScale = _gridScale,
+                                onPinchStart: () {
+                                  _baseGridScale = _gridScale;
+                                  _isPinchingNotifier.value = true;
+                                  _pinchPreviewFactor.value = 1.0;
+                                },
                                 onPinchUpdate: (scale) {
-                                  final next = (_baseGridScale * scale).clamp(0.55, 2.60);
-                                  if ((next - _gridScale).abs() > 0.015) {
-                                    setState(() => _gridScale = next);
+                                  // Во время пинча используем аппаратный GPU Transform.scale
+                                  // без перестройки виджетов ячеек (60/120 FPS без тормозов).
+                                  final target = (_baseGridScale * scale).clamp(0.55, 2.60);
+                                  _pinchPreviewFactor.value = target / _baseGridScale;
+                                },
+                                onPinchEnd: () {
+                                  final factor = _pinchPreviewFactor.value;
+                                  final committed = (_baseGridScale * factor).clamp(0.55, 2.60);
+                                  _pinchPreviewFactor.value = 1.0;
+                                  _isPinchingNotifier.value = false;
+                                  if ((committed - _gridScale).abs() > 0.008) {
+                                    final oldH = _gridHScroll.hasClients ? _gridHScroll.offset : 0.0;
+                                    final oldV = _gridVScroll.hasClients ? _gridVScroll.offset : 0.0;
+                                    final ratio = committed / _gridScale;
+                                    setState(() => _gridScale = committed);
+                                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                                      if (!mounted) return;
+                                      if (_gridHScroll.hasClients) {
+                                        final maxH = _gridHScroll.position.maxScrollExtent;
+                                        _gridHScroll.jumpTo((oldH * ratio).clamp(0.0, maxH));
+                                      }
+                                      if (_gridVScroll.hasClients) {
+                                        final maxV = _gridVScroll.position.maxScrollExtent;
+                                        _gridVScroll.jumpTo((oldV * ratio).clamp(0.0, maxV));
+                                      }
+                                    });
                                   }
                                 },
                                 child: SingleChildScrollView(
@@ -36836,311 +38264,78 @@ class _OfficeSpreadsheetEditorScreenState
                                   child: SingleChildScrollView(
                                     controller: _gridVScroll,
                                     physics: gridLockPhysics,
-                                    child: SizedBox(
-                                      width: totalGridW + 18,
-                                      height: headerH + totalRowsH + 24,
-                                      child: Stack(
-                                        clipBehavior: Clip.none,
-                                        children: [
-                                          Column(
-                                            crossAxisAlignment: CrossAxisAlignment.start,
-                                            children: [
-                                              // Шапка столбцов A, B, C...
-                                              Row(
-                                                children: [
-                                                  GestureDetector(
-                                                    onTap: _selectEntireSheet,
-                                                    child: Container(
-                                                      width: rowNumW,
-                                                      height: headerH,
-                                                      alignment: Alignment.center,
-                                                      decoration: BoxDecoration(
-                                                        color: isDark
-                                                            ? const Color(0xFF1E293B)
-                                                            : const Color(0xFFE2E8F0),
-                                                        border: Border.all(
-                                                          color: Colors.grey.withAlpha(55),
-                                                          width: 0.6,
-                                                        ),
-                                                      ),
-                                                      child: Icon(
-                                                        Icons.select_all_rounded,
-                                                        size: cornerIconSize,
-                                                        color: const Color(0xFF16A34A),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  for (int c = 0; c < cols; c++)
-                                                    GestureDetector(
-                                                      onTap: () => _selectFullColumn(c),
-                                                      onLongPress: () {
-                                                        HapticFeedback.mediumImpact();
-                                                        _showColumnHeaderMenu(c);
-                                                      },
-                                                      child: Container(
-                                                        width: _colWidthPx(c),
-                                                        height: headerH,
-                                                        alignment: Alignment.center,
-                                                        decoration: BoxDecoration(
-                                                          color: (c >= _minC && c <= _maxC)
-                                                              ? const Color(0xFF16A34A).withAlpha(48)
-                                                              : (isDark
-                                                                  ? const Color(0xFF1E293B)
-                                                                  : const Color(0xFFE2E8F0)),
-                                                          border: Border(
-                                                            top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            bottom: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            right: BorderSide(
-                                                              color: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
-                                                                  ? const Color(0xFF0284C7)
-                                                                  : Colors.grey.withAlpha(55),
-                                                              width: (_sheet.frozenCols > 0 && c == _sheet.frozenCols - 1)
-                                                                  ? 2.2
-                                                                  : 0.6,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        child: Text(
-                                                          _colName(c),
-                                                          style: TextStyle(
-                                                            fontWeight: FontWeight.w800,
-                                                            fontSize: headerFontSize,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                              // Строки таблицы
-                                              for (final r in visibleRows)
-                                                Row(
-                                                  children: [
-                                                    GestureDetector(
-                                                      onTap: () => _selectFullRow(r),
-                                                      onLongPress: () {
-                                                        HapticFeedback.mediumImpact();
-                                                        _showRowHeaderMenu(r);
-                                                      },
-                                                      child: Container(
-                                                        width: rowNumW,
-                                                        height: _rowHeightPx(r),
-                                                        alignment: Alignment.center,
-                                                        decoration: BoxDecoration(
-                                                          color: (r >= _minR && r <= _maxR)
-                                                              ? const Color(0xFF16A34A).withAlpha(48)
-                                                              : (isDark
-                                                                  ? const Color(0xFF161E2C)
-                                                                  : const Color(0xFFF1F5F9)),
-                                                          border: Border(
-                                                            top: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            left: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            right: BorderSide(color: Colors.grey.withAlpha(55), width: 0.6),
-                                                            bottom: BorderSide(
-                                                              color: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
-                                                                  ? const Color(0xFF0284C7)
-                                                                  : Colors.grey.withAlpha(55),
-                                                              width: (_sheet.frozenRows > 0 && r == _sheet.frozenRows - 1)
-                                                                  ? 2.2
-                                                                  : 0.6,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        child: Text(
-                                                          '${r + 1}',
-                                                          style: TextStyle(
-                                                            fontWeight: FontWeight.w700,
-                                                            fontSize: rowNumFontSize,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                    for (int c = 0; c < cols; c++)
-                                                      Builder(
-                                                        builder: (_) {
-                                                          final m = _mergeCovering(r, c);
-                                                          if (m != null) {
-                                                            return SizedBox(
-                                                              width: _colWidthPx(c),
-                                                              height: _rowHeightPx(r),
-                                                            );
-                                                          }
-                                                          return _buildCellContent(
-                                                            r: r,
-                                                            c: c,
-                                                            width: _colWidthPx(c),
-                                                            height: _rowHeightPx(r),
-                                                            isDark: isDark,
-                                                            tableBorderColor: tableBorderColor,
-                                                            gridLineColor: gridLineColor,
-                                                            cellPadH: cellPadH,
-                                                          );
-                                                        },
-                                                      ),
-                                                  ],
-                                                ),
-                                            ],
-                                          ),
-                                          // Слой объединённых ячеек (Merged Cells)
-                                          for (final m in _sheet.merges)
-                                            if (visibleRows.contains(m.r1) &&
-                                                m.c1 < cols &&
-                                                m.r1 < _sheet.rows.length)
-                                              Builder(
-                                                builder: (_) {
-                                                  double mw = 0;
-                                                  for (int cc = m.c1;
-                                                      cc <= math.min(m.c2, cols - 1);
-                                                      cc++) {
-                                                    mw += _colWidthPx(cc);
-                                                  }
-                                                  double mh = 0;
-                                                  for (int rr = m.r1;
-                                                      rr <= math.min(m.r2, _sheet.rows.length - 1);
-                                                      rr++) {
-                                                    if (visibleRows.contains(rr)) {
-                                                      mh += _rowHeightPx(rr);
-                                                    }
-                                                  }
-                                                  if (mw <= 0 || mh <= 0) {
-                                                    return const SizedBox.shrink();
-                                                  }
-                                                  return Positioned(
-                                                    left: rowNumW + _colLeftPx(m.c1),
-                                                    top: headerH + _rowTopPx(m.r1, visibleRows),
-                                                    child: _buildCellContent(
-                                                      r: m.r1,
-                                                      c: m.c1,
-                                                      width: mw,
-                                                      height: mh,
-                                                      isDark: isDark,
-                                                      tableBorderColor: tableBorderColor,
-                                                      gridLineColor: gridLineColor,
-                                                      cellPadH: cellPadH,
-                                                      isMergeOverlay: true,
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                          // Перетаскиваемый маркер выделения диапазона (как в Excel / Google Sheets)
-                                          if (handleVisible)
-                                            Positioned(
-                                              left: handleLeft,
-                                              top: handleTop,
-                                              child: GestureDetector(
-                                                behavior: HitTestBehavior.opaque,
-                                                onPanStart: (_) {
-                                                  HapticFeedback.selectionClick();
-                                                  setState(() {
-                                                    _isDraggingHandle = true;
-                                                    _dragAccum = Offset.zero;
-                                                    _dragStartEndRow = _maxR;
-                                                    _dragStartEndCol = _maxC;
-                                                    _selRow = _minR;
-                                                    _selCol = _minC;
-                                                  });
-                                                },
-                                                onPanUpdate: (details) {
-                                                  _dragAccum += details.delta;
-                                                  final baseX = _colLeftPx(_dragStartEndCol) +
-                                                      _colWidthPx(_dragStartEndCol) * 0.5;
-                                                  final baseY = _rowTopPx(_dragStartEndRow, visibleRows) +
-                                                      _rowHeightPx(_dragStartEndRow) * 0.5;
-                                                  final nextC = _colAtHorizontalOffset(
-                                                    (baseX + _dragAccum.dx).clamp(0.0, totalGridW),
-                                                  );
-                                                  final nextR = _rowAtVerticalOffset(
-                                                    (baseY + _dragAccum.dy).clamp(0.0, totalRowsH),
-                                                    visibleRows,
-                                                  );
-                                                  if (nextR != _selEndRow || nextC != _selEndCol) {
-                                                    setState(() {
-                                                      _selEndRow = nextR;
-                                                      _selEndCol = nextC;
-                                                    });
-                                                  }
-                                                },
-                                                onPanEnd: (_) {
-                                                  setState(() => _isDraggingHandle = false);
-                                                },
-                                                onPanCancel: () {
-                                                  setState(() => _isDraggingHandle = false);
-                                                },
-                                                child: Container(
-                                                  width: 24,
-                                                  height: 24,
-                                                  alignment: Alignment.center,
-                                                  child: Container(
-                                                    width: 14,
-                                                    height: 14,
-                                                    decoration: BoxDecoration(
-                                                      color: const Color(0xFF16A34A),
-                                                      shape: BoxShape.circle,
-                                                      border: Border.all(
-                                                        color: Colors.white,
-                                                        width: 2.2,
-                                                      ),
-                                                      boxShadow: [
-                                                        BoxShadow(
-                                                          color: Colors.black.withAlpha(75),
-                                                          blurRadius: 4,
-                                                          offset: const Offset(0, 1),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                        ],
-                                      ),
+                                    child: ValueListenableBuilder<double>(
+                                      valueListenable: _pinchPreviewFactor,
+                                      child: gridContent,
+                                      builder: (_, factor, child) {
+                                        if ((factor - 1.0).abs() < 0.002) {
+                                          return child!;
+                                        }
+                                        return Transform.scale(
+                                          scale: factor,
+                                          alignment: Alignment.topLeft,
+                                          child: child,
+                                        );
+                                      },
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                            if ((_gridScale - 1.0).abs() > 0.03)
-                              Positioned(
-                                right: 12,
-                                bottom: 12,
-                                child: Material(
-                                  color: const Color(0xFF16A34A).withAlpha(230),
-                                  borderRadius: BorderRadius.circular(18),
-                                  elevation: 3,
-                                  child: InkWell(
+                            ValueListenableBuilder<double>(
+                              valueListenable: _pinchPreviewFactor,
+                              builder: (_, factor, _) {
+                                final liveScale = (_gridScale * factor).clamp(0.55, 2.60);
+                                if ((liveScale - 1.0).abs() <= 0.03) {
+                                  return const SizedBox.shrink();
+                                }
+                                return Positioned(
+                                  right: 12,
+                                  bottom: 12,
+                                  child: Material(
+                                    color: const Color(0xFF16A34A).withAlpha(230),
                                     borderRadius: BorderRadius.circular(18),
-                                    onTap: () => setState(() => _gridScale = 1.0),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 11,
-                                        vertical: 6,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          const Icon(
-                                            Icons.zoom_in_rounded,
-                                            size: 15,
-                                            color: Colors.white,
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            '${(_gridScale * 100).round()}%',
-                                            style: const TextStyle(
+                                    elevation: 3,
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(18),
+                                      onTap: () {
+                                        _pinchPreviewFactor.value = 1.0;
+                                        setState(() => _gridScale = 1.0);
+                                      },
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 11,
+                                          vertical: 6,
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            const Icon(
+                                              Icons.zoom_in_rounded,
+                                              size: 15,
                                               color: Colors.white,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w800,
                                             ),
-                                          ),
-                                        ],
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '${(liveScale * 100).round()}%',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w800,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ),
+                                );
+                              },
+                            ),
                           ],
                         );
                       },
+                    ),
                     ),
                   ),
                   // Строка быстрой статистики по выделенному диапазону (как в Google Таблицах)
@@ -44585,7 +45780,7 @@ class UniversalMultiSelectBar extends StatelessWidget {
                 Icon(icon, color: onTap == null ? color.withAlpha(90) : color, size: 21),
                 const SizedBox(height: 3),
                 Text(
-                  label,
+                  tr(label),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -44618,10 +45813,10 @@ class UniversalMultiSelectBar extends StatelessWidget {
       ),
       child: LayoutBuilder(
         builder: (_, constraints) {
-          // Первые 5 кнопок (Теги, Поделиться, Wi-Fi, В Сейф / Из Сейфа, Перенести) всегда целиком
-          // помещаются на ширине экрана; остальные (Сжать, В ZIP, Удалить, Ещё) открываются свайпом.
-          // «Теги» — крайняя слева, «Удалить» — предпоследняя справа перед «Ещё».
-          final slotW = (constraints.maxWidth / 5.0).clamp(58.0, 74.0);
+          // Первые 5 кнопок (Теги, Поделиться, Wi-Fi, В Сейф / Вернуть, Удалить) всегда целиком
+          // помещаются на ширине экрана — «Удалить» 5-я слева на самом правом краю видимой панели;
+          // остальные (Перенести, Сжать, В ZIP, Ещё) открываются свайпом влево.
+          final slotW = (constraints.maxWidth / 5.0).clamp(56.0, 96.0);
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -44656,6 +45851,13 @@ class UniversalMultiSelectBar extends StatelessWidget {
                 ),
                 btn(
                   width: slotW,
+                  icon: Icons.delete_outline_rounded,
+                  label: 'Удалить',
+                  color: const Color(0xFFE11D48),
+                  onTap: hasAny ? onDelete : null,
+                ),
+                btn(
+                  width: slotW,
                   icon: Icons.drive_file_move_rounded,
                   label: 'Перенести',
                   color: const Color(0xFF3B82F6),
@@ -44675,13 +45877,6 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   label: isWorkingZip ? 'ZIP...' : 'В ZIP',
                   color: const Color(0xFFF59E0B),
                   onTap: hasAny && !isWorkingZip ? onZip : null,
-                ),
-                btn(
-                  width: slotW,
-                  icon: Icons.delete_outline_rounded,
-                  label: 'Удалить',
-                  color: const Color(0xFFE11D48),
-                  onTap: hasAny ? onDelete : null,
                 ),
                 btn(
                   width: slotW,
@@ -45997,6 +47192,11 @@ class _TimelineScreenState extends State<TimelineScreen> {
                 .length,
     };
 
+    final visibleChips = [
+      for (final c in chips)
+        if (c.key == 'all' || (chipCounts[c.key] ?? 0) > 0 || _filter == c.key) c,
+    ];
+
     final allVisibleSelected =
         items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path));
 
@@ -46061,17 +47261,18 @@ class _TimelineScreenState extends State<TimelineScreen> {
           children: [
             Column(
               children: [
-            SizedBox(
-              height: 44,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                itemCount: chips.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final tab = chips[i];
-                  final active = _filter == tab.key;
-                  final count = chipCounts[tab.key] ?? 0;
+            if (visibleChips.length > 1 || _filter != 'all')
+              SizedBox(
+                height: 44,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  itemCount: visibleChips.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final tab = visibleChips[i];
+                    final active = _filter == tab.key;
+                    final count = chipCounts[tab.key] ?? 0;
                   return InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: () => setState(() => _filter = tab.key),
