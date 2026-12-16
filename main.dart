@@ -6670,7 +6670,7 @@ class AppL10n {
     'Действия': 'Actions',
     'Показать все': 'Show all',
     'Сбой': 'Error',
-    tr('Элемент восстановлен после сбоя'): 'Recovered after an error',
+    'Элемент восстановлен после сбоя': 'Recovered after an error',
     '0 Б': '0 B',
     'Индиго': 'Indigo',
     'Розовый': 'Pink',
