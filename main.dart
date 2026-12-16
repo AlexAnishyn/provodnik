@@ -6283,10 +6283,16 @@ class AppL10n {
     (RegExp(r'^Пропущено системных: (.+?) • Выберите папку для остальных$', dotAll: true), 'Skipped system items: \$1 • Choose a folder for the rest'),
     (RegExp(r'^Перемещение из Сейфа \((.+?)\): откройте папку назначения$', dotAll: true), 'Moving from Vault (\$1): open destination folder'),
     (RegExp(r'^Перемещение (.+?): откройте папку назначения$', dotAll: true), 'Moving \$1: open destination folder'),
+    (RegExp(r'^Копирование (.+?): откройте папку назначения$', dotAll: true), 'Copying \$1: open destination folder'),
+    (RegExp(r'^Копирование: (.+)$', dotAll: true), 'Copying: \$1'),
     (RegExp(r'^В этой папке уже есть «(.+?)»\. Переместить с новым именем «(.+?)»\?$', dotAll: true), '"\$1" already exists here. Move as "\$2"?'),
+    (RegExp(r'^В этой папке уже есть «(.+?)»\. Скопировать с новым именем «(.+?)»\?$', dotAll: true), '"\$1" already exists here. Copy as "\$2"?'),
     (RegExp(r'^Перенесено из Сейфа: (.+)$', dotAll: true), 'Moved from Vault: \$1'),
     (RegExp(r'^Перемещено: (.+)$', dotAll: true), 'Moved: \$1'),
     (RegExp(r'^Перемещено (.+)$', dotAll: true), 'Moved \$1'),
+    (RegExp(r'^Скопировано: (.+)$', dotAll: true), 'Copied: \$1'),
+    (RegExp(r'^Скопировано (.+)$', dotAll: true), 'Copied \$1'),
+    (RegExp(r'^Вставить \((.+?)\)$', dotAll: true), 'Paste (\$1)'),
     (RegExp(r'^Пропущено защищённых системных объектов: (.+)$', dotAll: true), 'Skipped protected system items: \$1'),
     (RegExp(r'^Удалить (.+?) из Сейфа навсегда\?$', dotAll: true), 'Delete \$1 from Vault permanently?'),
     (RegExp(r'^Удалить навсегда \((.+?)\)\?$', dotAll: true), 'Delete permanently (\$1)?'),
@@ -6332,6 +6338,7 @@ class AppL10n {
     (RegExp(r'^Восстановлено в (.+)$', dotAll: true), 'Restored to \$1'),
     (RegExp(r'^Восстановлено: (.+)$', dotAll: true), 'Restored: \$1'),
     (RegExp(r'^Папка «(.+?)» создана$', dotAll: true), 'Folder "\$1" created'),
+    (RegExp(r'^Папка «(.+?)» создана и открыта$', dotAll: true), 'Folder "\$1" created and opened'),
     (RegExp(r'^Объект с именем «(.+?)» уже существует в этой папке$', dotAll: true), 'An item named "\$1" already exists in this folder'),
     (RegExp(r'^Цвет папки «(.+?)»$', dotAll: true), 'Folder color "\$1"'),
     (RegExp(r'^(.+?) \((.+?)\) будут удалены безвозвратно\.$', dotAll: true), '\$1 (\$2) will be deleted permanently.'),
@@ -6723,6 +6730,8 @@ class AppL10n {
     'Защищён • нельзя удалить': 'Protected • cannot delete',
     'Системный объект защищён: перемещение и изменение запрещены': 'System item is protected: moving and editing are disabled',
     'Системные объекты защищены: перемещение запрещено': 'System items are protected: moving is disabled',
+    'Системный объект защищён: копирование запрещено': 'System item is protected: copying is disabled',
+    'Системные объекты защищены: копирование запрещено': 'System items are protected: copying is disabled',
     'Системные файлы защищены: удаление запрещено для безопасности устройства': 'System files are protected: deletion is disabled for device safety',
     'Системный файл защищён: перенос в Сейф и изменение запрещены': 'System file is protected: moving to Vault and editing are disabled',
     'Системные объекты защищены: перенос в Сейф запрещён': 'System items are protected: moving to Vault is disabled',
@@ -6744,17 +6753,23 @@ class AppL10n {
     'Можно поделиться только файлом': 'Only files can be shared',
     'Не удалось открыть меню «Поделиться»': 'Could not open Share menu',
     'Откройте нужную папку и нажмите «Переместить сюда»': 'Open the target folder and tap "Move here"',
+    'Откройте нужную папку и нажмите «Вставить сюда»': 'Open the target folder and tap "Paste here"',
     'Перемещение из Сейфа: откройте папку и нажмите «Переместить сюда»': 'Moving from Vault: open a folder and tap "Move here"',
     'Нельзя перемещать файлы в системную папку': 'Cannot move files into a system folder',
+    'Нельзя копировать файлы в системную папку': 'Cannot copy files into a system folder',
     'Объект уже находится в этой папке': 'Item is already in this folder',
     'Объекты уже находятся в этой папке': 'Items are already in this folder',
     'Нельзя переместить папку саму в себя': 'Cannot move a folder into itself',
+    'Нельзя скопировать папку саму в себя': 'Cannot copy a folder into itself',
     'Перемещение из Сейфа...': 'Moving from Vault...',
     'Перемещение объектов...': 'Moving items...',
+    'Копирование объектов...': 'Copying items...',
     'Перемещение...': 'Moving...',
+    'Копирование...': 'Copying...',
     'Перенос...': 'Moving...',
     'Имя уже занято': 'Name already exists',
     'Не удалось переместить (проверьте права записи)': 'Could not move (check write permissions)',
+    'Не удалось скопировать (проверьте права записи)': 'Could not copy (check write permissions)',
     'Выберите хотя бы один файл (папки можно упаковать в ZIP)': 'Select at least one file (folders can be zipped)',
     'Навсегда': 'Forever',
     'В корзину': 'To Trash',
@@ -6770,6 +6785,8 @@ class AppL10n {
     'Уже здесь': 'Already here',
     'Нельзя сюда': 'Cannot place here',
     'Переместить сюда': 'Move here',
+    'Вставить сюда': 'Paste here',
+    'Новая папка': 'New folder',
     'Перейдите во вкладку «Файлы» и откройте папку': 'Go to the Folders tab and open a folder',
     'Здесь пока пусто': 'Nothing here yet',
     'Папка пуста': 'Folder is empty',
@@ -8466,6 +8483,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   // Режим перемещения (один или несколько объектов)
   List<ExplorerItem> _pendingMoveItems = [];
   bool _pendingMoveFromVault = false;
+  bool _pendingIsCopy = false;
   bool _isMoving = false;
 
   // Множественный выбор (мультивыбор) + ZIP «на лету» + наглядная панель распаковки
@@ -11545,7 +11563,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() {
       _pendingMoveItems = allowed;
       _pendingMoveFromVault = false;
+      _pendingIsCopy = false;
       _selectedPaths.clear();
+      _selectedItemsByPath.clear();
       _tabIndex = 1;
       _activeCategoryFilter = null;
       _activeTagFilterId = null;
@@ -11563,6 +11583,44 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  void _startCopyItem(ExplorerItem item) {
+    _startCopyItems([item]);
+  }
+
+  void _startCopyItems(List<ExplorerItem> items) {
+    if (items.isEmpty) return;
+    final allowed = items.where((e) => !isHardLockedSystemPath(e.path)).toList();
+    final skippedCount = items.length - allowed.length;
+    if (allowed.isEmpty) {
+      _showSnack(
+        tr('Системный объект защищён: копирование запрещено'),
+        isError: true,
+      );
+      return;
+    }
+    setState(() {
+      _pendingMoveItems = allowed;
+      _pendingMoveFromVault = false;
+      _pendingIsCopy = true;
+      _selectedPaths.clear();
+      _selectedItemsByPath.clear();
+      _tabIndex = 1;
+      _activeCategoryFilter = null;
+      _activeTagFilterId = null;
+      _tagCategoryFilter = null;
+      _searchQuery = '';
+      _searchController.clear();
+    });
+    _loadDirectory(allowed.first.parentPath);
+    _showSnack(
+      skippedCount > 0
+          ? tr('Пропущено системных: $skippedCount • Выберите папку для остальных')
+          : allowed.length == 1
+              ? tr('Откройте нужную папку и нажмите «Вставить сюда»')
+              : tr('Копирование ${pluralize(allowed.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения'),
+    );
+  }
+
   void _startMoveVaultItems(List<VaultItem> vItems) {
     if (vItems.isEmpty) return;
     final items = vItems.map(_vaultItemToExplorer).toList();
@@ -11572,6 +11630,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() {
       _pendingMoveItems = items;
       _pendingMoveFromVault = true;
+      _pendingIsCopy = false;
       _selectedPaths.clear();
       _selectedItemsByPath.clear();
       _tabIndex = 1;
@@ -11594,6 +11653,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     setState(() {
       _pendingMoveItems = [];
       _pendingMoveFromVault = false;
+      _pendingIsCopy = false;
     });
   }
 
@@ -11753,31 +11813,49 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _executeMoveToCurrentFolder() async {
-    final fromVault = _pendingMoveFromVault;
-    final items = List<ExplorerItem>.from(_pendingMoveItems)
-        .where((e) => !isSystemProtectedItem(e) || (fromVault && isInsideProvodnikVaultPath(e.path)))
-        .toList();
+    final isCopy = _pendingIsCopy;
+    final fromVault = !isCopy && _pendingMoveFromVault;
+    final items = List<ExplorerItem>.from(_pendingMoveItems).where((e) {
+      if (isHardLockedSystemPath(e.path)) return false;
+      if (isCopy) return true;
+      return !isSystemProtectedItem(e) || (fromVault && isInsideProvodnikVaultPath(e.path));
+    }).toList();
     if (items.isEmpty || _isMoving) {
       if (_pendingMoveItems.isNotEmpty) {
-        _showSnack(tr('Системные объекты защищены: перемещение запрещено'), isError: true);
+        _showSnack(
+          isCopy
+              ? tr('Системный объект защищён: копирование запрещено')
+              : tr('Системные объекты защищены: перемещение запрещено'),
+          isError: true,
+        );
       }
       return;
     }
 
     final destDir = _currentPath;
     if (isSystemProtectedDirPath(destDir)) {
-      _showSnack(tr('Нельзя перемещать файлы в системную папку'), isError: true);
+      _showSnack(
+        isCopy
+            ? tr('Нельзя копировать файлы в системную папку')
+            : tr('Нельзя перемещать файлы в системную папку'),
+        isError: true,
+      );
       return;
     }
     if (items.length == 1 && !fromVault) {
       final item = items.first;
-      if (destDir == item.parentPath) {
+      if (!isCopy && destDir == item.parentPath) {
         _showSnack(tr('Объект уже находится в этой папке'));
         return;
       }
       if (item.isDirectory &&
           (destDir == item.path || destDir.startsWith('${item.path}/'))) {
-        _showSnack(tr('Нельзя переместить папку саму в себя'), isError: true);
+        _showSnack(
+          isCopy
+              ? tr('Нельзя скопировать папку саму в себя')
+              : tr('Нельзя переместить папку саму в себя'),
+          isError: true,
+        );
         return;
       }
     }
@@ -11788,7 +11866,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final scanNotifyPaths = <String>[];
     final movedVaultPaths = <String>{};
     _beginOpProgress(
-      fromVault ? tr('Перемещение из Сейфа...') : tr('Перемещение объектов...'),
+      isCopy
+          ? tr('Копирование объектов...')
+          : fromVault
+              ? tr('Перемещение из Сейфа...')
+              : tr('Перемещение объектов...'),
       total: items.length,
       subtitle: items.first.name,
     );
@@ -11798,17 +11880,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       for (final item in items) {
         idx++;
         _updateOpProgress(idx - 1, items.length, subtitle: item.name);
-        if (isSystemProtectedItem(item) && !(fromVault && isInsideProvodnikVaultPath(item.path))) {
+        if (!isCopy &&
+            isSystemProtectedItem(item) &&
+            !(fromVault && isInsideProvodnikVaultPath(item.path))) {
           continue;
         }
-        if (!fromVault && destDir == item.parentPath) continue;
+        if (!isCopy && !fromVault && destDir == item.parentPath) continue;
         if (item.isDirectory &&
             (destDir == item.path || destDir.startsWith('${item.path}/'))) {
           continue;
         }
         String targetPath = '$destDir/${item.name}';
         if (FileSystemEntity.typeSync(targetPath) != FileSystemEntityType.notFound) {
-          if (items.length == 1) {
+          if (isCopy && destDir == item.parentPath) {
+            targetPath = _resolveUniquePath(destDir, item.name, item.isDirectory);
+          } else if (items.length == 1) {
             final uniquePath = _resolveUniquePath(destDir, item.name, item.isDirectory);
             final uniqueName = uniquePath.split('/').last;
             _endOpProgress();
@@ -11819,7 +11905,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               builder: (ctx) => AlertDialog(
                 title: Text(tr('Имя уже занято')),
                 content: Text(
-                  tr('В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?'),
+                  isCopy
+                      ? tr('В этой папке уже есть «${item.name}». Скопировать с новым именем «$uniqueName»?')
+                      : tr('В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?'),
                 ),
                 actions: [
                   TextButton(
@@ -11828,41 +11916,58 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(ctx, true),
-                    child: Text(tr('Переместить')),
+                    child: Text(isCopy ? tr('Скопировать') : tr('Переместить')),
                   ),
                 ],
               ),
             );
             if (proceed != true) return;
             setState(() => _isMoving = true);
-            _beginOpProgress(tr('Перемещение...'), total: 1, subtitle: uniqueName);
+            _beginOpProgress(
+              isCopy ? tr('Копирование...') : tr('Перемещение...'),
+              total: 1,
+              subtitle: uniqueName,
+            );
             targetPath = uniquePath;
           } else {
             targetPath = _resolveUniquePath(destDir, item.name, item.isDirectory);
           }
         }
 
-        if (item.isDirectory) {
-          try {
-            await Directory(item.path).rename(targetPath);
-          } catch (_) {
+        if (isCopy) {
+          if (item.isDirectory) {
             await _copyDirectoryRecursive(Directory(item.path), Directory(targetPath));
-            await Directory(item.path).delete(recursive: true);
-          }
-        } else {
-          try {
-            await File(item.path).rename(targetPath);
-          } catch (_) {
+            if (_customFolderColors.containsKey(item.path)) {
+              _customFolderColors[targetPath] = _customFolderColors[item.path]!;
+              _saveCustomColors();
+            }
+          } else {
             await File(item.path).copy(targetPath);
-            await File(item.path).delete();
           }
+          scanNotifyPaths.add(targetPath);
+        } else {
+          if (item.isDirectory) {
+            try {
+              await Directory(item.path).rename(targetPath);
+            } catch (_) {
+              await _copyDirectoryRecursive(Directory(item.path), Directory(targetPath));
+              await Directory(item.path).delete(recursive: true);
+            }
+          } else {
+            try {
+              await File(item.path).rename(targetPath);
+            } catch (_) {
+              await File(item.path).copy(targetPath);
+              await File(item.path).delete();
+            }
+          }
+          _remapMetadataOnMove(item.path, targetPath, item.isDirectory);
+          if (fromVault) {
+            movedVaultPaths.add(item.path);
+          }
+          scanNotifyPaths.add(item.path);
+          scanNotifyPaths.add(targetPath);
         }
-        _remapMetadataOnMove(item.path, targetPath, item.isDirectory);
-        if (fromVault) {
-          movedVaultPaths.add(item.path);
-        }
-        scanNotifyPaths.add(item.path);
-        scanNotifyPaths.add(targetPath);
         movedCount++;
         lastMovedName = targetPath.split('/').last;
         _updateOpProgress(idx, items.length, subtitle: lastMovedName);
@@ -11878,23 +11983,31 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       setState(() {
         _pendingMoveItems = [];
         _pendingMoveFromVault = false;
+        _pendingIsCopy = false;
         _isMoving = false;
         _folderSizeCache.clear();
         _folderSizePending.clear();
       });
+      FolderPreviewCache.invalidatePath(destDir);
       await NativeBridge.notifyMediaScanner(scanNotifyPaths);
       ThumbnailCache.clear();
       await _loadDirectory(_currentPath);
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       if (movedCount == 1) {
         _showDoneBanner(
-          fromVault ? tr('Перенесено из Сейфа: $lastMovedName') : tr('Перемещено: $lastMovedName'),
+          isCopy
+              ? tr('Скопировано: $lastMovedName')
+              : fromVault
+                  ? tr('Перенесено из Сейфа: $lastMovedName')
+                  : tr('Перемещено: $lastMovedName'),
         );
       } else if (movedCount > 1) {
         _showDoneBanner(
-          fromVault
-              ? tr('Перенесено из Сейфа: ${pluralize(movedCount, 'файл', 'файла', 'файлов')}')
-              : tr('Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}'),
+          isCopy
+              ? tr('Скопировано ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}')
+              : fromVault
+                  ? tr('Перенесено из Сейфа: ${pluralize(movedCount, 'файл', 'файла', 'файлов')}')
+                  : tr('Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}'),
         );
       } else {
         _showSnack(tr('Объекты уже находятся в этой папке'));
@@ -11903,7 +12016,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _endOpProgress();
       if (!mounted) return;
       setState(() => _isMoving = false);
-      _showSnack(tr('Не удалось переместить (проверьте права записи)'), isError: true);
+      _showSnack(
+        isCopy
+            ? tr('Не удалось скопировать (проверьте права записи)')
+            : tr('Не удалось переместить (проверьте права записи)'),
+        isError: true,
+      );
     }
   }
 
@@ -14516,7 +14634,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     await _showPreviewSheet(item);
   }
 
-  Future<void> _showCreateFolderSheet() async {
+  Future<void> _showCreateFolderSheet({bool openAfterCreate = false}) async {
     if (isSystemProtectedDirPath(_currentPath)) {
       _showSnack(tr('Нельзя создавать папки внутри системного каталога'), isError: true);
       return;
@@ -14642,8 +14760,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               _customFolderColors[newPath] = chosenColor;
                               await _saveCustomColors();
                               if (ctx.mounted) Navigator.pop(ctx);
-                              await _loadDirectory(_currentPath);
-                              _showSnack(tr('Папка «$name» создана'), isSuccess: true);
+                              if (openAfterCreate) {
+                                await _loadDirectory(newPath);
+                                _showSnack(tr('Папка «$name» создана и открыта'), isSuccess: true);
+                              } else {
+                                await _loadDirectory(_currentPath);
+                                _showSnack(tr('Папка «$name» создана'), isSuccess: true);
+                              }
                             } catch (_) {
                               _showSnack(tr('Не удалось создать папку'), isError: true);
                             }
@@ -17620,6 +17743,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       },
                     ),
                     actionTile(
+                      icon: Icons.content_copy_rounded,
+                      color: const Color(0xFF059669),
+                      title: tr('Копировать'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _startCopyItem(item);
+                      },
+                    ),
+                    actionTile(
                       icon: Icons.drive_file_move_rounded,
                       color: const Color(0xFF3B82F6),
                       title: tr('Переместить'),
@@ -19360,13 +19492,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final items = _pendingMoveItems;
     final first = items.first;
     final isSingle = items.length == 1;
+    final isCopy = _pendingIsCopy;
+    final accent = isCopy ? const Color(0xFF059669) : const Color(0xFF3B82F6);
     final pal = _colorForItem(first);
     final inBrowser = _tabIndex == 1 &&
         _activeCategoryFilter == null &&
         _activeTagFilterId == null &&
         _searchQuery.isEmpty;
-    final allSameFolder =
-        inBrowser && items.every((it) => _currentPath == it.parentPath);
+    final allSameFolder = !isCopy &&
+        inBrowser &&
+        items.every((it) => _currentPath == it.parentPath);
     final anyIntoSelf = inBrowser &&
         items.any((it) =>
             it.isDirectory &&
@@ -19377,7 +19512,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     String buttonLabel;
     if (_isMoving) {
-      buttonLabel = tr('Перенос...');
+      buttonLabel = isCopy ? tr('Копирование...') : tr('Перенос...');
     } else if (!inBrowser) {
       buttonLabel = tr('К папкам');
     } else if (destIsSystem) {
@@ -19386,6 +19521,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       buttonLabel = tr('Уже здесь');
     } else if (anyIntoSelf) {
       buttonLabel = tr('Нельзя сюда');
+    } else if (isCopy) {
+      buttonLabel = isSingle ? tr('Вставить сюда') : tr('Вставить (${items.length})');
     } else {
       buttonLabel = isSingle ? tr('Переместить сюда') : tr('Сюда (${items.length})');
     }
@@ -19397,12 +19534,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         color: isDark ? const Color(0xFF1B2333) : Colors.white,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: const Color(0xFF3B82F6).withAlpha(150),
+          color: accent.withAlpha(160),
           width: 1.5,
         ),
         boxShadow: [
           BoxShadow(
-            color: const Color(0xFF3B82F6).withAlpha(40),
+            color: accent.withAlpha(42),
             blurRadius: 16,
             offset: const Offset(0, 6),
           ),
@@ -19425,9 +19562,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      isSingle
-                          ? tr('Перемещение: ${first.name}')
-                          : tr('Перемещение: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}'),
+                      isCopy
+                          ? (isSingle
+                              ? tr('Копирование: ${first.name}')
+                              : tr('Копирование: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}'))
+                          : (isSingle
+                              ? tr('Перемещение: ${first.name}')
+                              : tr('Перемещение: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}')),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -19487,7 +19628,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               ? _executeMoveToCurrentFolder
                               : null,
                   style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF3B82F6),
+                    backgroundColor: accent,
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(14),
@@ -19504,7 +19645,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         )
                       : Icon(
                           inBrowser
-                              ? Icons.drive_file_move_rounded
+                              ? (isCopy
+                                  ? Icons.content_paste_rounded
+                                  : Icons.drive_file_move_rounded)
                               : Icons.folder_open_rounded,
                           size: 18,
                         ),
@@ -22353,6 +22496,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }
             _startMoveItems(selectedFiles);
           },
+          onCopyMultiple: (selectedFiles) {
+            if (Navigator.of(timelineCtx).canPop()) {
+              Navigator.of(timelineCtx).pop();
+            }
+            _startCopyItems(selectedFiles);
+          },
           onZipMultiple: (selectedFiles) => _zipSelectedItems(selectedFiles),
           onCompressMultiple: (selectedFiles) => _showBatchCompressMediaSheet(selectedFiles),
           onMoreMultiple: (selectedFiles, onAfterMutate) => _showMultiSelectMoreSheet(
@@ -24501,6 +24650,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       setState(() => _selectedCleanupPaths.clear());
                       _startMoveItems(selectedItems);
                     },
+                    onCopy: () {
+                      setState(() => _selectedCleanupPaths.clear());
+                      _startCopyItems(selectedItems);
+                    },
                     onZip: () => _zipSelectedItems(selectedItems),
                     onCompress: selectedItems.any(
                       (e) =>
@@ -24992,6 +25145,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     onMove: () {
                       setState(() => _selectedDuplicatePaths.clear());
                       _startMoveItems(selectedItems);
+                    },
+                    onCopy: () {
+                      setState(() => _selectedDuplicatePaths.clear());
+                      _startCopyItems(selectedItems);
                     },
                     onZip: () => _zipSelectedItems(selectedItems),
                     onCompress: selectedItems.any(
@@ -27323,6 +27480,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ? null
           : () => _moveSelectedToVault(selected),
       onMove: selected.isEmpty ? null : () => _startMoveItems(selected),
+      onCopy: selected.isEmpty ? null : () => _startCopyItems(selected),
       onZip: selected.isEmpty || _isWorkingZip ? null : () => _zipSelectedItems(selected),
       onCompress: selected.any(
         (e) =>
@@ -27884,7 +28042,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _activeCategoryFilter == null &&
         _activeTagFilterId == null &&
         _searchQuery.isEmpty &&
-        !_isSelectionMode;
+        !_isSelectionMode &&
+        _pendingMoveItems.isEmpty;
+    final showTransferFolderFab = _hasPermission &&
+        _tabIndex == 1 &&
+        _activeCategoryFilter == null &&
+        _activeTagFilterId == null &&
+        _searchQuery.isEmpty &&
+        !_isSelectionMode &&
+        _pendingMoveItems.isNotEmpty &&
+        !isSystemProtectedDirPath(_currentPath);
 
     return PopScope(
       canPop: _canPopApp(),
@@ -27910,13 +28077,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       Expanded(
                         key: const ValueKey('main_body_expanded'),
-                        child: _isLoading
-                            ? const Center(child: CircularProgressIndicator())
-                            : !_hasPermission
-                                ? _buildPermissionRequestView(isDark)
-                                : _searchQuery.isNotEmpty
-                                    ? _buildSearchView(isDark)
-                                    : _buildActiveTab(isDark),
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: _isLoading
+                                  ? const Center(child: CircularProgressIndicator())
+                                  : !_hasPermission
+                                      ? _buildPermissionRequestView(isDark)
+                                      : _searchQuery.isNotEmpty
+                                          ? _buildSearchView(isDark)
+                                          : _buildActiveTab(isDark),
+                            ),
+                            if (showTransferFolderFab)
+                              Positioned(
+                                right: 16,
+                                bottom: 10,
+                                child: FloatingActionButton.extended(
+                                  heroTag: 'fab_transfer_new_folder',
+                                  onPressed: _isMoving
+                                      ? null
+                                      : () => _showCreateFolderSheet(openAfterCreate: true),
+                                  backgroundColor: const Color(0xFF6366F1),
+                                  foregroundColor: Colors.white,
+                                  icon: const Icon(Icons.create_new_folder_rounded),
+                                  label: Text(
+                                    tr('Новая папка'),
+                                    style: const TextStyle(fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
                       if (_hasPermission && _audioItem != null)
                         KeyedSubtree(
@@ -47294,6 +47485,7 @@ class UniversalMultiSelectBar extends StatelessWidget {
   final VoidCallback? onTags;
   final VoidCallback? onVault;
   final VoidCallback? onMove;
+  final VoidCallback? onCopy;
   final VoidCallback? onZip;
   final VoidCallback? onCompress;
   final VoidCallback? onMore;
@@ -47311,6 +47503,7 @@ class UniversalMultiSelectBar extends StatelessWidget {
     this.onTags,
     this.onVault,
     this.onMove,
+    this.onCopy,
     this.onZip,
     this.onCompress,
     this.onMore,
@@ -47424,6 +47617,14 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   color: const Color(0xFF3B82F6),
                   onTap: hasAny ? onMove : null,
                 ),
+                if (onCopy != null)
+                  btn(
+                    width: slotW,
+                    icon: Icons.content_copy_rounded,
+                    label: tr('Копировать'),
+                    color: const Color(0xFF059669),
+                    onTap: hasAny ? onCopy : null,
+                  ),
                 if (onCompress != null)
                   btn(
                     width: slotW,
@@ -47469,6 +47670,7 @@ class TimelineScreen extends StatefulWidget {
   final Future<void> Function(List<ExplorerItem> items)? onTagMultiple;
   final Future<void> Function(List<ExplorerItem> items)? onMoveToVaultMultiple;
   final void Function(List<ExplorerItem> items)? onMoveMultiple;
+  final void Function(List<ExplorerItem> items)? onCopyMultiple;
   final Future<void> Function(List<ExplorerItem> items)? onZipMultiple;
   final Future<void> Function(List<ExplorerItem> items)? onCompressMultiple;
   final Future<void> Function(List<ExplorerItem> items, VoidCallback onAfterMutate)?
@@ -47488,6 +47690,7 @@ class TimelineScreen extends StatefulWidget {
     this.onTagMultiple,
     this.onMoveToVaultMultiple,
     this.onMoveMultiple,
+    this.onCopyMultiple,
     this.onZipMultiple,
     this.onCompressMultiple,
     this.onMoreMultiple,
@@ -49217,6 +49420,14 @@ class _TimelineScreenState extends State<TimelineScreen> {
                               if (selected.isEmpty) return;
                               _clearSelection();
                               widget.onMoveMultiple!(selected);
+                            },
+                      onCopy: widget.onCopyMultiple == null
+                          ? null
+                          : () {
+                              final selected = _selectedItems();
+                              if (selected.isEmpty) return;
+                              _clearSelection();
+                              widget.onCopyMultiple!(selected);
                             },
                       onZip: widget.onZipMultiple == null
                           ? null
