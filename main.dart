@@ -1439,6 +1439,40 @@ class FileTag {
 
   FolderColorPalette get palette => kPalette[colorKey] ?? kPalette['indigo']!;
 
+  String get displayName {
+    if (!AppL10n.isEn) return name;
+    switch (id) {
+      case 'fav':
+        return 'Favorites';
+      case 'important':
+        return '#Important';
+      case 'receipts':
+        return '#Receipts';
+      case 'work':
+        return '#Work';
+      case 'trip':
+        return '#Trip';
+      default:
+        final trimmed = name.trim();
+        if (trimmed.isEmpty) return name;
+        final direct = AppL10n.tr(trimmed);
+        if (direct != trimmed) return direct;
+        final hasHash = trimmed.startsWith('#');
+        final bare = hasHash ? trimmed.substring(1).trim() : trimmed;
+        if (bare.isEmpty) return name;
+        final bareTranslated = AppL10n.tr(bare);
+        if (bareTranslated != bare) {
+          return hasHash ? '#$bareTranslated' : bareTranslated;
+        }
+        final cap = bare[0].toUpperCase() + bare.substring(1).toLowerCase();
+        final capTranslated = AppL10n.tr(cap);
+        if (capTranslated != cap) {
+          return hasHash ? '#$capTranslated' : capTranslated;
+        }
+        return name;
+    }
+  }
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -6709,6 +6743,22 @@ class AppL10n {
     '#Чеки': '#Receipts',
     '#Работа': '#Work',
     '#Поездка': '#Trip',
+    'Важное': 'Important',
+    'Чеки': 'Receipts',
+    'Работа': 'Work',
+    'Поездка': 'Trip',
+    'Учёба': 'Study',
+    'Учеба': 'Study',
+    'Личное': 'Personal',
+    'Проекты': 'Projects',
+    'Финансы': 'Finance',
+    'Здоровье': 'Health',
+    'Покупки': 'Shopping',
+    'Книги': 'Books',
+    'Идеи': 'Ideas',
+    'Срочно': 'Urgent',
+    'Путешествия': 'Travel',
+    'Заметки': 'Notes',
     'Теги и Избранное': 'Tags & Favorites',
     'Свой тег': 'Custom tag',
     'Новый цветной тег': 'New color tag',
@@ -13300,7 +13350,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             selectedColor: tag.palette.primary,
                             checkmarkColor: Colors.white,
                             label: Text(
-                              tag.name,
+                              tag.displayName,
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 color: active ? Colors.white : null,
@@ -13408,7 +13458,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     setState(() => _tags.add(newTag));
     await _saveTags();
-    _showSnack(tr('Тег $formatted создан'), isSuccess: true);
+    _showSnack(tr('Тег ${newTag.displayName} создан'), isSuccess: true);
   }
 
   /* =========================================================================
@@ -20317,7 +20367,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   side: BorderSide(color: tag.palette.primary.withAlpha(90)),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   label: Text(
-                    count > 0 ? '${tag.name} ($count)' : tag.name,
+                    count > 0 ? '${tag.displayName} ($count)' : tag.displayName,
                     style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                   ),
                   onPressed: () {
@@ -20772,8 +20822,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           Expanded(
                             child: Text(
                               _tagCategoryFilter == null
-                                  ? '${activeTag.name} (${items.length})'
-                                  : '${activeTag.name} (${items.length}/${tagBaseItems.length})',
+                                  ? '${activeTag.displayName} (${items.length})'
+                                  : '${activeTag.displayName} (${items.length}/${tagBaseItems.length})',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
@@ -21048,8 +21098,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Text(
                         activeTag != null
                             ? (_tagCategoryFilter != null && tagBaseItems.isNotEmpty
-                                ? tr('В этой категории с тегом «${activeTag.name}» файлов нет')
-                                : tr('С тегом «${activeTag.name}» пока нет файлов'))
+                                ? tr('В этой категории с тегом «${activeTag.displayName}» файлов нет')
+                                : tr('С тегом «${activeTag.displayName}» пока нет файлов'))
                             : tr('Здесь пока пусто'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
@@ -21587,7 +21637,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              t.isFavorite ? '★ ${t.name}' : '#${t.name}',
+                              t.isFavorite
+                                  ? '★ ${t.displayName}'
+                                  : (t.displayName.startsWith('#')
+                                      ? t.displayName
+                                      : '#${t.displayName}'),
                               style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w700,
@@ -26400,7 +26454,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final lowerName = f.name.toLowerCase().replaceAll('ё', 'е');
       final lowerPath = f.path.toLowerCase().replaceAll('ё', 'е');
       final userTagNames = _tagsForPath(f.path)
-          .map((t) => t.name.toLowerCase().replaceAll('ё', 'е'))
+          .expand((t) => [
+                t.name.toLowerCase().replaceAll('ё', 'е'),
+                t.displayName.toLowerCase().replaceAll('ё', 'е'),
+              ])
           .toList();
 
       String audioHaystack = '';
@@ -27088,7 +27145,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             selectedColor: tag.palette.primary,
                             checkmarkColor: Colors.white,
                             label: Text(
-                              tag.name,
+                              tag.displayName,
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 color: allHave ? Colors.white : null,
