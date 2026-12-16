@@ -27,11 +27,11 @@ void main() {
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: const [
+                children: [
                   Icon(Icons.shield_rounded, color: Color(0xFF6366F1), size: 42),
                   SizedBox(height: 12),
                   Text(
-                    'Элемент восстановлен после сбоя',
+                    tr('Элемент восстановлен после сбоя'),
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white,
@@ -85,7 +85,7 @@ class NativeBridge {
         return [
           StorageVolume(
             path: '/storage/emulated/0',
-            label: 'Внутренняя память',
+            label: tr('Внутренняя память'),
             totalBytes: 0,
             freeBytes: 0,
             isRemovable: false,
@@ -96,7 +96,7 @@ class NativeBridge {
         final m = Map<String, dynamic>.from(raw as Map);
         return StorageVolume(
           path: (m['path'] as String?) ?? '/storage/emulated/0',
-          label: (m['label'] as String?) ?? 'Накопитель',
+          label: (m['label'] as String?) ?? tr('Накопитель'),
           totalBytes: (m['totalBytes'] as num?)?.toInt() ?? 0,
           freeBytes: (m['freeBytes'] as num?)?.toInt() ?? 0,
           isRemovable: (m['isRemovable'] as bool?) ?? false,
@@ -106,7 +106,7 @@ class NativeBridge {
       return [
         StorageVolume(
           path: '/storage/emulated/0',
-          label: 'Внутренняя память',
+          label: tr('Внутренняя память'),
           totalBytes: 0,
           freeBytes: 0,
           isRemovable: false,
@@ -170,7 +170,7 @@ class NativeBridge {
       });
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (_) {}
-    return {'ok': false, 'error': 'Не удалось создать архив'};
+    return {'ok': false, 'error': tr('Не удалось создать архив')};
   }
 
   static Future<List<ZipEntryInfo>> listZipEntries(String path) async {
@@ -205,7 +205,7 @@ class NativeBridge {
       });
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (_) {}
-    return {'ok': false, 'error': 'Не удалось распаковать архив'};
+    return {'ok': false, 'error': tr('Не удалось распаковать архив')};
   }
 
   static Future<Map<String, dynamic>> extractArchiveEntry(
@@ -221,20 +221,20 @@ class NativeBridge {
     } on MissingPluginException {
       return {
         'ok': false,
-        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+        'error': tr('Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK'),
       };
     } on PlatformException catch (e) {
       return {
         'ok': false,
-        'error': e.message ?? 'Не удалось извлечь файл для предпросмотра',
+        'error': e.message ?? tr('Не удалось извлечь файл для предпросмотра'),
       };
     } catch (e) {
       return {
         'ok': false,
-        'error': 'Не удалось извлечь файл для предпросмотра: $e',
+        'error': tr('Не удалось извлечь файл для предпросмотра: $e'),
       };
     }
-    return {'ok': false, 'error': 'Не удалось извлечь файл для предпросмотра'};
+    return {'ok': false, 'error': tr('Не удалось извлечь файл для предпросмотра')};
   }
 
   static Future<Map<String, dynamic>> getExtractProgress() async {
@@ -285,7 +285,7 @@ class NativeBridge {
       );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (_) {}
-    return {'ok': false, 'error': 'Не удалось прочитать параметры видео'};
+    return {'ok': false, 'error': tr('Не удалось прочитать параметры видео')};
   }
 
   static Future<Map<String, dynamic>> compressVideo(
@@ -306,17 +306,17 @@ class NativeBridge {
     } on MissingPluginException {
       return {
         'ok': false,
-        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+        'error': tr('Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK'),
       };
     } on PlatformException catch (e) {
       return {
         'ok': false,
-        'error': e.message ?? 'Ошибка аппаратного сжатия видео',
+        'error': e.message ?? tr('Ошибка аппаратного сжатия видео'),
       };
     } catch (e) {
-      return {'ok': false, 'error': 'Ошибка сжатия видео: $e'};
+      return {'ok': false, 'error': tr('Ошибка сжатия видео: $e')};
     }
-    return {'ok': false, 'error': 'Не удалось сжать видео'};
+    return {'ok': false, 'error': tr('Не удалось сжать видео')};
   }
 
   static Future<Map<String, dynamic>> getVideoCompressProgress() async {
@@ -349,7 +349,7 @@ class NativeBridge {
       );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (_) {}
-    return {'ok': false, 'error': 'Не удалось прочитать параметры изображения'};
+    return {'ok': false, 'error': tr('Не удалось прочитать параметры изображения')};
   }
 
   static Future<Map<String, dynamic>> compressImage(
@@ -370,17 +370,17 @@ class NativeBridge {
     } on MissingPluginException {
       return {
         'ok': false,
-        'error': 'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK',
+        'error': tr('Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK'),
       };
     } on PlatformException catch (e) {
       return {
         'ok': false,
-        'error': e.message ?? 'Ошибка сжатия изображения',
+        'error': e.message ?? tr('Ошибка сжатия изображения'),
       };
     } catch (e) {
-      return {'ok': false, 'error': 'Ошибка сжатия изображения: $e'};
+      return {'ok': false, 'error': tr('Ошибка сжатия изображения: $e')};
     }
-    return {'ok': false, 'error': 'Не удалось сжать изображение'};
+    return {'ok': false, 'error': tr('Не удалось сжать изображение')};
   }
 
   static Future<Map<String, dynamic>?> getPendingExternalIntent() async {
@@ -445,20 +445,28 @@ class NativeBridge {
     _ensureMethodCallHandler();
   }
 
+  static Future<void> setAppLocale(String lang) async {
+    try {
+      await _channel.invokeMethod('setAppLocale', {'lang': lang});
+    } catch (_) {}
+  }
+
   static Future<Map<String, dynamic>> startVoiceInput({
     String initialText = '',
-    String locale = 'ru-RU',
+    String? locale,
   }) async {
+    final effectiveLocale =
+        (locale != null && locale.isNotEmpty) ? locale : (AppL10n.isEn ? 'en-US' : 'ru-RU');
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
         'startVoiceInput',
-        {'initialText': initialText, 'locale': locale},
+        {'initialText': initialText, 'locale': effectiveLocale},
       );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (e) {
-      return {'ok': false, 'message': 'Ошибка запуска микрофона: $e'};
+      return {'ok': false, 'message': tr('Ошибка запуска микрофона: $e')};
     }
-    return {'ok': false, 'message': 'Не удалось запустить голосовой ввод'};
+    return {'ok': false, 'message': tr('Не удалось запустить голосовой ввод')};
   }
 
   static Future<void> stopVoiceInput() async {
@@ -687,9 +695,9 @@ class NativeBridge {
       );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (e) {
-      return {'ok': false, 'code': 'exception', 'message': 'Ошибка запуска точки доступа: $e'};
+      return {'ok': false, 'code': 'exception', 'message': tr('Ошибка запуска точки доступа: $e')};
     }
-    return {'ok': false, 'code': 'empty', 'message': 'Не удалось запустить точку доступа'};
+    return {'ok': false, 'code': 'empty', 'message': tr('Не удалось запустить точку доступа')};
   }
 
   static Future<void> stopLocalHotspot() async {
@@ -725,15 +733,15 @@ class NativeBridge {
   }
 
   static Future<bool> authenticateBiometric({
-    String title = 'Личный Сейф',
-    String subtitle = 'Приложите палец для входа',
-    String negativeText = 'Отмена',
+    String? title,
+    String? subtitle,
+    String? negativeText,
   }) async {
     try {
       final ok = await _channel.invokeMethod<bool>('authenticateBiometric', {
-        'title': title,
-        'subtitle': subtitle,
-        'negativeText': negativeText,
+        'title': title ?? tr('Личный Сейф'),
+        'subtitle': subtitle ?? tr('Приложите палец для входа'),
+        'negativeText': negativeText ?? tr('Отмена'),
       });
       return ok ?? false;
     } catch (_) {
@@ -2017,7 +2025,7 @@ String formatBytes(int bytes) {
 String formatGb(int bytes) {
   final gb = bytes <= 0 ? 0.0 : bytes / (1024 * 1024 * 1024);
   final s = gb.toStringAsFixed(1);
-  return AppL10n.isEn ? '$s GB' : '${s.replaceAll('.', ',')} ГБ';
+  return AppL10n.isEn ? '$s GB' : tr('${s.replaceAll('.', ',')} ГБ');
 }
 
 String pluralize(int count, String one, String few, String many) {
@@ -2549,17 +2557,17 @@ String systemProtectionReason(ExplorerItem item) {
   if (segs.contains('.provodnikconfig') ||
       segs.contains('.provodnikvault') ||
       segs.contains('.provodniktrash')) {
-    return 'Служебные данные «Проводника» — защищены от случайного удаления';
+    return tr('Служебные данные «Проводника» — защищены от случайного удаления');
   }
   if (top == 'miui' || top == 'hyperos') {
     return item.isDirectory
-        ? 'Системный каталог MIUI/HyperOS в корне памяти'
-        : 'Файл внутри корневой системной папки MIUI/HyperOS';
+        ? tr('Системный каталог MIUI/HyperOS в корне памяти')
+        : tr('Файл внутри корневой системной папки MIUI/HyperOS');
   }
   if (top == 'android') {
     return item.isDirectory
-        ? 'Системный каталог Android/data или Android/obb'
-        : 'Файл внутри системного каталога Android/data или Android/obb';
+        ? tr('Системный каталог Android/data или Android/obb')
+        : tr('Файл внутри системного каталога Android/data или Android/obb');
   }
   if (low.contains('/whatsapp/databases/') ||
       low.contains('/whatsapp/backups/') ||
@@ -2568,11 +2576,11 @@ String systemProtectionReason(ExplorerItem item) {
       low.endsWith('.sqlite') ||
       low.endsWith('.crypt14') ||
       low.endsWith('.crypt15')) {
-    return 'База данных или резервная копия приложения';
+    return tr('База данных или резервная копия приложения');
   }
   return item.isDirectory
-      ? 'Системная папка ОС Android'
-      : 'Системный файл ОС Android';
+      ? tr('Системная папка ОС Android')
+      : tr('Системный файл ОС Android');
 }
 
 /// Защита электронных книг и папок чтения — книги в очереди на чтение не предлагаются к удалению.
@@ -2735,16 +2743,16 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
           if (!isSystemCritical && !isBookProtected) {
             if (cat == FileCategory.junk) {
               cleanupReason = 'junk';
-              reasonLabel = 'Временный или лог-файл';
+              reasonLabel = tr('Временный или лог-файл');
             } else if (cat == FileCategory.apk && daysOld >= 14) {
               cleanupReason = 'apk';
-              reasonLabel = 'Установочный APK ($daysOld дн.)';
+              reasonLabel = tr('Установочный APK ($daysOld дн.)');
             } else if (daysOld >= 120 && stat.size >= 512 * 1024) {
               cleanupReason = 'unused';
-              reasonLabel = 'Не изменялся $daysOld дн.';
+              reasonLabel = tr('Не изменялся $daysOld дн.');
             } else if (stat.size >= 100 * 1024 * 1024 && daysOld >= 45) {
               cleanupReason = 'large';
-              reasonLabel = 'Крупный файл ($daysOld дн.)';
+              reasonLabel = tr('Крупный файл ($daysOld дн.)');
             }
           }
 
@@ -3768,23 +3776,23 @@ String defaultColorKeyForCategory(FileCategory cat, String name) {
 String labelForCategory(FileCategory cat) {
   switch (cat) {
     case FileCategory.folder:
-      return 'Папки';
+      return tr('Папки');
     case FileCategory.image:
-      return 'Фото';
+      return tr('Фото');
     case FileCategory.video:
-      return 'Видео';
+      return tr('Видео');
     case FileCategory.audio:
-      return 'Аудио';
+      return tr('Аудио');
     case FileCategory.doc:
-      return 'Документы';
+      return tr('Документы');
     case FileCategory.archive:
-      return 'Архивы';
+      return tr('Архивы');
     case FileCategory.apk:
       return 'APK';
     case FileCategory.junk:
-      return 'Кэш и логи';
+      return tr('Кэш и логи');
     case FileCategory.other:
-      return 'Прочее';
+      return tr('Прочее');
   }
 }
 
@@ -5123,8 +5131,8 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
                     color: Colors.black.withAlpha(160),
                     borderRadius: BorderRadius.circular(6),
                   ),
-                  child: const Text(
-                    'ВИДЕО',
+                  child: Text(
+                    tr('ВИДЕО'),
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 9,
@@ -6116,15 +6124,103 @@ class AppL10n {
   }
 
   static String tr(String ru) {
-    if (!isEn) return ru;
-    return _en[ru] ?? ru;
+    if (!isEn || ru.isEmpty) return ru;
+    final exact = _en[ru];
+    if (exact != null) return exact;
+    return _translateDynamic(ru);
+  }
+
+  static String _translateDynamic(String input) {
+    for (final rule in _dynRules) {
+      final m = rule.$1.firstMatch(input);
+      if (m != null) {
+        String out = rule.$2;
+        for (int g = m.groupCount; g >= 1; g--) {
+          final rawVal = m.group(g) ?? '';
+          final translatedVal = _en[rawVal] ?? rawVal;
+          out = out.replaceAll('\$$g', translatedVal);
+        }
+        return out;
+      }
+    }
+    return input;
   }
 
   static String trStorage(String label) {
     if (!isEn) return label;
     if (label == 'Внутренняя память') return 'Internal storage';
     if (label == 'SD-карта') return 'SD card';
+    if (label.startsWith('SD-карта ')) {
+      return 'SD card ${label.substring(9)}';
+    }
     return _en[label] ?? label;
+  }
+
+  static String localizeWebHtml(String html) {
+    if (!isEn) return html;
+    const pairs = <(String, String)>[
+      ('<html lang="ru">', '<html lang="en">'),
+      ('Проводник • Wi-Fi Передатчик', 'Provodnik • Wi-Fi Transfer'),
+      ('Доступ ограничен', 'Access restricted'),
+      ('Этот сервер «Проводника» защищён персональным ключом устройства. Отсканируйте QR-код или откройте полную личную ссылку с экрана телефона.',
+       'This Provodnik server is protected by a personal device key. Scan the QR code or open the full private link from your phone screen.'),
+      ('Прямой обмен файлами по локальной сети с подтверждением передачи на обеих сторонах',
+       'Direct local-network file transfer with confirmation on both devices'),
+      ('Отправить файлы на телефон', 'Send files to phone'),
+      ('Готов к отправке', 'Ready to send'),
+      ('Куда сохранить на телефоне после подтверждения:', 'Destination folder on phone after confirmation:'),
+      ('Перетащите файлы сюда или нажмите кнопку', 'Drag & drop files here or click the button'),
+      ('После отправки подтвердите приём в телефоне (папка «Загрузки»)', 'Confirm receipt on your phone after upload (Downloads folder)'),
+      ('После отправки подтвердите приём на телефоне (папка «', 'Confirm receipt on your phone after upload (folder "'),
+      ('»)', '")'),
+      ('Выбрать файлы с ПК', 'Choose files from PC'),
+      ('Файлы с телефона не выбраны — используйте блок выше, чтобы отправить файлы с ПК на телефон.',
+       'No files shared from phone — use the panel above to send files from PC to phone.'),
+      ('Файлы с телефона', 'Files from phone'),
+      ('Подтвердить все', 'Accept all'),
+      ('Отклонить все', 'Reject all'),
+      ('Папка сохранения на ПК', 'PC save folder'),
+      ('Выбрать папку', 'Choose folder'),
+      ('Сбросить', 'Reset'),
+      ('Тёмная тема', 'Dark theme'),
+      ('Светлая тема', 'Light theme'),
+      ('Нет выбранных', 'None selected'),
+      ('шт. • ждут:', 'items • pending:'),
+      ('Подтверждено:', 'Accepted:'),
+      ('Загрузка 0%', 'Downloading 0%'),
+      ('Сохранение', 'Saving'),
+      ('Подтверждено ✓', 'Accepted ✓'),
+      ('Скачать снова', 'Download again'),
+      ('Повторить', 'Retry'),
+      ('Отклонено на телефоне ✕', 'Rejected on phone ✕'),
+      ('Отклонено', 'Rejected'),
+      ('Вернуть и скачать', 'Restore & download'),
+      ('Ожидает подтверждения на телефоне...', 'Waiting for phone confirmation...'),
+      ('Ожидает подтверждения', 'Pending confirmation'),
+      ('Подтвердить', 'Accept'),
+      ('Отклонить', 'Reject'),
+      ('Подтверждение', 'Confirming'),
+      ('Ждут подтверждения на телефоне:', 'Waiting on phone:'),
+      ('Принято на телефоне ✓', 'Accepted on phone ✓'),
+      ('Принято на телефоне:', 'Accepted on phone:'),
+      ('В очереди...', 'Queued...'),
+      ('Отправка 0%', 'Uploading 0%'),
+      ('Отправка:', 'Uploading:'),
+      ('Отправка', 'Uploading'),
+      ('Передано на телефон...', 'Sent to phone...'),
+      ('Ошибка:', 'Error:'),
+      ('Сбой сети', 'Network error'),
+      ('Нет связи с телефоном', 'Connection to phone lost'),
+      ('Отменено', 'Canceled'),
+      ("['КБ', 'МБ', 'ГБ']", "['KB', 'MB', 'GB']"),
+      (" Б'", " B'"),
+      ("' из '", "' of '"),
+    ];
+    String res = html;
+    for (final p in pairs) {
+      res = res.replaceAll(p.$1, p.$2);
+    }
+    return res;
   }
 
   static String? enPlural(String ruOne, int count) {
@@ -6137,20 +6233,338 @@ class AppL10n {
     'файл': ('file', 'files'),
     'папка': ('folder', 'folders'),
     'элемент': ('item', 'items'),
+    'объект': ('item', 'items'),
+    'объекта': ('item', 'items'),
     'кандидат': ('candidate', 'candidates'),
     'день': ('day', 'days'),
     'группа': ('group', 'groups'),
     'тег': ('tag', 'tags'),
+    'дубликат': ('duplicate', 'duplicates'),
+    'копия': ('copy', 'copies'),
+    'трек': ('track', 'tracks'),
+    'человек': ('person', 'people'),
+    'лицо': ('face', 'faces'),
+    'лица': ('face', 'faces'),
+    'лист': ('sheet', 'sheets'),
+    'слайд': ('slide', 'slides'),
+    'строка': ('row', 'rows'),
+    'столбец': ('column', 'columns'),
+    'ячейка': ('cell', 'cells'),
+    'слово': ('word', 'words'),
+    'символ': ('character', 'characters'),
+    'страница': ('page', 'pages'),
+    'абзац': ('paragraph', 'paragraphs'),
   };
+
+  static final List<(RegExp, String)> _dynRules = <(RegExp, String)>[
+    (RegExp(r'^Не удалось извлечь файл для предпросмотра: (.+)$', dotAll: true), 'Could not extract file for preview: \$1'),
+    (RegExp(r'^Ошибка запуска микрофона: (.+)$', dotAll: true), 'Failed to start microphone: \$1'),
+    (RegExp(r'^Ошибка сжатия видео: (.+)$', dotAll: true), 'Video compression error: \$1'),
+    (RegExp(r'^Ошибка сжатия изображения: (.+)$', dotAll: true), 'Image compression error: \$1'),
+    (RegExp(r'^Ошибка запуска точки доступа: (.+)$', dotAll: true), 'Hotspot start error: \$1'),
+    (RegExp(r'^Установочный APK \((.+?) дн\.\)$', dotAll: true), 'APK installer (\$1 d)'),
+    (RegExp(r'^Не изменялся (.+?) дн\.$', dotAll: true), 'Not modified for \$1 d'),
+    (RegExp(r'^Крупный файл \((.+?) дн\.\)$', dotAll: true), 'Large file (\$1 d)'),
+    (RegExp(r'^Сжатые копии видео \((.+?) шт\.\)$', dotAll: true), 'Compressed video copies (\$1)'),
+    (RegExp(r'^Сжатые копии фото \((.+?) шт\.\)$', dotAll: true), 'Compressed photo copies (\$1)'),
+    (RegExp(r'^«(.+?)» убран из очистки — отмечен как нужный$', dotAll: true), '"\$1" removed from cleanup — marked as kept'),
+    (RegExp(r'^(.+?) убрано из очистки \(нужные\)$', dotAll: true), '\$1 excluded from cleanup (kept)'),
+    (RegExp(r'^Папки \((.+)\)$', dotAll: true), 'Folders (\$1)'),
+    (RegExp(r'^от (\d+) (.+)$', dotAll: true), 'from \$1 \$2'),
+    (RegExp(r'^до (\d+) лиц$', dotAll: true), 'up to \$1 faces'),
+    (RegExp(r'^(\d{4}) г\.$', dotAll: true), '\$1'),
+    (RegExp(r'^Получено (.+)$', dotAll: true), 'Received \$1'),
+    (RegExp(r'^Передано в Проводник • (.+)$', dotAll: true), 'Sent to Provodnik • \$1'),
+    (RegExp(r'^Сохранено в Загрузки: (.+?) шт\.$', dotAll: true), 'Saved to Downloads: \$1'),
+    (RegExp(r'^Сохранено в Загрузки: (.+)$', dotAll: true), 'Saved to Downloads: \$1'),
+    (RegExp(r'^Принято через интернет: (.+?) шт\. → Загрузки$', dotAll: true), 'Received via Internet: \$1 → Downloads'),
+    (RegExp(r'^Скрыто в Сейф: (.+)$', dotAll: true), 'Hidden in Vault: \$1'),
+    (RegExp(r'^Сканирование завершено • Найдено (.+)$', dotAll: true), 'Scan complete • Found \$1'),
+    (RegExp(r'^Пропущено системных: (.+?) • Выберите папку для остальных$', dotAll: true), 'Skipped system items: \$1 • Choose a folder for the rest'),
+    (RegExp(r'^Перемещение из Сейфа \((.+?)\): откройте папку назначения$', dotAll: true), 'Moving from Vault (\$1): open destination folder'),
+    (RegExp(r'^Перемещение (.+?): откройте папку назначения$', dotAll: true), 'Moving \$1: open destination folder'),
+    (RegExp(r'^В этой папке уже есть «(.+?)»\. Переместить с новым именем «(.+?)»\?$', dotAll: true), '"\$1" already exists here. Move as "\$2"?'),
+    (RegExp(r'^Перенесено из Сейфа: (.+)$', dotAll: true), 'Moved from Vault: \$1'),
+    (RegExp(r'^Перемещено: (.+)$', dotAll: true), 'Moved: \$1'),
+    (RegExp(r'^Перемещено (.+)$', dotAll: true), 'Moved \$1'),
+    (RegExp(r'^Пропущено защищённых системных объектов: (.+)$', dotAll: true), 'Skipped protected system items: \$1'),
+    (RegExp(r'^Удалить (.+?) из Сейфа навсегда\?$', dotAll: true), 'Delete \$1 from Vault permanently?'),
+    (RegExp(r'^Удалить навсегда \((.+?)\)\?$', dotAll: true), 'Delete permanently (\$1)?'),
+    (RegExp(r'^Удалить папку\?$', dotAll: true), 'Delete folder?'),
+    (RegExp(r'^Удалить файл\?$', dotAll: true), 'Delete file?'),
+    (RegExp(r'^Удалить (.+?)\?$', dotAll: true), 'Delete \$1?'),
+    (RegExp(r'^Выбрано: (.+?)\n\n$', dotAll: true), 'Selected: \$1\n\n'),
+    (RegExp(r'^Можно перенести в безопасную корзину \(автоочистка через (.+?) дн\.\) или удалить навсегда без возможности восстановления\.$', dotAll: true), 'You can move to safe Trash (auto-deletes after \$1 d) or delete permanently.'),
+    (RegExp(r'^«(.+?)» будет перенесён в безопасную корзину с автоочисткой через (.+?) дн\. Вы сможете вернуть его в исходную папку одним нажатием\.$', dotAll: true), '"\$1" will be moved to safe Trash (auto-deletes after \$2 d). You can restore it with one tap.'),
+    (RegExp(r'^«(.+?)» будет перемещено в корзину\.$', dotAll: true), '"\$1" will be moved to Trash.'),
+    (RegExp(r'^«(.+?)» отмечен как системный \((.+?)\)\.\n\n$', dotAll: true), '"\$1" is marked as a system item (\$2).\n\n'),
+    (RegExp(r'^В корзине по запросу «(.+?)» ничего не найдено$', dotAll: true), 'Nothing found in Trash for "\$1"'),
+    (RegExp(r'^В корзине: (.+)$', dotAll: true), 'Moved to Trash: \$1'),
+    (RegExp(r'^В корзине (.+)$', dotAll: true), 'In Trash: \$1'),
+    (RegExp(r'^Удалено навсегда: (.+?) • Освобождено (.+)$', dotAll: true), 'Deleted permanently: \$1 • Freed \$2'),
+    (RegExp(r'^Удалено навсегда: (.+)$', dotAll: true), 'Deleted permanently: \$1'),
+    (RegExp(r'^Удалено навсегда (.+)$', dotAll: true), 'Deleted permanently: \$1'),
+    (RegExp(r'^В корзину перенесено (.+)$', dotAll: true), 'Moved to Trash: \$1'),
+    (RegExp(r'^Выбрано: (.+?)  •  Заполнено: (.+)$', dotAll: true), 'Selected: \$1  •  Filled: \$2'),
+    (RegExp(r'^Выделено: (.+?) симв\.$', dotAll: true), 'Selected: \$1 chars'),
+    (RegExp(r'^Выбрано: (.+?) симв\.$', dotAll: true), 'Selected: \$1 chars'),
+    (RegExp(r'^Выбрано: (.+)$', dotAll: true), 'Selected: \$1'),
+    (RegExp(r'^Выбрано копий: (.+)$', dotAll: true), 'Selected copies: \$1'),
+    (RegExp(r'^Выбрано в корзине: (.+)$', dotAll: true), 'Selected in Trash: \$1'),
+    (RegExp(r'^Файлов: (.+?) из (.+)$', dotAll: true), 'Files: \$1 of \$2'),
+    (RegExp(r'^ • сжато на (.+?)%$', dotAll: true), ' • reduced by \$1%'),
+    (RegExp(r'^Создан архив (.+?) \((.+?)\) в (.+)$', dotAll: true), 'Created archive \$1 (\$2) in \$3'),
+    (RegExp(r'^Создан архив (.+?) \((.+?)\)$', dotAll: true), 'Created archive \$1 (\$2)'),
+    (RegExp(r'^(.+?) • Внутри (.+?) \(архив (.+?)\)$', dotAll: true), '\$1 • Unpacked \$2 (archive \$3)'),
+    (RegExp(r'^Папка «(.+?)» готова$', dotAll: true), 'Folder "\$1" is ready'),
+    (RegExp(r'^Готово · (.+)$', dotAll: true), 'Done · \$1'),
+    (RegExp(r'^Готово \((.+?)\)$', dotAll: true), 'Done (\$1)'),
+    (RegExp(r'^Готово (.+?) из (.+)$', dotAll: true), 'Done \$1 of \$2'),
+    (RegExp(r'^Распаковка: (.+)$', dotAll: true), 'Extracting: \$1'),
+    (RegExp(r'^Папка: (.+)$', dotAll: true), 'Folder: \$1'),
+    (RegExp(r'^Тег (.+?) создан$', dotAll: true), 'Tag \$1 created'),
+    (RegExp(r'^Переименовано: (.+)$', dotAll: true), 'Renamed: \$1'),
+    (RegExp(r'^Переименовано в «(.+?)»$', dotAll: true), 'Renamed to "\$1"'),
+    (RegExp(r'^Не удалось переименовать файл: (.+)$', dotAll: true), 'Could not rename file: \$1'),
+    (RegExp(r'^Возвращено из Сейфа: (.+)$', dotAll: true), 'Restored from Vault: \$1'),
+    (RegExp(r'^Удалено из Сейфа: (.+)$', dotAll: true), 'Deleted from Vault: \$1'),
+    (RegExp(r'^Возвращено в (.+)$', dotAll: true), 'Restored to \$1'),
+    (RegExp(r'^Восстановлено в (.+)$', dotAll: true), 'Restored to \$1'),
+    (RegExp(r'^Восстановлено: (.+)$', dotAll: true), 'Restored: \$1'),
+    (RegExp(r'^Папка «(.+?)» создана$', dotAll: true), 'Folder "\$1" created'),
+    (RegExp(r'^Объект с именем «(.+?)» уже существует в этой папке$', dotAll: true), 'An item named "\$1" already exists in this folder'),
+    (RegExp(r'^Цвет папки «(.+?)»$', dotAll: true), 'Folder color "\$1"'),
+    (RegExp(r'^(.+?) \((.+?)\) будут удалены безвозвратно\.$', dotAll: true), '\$1 (\$2) will be deleted permanently.'),
+    (RegExp(r'^Корзина очищена • Удалено (.+?) • Освобождено (.+)$', dotAll: true), 'Trash emptied • Deleted \$1 • Freed \$2'),
+    (RegExp(r'^Автоочистка корзины: удалено (.+)$', dotAll: true), 'Trash auto-clean: deleted \$1'),
+    (RegExp(r'^SHA-256: (.+?) из (.+?) файлов\.\.\.$', dotAll: true), 'SHA-256: \$1 of \$2 files...'),
+    (RegExp(r'^Найдено (.+?) дубликатов • Можно освободить (.+)$', dotAll: true), 'Found \$1 of duplicates • Can free \$2'),
+    (RegExp(r'^(.+?)\n\nМожно перенести в безопасную корзину или удалить навсегда\. Оригиналы останутся нетронутыми\.$', dotAll: true), '\$1\n\nYou can move them to safe Trash or delete permanently. Originals will stay untouched.'),
+    (RegExp(r'^≈ (.+?) \(минимум\)$', dotAll: true), '≈ \$1 (minimum)'),
+    (RegExp(r'^После сжатия: (.+)$', dotAll: true), 'After compression: \$1'),
+    (RegExp(r'^Итоговый размер: (.+)$', dotAll: true), 'Estimated size: \$1'),
+    (RegExp(r'^Сжать видео \((.+?)\)$', dotAll: true), 'Compress video (\$1)'),
+    (RegExp(r'^Сжать изображение \((.+?)\)$', dotAll: true), 'Compress image (\$1)'),
+    (RegExp(r'^Сжать фото и видео \((.+?)\)$', dotAll: true), 'Compress photos & videos (\$1)'),
+    (RegExp(r'^Сжать (\d+) файлов \((.+?)\)$', dotAll: true), 'Compress \$1 files (\$2)'),
+    (RegExp(r'^Сжать (\d+) файлов$', dotAll: true), 'Compress \$1 files'),
+    (RegExp(r'^Пакетное сжатие \((\d+) из (\d+)\)$', dotAll: true), 'Batch compression (\$1 of \$2)'),
+    (RegExp(r'^Пакетное сжатие \((.+?)\)$', dotAll: true), 'Batch compression (\$1)'),
+    (RegExp(r'^Сжатие видео\.\.\. (.+)$', dotAll: true), 'Compressing video... \$1'),
+    (RegExp(r'^(.+?) • Всего (.+)$', dotAll: true), '\$1 • Total \$2'),
+    (RegExp(r'^(.*?)Сжато (\d+) из (\d+): (.+)$', dotAll: true), '\$1Compressed \$2 of \$3: \$4'),
+    (RegExp(r'^Имя скопировано: (.+)$', dotAll: true), 'Name copied: \$1'),
+    (RegExp(r'^Папка • (.+)$', dotAll: true), 'Folder • \$1'),
+    (RegExp(r'^(.+?)\. Изменение и удаление запрещены для безопасности системы\.$', dotAll: true), '\$1. Editing and deletion are disabled for system safety.'),
+    (RegExp(r'^(.+?)\. По умолчанию защищено — при необходимости можно разблокировать ниже\.$', dotAll: true), '\$1. Protected by default — you can unlock below if needed.'),
+    (RegExp(r'^Освободится (.+)$', dotAll: true), 'Will free \$1'),
+    (RegExp(r'^Освободит (.+)$', dotAll: true), 'Frees \$1'),
+    (RegExp(r'^Определён язык телефона: (.+)$', dotAll: true), 'Detected device language: \$1'),
+    (RegExp(r'^Свободно (.+?) из (.+?) \(Память \+ SD\)$', dotAll: true), '\$1 free of \$2 (Internal + SD)'),
+    (RegExp(r'^Свободно (.+?) из (.+)$', dotAll: true), '\$1 free of \$2'),
+    (RegExp(r'^Занято (.+?) из (.+)$', dotAll: true), '\$1 used of \$2'),
+    (RegExp(r'^Занято в папке: (.+?) • Удерживайте для мультивыбора$', dotAll: true), 'Used in folder: \$1 • Long-press to multi-select'),
+    (RegExp(r'^Сюда \((.+?)\)$', dotAll: true), 'Here (\$1)'),
+    (RegExp(r'^Перемещение: (.+)$', dotAll: true), 'Moving: \$1'),
+    (RegExp(r'^Куда: (.+)$', dotAll: true), 'Destination: \$1'),
+    (RegExp(r'^Можно освободить (.+)$', dotAll: true), 'Can free \$1'),
+    (RegExp(r'^Проверено (.+?) файлов • Подождите результата$', dotAll: true), 'Scanned \$1 files • Waiting for results'),
+    (RegExp(r'^(.+?) на очистку • С превью и подтверждением$', dotAll: true), '\$1 to clean • Preview & confirm'),
+    (RegExp(r'^(\d+) скрыто$', dotAll: true), '\$1 hidden'),
+    (RegExp(r'^В этой категории с тегом «(.+?)» файлов нет$', dotAll: true), 'No files in this category with tag "\$1"'),
+    (RegExp(r'^С тегом «(.+?)» пока нет файлов$', dotAll: true), 'No files with tag "\$1" yet'),
+    (RegExp(r'^Показать все \((.+?)\)$', dotAll: true), 'Show all (\$1)'),
+    (RegExp(r'^Нельзя изменить, переместить или удалить • Папка$', dotAll: true), 'Cannot edit, move, or delete • Folder'),
+    (RegExp(r'^Нельзя изменить, переместить или удалить • (.+)$', dotAll: true), 'Cannot edit, move, or delete • \$1'),
+    (RegExp(r'^Разложено (.+?) по папкам$', dotAll: true), 'Sorted \$1 into folders'),
+    (RegExp(r'^Будет разложено (.+?) по (\d+) цветным папкам\. Всегда можно отменить в 1 клик\.$', dotAll: true), 'Will sort \$1 into \$2 color folders. You can undo anytime in 1 tap.'),
+    (RegExp(r'^Разложить \((.+?)\)$', dotAll: true), 'Sort (\$1)'),
+    (RegExp(r'^Загрузки разобраны: (.+)$', dotAll: true), 'Downloads sorted: \$1'),
+    (RegExp(r'^Разбор отменён • Возвращено (.+)$', dotAll: true), 'Sort undone • Restored \$1'),
+    (RegExp(r'^Найдено (.+?) • Состояние (.+)$', dotAll: true), 'Found \$1 • Health \$2'),
+    (RegExp(r'^Кэш: (.+?) \((.+?) шт\.\)$', dotAll: true), 'Cache: \$1 (\$2)'),
+    (RegExp(r'^Кэш: (.+)$', dotAll: true), 'Cache: \$1'),
+    (RegExp(r'^(\d+) фон\. проц\.$', dotAll: true), '\$1 bg procs'),
+    (RegExp(r'^ОЗУ: (.+)$', dotAll: true), 'RAM: \$1'),
+    (RegExp(r'^Доступный кэш очищен \((.+?) • защищённые ОС файлы пропущены\)$', dotAll: true), 'Available cache cleaned (\$1 • OS-protected files skipped)'),
+    (RegExp(r'^Память оптимизирована \((.+?)\)$', dotAll: true), 'Storage optimized (\$1)'),
+    (RegExp(r'^Очищено • (.+)$', dotAll: true), 'Cleaned • \$1'),
+    (RegExp(r'^Анализ памяти (.+)$', dotAll: true), 'Analyzing storage \$1'),
+    (RegExp(r'^Анализ медиа: (.+)$', dotAll: true), 'Analyzing media: \$1'),
+    (RegExp(r'^Анализ (.+)$', dotAll: true), 'Scanning \$1'),
+    (RegExp(r'^Очистка (.+)$', dotAll: true), 'Cleaning \$1'),
+    (RegExp(r'^Обработано (.+?) из (.+)$', dotAll: true), 'Processed \$1 of \$2'),
+    (RegExp(r'^Кэш и мусор: (.+?) • ОЗУ: (.+)$', dotAll: true), 'Cache & junk: \$1 • RAM: \$2'),
+    (RegExp(r'^Кэш и мусор: (.+)$', dotAll: true), 'Cache & junk: \$1'),
+    (RegExp(r'^Буфер ОЗУ: (.+?) • Диск чист$', dotAll: true), 'RAM buffer: \$1 • Disk clean'),
+    (RegExp(r'^• 5 разделов \((.+?)\)$', dotAll: true), '• 5 categories (\$1)'),
+    (RegExp(r'^Кэш ОЗУ приложения • всего (.+)$', dotAll: true), 'App RAM cache • total \$1'),
+    (RegExp(r'^ОЗУ в порядке • всего (.+)$', dotAll: true), 'RAM healthy • total \$1'),
+    (RegExp(r'^Очистить (.+)$', dotAll: true), 'Clean \$1'),
+    (RegExp(r'^За эту сессию освобождено (.+)!$', dotAll: true), 'Freed \$1 this session!'),
+    (RegExp(r'^Кандидатов: (.+?) • Подтверждено нужных: (.+)$', dotAll: true), 'Candidates: \$1 • Marked kept: \$2'),
+    (RegExp(r'^Все \((.+?)\)$', dotAll: true), 'All (\$1)'),
+    (RegExp(r'^Нужные \((.+?)\)$', dotAll: true), 'Keep (\$1)'),
+    (RegExp(r'^Оставить по 1 оригиналу \(убрать (.+?)\)$', dotAll: true), 'Keep 1 original each (remove \$1)'),
+    (RegExp(r'^(\d+) копии • (.+?) каждая$', dotAll: true), '\$1 copies • \$2 each'),
+    (RegExp(r'^Оставить • (.+)$', dotAll: true), 'Keep • \$1'),
+    (RegExp(r'^Сжатое • (.+)$', dotAll: true), 'Compressed • \$1'),
+    (RegExp(r'^Копия • (.+)$', dotAll: true), 'Copy • \$1'),
+    (RegExp(r'^Оригинал • (.+)$', dotAll: true), 'Original • \$1'),
+    (RegExp(r'^Папка в корзине • (.+)$', dotAll: true), 'Folder in Trash • \$1'),
+    (RegExp(r'^(\d+) дн\.$', dotAll: true), '\$1 d'),
+    (RegExp(r'^(.+?) • Осталось (\d+) дн\.$', dotAll: true), '\$1 • \$2 d left'),
+    (RegExp(r'^Из: (.+)$', dotAll: true), 'From: \$1'),
+    (RegExp(r'^(.+?) • Из (.+)$', dotAll: true), '\$1 • From \$2'),
+    (RegExp(r'^Поиск в Корзине · найдено: (.+)$', dotAll: true), 'Search in Trash · found: \$1'),
+    (RegExp(r'^Область поиска: (.+?) · найдено (.+)$', dotAll: true), 'Scope: \$1 · found \$2'),
+    (RegExp(r'^Быстрый анализ (.+?): (.+?) из (.+)$', dotAll: true), 'Quick scan of \$1: \$2 of \$3'),
+    (RegExp(r'^Умный поиск(.*?) \(проверено (\d+) (.+?)\)$', dotAll: true), 'Smart Search\$1 (scanned \$2 \$3)'),
+    (RegExp(r'^Идёт быстрый анализ (.+?) — совпадения появятся сразу\.\.\.$', dotAll: true), 'Scanning \$1 — matches appear live...'),
+    (RegExp(r'^По запросу «(.+?)» в «(.+?)» ничего не найдено$', dotAll: true), 'Nothing found for "\$1" in "\$2"'),
+    (RegExp(r'^По запросу «(.+?)» файлы не найдены$', dotAll: true), 'No files found for "\$1"'),
+    (RegExp(r'^По запросу «(.+?)» треки не найдены$', dotAll: true), 'No tracks found for "\$1"'),
+    (RegExp(r'^Копировать пути \((.+?)\)$', dotAll: true), 'Copy paths (\$1)'),
+    (RegExp(r'^Скопировано путей: (.+)$', dotAll: true), 'Copied paths: \$1'),
+    (RegExp(r'^Копировать имена \((.+?)\)$', dotAll: true), 'Copy names (\$1)'),
+    (RegExp(r'^Скопировано имён: (.+)$', dotAll: true), 'Copied names: \$1'),
+    (RegExp(r'^Свойства \((.+?)\)$', dotAll: true), 'Properties (\$1)'),
+    (RegExp(r'^Файл «(.+?)» будет удалён без возможности восстановления\.$', dotAll: true), 'File "\$1" will be permanently deleted.'),
+    (RegExp(r'^Выбранные файлы \((.+?)\) будут удалены без возможности восстановления\.$', dotAll: true), 'Selected files (\$1) will be permanently deleted.'),
+    (RegExp(r'^Вернуть в (.+)$', dotAll: true), 'Restore to \$1'),
+    (RegExp(r'^Не удалось открыть файл: (.+)$', dotAll: true), 'Could not open file: \$1'),
+    (RegExp(r'^Есть несохранённые изменения • (.+?) стр\.$', dotAll: true), 'Unsaved changes • \$1 lines'),
+    (RegExp(r'^(.+?) стр\. • (.+?) симв\.$', dotAll: true), '\$1 lines • \$2 chars'),
+    (RegExp(r'^Соотношение сторон \((.+?)\)$', dotAll: true), 'Aspect ratio (\$1)'),
+    (RegExp(r'^Перейти на страницу (.+?) из (.+)$', dotAll: true), 'Go to page \$1 of \$2'),
+    (RegExp(r'^Не удалось загрузить стр\. (.+)$', dotAll: true), 'Failed to load page \$1'),
+    (RegExp(r'^Страница (.+?)\.\.\.$', dotAll: true), 'Page \$1...'),
+    (RegExp(r'^Стр\. (.+)$', dotAll: true), 'Page \$1'),
+    (RegExp(r'^Сохранено: (.+)$', dotAll: true), 'Saved: \$1'),
+    (RegExp(r'^Сохранено в «(.+?)»: (.+)$', dotAll: true), 'Saved to "\$1": \$2'),
+    (RegExp(r'^Заменено совпадений: (.+)$', dotAll: true), 'Replaced matches: \$1'),
+    (RegExp(r'^Заменено ячеек: (.+)$', dotAll: true), 'Replaced cells: \$1'),
+    (RegExp(r'^Столбец (.+)$', dotAll: true), 'Column \$1'),
+    (RegExp(r'^Ячейка (.+?) • Изменено$', dotAll: true), 'Cell \$1 • Modified'),
+    (RegExp(r'^Ячейка (.+)$', dotAll: true), 'Cell \$1'),
+    (RegExp(r'^Диапазон (.+?) • Изменено$', dotAll: true), 'Range \$1 • Modified'),
+    (RegExp(r'^Диапазон (.+)$', dotAll: true), 'Range \$1'),
+    (RegExp(r'^~(.+?) мин\.$', dotAll: true), '~\$1 min'),
+    (RegExp(r'^(.+?) слов • Изменено$', dotAll: true), '\$1 words • Modified'),
+    (RegExp(r'^(.+?) слов$', dotAll: true), '\$1 words'),
+    (RegExp(r'^(.+?) абз\.$', dotAll: true), '\$1 paras'),
+    (RegExp(r'^Абзацев: (.+?) • (.+?) слов • (.+?) симв\.$', dotAll: true), 'Paragraphs: \$1 • \$2 words • \$3 chars'),
+    (RegExp(r'^Границы и таблица \((.+?)\)$', dotAll: true), 'Borders & table (\$1)'),
+    (RegExp(r'^Лист «(.+?)» и все данные на нём будут удалены\.$', dotAll: true), 'Sheet "\$1" and all its data will be deleted.'),
+    (RegExp(r'^Лист «(.+?)»$', dotAll: true), 'Sheet "\$1"'),
+    (RegExp(r'^Лист (.+)$', dotAll: true), 'Sheet \$1'),
+    (RegExp(r'^(.+?) \(копия\)$', dotAll: true), '\$1 (copy)'),
+    (RegExp(r'^Вырезан диапазон (.+)$', dotAll: true), 'Cut range \$1'),
+    (RegExp(r'^Скопирован диапазон (.+)$', dotAll: true), 'Copied range \$1'),
+    (RegExp(r'^Заливка ячеек \((.+?)\)$', dotAll: true), 'Cell fill (\$1)'),
+    (RegExp(r'^Цвет текста \((.+?)\)$', dotAll: true), 'Text color (\$1)'),
+    (RegExp(r'^Таблица сохранена: (.+)$', dotAll: true), 'Spreadsheet saved: \$1'),
+    (RegExp(r'^Автоподбор ширины столбца (.+)$', dotAll: true), 'Auto-fit column \$1 width'),
+    (RegExp(r'^Ширина: (.+)$', dotAll: true), 'Width: \$1'),
+    (RegExp(r'^Строка (.+)$', dotAll: true), 'Row \$1'),
+    (RegExp(r'^Высота: (.+)$', dotAll: true), 'Height: \$1'),
+    (RegExp(r'^Формат чисел \((.+?)\)$', dotAll: true), 'Number format (\$1)'),
+    (RegExp(r'^Шрифт и размер \((.+?)\)$', dotAll: true), 'Font & size (\$1)'),
+    (RegExp(r'^Размер: (.+)$', dotAll: true), 'Size: \$1'),
+    (RegExp(r'^Закрепить до текущей строки \((.+?)\)$', dotAll: true), 'Freeze up to current row (\$1)'),
+    (RegExp(r'^Фильтр по столбцу (.+)$', dotAll: true), 'Filter column \$1'),
+    (RegExp(r'^Фильтр по (.+?): «(.+?)»$', dotAll: true), 'Filter \$1: "\$2"'),
+    (RegExp(r'^Условное форматирование \((.+?)\)$', dotAll: true), 'Conditional formatting (\$1)'),
+    (RegExp(r'^Сбросить \((.+?)\)$', dotAll: true), 'Reset (\$1)'),
+    (RegExp(r'^Сумма: (.+?)  •  Ср\.: (.+?)  •  Мин: (.+?)  •  Макс: (.+?)  •  Кол-во: (.+)$', dotAll: true), 'Sum: \$1  •  Avg: \$2  •  Min: \$3  •  Max: \$4  •  Count: \$5'),
+    (RegExp(r'^По умолчанию • (.+)$', dotAll: true), 'Default • \$1'),
+    (RegExp(r'^Слайд (.+?) из (.+?) • Изменено$', dotAll: true), 'Slide \$1 of \$2 • Modified'),
+    (RegExp(r'^Слайд (.+?) из (.+)$', dotAll: true), 'Slide \$1 of \$2'),
+    (RegExp(r'^Слайд (.+)$', dotAll: true), 'Slide \$1'),
+    (RegExp(r'^Презентация сохранена: (.+)$', dotAll: true), 'Presentation saved: \$1'),
+    (RegExp(r'^Плейлист «(.+?)» сохранён \((.+?) трек\.\)$', dotAll: true), 'Playlist "\$1" saved (\$2 tracks)'),
+    (RegExp(r'^Плейлист «(.+?)» создан$', dotAll: true), 'Playlist "\$1" created'),
+    (RegExp(r'^Добавить «(.+?)» в плейлист$', dotAll: true), 'Add "\$1" to playlist'),
+    (RegExp(r'^(.+?) трек\.$', dotAll: true), '\$1 tracks'),
+    (RegExp(r'^Добавлено в «(.+?)»$', dotAll: true), 'Added to "\$1"'),
+    (RegExp(r'^Треки для «(.+?)» \((.+?)\)$', dotAll: true), 'Tracks for "\$1" (\$2)'),
+    (RegExp(r'^Плейлисты по исполнителям \((.+?)\)$', dotAll: true), 'Artist playlists (\$1)'),
+    (RegExp(r'^Адрес \(порт (.+?)\) и ключ доступа обновлены — старые ссылки заблокированы$', dotAll: true), 'Address (port \$1) and key rotated — old links revoked'),
+    (RegExp(r'^Подтверждён → (.+)$', dotAll: true), 'Accepted → \$1'),
+    (RegExp(r'^Ошибка сохранения (.+?): (.+)$', dotAll: true), 'Save error for \$1: \$2'),
+    (RegExp(r'^Не удалось сохранить (.+?): (.+)$', dotAll: true), 'Could not save \$1: \$2'),
+    (RegExp(r'^Отклонён файл: (.+)$', dotAll: true), 'Rejected file: \$1'),
+    (RegExp(r'^Отклонён: (.+)$', dotAll: true), 'Rejected: \$1'),
+    (RegExp(r'^Подтверждено и сохранено: (.+)$', dotAll: true), 'Accepted & saved: \$1'),
+    (RegExp(r'^Подтверждено и сохранено \((.+?)\)$', dotAll: true), 'Accepted & saved (\$1)'),
+    (RegExp(r'^Отклонено: (.+)$', dotAll: true), 'Rejected: \$1'),
+    (RegExp(r'^Файл «(.+?)» больше 95 МБ \(лимит бесплатного канала\)\.$', dotAll: true), 'File "\$1" exceeds 95 MB (free relay limit).'),
+    (RegExp(r'^Сервер передачи вернул HTTP (.+)$', dotAll: true), 'Transfer server returned HTTP \$1'),
+    (RegExp(r'^Не удалось зарегистрировать код передачи \(HTTP (.+?)\)$', dotAll: true), 'Could not register transfer code (HTTP \$1)'),
+    (RegExp(r'^Файл не найден: (.+)$', dotAll: true), 'File not found: \$1'),
+    (RegExp(r'^Отправка \((.+?)\): (.+)$', dotAll: true), 'Sending (\$1): \$2'),
+    (RegExp(r'^Интернет-передача создана · код (.+)$', dotAll: true), 'Internet transfer ready · code \$1'),
+    (RegExp(r'^Не удалось отправить через интернет: (.+)$', dotAll: true), 'Internet send failed: \$1'),
+    (RegExp(r'^Найдено: (.+?) • Выбрано: (.+)$', dotAll: true), 'Found: \$1 • Selected: \$2'),
+    (RegExp(r'^Ошибка связи с сервером кода \(HTTP (.+?)\)$', dotAll: true), 'Code server connection error (HTTP \$1)'),
+    (RegExp(r'^По коду (.+?) файлы не найдены \(проверьте цифры или срок действия 60 мин\)\.$', dotAll: true), 'No files found for code \$1 (check digits or 60 min expiry).'),
+    (RegExp(r'^Найдены файлы по коду: (.+?) шт\.$', dotAll: true), 'Files found for code: \$1'),
+    (RegExp(r'^Не удалось проверить код: (.+)$', dotAll: true), 'Could not verify code: \$1'),
+    (RegExp(r'^Скачивание \((.+?)\): (.+)$', dotAll: true), 'Downloading (\$1): \$2'),
+    (RegExp(r'^Файл «(.+?)» недоступен \(HTTP (.+?)\)$', dotAll: true), 'File "\$1" unavailable (HTTP \$2)'),
+    (RegExp(r'^Ошибка скачивания: (.+)$', dotAll: true), 'Download error: \$1'),
+    (RegExp(r'^Изменить файлы \((.+?)\)$', dotAll: true), 'Change files (\$1)'),
+    (RegExp(r'^И ещё (\d+) файлов\.\.\.$', dotAll: true), 'And \$1 more files...'),
+    (RegExp(r'^Отправить и получить код \((.+?)\)$', dotAll: true), 'Send & get code (\$1)'),
+    (RegExp(r'^Скачать все в Загрузки \((.+?)\)$', dotAll: true), 'Download all to Downloads (\$1)'),
+    (RegExp(r'^Обнаружена точка доступа: (.+)$', dotAll: true), 'Hotspot detected: \$1'),
+    (RegExp(r'^Точка доступа: (.+)$', dotAll: true), 'Hotspot: \$1'),
+    (RegExp(r'^Локальная точка доступа создана: (.+)$', dotAll: true), 'Local hotspot created: \$1'),
+    (RegExp(r'^Личный сервер точки доступа: (.+)$', dotAll: true), 'Private hotspot server: \$1'),
+    (RegExp(r'^Личный сервер запущен: (.+)$', dotAll: true), 'Private server started: \$1'),
+    (RegExp(r'^Не удалось запустить сервер обмена: (.+)$', dotAll: true), 'Could not start transfer server: \$1'),
+    (RegExp(r'^Заблокирован чужой доступ \((.+?)\)$', dotAll: true), 'Blocked unauthorized access (\$1)'),
+    (RegExp(r'^ПК подтвердил получение: (.+)$', dotAll: true), 'PC confirmed receipt: \$1'),
+    (RegExp(r'^ПК отклонил файл: (.+)$', dotAll: true), 'PC rejected file: \$1'),
+    (RegExp(r'^Передача на ПК: (.+)$', dotAll: true), 'Sending to PC: \$1'),
+    (RegExp(r'^Ошибка приёма (.+?): (.+)$', dotAll: true), 'Receive error for \$1: \$2'),
+    (RegExp(r'^Не удалось принять файл на телефон: (.+)$', dotAll: true), 'Could not receive file on phone: \$1'),
+    (RegExp(r'^Ожидает подтверждения \((.+?)\): (.+)$', dotAll: true), 'Pending confirmation (\$1): \$2'),
+    (RegExp(r'^Ожидают подтверждения \((.+?)\)$', dotAll: true), 'Pending confirmation (\$1)'),
+    (RegExp(r'^Подтвердить все \((.+?)\)$', dotAll: true), 'Accept all (\$1)'),
+    (RegExp(r'^Ошибка запроса: (.+)$', dotAll: true), 'Request error: \$1'),
+    (RegExp(r'^(.+?)  •  Без пароля$', dotAll: true), '\$1  •  No password'),
+    (RegExp(r'^Порт (.+?) • Ключ: (.+)$', dotAll: true), 'Port \$1 • Key: \$2'),
+    (RegExp(r'^Раздаётся (.+)$', dotAll: true), 'Sharing \$1'),
+    (RegExp(r'^Неподтверждённых файлов: (.+?) \(при выходе они будут отменены\)$', dotAll: true), 'Pending files: \$1 (will be canceled on exit)'),
+    (RegExp(r'^Сегодня • (.+)$', dotAll: true), 'Today • \$1'),
+    (RegExp(r'^Вчера • (.+)$', dotAll: true), 'Yesterday • \$1'),
+    (RegExp(r'^(.+?) — нажмите 2-ю дату для диапазона$', dotAll: true), '\$1 — tap 2nd date for range'),
+    (RegExp(r'^Показать (.+)$', dotAll: true), 'Show \$1'),
+    (RegExp(r'^(.+?) из (.+?) • (.+)$', dotAll: true), '\$1 of \$2 • \$3'),
+    (RegExp(r'^(.+?) из (.+)$', dotAll: true), '\$1 of \$2'),
+    (RegExp(r'^(.+?) шт\.$', dotAll: true), '\$1 items'),
+    (RegExp(r'^Аппаратное сжатие (H\.\d+) \((.+?)\)\.\.\.$', dotAll: true), 'Hardware compressing \$1 (\$2)...'),
+    (RegExp(r'^Ошибка аппаратного сжатия: (.+)$', dotAll: true), 'Hardware compression error: \$1'),
+    (RegExp(r'^Аппаратный кодировщик недоступен: (.+)$', dotAll: true), 'Hardware encoder unavailable: \$1'),
+    (RegExp(r'^Не удалось запустить локальную точку доступа \(код (.+?)\)\. Можно включить её вручную в настройках\.$', dotAll: true), 'Could not start local hotspot (code \$1). You can enable it manually in settings.'),
+    (RegExp(r'^Ошибка установки APK(.*)$', dotAll: true), 'APK install error\$1'),
+    (RegExp(r'^Не удалось извлечь файл из RAR: (.+)$', dotAll: true), 'Could not extract from RAR: \$1'),
+    (RegExp(r'^Ошибка распаковки RAR: (.+)$', dotAll: true), 'RAR extraction error: \$1'),
+    (RegExp(r'^Архив_(.+)\.zip$', dotAll: true), 'Archive_\$1.zip'),
+    (RegExp(r'^(.+)_распаковано$', dotAll: true), '\$1_extracted'),
+    (RegExp(r'^(.+)_сжатое\.(.+)$', dotAll: true), '\$1_compressed.\$2'),
+    (RegExp(r'^=IF\((.+?); "Да"; "Нет"\)$', dotAll: true), '=IF(\$1; "Yes"; "No")'),
+  ];
 
   static const Map<String, String> _en = {
     'Проводник': 'Provodnik',
     'Умный файловый менеджер': 'Smart file manager',
+    'Файлы • Умный поиск • Обмен': 'Files • Smart Search • Share',
     'Сменить тему': 'Switch theme',
     'Язык приложения': 'App language',
     'Как в системе': 'System default',
-    'Определяется автоматически по языку телефона':
-        'Follows your Android system language automatically',
+    'Определяется автоматически по языку телефона': 'Follows your Android system language automatically',
     'Русский': 'Русский',
     'English': 'English',
     'Интерфейс на русском языке': 'Russian interface',
@@ -6166,22 +6580,25 @@ class AppL10n {
     'Очистить поиск': 'Clear search',
     'Остановить голосовой ввод': 'Stop voice input',
     'Голосовой ввод (нажмите чтобы включить)': 'Voice input (tap to start)',
-    'Микрофон включён — говорите, запись не выключится сама':
-        'Mic is on — speak freely, tap Stop when finished',
+    'Микрофон включён — говорите, запись не выключится сама': 'Mic is on — speak freely, tap Stop when finished',
     'Стоп': 'Stop',
+    'Не удалось включить голосовой ввод': 'Could not start voice input',
+    'Не удалось запустить голосовой ввод': 'Could not start voice input',
     'Нужен доступ к файлам': 'File access required',
-    'Чтобы проводник мог показывать ваши папки, искать загрузки и очищать ненужные файлы, разрешите доступ ко всем файлам на устройстве.':
-        'Allow all-files access so Provodnik can browse folders, find downloads, and clean up unused files.',
+    'Чтобы проводник мог показывать ваши папки, искать загрузки и очищать ненужные файлы, разрешите доступ ко всем файлам на устройстве.': 'Allow all-files access so Provodnik can browse folders, find downloads, and clean up unused files.',
     'Разрешить доступ': 'Grant access',
     'Я уже разрешил — обновить': 'Already granted — refresh',
     'Внутренняя память': 'Internal storage',
     'SD-карта': 'SD card',
+    'Накопитель': 'Storage',
+    'Память': 'Storage',
+    'Вся система': 'All storage',
+    'Категория': 'Category',
     'Сканирование данных...': 'Scanning storage...',
     'Память в порядке!': 'Storage looks clean!',
-    'Идёт анализ памяти и кеша • Подождите...':
-        'Analyzing storage and cache • Please wait...',
-    'Давно неиспользуемых и временных файлов не найдено':
-        'No unused or temporary files found',
+    'Идёт анализ памяти и кеша • Подождите...': 'Analyzing storage and cache • Please wait...',
+    'Давно неиспользуемых и временных файлов не найдено': 'No unused or temporary files found',
+    'Давно неиспользуемых и временных файлов не найдено.': 'No unused or temporary files found.',
     'Карта': 'Map',
     'Дубликаты': 'Duplicates',
     'Сейф': 'Vault',
@@ -6194,37 +6611,52 @@ class AppL10n {
     'Тег': 'Tag',
     'Категории': 'Categories',
     'Недавно открытые': 'Recently opened',
+    'История открытых файлов пуста': 'No recently opened files',
+    'Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.': 'You have not opened any files yet.\nOpened documents and media will appear here.',
     'Все': 'All',
     'Фото': 'Photos',
     'Видео': 'Videos',
+    'ВИДЕО': 'VIDEO',
     'Документы': 'Documents',
     'Аудио': 'Audio',
     'Архивы': 'Archives',
+    'Архив': 'Archive',
     'APK': 'APK',
     'Другое': 'Other',
+    'Прочее': 'Other',
     'Папка': 'Folder',
+    'Файл': 'File',
     'Теги': 'Tags',
     'Поделиться': 'Share',
     'Wi-Fi': 'Wi-Fi',
     'В Сейф': 'Vault',
+    'Из Сейфа': 'Unvault',
     'Вернуть': 'Restore',
+    'Восстановить': 'Restore',
     'Удалить': 'Delete',
     'Перенести': 'Move',
+    'Переместить': 'Move',
     'Сжать': 'Compress',
     'В ZIP': 'ZIP',
     'ZIP...': 'ZIP...',
     'Ещё': 'More',
     'Вырезать': 'Cut',
     'Копировать': 'Copy',
-    'Вставить': 'Paste',
+    'Вставить': 'Insert',
     'Выбрать всё': 'Select all',
     'Снять всё': 'Clear all',
+    'Снять все': 'Clear all',
+    'Выбрать все показанные': 'Select all shown',
+    'Снять': 'Clear',
     'Найти': 'Look up',
     'Найти в сети': 'Search web',
     'Сканировать текст': 'Scan text',
     'Очистить': 'Clear',
     'Очистить диапазон': 'Clear range',
     'Отмена': 'Cancel',
+    'Отменить': 'Undo',
+    'Отмена...': 'Canceling...',
+    'Отмена операции...': 'Canceling operation...',
     'ОК': 'OK',
     'Закрыть': 'Close',
     'Назад': 'Back',
@@ -6232,23 +6664,1064 @@ class AppL10n {
     'Сохранить': 'Save',
     'Применить': 'Apply',
     'Сбросить': 'Reset',
-    'Слушать в мини-плеере': 'Play in mini player',
-    'Читать PDF': 'Read PDF',
-    'Открыть документ': 'Open document',
+    'Открыть': 'Open',
+    'Перейти': 'Go',
+    'Повторить': 'Retry',
+    'Действия': 'Actions',
+    'Показать все': 'Show all',
+    'Сбой': 'Error',
+    tr('Элемент восстановлен после сбоя'): 'Recovered after an error',
+    '0 Б': '0 B',
+    'Индиго': 'Indigo',
+    'Розовый': 'Pink',
+    'Фиолет': 'Violet',
+    'Изумруд': 'Emerald',
+    'Синий': 'Blue',
+    'Янтарь': 'Amber',
+    'Бирюза': 'Teal',
+    'Оранж': 'Orange',
+    'Графит': 'Graphite',
+    'Андроид': 'Android',
+    'Морской': 'Marine',
+    'Фуксия': 'Fuchsia',
+    'Коралл': 'Coral',
+    'Слива': 'Plum',
+    'Золото': 'Gold',
+    'Кобальт': 'Cobalt',
+    'Мята': 'Mint',
+    'Изумрудный': 'Emerald',
+    'Светлая мята': 'Light Mint',
+    'Тёмная хвоя': 'Dark Pine',
+    'Сочный лайм': 'Lime',
+    'Бирюзовый нефрит': 'Jade Teal',
+    'Глубокий лес': 'Deep Forest',
+    'Весенний лист': 'Spring Leaf',
+    'Оливковый мох': 'Olive Moss',
+    'Избранное': 'Favorites',
+    '#Важное': '#Important',
+    '#Чеки': '#Receipts',
+    '#Работа': '#Work',
+    '#Поездка': '#Trip',
+    'Теги и Избранное': 'Tags & Favorites',
+    'Свой тег': 'Custom tag',
+    'Новый цветной тег': 'New color tag',
+    'Например: Документы, Учёба...': 'e.g. Documents, Study...',
+    'Нажмите ⋮ на любом файле → «Теги и Избранное»': 'Tap ⋮ on any file → "Tags & Favorites"',
+    'В Избранное': 'Add to Favorites',
+    'Служебные данные «Проводника» — защищены от случайного удаления': 'Provodnik app data — protected from accidental deletion',
+    'Системный каталог MIUI/HyperOS в корне памяти': 'MIUI/HyperOS system folder in storage root',
+    'Файл внутри корневой системной папки MIUI/HyperOS': 'File inside MIUI/HyperOS root system folder',
+    'Системный каталог Android/data или Android/obb': 'Android/data or Android/obb system folder',
+    'Файл внутри системного каталога Android/data или Android/obb': 'File inside Android/data or Android/obb system folder',
+    'База данных или резервная копия приложения': 'App database or backup file',
+    'Системная папка ОС Android': 'Android OS system folder',
+    'Системный файл ОС Android': 'Android OS system file',
+    'Временный или лог-файл': 'Temporary or log file',
+    'Кэш и логи': 'Cache & logs',
+    'Системный': 'System',
+    'Системная папка': 'System folder',
+    'Защищён • нельзя удалить': 'Protected • cannot delete',
+    'Системный объект защищён: перемещение и изменение запрещены': 'System item is protected: moving and editing are disabled',
+    'Системные объекты защищены: перемещение запрещено': 'System items are protected: moving is disabled',
+    'Системные файлы защищены: удаление запрещено для безопасности устройства': 'System files are protected: deletion is disabled for device safety',
+    'Системный файл защищён: перенос в Сейф и изменение запрещены': 'System file is protected: moving to Vault and editing are disabled',
+    'Системные объекты защищены: перенос в Сейф запрещён': 'System items are protected: moving to Vault is disabled',
+    'Системный файл защищён от редактирования — открыт только просмотр': 'System file is read-only — opened in viewer mode',
+    'Системный объект защищён: переименование запрещено': 'System item is protected: renaming is disabled',
+    'Системный объект защищён: удаление запрещено для стабильной работы системы': 'System item is protected: deletion is disabled for system stability',
+    'Системный раздел ОС Android невозможно разблокировать': 'Android OS system partition cannot be unlocked',
+    'Снять защиту файла?': 'Unlock file protection?',
+    'Если вы уверены, что это обычный пользовательский файл (например, скачанный APK или остаток удалённого приложения), вы можете разрешить перемещение, переименование и удаление для этого объекта.': 'If you are sure this is a regular user file (such as a downloaded APK or leftover file), you can allow moving, renaming, and deleting it.',
+    'Разблокировать': 'Unlock',
+    'Разблокировать действия': 'Unlock actions',
+    'Защита временно снята для этого объекта': 'Protection temporarily removed for this item',
+    'Открыть в Проводнике': 'Open in Provodnik',
+    'Сохранить в папку Загрузки': 'Save to Downloads folder',
+    'Выбрать папку для сохранения...': 'Choose folder to save...',
+    'Отправить по Wi-Fi (QR)': 'Send via Wi-Fi (QR)',
+    'Убрать в Личный Сейф': 'Hide in Private Vault',
+    'Нет подходящего приложения для открытия этого файла': 'No suitable app found to open this file',
+    'Можно поделиться только файлом': 'Only files can be shared',
+    'Не удалось открыть меню «Поделиться»': 'Could not open Share menu',
+    'Откройте нужную папку и нажмите «Переместить сюда»': 'Open the target folder and tap "Move here"',
+    'Перемещение из Сейфа: откройте папку и нажмите «Переместить сюда»': 'Moving from Vault: open a folder and tap "Move here"',
+    'Нельзя перемещать файлы в системную папку': 'Cannot move files into a system folder',
+    'Объект уже находится в этой папке': 'Item is already in this folder',
+    'Объекты уже находятся в этой папке': 'Items are already in this folder',
+    'Нельзя переместить папку саму в себя': 'Cannot move a folder into itself',
+    'Перемещение из Сейфа...': 'Moving from Vault...',
+    'Перемещение объектов...': 'Moving items...',
+    'Перемещение...': 'Moving...',
+    'Перенос...': 'Moving...',
+    'Имя уже занято': 'Name already exists',
+    'Не удалось переместить (проверьте права записи)': 'Could not move (check write permissions)',
+    'Выберите хотя бы один файл (папки можно упаковать в ZIP)': 'Select at least one file (folders can be zipped)',
+    'Навсегда': 'Forever',
+    'В корзину': 'To Trash',
+    'Перенос в корзину...': 'Moving to Trash...',
+    'Не удалось перенести в корзину': 'Could not move to Trash',
+    'Удаление навсегда...': 'Deleting permanently...',
+    'Не удалось удалить выбранные объекты': 'Could not delete selected items',
+    'Не удалось удалить объект': 'Could not delete item',
+    'Удалить навсегда': 'Delete permanently',
+    'Удалить (в корзину или навсегда)': 'Delete (Trash or forever)',
+    'Удалить в корзину': 'Move to Trash',
+    'К папкам': 'To folders',
+    'Уже здесь': 'Already here',
+    'Нельзя сюда': 'Cannot place here',
+    'Переместить сюда': 'Move here',
+    'Перейдите во вкладку «Файлы» и откройте папку': 'Go to the Folders tab and open a folder',
+    'Здесь пока пусто': 'Nothing here yet',
+    'Папка пуста': 'Folder is empty',
+    'Нельзя создавать файлы внутри системной папки': 'Cannot create files inside a system folder',
+    'Нельзя создавать папки внутри системного каталога': 'Cannot create folders inside a system directory',
+    'Нельзя создавать документы внутри системной папки': 'Cannot create documents inside a system folder',
+    'Новая текстовая заметка': 'New text note',
+    'Например: Список_покупок.txt': 'e.g. Shopping_list.txt',
+    'Не удалось создать заметку': 'Could not create note',
+    'Новая цветная папка': 'New colored folder',
+    'Например: Работа, Фото, Важное...': 'e.g. Work, Photos, Important...',
+    'Выберите цвет': 'Choose color',
+    'Не удалось создать папку': 'Could not create folder',
+    'Переименовать': 'Rename',
+    'Переименовать файл': 'Rename file',
+    'Новое имя папки': 'New folder name',
+    'Новое имя файла': 'New file name',
+    'Новое имя': 'New name',
+    'Недопустимое имя файла': 'Invalid file name',
+    'Ошибка переименования': 'Rename failed',
+    'Цвет папки изменён': 'Folder color updated',
+    'Файл с таким именем уже существует в этой папке': 'A file with this name already exists in this folder',
+    'Копировать имя файла': 'Copy file name',
+    'Открыть папку': 'Open folder',
+    'Предпросмотр и свойства': 'Preview & properties',
+    'Сменить цвет папки': 'Change folder color',
+    'Показать в папке': 'Show in folder',
+    'Упаковать в ZIP': 'Compress to ZIP',
+    'Открыть предпросмотр': 'Open preview',
+    'Свойства выбранных объектов': 'Selected items properties',
+    'Всего объектов': 'Total items',
+    'Файлов / Папок': 'Files / Folders',
+    'Общий размер': 'Total size',
+    'Создать папку с выбором цвета': 'Create a folder with custom color',
+    'Новая заметка (.txt)': 'New note (.txt)',
+    'Создать и открыть во встроенном редакторе': 'Create and open in built-in editor',
+    'Документ Word (.docx)': 'Word Document (.docx)',
+    'Форматирование, заголовки, списки и сохранение': 'Formatting, headings, lists, and saving',
+    'Таблица Excel (.xlsx)': 'Excel Spreadsheet (.xlsx)',
+    'Ячейки, формулы SUM / AVERAGE и листы': 'Cells, SUM / AVERAGE formulas, and sheets',
+    'Презентация (.pptx)': 'Presentation (.pptx)',
+    'Слайды 16:9, редактор и полноэкранный показ': '16:9 slides, editor, and fullscreen slideshow',
+    'Новый документ Word': 'New Word Document',
+    'Новая таблица Excel': 'New Excel Spreadsheet',
+    'Таблица': 'Spreadsheet',
+    'Новая презентация': 'New Presentation',
+    'Презентация': 'Presentation',
+    'Новый файл': 'New file',
+    'Имя файла': 'File name',
+    'Начните вводить текст документа здесь...': 'Start typing your document here...',
+    'Лист 1': 'Sheet 1',
+    'Лист': 'Sheet',
+    'Статья': 'Item',
+    'Количество': 'Qty',
+    'Цена': 'Price',
+    'Сумма': 'Total',
+    'Позиция 1': 'Item 1',
+    'Итого': 'Total',
+    'Подзаголовок презентации\nСоздано в «Проводник»': 'Presentation subtitle\nCreated in Provodnik',
+    'Слайд 1': 'Slide 1',
+    'Слайд 2': 'Slide 2',
+    '• Пункт 1\n• Пункт 2\n• Пункт 3': '• Point 1\n• Point 2\n• Point 3',
+    '• Пункт 1\n• Пункт 2': '• Point 1\n• Point 2',
+    'Не удалось создать файл': 'Could not create file',
+    'Заархихировать в ZIP': 'Compress to ZIP',
+    'Заархивировать в ZIP': 'Compress to ZIP',
+    'Имя архива': 'Archive name',
+    'Создать ZIP': 'Create ZIP',
+    'Упаковка в ZIP...': 'Creating ZIP...',
+    'Подсчёт файлов...': 'Counting files...',
+    'Сжатие данных...': 'Compressing data...',
+    'Упаковка в ZIP отменена': 'ZIP creation canceled',
+    'Ошибка при создании ZIP': 'Error creating ZIP',
+    'Не удалось создать архив': 'Could not create archive',
+    'Не удалось распаковать архив': 'Could not extract archive',
+    'Не удалось открыть файл из архива': 'Could not open file from archive',
+    'Не удалось подготовить файл для предпросмотра': 'Could not prepare file for preview',
+    'Не удалось извлечь файл для предпросмотра': 'Could not extract file for preview',
+    'Подготовка файла для просмотра без распаковки...': 'Preparing file for instant preview...',
+    'Нажмите на фото, видео, документ или PDF для просмотра без распаковки': 'Tap a photo, video, document, or PDF to preview without extracting',
+    'Архив пуст, защищён паролем или неподдерживаемого формата': 'Archive is empty, password-protected, or unsupported',
+    'Просмотр содержимого архива (без полной распаковки)': 'Browse archive contents (no full extraction needed)',
+    'Закрыть просмотр': 'Close preview',
+    'Распаковать': 'Extract',
+    'Подготовка архива...': 'Preparing archive...',
+    'Распаковка архива...': 'Extracting archive...',
+    'Ошибка распаковки': 'Extraction error',
+    'Содержимое': 'Contents',
     'Содержимое архива': 'Archive contents',
-    'Редактор': 'Editor',
+    'Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK': 'Update .github/workflows/build-apk.yml in your repository and rebuild the APK',
     'Личный Сейф': 'Private Vault',
-    'Нажмите 1 или 2 месяца для диапазона': 'Tap 1 or 2 months for range',
-    'Выберите месяц для перехода': 'Choose a month to jump to',
+    'Приложите палец для входа': 'Touch sensor to unlock',
+    'Приложите палец для входа в Сейф': 'Touch fingerprint sensor to unlock Vault',
+    'В Сейф можно помещать файлы (фото, PDF, видео, документы)': 'Only files (photos, PDFs, videos, documents) can be added to Vault',
+    'Выберите хотя бы один файл для переноса в Сейф': 'Select at least one file to move to Vault',
+    'Перенос в Личный Сейф...': 'Moving to Private Vault...',
+    'Переименовать файл в Сейфе': 'Rename file in Vault',
+    'Имя файла не должно содержать слэши': 'File name cannot contain slashes',
+    'Файл с таким именем уже существует в Сейфе': 'A file with this name already exists in Vault',
+    'Не удалось переименовать файл в Сейфе': 'Could not rename file in Vault',
+    'Повторите PIN-код': 'Confirm PIN',
+    'Задайте PIN для Сейфа': 'Set Vault PIN',
+    'Введите PIN от Сейфа': 'Enter Vault PIN',
+    'PIN-коды не совпадают': 'PIN codes do not match',
+    'Неверный PIN-код': 'Incorrect PIN',
+    'Способ входа в Сейф': 'Vault unlock method',
+    'Сейчас активен вход только по PIN-коду (отпечаток отключён).': 'Currently unlocked by PIN only (fingerprint disabled).',
+    'Сейчас активен вход только по отпечатку пальца (PIN не установлен).': 'Currently unlocked by fingerprint only (no PIN set).',
+    'Только по отпечатку пальца': 'Fingerprint only',
+    'Активно • система сразу запрашивает палец': 'Active • prompts for fingerprint immediately',
+    'Удалить PIN-код и входить сразу по отпечатку': 'Remove PIN and unlock with fingerprint',
+    'Отпечаток не настроен в системе Android': 'No fingerprint configured in Android settings',
+    'Изменить PIN-код': 'Change PIN',
+    'Только по PIN-коду': 'PIN only',
+    'Активно • вход только по 4-значному PIN': 'Active • 4-digit PIN only',
+    'Задать PIN-код и отключить вход по отпечатку': 'Set a PIN and disable fingerprint unlock',
+    'Вход по отпечатку': 'Fingerprint unlock',
+    'Приложите палец, чтобы отключить PIN-код': 'Touch sensor to remove PIN',
+    'Вход в Сейф: только по отпечатку пальца': 'Vault unlock: fingerprint only',
+    'Вход в Сейф: только по PIN-коду': 'Vault unlock: PIN only',
+    'Отпечаток не настроен': 'Fingerprint not set up',
+    'На этом устройстве не добавлен отпечаток пальца. Вы можете добавить его в настройках Android или задать PIN-код для Сейфа.': 'No fingerprint is enrolled on this device. Add one in Android settings or set a Vault PIN.',
+    'Задать PIN': 'Set PIN',
+    'PIN-код для Сейфа установлен': 'Vault PIN has been set',
+    'Удалить из Сейфа навсегда?': 'Delete from Vault permanently?',
+    'Вернуть из Сейфа': 'Restore from Vault',
+    'Перенести в другую папку': 'Move to another folder',
+    'Открыть в другом приложении': 'Open in another app',
+    'В другом приложении': 'In another app',
+    'Удалить из Сейфа навсегда': 'Delete from Vault permanently',
+    'Вид: список': 'View: list',
+    'Вид: плитка': 'View: grid',
+    'Способ входа (Отпечаток / PIN)': 'Unlock method (Fingerprint / PIN)',
+    'Сейф пуст': 'Vault is empty',
+    'Вход: только PIN-код • Скрыто от Галереи (.nomedia)': 'Unlock: PIN only • Hidden from Gallery (.nomedia)',
+    'Вход: только отпечаток пальца • Скрыто от Галереи (.nomedia)': 'Unlock: fingerprint only • Hidden from Gallery (.nomedia)',
+    'Защита': 'Security',
+    'В этой категории в Сейфе файлов нет': 'No files in this Vault category',
+    'Личных файлов пока нет': 'No private files yet',
+    'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».': 'To hide photos, videos, or PDFs, tap ⋮ on a file or select multiple files → "Vault".',
+    'Имя': 'Name',
+    'По совпадению': 'Relevance',
+    'Дата': 'Date',
+    'Размер': 'Size',
+    ' Я–А': ' Z–A',
+    ' А–Я': ' A–Z',
+    'Плейлисты': 'Playlists',
+    'Исполнитель': 'Artist',
+    'Списком': 'List',
+    'Сеткой': 'Grid',
+    'Ранее': 'Earlier',
+    'На этой неделе': 'This week',
+    'Вчера': 'Yesterday',
+    'Сегодня': 'Today',
+    'Последние загрузки': 'Recent downloads',
+    'Разобрать Загрузки': 'Sort Downloads',
+    'Отменить разбор': 'Undo sort',
+    'Загруженных файлов не найдено': 'No downloaded files found',
+    'В этой категории загрузок пока нет': 'No downloads in this category yet',
+    'Фото и скриншоты': 'Photos & Screenshots',
+    'Документы и чеки': 'Documents & Receipts',
+    'Музыка и аудио': 'Music & Audio',
+    'Приложения APK': 'APK Apps',
+    'Папка Загрузки не найдена': 'Downloads folder not found',
+    'В корне папки Загрузки всё уже разложено!': 'Everything in Downloads root is already sorted!',
+    'Умный разбор Загрузок': 'Smart Downloads Sorter',
+    'Ошибка при разборе Загрузок': 'Error sorting Downloads',
+    'Не удалось полностью отменить разбор': 'Could not fully undo sort',
+    'Сканирование завершено • Ненужных файлов не найдено': 'Scan complete • No junk files found',
+    'Список подтверждённых нужных файлов сброшен': 'Kept files list has been reset',
+    'Память оптимизирована на 100%': 'Storage is 100% optimized',
+    'Проверка завершена': 'Scan complete',
+    'Память уже оптимизирована на 100%': 'Storage is already 100% optimized',
+    'Оптимизация завершена': 'Optimization complete',
+    'Файлы данных': 'App data cache',
+    'Кэш приложений, WebView и миниатюр': 'App cache, WebView, and thumbnails',
+    'Бесполезные файлы': 'Junk files',
+    'Временные .tmp / .log, куки и журналы': 'Temp .tmp / .log files, cookies, and logs',
+    'Кэш пакетов': 'Package cache',
+    'Кэш установщиков и APK (файлы .apk не удаляются)': 'Installer cache (.apk files are never deleted)',
+    'Остатки данных': 'Residual files',
+    'Логи отладки и кэш удалённых программ': 'Debug logs and uninstalled app leftovers',
+    'Оперативная память (ОЗУ) и фоновые процессы': 'RAM and background processes',
+    'Оптимизировано': 'Optimized',
+    'Почти чисто': 'Almost clean',
+    'Можно ускорить': 'Can boost',
+    'Нужна очистка': 'Needs cleanup',
+    'Сканируем кэш приложений, пакетов и ОЗУ...': 'Scanning app cache, packages, and RAM...',
+    'Нажмите «Очистить» для проверки и ускорения': 'Tap "Clean" to scan and boost',
+    'Кэш и ОЗУ в порядке • Личные файлы защищены': 'Cache & RAM look great • Personal files protected',
+    'АНАЛИЗ': 'SCAN',
+    'ОЧИСТКА': 'CLEAN',
+    'НОРМА': 'GOOD',
+    'СРЕДНЕ': 'FAIR',
+    'ЗАСОР': 'HEAVY',
+    'Умная очистка': 'Smart Cleanup',
+    'Категории очистки': 'Cleanup categories',
+    '• 5 разделов и ОЗУ': '• 5 categories & RAM',
+    'Физические файлы и .apk защищены — очищаются только кэш и ОЗУ': 'Personal files & .apk are safe — only cache & RAM are cleaned',
+    'Очистить и ускорить': 'Clean & Boost',
+    'Сканирование памяти': 'Storage scan',
+    'Сканируем...': 'Scanning...',
+    'Память чиста!': 'Storage is clean!',
+    'Поиск...': 'Searching...',
+    'Сканировать': 'Scan',
+    'Идёт быстрый фоновый анализ памяти...': 'Running fast background storage scan...',
+    'Сбросить нужные': 'Reset kept',
+    'Давно не открывались': 'Unused for a long time',
+    'Давно не открывался': 'Unused for a long time',
+    'Крупные': 'Large',
+    'По этому фильтру файлов не найдено': 'No files match this filter',
+    'Нужный': 'Kept',
+    'Снять отметку': 'Remove mark',
+    'В очистку': 'Mark for cleanup',
+    'Нужный файл — убрать из очистки': 'Keep file — exclude from cleanup',
+    'Подтвердите очистку': 'Confirm cleanup',
+    '100% дубликаты (SHA-256)': '100% Duplicates (SHA-256)',
+    'Считаем хэши...': 'Computing hashes...',
+    'Дубликатов нет': 'No duplicates',
+    'Идёт...': 'Running...',
+    'Искать': 'Scan',
+    'Сравнение по содержимому (контрольной сумме SHA-256), даже если имена файлов разные.': 'Compares exact content (SHA-256 checksum), even if filenames differ.',
+    'В этой категории дубликатов нет': 'No duplicates in this category',
+    'Группировка файлов по размеру...': 'Grouping files by size...',
+    'Дубликатов и сжатых копий с оригиналами не найдено': 'No duplicates or compressed copies found',
+    'Удалить выбранные копии?': 'Delete selected copies?',
+    'Перенос копий в корзину...': 'Moving copies to Trash...',
+    'Удаление копий навсегда...': 'Deleting copies permanently...',
+    'Сжатое видео + оригинал': 'Compressed video + original',
+    'Сжатое фото + оригинал': 'Compressed photo + original',
+    'Сжатая копия + оригинал': 'Compressed copy + original',
+    'Оригинал': 'Original',
+    'На уровень выше': 'Up one level',
+    'Пересчитать карту': 'Recalculate map',
+    'Расчёт весов папок...': 'Calculating folder sizes...',
+    'В этой папке нет файлов для карты': 'No files in this folder to map',
+    'Крупнейшие элементы в папке': 'Largest items in folder',
+    'Восстановление...': 'Restoring...',
+    'Не удалось восстановить файл': 'Could not restore file',
+    'Восстановление из корзины...': 'Restoring from Trash...',
+    'Не удалось удалить окончательно': 'Could not delete permanently',
+    'Очистить корзину?': 'Empty Trash?',
+    'Очистить навсегда': 'Empty permanently',
+    'Очистка корзины...': 'Emptying Trash...',
+    'Файл в корзине уже недоступен': 'File in Trash is no longer available',
+    'Корзина пуста': 'Trash is empty',
+    'Нажмите на файл для просмотра или прослушивания': 'Tap a file to view or play',
+    'Автоочистка:': 'Auto-delete:',
+    'В этой категории файлов нет': 'No files in this category',
+    'Удалённых файлов нет': 'No deleted files',
+    'Выберите другую категорию выше или сбросьте фильтр.': 'Choose another category above or reset the filter.',
+    'При удалении файлы сначала попадут сюда — вы всегда сможете открыть их, просмотреть или вернуть в исходную папку.': 'Deleted files go here first — you can always preview or restore them to their original folder.',
+    'Сжатие видео': 'Video Compression',
+    'Без потери качества (рекомендуется)': 'Lossless quality (recommended)',
+    'Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования': 'Original resolution • hardware H.265 (HEVC), untouched audio',
+    'Оригинальное разрешение • оптимизированный H.264, звук без перекодирования': 'Original resolution • optimized H.264, untouched audio',
+    'Оптимальное (до 1080p)': 'Balanced (up to 1080p)',
+    'Чёткая картинка Full HD, вес меньше в 2–3 раза': 'Crisp Full HD, 2–3× smaller file size',
+    'Компактное (720p)': 'Compact (720p)',
+    'Минимальный размер для пересылки в мессенджерах': 'Smallest size for messengers',
+    'Максимальное сжатие (в 2–3× меньше)': 'Maximum compression (2–3× smaller)',
+    'Один проход H.265/H.264 до 540p–720p — лучше качеством, чем повторная перезапись': 'Single-pass H.265/H.264 to 540p–720p — higher quality than re-encoding twice',
+    'Заменить оригинал после сжатия': 'Replace original after compression',
+    'Исходное видео перенесётся в корзину, останется сжатая версия': 'Original video moves to Trash, keeping the compressed version',
+    'Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала': 'Copy appears alongside and shows in Duplicates for quick cleanup',
+    'Сжать видео': 'Compress video',
+    'Сжатие видео...': 'Compressing video...',
+    'Анализ видео...': 'Analyzing video...',
+    'Аппаратное сжатие...': 'Hardware compressing...',
+    'Сжатие видео отменено': 'Video compression canceled',
+    'Видео сжато': 'Video compressed',
+    'Не удалось прочитать параметры видео': 'Could not read video metadata',
+    'Ошибка аппаратного сжатия видео': 'Hardware video compression error',
+    'Не удалось сжать видео': 'Could not compress video',
+    'Сжатие изображения': 'Image Compression',
+    '100% оригинальное разрешение • современный формат WebP, чёткость как у оригинала': '100% original resolution • modern WebP format, original sharpness',
+    'Оптимальное (до 2048 px)': 'Balanced (up to 2048 px)',
+    'Отлично для экрана телефона и фотоархива': 'Great for phone screens and photo libraries',
+    'Компактное (до 1440 px)': 'Compact (up to 1440 px)',
+    'Минимальный вес для мессенджеров и документов': 'Minimal size for messengers and documents',
+    'Исходное фото перенесётся в корзину, останется сжатая версия': 'Original photo moves to Trash, keeping the compressed version',
+    'Сжать изображение': 'Compress image',
+    'Сжатие изображения...': 'Compressing image...',
+    'Оптимизация без потери качества...': 'Optimizing losslessly...',
+    'Изображение уже оптимально сжато — уменьшить вес без потери качества не удалось': 'Image is already optimally compressed — cannot reduce further without quality loss',
+    'Изображение сжато': 'Image compressed',
+    'Не удалось прочитать параметры изображения': 'Could not read image metadata',
+    'Ошибка сжатия изображения': 'Image compression error',
+    'Не удалось сжать изображение': 'Could not compress image',
+    'Выберите хотя бы одно фото или видео для сжатия': 'Select at least one photo or video to compress',
+    '100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото': '100% original resolution • H.265/H.264 for video, WebP 88% for photos',
+    'Оптимальное': 'Balanced',
+    'Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза': 'Video up to 1080p, photos up to 2048 px — saves 2–3× storage',
+    'Компактное': 'Compact',
+    'Видео 720p, фото до 1440 px — удобно для пересылки': '720p video, 1440 px photos — ideal for sharing',
+    'Один проход H.265/H.264 для видео + компактное сжатие фото': 'Single-pass H.265/H.264 video + compact photo compression',
+    'Заменить оригиналы после сжатия': 'Replace originals after compression',
+    'Исходные файлы перенесутся в корзину, останутся сжатые версии': 'Original files move to Trash, keeping compressed versions',
+    'Сжатые копии появятся рядом и сгруппируются в «Дубликатах»': 'Compressed copies appear alongside and group in Duplicates',
+    'Подготовка...': 'Preparing...',
+    'Остановлено • ': 'Stopped • ',
+    'Пакетное сжатие завершено': 'Batch compression complete',
+    'Пакетное сжатие отменено': 'Batch compression canceled',
+    'Все выбранные файлы уже оптимально сжаты': 'All selected files are already optimally compressed',
+    'Не удалось сжать выбранные медиафайлы': 'Could not compress selected media files',
+    'Сжать видео (без потери качества)': 'Compress video (lossless)',
+    'Сжать изображение (без потери качества)': 'Compress image (lossless)',
+    'Слушать в мини-плеере': 'Play in mini player',
+    'Редактировать заметку': 'Edit note',
+    'Нажмите Play для просмотра здесь': 'Tap Play to watch here',
+    'Нажмите, чтобы читать PDF здесь': 'Tap to read PDF here',
+    'Установочный пакет Android (APK)': 'Android App Package (APK)',
+    'Остановить': 'Stop',
+    'Смотреть': 'Watch',
+    'На весь экран': 'Fullscreen',
+    'Слушать': 'Listen',
+    'Читать PDF': 'Read PDF',
+    'Читать': 'Read',
+    'Редактор': 'Editor',
+    'Открыть документ': 'Open document',
+    'медиа': 'media',
+    'Архивы/APK': 'Archives/APK',
+    'Перескан': 'Rescan',
+    'Проиндексировать для умного поиска': 'Index for smart search',
+    'Плейлисты и исполнители': 'Playlists & artists',
+    'Повтор 1': 'Repeat 1',
+    'Повтор всех': 'Repeat all',
+    'Повтор': 'Repeat',
+    'Вперемешку': 'Shuffle',
+    'Не удалось воспроизвести аудио': 'Could not play audio',
+    'Неизвестный исполнитель': 'Unknown artist',
+    'Удалить фото в корзину?': 'Move photo to Trash?',
+    'Заметка сохранена': 'Note saved',
+    'Ошибка сохранения файла': 'Error saving file',
+    'Обычный шрифт': 'Regular font',
+    'Моноширинный шрифт': 'Monospace font',
+    'Введите текст заметки...': 'Type your note here...',
+    '-10 сек': '-10 sec',
+    '+10 сек': '+10 sec',
+    'Заблокировать экран': 'Lock screen',
+    'Повернуть экран': 'Rotate screen',
+    'Формат видео не поддерживается встроенным плеером.': 'Video format is not supported by the built-in player.',
+    'Выйти из полноэкранного режима': 'Exit fullscreen',
+    'Зациклено': 'Looped',
+    '2× тап по краям: ±10 сек': 'Double-tap edges: ±10 sec',
+    'Не удалось открыть PDF-документ во встроенной читалке (возможно, файл защищён паролем или повреждён).': 'Could not open PDF in built-in reader (it may be password-protected or corrupted).',
+    'Повторить страницу': 'Retry page',
+    'Светлая тема PDF': 'Light PDF theme',
+    'Тёмная тема чтения PDF': 'Dark PDF theme',
+    'Обычный белый лист': 'White paper',
+    'Тёплый режим чтения (Сепия)': 'Warm reading mode (Sepia)',
+    'Постраничный режим': 'Page-by-page mode',
+    'Непрерывная лента': 'Continuous scroll',
+    'Отправить по Wi-Fi': 'Send via Wi-Fi',
+    'Открываем PDF-документ...': 'Opening PDF document...',
+    'Предыдущая страница': 'Previous page',
+    'Следующая страница': 'Next page',
+    'Уменьшить масштаб': 'Zoom out',
+    'Увеличить масштаб': 'Zoom in',
+    'Новый плейлист': 'New playlist',
+    'Например: В дорогу, Спорт, Любимые': 'e.g. Road trip, Workout, Favorites',
+    'Создать новый плейлист': 'Create new playlist',
+    'Играть': 'Play',
+    'Добавить или убрать треки': 'Add or remove tracks',
+    'В плейлисте пока нет треков': 'No tracks in this playlist yet',
+    'Добавить в плейлист': 'Add to playlist',
+    'Аудиотека': 'Music Library',
+    'Создать плейлист': 'Create playlist',
+    'Все треки': 'All tracks',
+    'Исполнители': 'Artists',
+    'Поиск по названию трека или исполнителю...': 'Search by track title or artist...',
+    'По исполнителю': 'By artist',
+    'По названию': 'By title',
+    'По дате': 'By date',
+    'Аудиофайлы на устройстве не найдены': 'No audio files found on device',
+    'Нет исполнителей': 'No artists',
+    'Сохранить как плейлист': 'Save as playlist',
+    'Слушать плейлист исполнителя': 'Play artist playlist',
+    'Мои плейлисты': 'My playlists',
+    'Удалить плейлист': 'Delete playlist',
+    'Слушать плейлист': 'Play playlist',
+    'У вас пока нет плейлистов.\nСоздайте первый или добавьте треки с тегами исполнителей!': 'You have no playlists yet.\nCreate one or add tracks with artist tags!',
+    '─── Разрыв страницы ───': '─── Page Break ───',
+    'Не удалось прочитать документ (возможно, файл защищён паролем). Вы можете создать новый текст в режиме редактора.': 'Could not read document (it may be password-protected). You can create new text in editor mode.',
+    'Не удалось сохранить документ': 'Could not save document',
+    'Несохранённые изменения': 'Unsaved changes',
+    'В документе есть несохранённые правки. Сохранить их перед выходом?': 'This document has unsaved edits. Save before exiting?',
+    'Выйти без сохранения': 'Exit without saving',
+    'Сохранить и выйти': 'Save & exit',
+    'Форматирование очищено': 'Formatting cleared',
+    'Фрагмент скопирован': 'Selection copied',
+    'Совпадений не найдено': 'No matches found',
+    'Вставить в документ': 'Insert into document',
+    'Таблица (строки × столбцы)': 'Table (rows × columns)',
+    'Чек-лист (список задач)': 'Checklist (task list)',
+    '\n☐ Задача 1\n☐ Задача 2\n☐ Задача 3': '\n☐ Task 1\n☐ Task 2\n☐ Task 3',
+    'Горизонтальная линия': 'Horizontal line',
+    'Текущая дата и время': 'Current date & time',
+    'Цитата': 'Quote',
+    '\n❝ Текст цитаты ❞\n': '\n❝ Quote text ❞\n',
+    'Разрыв страницы': 'Page break',
+    '\n─── Разрыв страницы ───\n': '\n─── Page Break ───\n',
+    'Вставить таблицу': 'Insert table',
+    'Строк:': 'Rows:',
+    'Столбцов:': 'Columns:',
+    'Структура документа': 'Document outline',
+    'Заголовков (H1, H2, H3) пока нет. Выделите строку в редакторе и нажмите H1, H2 или H3.': 'No headings (H1, H2, H3) yet. Select a line in the editor and tap H1, H2, or H3.',
+    'Статистика документа': 'Document statistics',
+    'Слов': 'Words',
+    'Символов (с пробелами)': 'Characters (with spaces)',
+    'Символов (без пробелов)': 'Characters (no spaces)',
+    'Абзацев': 'Paragraphs',
+    'Время чтения': 'Reading time',
+    'Одинарный (1.0)': 'Single (1.0)',
+    'Стандартный (1.15)': 'Default (1.15)',
+    'Полуторный (1.5)': '1.5 spacing',
+    'Двойной (2.0)': 'Double (2.0)',
+    'Межстрочный интервал': 'Line spacing',
+    'Нет': 'None',
+    'Жёлтый': 'Yellow',
+    'Лимон': 'Lemon',
+    'Салат': 'Lime',
+    'Голубой': 'Sky Blue',
+    'Алый': 'Crimson',
+    'Персик': 'Peach',
+    'Лаванда': 'Lavender',
+    'Серый': 'Gray',
+    'Авто': 'Auto',
+    'Чёрный': 'Black',
+    'Красный': 'Red',
+    'Бордо': 'Burgundy',
+    'Зелёный': 'Green',
+    'Тил': 'Teal',
+    'Пурпур': 'Purple',
+    'Коричн': 'Brown',
+    'Коричн.': 'Brown',
+    'Цвет выделения (маркер)': 'Highlight color',
+    'Цвет текста': 'Text color',
+    'Применится к выделенному фрагменту': 'Applies to selected text',
+    'Применится к дальнейшему вводу': 'Applies to new typing',
+    'Calibri / Sans (Стандартный)': 'Calibri / Sans (Default)',
+    'Абвгд 123 — чистый шрифт без засечек': 'Abcde 123 — clean sans-serif font',
+    'Абвгд 123 — выразительный гротеск': 'Abcde 123 — crisp geometric sans',
+    'Абвгд 123 — классический с засечками': 'Abcde 123 — classic serif font',
+    'Абвгд 123 — моноширинный код': 'Abcde 123 — monospace code font',
+    'Абвгд 123 — рукописный мягкий стиль': 'Abcde 123 — soft handwritten style',
+    'Абвгд 123 — компактный набор': 'Abcde 123 — compact condensed font',
+    'Шрифт документа': 'Document font',
+    'Применится только к выделенному фрагменту': 'Applies only to selected text',
+    'Применится ко всему документу и дальнейшему вводу': 'Applies to the entire document and new typing',
+    'Сохранить документ': 'Save document',
+    'Режим чтения': 'Reading mode',
+    'Редактировать документ': 'Edit document',
+    'Найти и заменить': 'Find & replace',
+    'Инструменты Google Документов': 'Document tools',
+    'Статистика (слова и символы)': 'Word & character count',
+    'Разметка страницы (A4)': 'Page layout (A4)',
+    'Сменить тему чтения': 'Switch reading theme',
+    'Открываем документ...': 'Opening document...',
+    'Редактировать': 'Edit',
+    'Найти в документе...': 'Find in document...',
+    'Показать замену': 'Show replace',
+    'Заменить на...': 'Replace with...',
+    'Вставить (таблицу, чек-лист, дату, линию)': 'Insert (table, checklist, date, line)',
+    'Вставить из буфера': 'Paste from clipboard',
+    'Шрифт': 'Font',
+    'Очистить форматирование': 'Clear formatting',
+    'Уменьшить шрифт': 'Decrease font size',
+    'Увеличить шрифт': 'Increase font size',
+    'Маркированный список': 'Bulleted list',
+    'Нумерованный список': 'Numbered list',
+    'Чек-лист': 'Checklist',
+    'По левому краю': 'Align left',
+    'По центру': 'Align center',
+    'По правому краю': 'Align right',
+    'По ширине': 'Justify',
+    'Уменьшить отступ': 'Decrease indent',
+    'Увеличить отступ': 'Increase indent',
+    'Введите текст документа...': 'Enter document text...',
+    'По умолчанию': 'Default',
+    'Белый': 'White',
+    'Св. серый': 'Light gray',
+    'Т. серый': 'Dark gray',
+    'Крем': 'Cream',
+    'Сирень': 'Lilac',
+    'Т. зелёный': 'Dark green',
+    'Т. синий': 'Dark blue',
+    'Т. бордо': 'Dark red',
+    'Малина': 'Magenta',
+    'Циан': 'Cyan',
+    'Потяните маркер в правом нижнем углу выделения, чтобы выбрать диапазон.': 'Drag the handle at the bottom-right corner of the selection to select a range.',
+    'Стиль линии': 'Line style',
+    'Тонкая': 'Thin',
+    'Толстая': 'Thick',
+    'Пунктир': 'Dashed',
+    'Двойная': 'Double',
+    'Цвет границы': 'Border color',
+    'Все границы': 'All borders',
+    'Внешняя рамка': 'Outer borders',
+    'Внутренние': 'Inner borders',
+    'Верхняя': 'Top border',
+    'Нижняя': 'Bottom border',
+    'Левая': 'Left border',
+    'Правая': 'Right border',
+    'Верх и низ': 'Top & bottom',
+    'Убрать границы': 'Clear borders',
+    'Выделите несколько ячеек, чтобы объединить их': 'Select multiple cells to merge them',
+    'Удалить лист?': 'Delete sheet?',
+    'Не удалось сохранить таблицу': 'Could not save spreadsheet',
+    'Очистить стили': 'Clear styles',
+    'Очистить всё': 'Clear all',
+    'Вставить (текст и стили)': 'Paste (values & styles)',
+    'Вставить только значения': 'Paste values only',
+    'Заполнить вниз по верхней строке': 'Fill down from top row',
+    'Разъединить ячейки': 'Unmerge cells',
+    'Объединить ячейки': 'Merge cells',
+    'Границы и цвет линий': 'Borders & line color',
+    'Вставить строку выше': 'Insert row above',
+    'Вставить столбец слева': 'Insert column left',
+    'Автоподбор ширины': 'Auto-fit width',
+    'Сортировать А → Я': 'Sort A → Z',
+    'Сортировать Я → А': 'Sort Z → A',
+    'Очистить столбец': 'Clear column',
+    'Удалить столбец': 'Delete column',
+    'Очистить строку': 'Clear row',
+    'Удалить строку': 'Delete row',
+    'Целое число': 'Integer',
+    'Число (0,00)': 'Number (0.00)',
+    'Рубли (₽)': 'Rubles (₽)',
+    'Доллары (\$)': 'Dollars (\$)',
+    'Евро (€)': 'Euros (€)',
+    'Процент (%)': 'Percent (%)',
+    'Обычный текст': 'Plain text',
+    'Без форматирования': 'Unformatted',
+    'SUM / СУММ': 'SUM',
+    'Сумма чисел в диапазоне': 'Sum of numbers in range',
+    'AVERAGE / СРЗНАЧ': 'AVERAGE',
+    'Среднее арифметическое': 'Arithmetic mean',
+    'MIN / МИН': 'MIN',
+    'Минимальное значение': 'Minimum value',
+    'MAX / МАКС': 'MAX',
+    'Максимальное значение': 'Maximum value',
+    'MEDIAN / МЕДИАНА': 'MEDIAN',
+    'Медиана значений': 'Median value',
+    'COUNT / СЧЁТ': 'COUNT',
+    'Количество числовых ячеек': 'Count of numeric cells',
+    'COUNTA / СЧЁТЗ': 'COUNTA',
+    'Количество непустых ячеек': 'Count of non-empty cells',
+    'COUNTIF / СЧЁТЕСЛИ': 'COUNTIF',
+    'Подсчёт по условию': 'Count by condition',
+    'SUMIF / СУММЕСЛИ': 'SUMIF',
+    'Сумма по условию': 'Sum by condition',
+    'IF / ЕСЛИ': 'IF',
+    'Условие ЕСЛИ': 'Conditional IF',
+    'ROUND / ОКРУГЛ': 'ROUND',
+    'Округление числа': 'Round number',
+    'Модуль числа': 'Absolute value',
+    'SQRT / КОРЕНЬ': 'SQRT',
+    'Квадратный корень': 'Square root',
+    'CONCAT / СЦЕПИТЬ': 'CONCAT',
+    'Объединить текст': 'Combine text',
+    'TODAY / СЕГОДНЯ': 'TODAY',
+    'Текущая дата': 'Current date',
+    'NOW / ТДАТА': 'NOW',
+    'Вставить функцию (Google Sheets)': 'Insert function',
+    'Закрепление областей': 'Freeze panes',
+    'Закрепить 1 строку (шапку)': 'Freeze top row (header)',
+    'Закрепить 1 столбец': 'Freeze first column',
+    'Снять закрепление': 'Unfreeze',
+    'Введите текст или число для показа строк...': 'Enter text or number to filter rows...',
+    'Больше >': 'Greater than >',
+    'Меньше <': 'Less than <',
+    'Равно =': 'Equal to =',
+    'Содержит': 'Contains',
+    'Не пусто': 'Not empty',
+    'Значение условия': 'Condition value',
+    'Добавить правило': 'Add rule',
+    'Переименовать лист': 'Rename sheet',
+    'Название листа': 'Sheet name',
+    'Дублировать лист': 'Duplicate sheet',
+    'Удалить лист': 'Delete sheet',
+    'Сохранить таблицу?': 'Save spreadsheet?',
+    'В таблице есть несохранённые изменения. Сохранить перед выходом?': 'This spreadsheet has unsaved changes. Save before exiting?',
     'Форматирование': 'Format',
     'Текст': 'Text',
     'Ячейка': 'Cell',
+    'Шрифт и размер': 'Font & size',
+    'Сбросить форматирование': 'Reset formatting',
+    'Цвет заливки': 'Fill color',
+    'Границы таблицы': 'Table borders',
+    'Перенос текста': 'Text wrapping',
+    'Формат чисел (₽, %, Дата)': 'Number format (\$, %, Date)',
+    'Условное форматирование': 'Conditional formatting',
     'Вставка и структура': 'Insert & structure',
-    'Светлый лист': 'Light sheet',
+    'Добавить строку': 'Add row',
+    'Добавить столбец': 'Add column',
+    'Вставить формулу (fx)': 'Insert formula (fx)',
+    'Автосумма (Σ SUM)': 'AutoSum (Σ SUM)',
+    'Удалить текущую строку': 'Delete current row',
+    'Удалить текущий столбец': 'Delete current column',
+    'Форматирование (Текст / Ячейка)': 'Format (Text / Cell)',
+    'Вставить строку, столбец, формулу': 'Insert row, column, formula',
+    'Сохранить таблицу': 'Save spreadsheet',
+    'Данные и вид таблицы': 'Data & sheet view',
     'Тёмный лист': 'Dark sheet',
-    'Вся система': 'All storage',
-    'Элемент восстановлен после сбоя': 'Recovered after an error',
-    'Удалить из Сейфа навсегда?': 'Delete from Vault permanently?',
+    'Светлый лист': 'Light sheet',
+    'Сортировка А → Я': 'Sort A → Z',
+    'Сортировка Я → А': 'Sort Z → A',
+    'Фильтр строк': 'Filter rows',
+    'Закрепить строки / столбцы': 'Freeze rows / columns',
+    'Найти в таблице...': 'Find in spreadsheet...',
+    'Заменить всё': 'Replace all',
+    'Значение или формула (=SUM(A1:A5))': 'Value or formula (=SUM(A1:A5))',
+    'Все настройки текста и ячейки': 'All text & cell formatting',
+    'Жирный': 'Bold',
+    'Курсив': 'Italic',
+    'Выравнивание': 'Alignment',
+    'Объединить / Разъединить ячейки': 'Merge / Unmerge cells',
+    'Режим диапазона ВКЛ (нажмите конечную ячейку)': 'Range mode ON (tap end cell)',
+    'Выделить диапазон ячеек': 'Select cell range',
+    'Меню диапазона (Копировать, Вставить, Очистить)': 'Range menu (Copy, Paste, Clear)',
+    'Переключить на тёмный лист': 'Switch to dark sheet',
+    'Переключить на светлый лист (как в Google Таблицах)': 'Switch to light sheet (Google Sheets style)',
+    'Удерживайте для меню листа': 'Long-press for sheet menu',
+    'Текст презентации': 'Presentation text',
+    'Не удалось сохранить презентацию': 'Could not save presentation',
+    'Показ слайдов': 'Slideshow',
+    'Сохранить презентацию': 'Save presentation',
+    'Заголовок слайда': 'Slide title',
+    'Текст слайда': 'Slide text',
+    'Новый слайд': 'New slide',
+    'Удалить слайд': 'Delete slide',
+    'Не удалось запустить точку доступа': 'Could not start hotspot',
+    'Адрес, порт и ключ доступа обновлены. Старые ссылки больше не работают.': 'Address, port, and access key updated. Old links no longer work.',
+    'Данные вашей точки доступа': 'Your hotspot credentials',
+    'Укажите имя и пароль, которые вы один раз задали в настройках телефона (Режим модема / Точка доступа). Они сохранятся локально, чтобы показывать QR-код быстрого подключения.': 'Enter the network name and password from your phone Hotspot settings. They are saved locally to generate a quick-connect QR code.',
+    'Имя Wi-Fi сети (SSID)': 'Wi-Fi network name (SSID)',
+    'Например: MyPhone': 'e.g. MyPhone',
+    'Пароль (от 8 символов или пусто)': 'Password (8+ chars or empty)',
+    'Например: 12345678': 'e.g. 12345678',
+    'Локальная точка доступа остановлена системой': 'Local hotspot was stopped by the system',
+    'Изображения': 'Images',
+    'Музыка': 'Music',
+    'Не удалось получить ссылку на загруженный файл': 'Could not get link for uploaded file',
+    'Сначала выберите файлы в «Проводнике» и нажмите «Передать», либо добавьте их ниже.': 'Select files in Provodnik and tap Share, or attach them below.',
+    'Подготовка отправки...': 'Preparing upload...',
+    'Создание 6-значного кода...': 'Generating 6-digit code...',
+    'Готово! Файлы доступны 60 минут.': 'Done! Files stay available for 60 minutes.',
+    'Камера': 'Camera',
+    'Картинки': 'Pictures',
+    'Выбрать файлы для отправки': 'Select files to send',
+    'Поиск по имени файла...': 'Search by file name...',
+    'Файлы не найдены': 'No files found',
+    'Введите 6-значный код, полученный на другом устройстве.': 'Enter the 6-digit code from the other device.',
+    'Введите 6-значный код отправителя (например, 482 915).': 'Enter the sender 6-digit code (e.g. 482 915).',
+    'Подготовка скачивания...': 'Preparing download...',
+    'Загрузки (Интернет)': 'Downloads (Internet)',
+    'Отправить по коду': 'Send by code',
+    'Прикрепите файлы и передайте 6-значный код получателю': 'Attach files and share the 6-digit code with the recipient',
+    'Прикрепить файлы': 'Attach files',
+    'Сгенерировать новый код': 'Generate new code',
+    'Код для получения файлов (действует 60 минут):': 'Code to receive files (valid for 60 min):',
+    'Код скопирован в буфер обмена': 'Code copied to clipboard',
+    'Скопировать код': 'Copy code',
+    'Получить по коду': 'Receive by code',
+    'Введите 6-значный код от отправителя': 'Enter the 6-digit code from sender',
+    'Код, напр. 482 915': 'Code, e.g. 482 915',
+    'Вставить код': 'Paste code',
+    'Получить': 'Receive',
+    'Прямая ссылка': 'Direct link',
+    'Скачать': 'Download',
+    'Активная точка доступа не найдена. Нажмите «Запустить точку доступа» выше или включите «Точку доступа / Режим модема» в настройках телефона.': 'No active hotspot found. Tap "Start Hotspot" above or enable Mobile Hotspot in phone settings.',
+    'Имя и пароль точки доступа': 'Hotspot name & password',
+    'Укажите удобное имя сети и постоянный пароль — они сохранятся в приложении и применятся сразу.': 'Choose a network name and permanent password — saved and applied immediately.',
+    'Имя сети (латиница / цифры)': 'Network name (letters / digits)',
+    'Постоянный пароль (от 8 символов)': 'Permanent password (8+ characters)',
+    'Стандарт Wi-Fi WPA2 требует минимум 8 символов пароля.': 'Wi-Fi WPA2 requires a password of at least 8 characters.',
+    'Не удалось автоматически запустить точку доступа. Попробуйте включить её в настройках телефона.': 'Could not start hotspot automatically. Try turning it on in phone settings.',
+    'Локальная точка доступа остановлена': 'Local hotspot stopped',
+    'Не удалось получить IP точки доступа.\nУбедитесь, что точка доступа включена, и нажмите «Обновить».': 'Could not get hotspot IP.\nMake sure hotspot is enabled and tap "Refresh".',
+    'Не найден локальный Wi-Fi адрес.\nПодключите телефон к Wi-Fi сети или переключитесь на вкладку «Точка доступа» для работы без интернета.': 'No local Wi-Fi address found.\nConnect to a Wi-Fi network or switch to the "Hotspot" tab to transfer offline.',
+    'неизвестно': 'unknown',
+    'Доступ запрещён. Откройте личную ссылку или QR-код из приложения Проводник.': 'Access denied. Open the private link or scan the QR code from Provodnik.',
+    'Файл не найден': 'File not found',
+    'Файл недоступен': 'File unavailable',
+    'Временный файл не найден после загрузки': 'Temporary file missing after upload',
+    'Принят на ПК ✓': 'Accepted on PC ✓',
+    'Отклонён ПК': 'Rejected by PC',
+    'Ждёт ПК': 'Waiting for PC',
+    'Wi-Fi Передатчик': 'Wi-Fi Transfer',
+    'Обновить адрес': 'Refresh address',
+    'Точка': 'Hotspot',
+    'Интернет': 'Internet',
+    'Файлы не сохранятся, пока вы их не подтвердите': 'Files are not saved until you confirm them',
+    'Отклонить все': 'Reject all',
+    'Принять файл': 'Accept file',
+    'Отклонить файл': 'Reject file',
+    'Точка доступа (без роутера)': 'Hotspot (no router needed)',
+    'Прямая передача на ПК и телефоны рядом': 'Direct transfer to nearby PCs and phones',
+    'Запуск точки доступа...': 'Starting hotspot...',
+    'Запустить точку доступа': 'Start hotspot',
+    'Системная точка': 'System hotspot',
+    'Уже включена': 'Already on',
+    'Точка доступа активна': 'Hotspot is active',
+    'Подключите ПК или телефон к этой Wi-Fi сети': 'Connect your PC or phone to this Wi-Fi network',
+    'Сеть: ': 'Network: ',
+    'Имя Wi-Fi сети скопировано': 'Wi-Fi name copied',
+    'Скопировать имя сети': 'Copy network name',
+    'Изменить имя и пароль точки доступа': 'Edit hotspot name & password',
+    'Пароль: ': 'Password: ',
+    'Без пароля': 'No password',
+    'Пароль Wi-Fi скопирован': 'Wi-Fi password copied',
+    'Скопировать пароль': 'Copy password',
+    'Изменить пароль точки доступа': 'Edit hotspot password',
+    'Скрыть QR Wi-Fi': 'Hide Wi-Fi QR',
+    'QR входа в Wi-Fi': 'Wi-Fi connect QR',
+    'Указать/изменить имя и пароль для QR': 'Set/edit name & password for QR',
+    'Настройки точки доступа': 'Hotspot settings',
+    'Скопировано': 'Copied',
+    'Скопировать': 'Copy',
+    'Изменить имя и пароль': 'Edit name & password',
+    'Скрыть QR подключения к Wi-Fi': 'Hide Wi-Fi QR code',
+    'QR подключения к Wi-Fi': 'Wi-Fi connection QR',
+    'Шаг 2 · Постоянный адрес этого телефона': 'Step 2 · Permanent address for this phone',
+    'Постоянный адрес для закладок браузера': 'Permanent address for browser bookmarks',
+    'Введите этот постоянный адрес в браузере ПК (или отсканируйте QR):': 'Open this permanent address in your PC browser (or scan QR):',
+    'Сохраните этот адрес в закладки ПК — он остаётся неизменным при перезапуске:': 'Bookmark this address on your PC — it stays the same across restarts:',
+    'Постоянная ссылка скопирована в буфер обмена': 'Permanent link copied to clipboard',
+    'Сменить адрес и ключ': 'Rotate address & key',
+    'Адрес и ключ закреплены за этим устройством и не меняются при закрытии. Без этой ссылки посторонние получают отказ (403).': 'Address and key are tied to this device and persist across restarts. Unauthorized visitors receive 403 Forbidden.',
+    'Адрес и ключ закреплены за этим устройством и сохраняются после перезапуска. Нажмите «Сменить адрес и ключ», чтобы отозвать старую ссылку.': 'Address and key are saved on this device across restarts. Tap "Rotate address & key" to revoke the old link.',
+    'Режим приёма файлов с ПК': 'Receive files from PC',
+    'Откройте ссылку выше в браузере на ПК, выберите папку назначения и перетащите нужные файлы. Они появятся здесь для подтверждения.': 'Open the link above on your PC, choose a target folder, and drop files. They will appear here for confirmation.',
+    'Журнал передачи': 'Transfer log',
+    'Остановить передачу и выйти': 'Stop transfer & exit',
+    'Листайте влево/вправо • 1 или 2 даты для диапазона': 'Swipe left/right • tap 1 or 2 dates for range',
+    'Все дни': 'All days',
+    'Диапазон месяцев': 'Month range',
+    'Перейти к месяцу': 'Jump to month',
+    'Год': 'Year',
+    'Нажмите 1 или 2 месяца для диапазона': 'Tap 1 or 2 months for range',
+    'Выберите месяц для перехода': 'Choose a month to jump to',
+    'Сбросить даты': 'Clear dates',
+    'Открыть календарь': 'Open calendar',
+    'Дата: новые ↓': 'Date: newest ↓',
+    'Дата: старые ↑': 'Date: oldest ↑',
+    'Размер: крупные ↓': 'Size: largest ↓',
+    'Размер: мелкие ↑': 'Size: smallest ↑',
+    'По размеру': 'By size',
+    'За выбранный диапазон дат файлов не найдено': 'No files found in the selected date range',
+    'За выбранный день файлов не найдено': 'No files found for the selected day',
+    'Файлы для отображения не найдены': 'No files to display',
+    'Показать все дни': 'Show all days',
+    'января': 'January',
+    'февраля': 'February',
+    'марта': 'March',
+    'апреля': 'April',
+    'мая': 'May',
+    'июня': 'June',
+    'июля': 'July',
+    'августа': 'August',
+    'сентября': 'September',
+    'октября': 'October',
+    'ноября': 'November',
+    'декабря': 'December',
+    'янв': 'Jan',
+    'фев': 'Feb',
+    'мар': 'Mar',
+    'апр': 'Apr',
+    'июн': 'Jun',
+    'июл': 'Jul',
+    'авг': 'Aug',
+    'сен': 'Sep',
+    'окт': 'Oct',
+    'ноя': 'Nov',
+    'дек': 'Dec',
+    'янв.': 'Jan',
+    'фев.': 'Feb',
+    'мар.': 'Mar',
+    'апр.': 'Apr',
+    'июн.': 'Jun',
+    'июл.': 'Jul',
+    'авг.': 'Aug',
+    'сен.': 'Sep',
+    'окт.': 'Oct',
+    'нояб.': 'Nov',
+    'дек.': 'Dec',
+    'Январь': 'January',
+    'Февраль': 'February',
+    'Март': 'March',
+    'Апрель': 'April',
+    'Май': 'May',
+    'Июнь': 'June',
+    'Июль': 'July',
+    'Август': 'August',
+    'Сентябрь': 'September',
+    'Октябрь': 'October',
+    'Ноябрь': 'November',
+    'Декабрь': 'December',
+    'Пн': 'Mon',
+    'Вт': 'Tue',
+    'Ср': 'Wed',
+    'Чт': 'Thu',
+    'Пт': 'Fri',
+    'Сб': 'Sat',
+    'Вс': 'Sun',
+    'Человек': 'Person',
+    'Коллектив': 'Group',
+    'Команда': 'Team',
+    'Улыбка': 'Smile',
+    'Селфи': 'Selfie',
+    'Семья': 'Family',
+    'Свадьба': 'Wedding',
+    'Собака': 'Dog',
+    'Щенок': 'Puppy',
+    'Кот': 'Cat',
+    'Котёнок': 'Kitten',
+    'Животное': 'Animal',
+    'Питомец': 'Pet',
+    'Птица': 'Bird',
+    'Лошадь': 'Horse',
+    'Рыба': 'Fish',
+    'Машина': 'Car',
+    'Транспорт': 'Vehicle',
+    'Мотоцикл': 'Motorcycle',
+    'Велосипед': 'Bicycle',
+    'Самолёт': 'Airplane',
+    'Поезд': 'Train',
+    'Автобус': 'Bus',
+    'Лодка': 'Boat',
+    'Корабль': 'Ship',
+    'Еда': 'Food',
+    'Блюдо': 'Dish',
+    'Напиток': 'Drink',
+    'Торт': 'Cake',
+    'Десерт': 'Dessert',
+    'Пицца': 'Pizza',
+    'Кофе': 'Coffee',
+    'Чай': 'Tea',
+    'Фрукты': 'Fruit',
+    'Овощи': 'Vegetables',
+    'Ресторан': 'Restaurant',
+    'Природа': 'Nature',
+    'Дерево': 'Tree',
+    'Лес': 'Forest',
+    'Цветы': 'Flowers',
+    'Трава': 'Grass',
+    'Сад': 'Garden',
+    'Небо': 'Sky',
+    'Облака': 'Clouds',
+    'Солнце': 'Sun',
+    'Закат': 'Sunset',
+    'Вода': 'Water',
+    'Пляж': 'Beach',
+    'Море': 'Sea',
+    'Океан': 'Ocean',
+    'Река': 'River',
+    'Озеро': 'Lake',
+    'Горы': 'Mountains',
+    'Пейзаж': 'Landscape',
+    'Снег': 'Snow',
+    'Зима': 'Winter',
+    'Дорога': 'Road',
+    'Мост': 'Bridge',
+    'Здание': 'Building',
+    'Дом': 'House',
+    'Город': 'City',
+    'Улица': 'Street',
+    'Комната': 'Room',
+    'Кухня': 'Kitchen',
+    'Мебель': 'Furniture',
+    'Стол': 'Table',
+    'Документ': 'Document',
+    'Чек': 'Receipt',
+    'Книга': 'Book',
+    'Скриншот': 'Screenshot',
+    'Компьютер': 'Computer',
+    'Ноутбук': 'Laptop',
+    'Телефон': 'Phone',
+    'Часы': 'Watch',
+    'Ночь': 'Night',
+    'Тёмное': 'Dark',
+    'Светлое': 'Bright',
+    'Огонь': 'Fire',
+    'Салют': 'Fireworks',
+    'Спорт': 'Sport',
+    'Одежда': 'Clothing',
+    'Очки': 'Glasses',
+    'Обувь': 'Shoes',
+    'Ребёнок': 'Baby',
+    'Дети': 'Children',
+    'Игрушка': 'Toy',
+    'Рисунок': 'Art',
+    'Картина': 'Painting',
+    'Событие': 'Event',
+    'Праздник': 'Party',
+    'Концерт': 'Concert',
+    'Офис': 'Office',
+    'Компания': 'Group',
+    'Вертикальное': 'Portrait',
+    'Горизонтальное': 'Landscape',
+    'Не указаны файлы': 'No files specified',
+    'Не указан путь': 'Path not specified',
+    'Не указан файл в архиве': 'Archive entry not specified',
+    'Не указан файл': 'File not specified',
+    'Не указаны пути видео': 'Video paths not specified',
+    'Не указаны пути изображения': 'Image paths not specified',
+    'Нет разрешения на локальный Wi-Fi. Вы можете разрешить доступ или включить обычную точку доступа в настройках телефона.': 'Local Wi-Fi permission denied. Grant permission or turn on Mobile Hotspot in phone settings.',
+    'Разрешите доступ к микрофону в настройках телефона для голосового поиска.': 'Allow microphone access in phone settings for voice search.',
+    'Автозапуск точки доступа доступен с Android 8. Включите точку доступа вручную в настройках телефона.': 'Auto-hotspot requires Android 8+. Enable Hotspot manually in phone settings.',
+    'Повторный запрос точки доступа.': 'Duplicate hotspot request.',
+    'Требуется Android 8+': 'Android 8+ required',
+    'Wi-Fi адаптер недоступен': 'Wi-Fi adapter unavailable',
+    'Системная точка доступа (режим модема) уже занята или несовместима. Вы можете включить её вручную в настройках — «Проводник» подхватит её адрес автоматически.': 'System hotspot is busy or incompatible. Turn it on manually in settings — Provodnik will detect it automatically.',
+    'Автозапуск ограничен политикой устройства. Включите точку доступа вручную в настройках телефона.': 'Auto-start is restricted by device policy. Turn on Hotspot manually in phone settings.',
+    'Не удалось подобрать свободный Wi-Fi канал. Включите Wi-Fi и попробуйте снова.': 'Could not find a free Wi-Fi channel. Turn on Wi-Fi and try again.',
+    'На этой прошивке для автозапуска точки доступа включите Геолокацию (GPS) или откройте настройки точки доступа вручную.': 'Enable Location (GPS) for auto-hotspot on this ROM, or open Hotspot settings manually.',
+    'Точка доступа уже активна. Нажмите «Найти адрес» — сервер сразу подхватит её.': 'Hotspot is already active. Tap Refresh — the server will pick it up immediately.',
+    'Разрешите установку приложений из «Проводника» и повторите': 'Allow installing apps from Provodnik and try again',
+    'Не удалось открыть системное окно обновления': 'Could not open system update dialog',
+    'Обновление установлено': 'Update installed',
+    'Конфликт подписи APK — установите сборку с тем же ключом': 'APK signature conflict — install a build signed with the same key',
+    'Несовместимая версия APK (возможно, версия ниже установленной)': 'Incompatible APK version (may be older than installed)',
+    'Недостаточно свободной памяти для установки обновления': 'Not enough free storage to install update',
+    'Подготовка файлов...': 'Preparing files...',
+    'Упаковка отменена': 'Archiving canceled',
+    'Ошибка упаковки ZIP': 'ZIP creation error',
+    'Архив не найден': 'Archive not found',
+    'Пустое имя файла': 'Empty file name',
+    'Файл слишком большой для быстрого предпросмотра (>600 МБ)': 'File is too large for instant preview (>600 MB)',
+    'Файл превышает 600 МБ': 'File exceeds 600 MB',
+    'Файл защищён паролем': 'File is password-protected',
+    'Предпросмотр файлов внутри RAR5 пока не поддерживается — откройте внешним архиватором': 'RAR5 preview is not yet supported — open with an external archiver',
+    'Файл не найден внутри архива': 'File not found inside archive',
+    'Не удалось извлечь файл для просмотра': 'Could not extract file for preview',
+    'Распаковка RAR5 не поддерживается встроенным движком — откройте внешним архиватором': 'RAR5 extraction is not supported — open with an external archiver',
+    'Ошибка распаковки архива': 'Archive extraction error',
+    'Видео не найдено': 'Video not found',
+    'Не удалось прочитать метаданные видео': 'Could not read video metadata',
+    'Исходный файл не найден': 'Source file not found',
+    'Видеодорожка не найдена': 'Video track not found',
+    'Тайм-аут аппаратного кодировщика': 'Hardware encoder timed out',
+    'Сохранение оригинальной звуковой дорожки...': 'Preserving original audio track...',
+    'Не удалось сохранить сжатое видео': 'Could not save compressed video',
+    'Видео уже максимально сжато — уменьшить без потери качества не вышло': 'Video is already maximally compressed — cannot reduce without quality loss',
+    'Изображение не найдено': 'Image not found',
+    'Неподдерживаемый формат изображения': 'Unsupported image format',
+    'Не удалось прочитать изображение': 'Could not read image',
+    'Исходное изображение не найдено': 'Source image not found',
+    'Не удалось декодировать изображение': 'Could not decode image',
+    'Ошибка чтения пикселей изображения': 'Error reading image pixels',
+    'Не удалось закодировать изображение': 'Could not encode image',
   };
 }
 
@@ -6426,6 +7899,7 @@ class _ProvodnikAppState extends State<ProvodnikApp>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(NativeBridge.setAppLocale(AppL10n.lang));
     _loadSavedPrefs();
   }
 
@@ -6438,6 +7912,7 @@ class _ProvodnikAppState extends State<ProvodnikApp>
   @override
   void didChangeLocales(List<Locale>? locales) {
     if (_localeMode == 'system' && mounted) {
+      unawaited(NativeBridge.setAppLocale(AppL10n.lang));
       setState(() {});
     }
   }
@@ -6462,6 +7937,7 @@ class _ProvodnikAppState extends State<ProvodnikApp>
         }
       }
       AppL10n.mode.value = loadedLocale;
+      unawaited(NativeBridge.setAppLocale(AppL10n.lang));
       if (!mounted) return;
       setState(() {
         if (loadedTheme != null) _themeMode = loadedTheme;
@@ -6485,6 +7961,8 @@ class _ProvodnikAppState extends State<ProvodnikApp>
   Future<void> _setLocaleMode(String nextMode) async {
     if (nextMode != 'system' && nextMode != 'ru' && nextMode != 'en') return;
     AppL10n.mode.value = nextMode;
+    unawaited(NativeBridge.stopVoiceInput());
+    unawaited(NativeBridge.setAppLocale(AppL10n.lang));
     setState(() => _localeMode = nextMode);
     try {
       final dir = await NativeBridge.getConfigDir();
@@ -6498,7 +7976,7 @@ class _ProvodnikAppState extends State<ProvodnikApp>
   Widget build(BuildContext context) {
     final effectiveLang = AppL10n.lang;
     return MaterialApp(
-      title: effectiveLang == 'en' ? 'Provodnik' : 'Проводник',
+      title: effectiveLang == 'en' ? 'Provodnik' : tr('Проводник'),
       debugShowCheckedModeBanner: false,
       locale: effectiveLang == 'en'
           ? const Locale('en', 'US')
@@ -6804,8 +8282,8 @@ class _SplashScreenState extends State<SplashScreen>
                         child: const ProvodnikBrandMark(size: 124),
                       ),
                       const SizedBox(height: 28),
-                      const Text(
-                        'Проводник',
+                      Text(
+                        tr('Проводник'),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 35,
@@ -6815,7 +8293,7 @@ class _SplashScreenState extends State<SplashScreen>
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Файлы • Умный поиск • Обмен',
+                        tr('Файлы • Умный поиск • Обмен'),
                         style: TextStyle(
                           color: const Color(0xFFBAE6FD).withAlpha(235),
                           fontSize: 14,
@@ -7009,7 +8487,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Timer? _opProgressDelayTimer;
   DateTime? _opLastUiUpdate;
   bool _doneBannerVisible = false;
-  String _doneBannerTitle = 'Готово';
+  String _doneBannerTitle = tr('Готово');
   String _doneBannerSubtitle = '';
   Timer? _doneBannerTimer;
   bool _extractPanelVisible = false;
@@ -7314,9 +8792,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               groupLabel: asCompressed
                   ? (newItems.length > 2
                       ? (isVideo
-                          ? 'Сжатые копии видео (${newItems.length} шт.)'
-                          : 'Сжатые копии фото (${newItems.length} шт.)')
-                      : (isVideo ? 'Сжатое видео + оригинал' : 'Сжатое фото + оригинал'))
+                          ? tr('Сжатые копии видео (${newItems.length} шт.)')
+                          : tr('Сжатые копии фото (${newItems.length} шт.)'))
+                      : (isVideo ? tr('Сжатое видео + оригинал') : tr('Сжатое фото + оригинал')))
                   : g.groupLabel,
             ),
           );
@@ -7480,9 +8958,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final isVideo = sorted.any((e) => e.category == FileCategory.video);
         final label = sorted.length > 2
             ? (isVideo
-                ? 'Сжатые копии видео (${sorted.length} шт.)'
-                : 'Сжатые копии фото (${sorted.length} шт.)')
-            : (isVideo ? 'Сжатое видео + оригинал' : 'Сжатое фото + оригинал');
+                ? tr('Сжатые копии видео (${sorted.length} шт.)')
+                : tr('Сжатые копии фото (${sorted.length} шт.)'))
+            : (isVideo ? tr('Сжатое видео + оригинал') : tr('Сжатое фото + оригинал'));
         final keySeed = sorted.map((e) => e.path).join('|');
         result.add(
           DuplicateGroup(
@@ -7581,15 +9059,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     await _saveCleanupWhitelist();
     if (!mounted) return;
     final label = items.length == 1
-        ? '«${items.first.name}» убран из очистки — отмечен как нужный'
-        : '${pluralize(items.length, 'файл', 'файла', 'файлов')} убрано из очистки (нужные)';
+        ? tr('«${items.first.name}» убран из очистки — отмечен как нужный')
+        : tr('${pluralize(items.length, 'файл', 'файла', 'файлов')} убрано из очистки (нужные)');
     ScaffoldMessenger.of(context).clearSnackBars();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(label),
         backgroundColor: const Color(0xFF0F766E),
         action: SnackBarAction(
-          label: 'Отменить',
+          label: tr('Отменить'),
           textColor: Colors.white,
           onPressed: () {
             setState(() {
@@ -7609,7 +9087,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (_cleanupWhitelist.isEmpty) return;
     setState(() => _cleanupWhitelist.clear());
     await _saveCleanupWhitelist();
-    _showSnack('Список подтверждённых нужных файлов сброшен');
+    _showSnack(tr('Список подтверждённых нужных файлов сброшен'));
     unawaited(_scanAllVolumes());
   }
 
@@ -7658,13 +9136,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     final res = await NativeBridge.startVoiceInput(
       initialText: _searchController.text,
-      locale: 'ru-RU',
+      locale: AppL10n.isEn ? 'en-US' : 'ru-RU',
     );
     if (!mounted) return;
     if (res['ok'] == true) {
       setState(() => _voiceListening = true);
     } else {
-      final msg = (res['message'] ?? 'Не удалось включить голосовой ввод').toString();
+      final msg = tr((res['message'] ?? tr('Не удалось включить голосовой ввод')).toString());
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
@@ -7970,9 +9448,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       padding: const EdgeInsets.fromLTRB(20, 12, 12, 8),
                       child: Row(
                         children: [
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              'Недавно открытые',
+                              tr('Недавно открытые'),
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w900,
@@ -7986,7 +9464,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 setSheetState(() {});
                               },
                               icon: const Icon(Icons.delete_sweep_rounded, size: 18),
-                              label: const Text('Очистить'),
+                              label: Text(tr('Очистить')),
                             ),
                         ],
                       ),
@@ -7995,7 +9473,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       child: _recentOpenedFiles.isEmpty
                           ? Center(
                               child: Text(
-                                'История открытых файлов пуста',
+                                tr('История открытых файлов пуста'),
                                 style: TextStyle(color: Colors.grey.shade500),
                               ),
                             )
@@ -8351,22 +9829,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _searchScopeLabel() {
     switch (_tabIndex) {
       case 0:
-        return 'Вся система';
+        return tr('Вся система');
       case 1:
         if (_activeCategoryFilter != null) {
-          return 'Категория';
+          return tr('Категория');
         }
         final segs = _currentPath.split('/').where((s) => s.isNotEmpty).toList();
-        final folderName = segs.isEmpty ? 'Папки' : segs.last;
-        return 'Папки ($folderName)';
+        final folderName = segs.isEmpty ? tr('Папки') : segs.last;
+        return tr('Папки ($folderName)');
       case 2:
-        return 'Загрузки';
+        return tr('Загрузки');
       case 3:
-        return 'Очистка';
+        return tr('Очистка');
       case 4:
-        return 'Корзина';
+        return tr('Корзина');
       default:
-        return 'Вся система';
+        return tr('Вся система');
     }
   }
 
@@ -8395,17 +9873,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   static const Map<String, int> _ruNumberWords = {
-    'ноль': 0, 'нуль': 0, 'без': 0,
-    'один': 1, 'одного': 1, 'одна': 1, 'одну': 1, 'одним': 1, 'одно': 1,
-    'два': 2, 'две': 2, 'двух': 2, 'двое': 2, 'вдвоем': 2, 'вдвоём': 2, 'пара': 2,
-    'три': 3, 'трех': 3, 'трёх': 3, 'трое': 3, 'втроем': 3, 'втроём': 3,
-    'четыре': 4, 'четырех': 4, 'четырёх': 4, 'четверо': 4,
-    'пять': 5, 'пяти': 5, 'пятеро': 5,
-    'шесть': 6, 'шести': 6,
-    'семь': 7, 'семи': 7,
-    'восемь': 8, 'восьми': 8,
-    'девять': 9, 'девяти': 9,
-    'десять': 10, 'десяти': 10,
+    'ноль': 0, 'нуль': 0, 'без': 0, 'zero': 0,
+    'один': 1, 'одного': 1, 'одна': 1, 'одну': 1, 'одним': 1, 'одно': 1, 'one': 1,
+    'два': 2, 'две': 2, 'двух': 2, 'двое': 2, 'вдвоем': 2, 'вдвоём': 2, 'пара': 2, 'two': 2, 'couple': 2,
+    'три': 3, 'трех': 3, 'трёх': 3, 'трое': 3, 'втроем': 3, 'втроём': 3, 'three': 3,
+    'четыре': 4, 'четырех': 4, 'четырёх': 4, 'четверо': 4, 'four': 4,
+    'пять': 5, 'пяти': 5, 'пятеро': 5, 'five': 5,
+    'шесть': 6, 'шести': 6, 'six': 6,
+    'семь': 7, 'семи': 7, 'seven': 7,
+    'восемь': 8, 'восьми': 8, 'eight': 8,
+    'девять': 9, 'девяти': 9, 'nine': 9,
+    'десять': 10, 'десяти': 10, 'ten': 10,
   };
 
   static const Map<String, List<String>> _ruToMlLabels = {
@@ -8766,6 +10244,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       'январ': 1, 'феврал': 2, 'март': 3, 'апрел': 4,
       'май': 5, 'мая': 5, 'мае': 5, 'июн': 6, 'июл': 7,
       'август': 8, 'сентябр': 9, 'октябр': 10, 'ноябр': 11, 'декабр': 12,
+      'january': 1, 'jan': 1, 'february': 2, 'feb': 2, 'march': 3,
+      'april': 4, 'apr': 4, 'may': 5, 'june': 6, 'jun': 6,
+      'july': 7, 'jul': 7, 'august': 8, 'aug': 8, 'september': 9, 'sep': 9,
+      'october': 10, 'oct': 10, 'november': 11, 'nov': 11, 'december': 12, 'dec': 12,
     };
     for (int i = 0; i < words.length; i++) {
       final w = words[i];
@@ -8773,21 +10255,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w.startsWith('фото') ||
           w.startsWith('фотк') ||
           w.startsWith('картинк') ||
-          w.startsWith('сним')) {
+          w.startsWith('сним') ||
+          w.startsWith('photo') ||
+          w.startsWith('picture') ||
+          w.startsWith('image') ||
+          w == 'pic' ||
+          w == 'pics') {
         targetCat ??= FileCategory.image;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('скрин')) {
+      } else if (w.startsWith('скрин') || w.startsWith('screenshot')) {
         targetCat ??= FileCategory.image;
         wantsScreenshot = true;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('видео') || w.startsWith('ролик') || w.startsWith('фильм') || w.startsWith('клип')) {
+      } else if (w.startsWith('видео') ||
+          w.startsWith('ролик') ||
+          w.startsWith('фильм') ||
+          w.startsWith('клип') ||
+          w.startsWith('video') ||
+          w.startsWith('movie') ||
+          w.startsWith('clip')) {
         targetCat ??= FileCategory.video;
         matchedWordIndexes.add(i);
       } else if (w.startsWith('аудио') ||
           w.startsWith('музык') ||
           w.startsWith('песн') ||
           w.startsWith('трек') ||
-          w.startsWith('голосов')) {
+          w.startsWith('голосов') ||
+          w.startsWith('audio') ||
+          w.startsWith('music') ||
+          w.startsWith('song') ||
+          w.startsWith('track') ||
+          w.startsWith('voice')) {
         targetCat ??= FileCategory.audio;
         matchedWordIndexes.add(i);
       } else if (w.startsWith('документ') ||
@@ -8797,45 +10295,69 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w == 'word' ||
           w == 'эксель' ||
           w == 'excel' ||
-          w.startsWith('презентац')) {
+          w.startsWith('презентац') ||
+          w.startsWith('document') ||
+          w == 'doc' ||
+          w == 'docs' ||
+          w.startsWith('spreadsheet') ||
+          w.startsWith('presentation') ||
+          w.startsWith('slide')) {
         targetCat ??= FileCategory.doc;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('архив') || w == 'зип' || w == 'zip' || w == 'rar') {
+      } else if (w.startsWith('архив') ||
+          w == 'зип' ||
+          w == 'zip' ||
+          w == 'rar' ||
+          w.startsWith('archive')) {
         targetCat ??= FileCategory.archive;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('приложен') || w == 'апк' || w == 'apk') {
+      } else if (w.startsWith('приложен') ||
+          w == 'апк' ||
+          w == 'apk' ||
+          w == 'app' ||
+          w == 'apps' ||
+          w.startsWith('installer')) {
         targetCat ??= FileCategory.apk;
         matchedWordIndexes.add(i);
-      } else if (w == 'сегодня' || w.startsWith('сегодняшн')) {
+      } else if (w == 'сегодня' || w.startsWith('сегодняшн') || w == 'today') {
         minDate = DateTime(now.year, now.month, now.day);
         maxDate = DateTime(now.year, now.month, now.day, 23, 59, 59);
         matchedWordIndexes.add(i);
-      } else if (w == 'вчера' || w.startsWith('вчерашн')) {
+      } else if (w == 'вчера' || w.startsWith('вчерашн') || w == 'yesterday') {
         final y = now.subtract(const Duration(days: 1));
         minDate = DateTime(y.year, y.month, y.day);
         maxDate = DateTime(y.year, y.month, y.day, 23, 59, 59);
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('недел')) {
+      } else if (w.startsWith('недел') || w == 'week' || w == 'weekly') {
         minDate = now.subtract(const Duration(days: 7));
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('крупн') || w.startsWith('больш') || w.startsWith('тяжел')) {
+      } else if (w.startsWith('крупн') ||
+          w.startsWith('больш') ||
+          w.startsWith('тяжел') ||
+          w == 'large' ||
+          w == 'big' ||
+          w == 'heavy' ||
+          w == 'huge') {
         if (w != 'больше') {
           minSizeBytes = 10 * 1024 * 1024;
           matchedWordIndexes.add(i);
         }
-      } else if (w.startsWith('маленьк') || w.startsWith('мелк')) {
+      } else if (w.startsWith('маленьк') ||
+          w.startsWith('мелк') ||
+          w == 'small' ||
+          w == 'tiny') {
         maxSizeBytes = 500 * 1024;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('весн') || w.startsWith('весенн')) {
+      } else if (w.startsWith('весн') || w.startsWith('весенн') || w == 'spring') {
         filterMonths.addAll(const [3, 4, 5]);
         matchedWordIndexes.add(i);
-      } else if (w == 'лето' || w == 'летом' || w.startsWith('летн')) {
+      } else if (w == 'лето' || w == 'летом' || w.startsWith('летн') || w == 'summer') {
         filterMonths.addAll(const [6, 7, 8]);
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('осен')) {
+      } else if (w.startsWith('осен') || w == 'autumn' || w == 'fall') {
         filterMonths.addAll(const [9, 10, 11]);
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('зим')) {
+      } else if (w.startsWith('зим') || w == 'winter') {
         filterMonths.addAll(const [12, 1, 2]);
         wantedLabels.addAll(const ['snow', 'winter', 'ice']);
         matchedWordIndexes.add(i);
@@ -8856,7 +10378,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 2. Разбираем количество людей / лиц (цифры и русские числительные)
+    // 2. Разбираем количество людей / лиц (цифры и русские/английские числительные)
     final hasPeopleWord = words.any(
       (w) =>
           w.startsWith('люд') ||
@@ -8869,21 +10391,36 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w.startsWith('мужчин') ||
           w.startsWith('женщин') ||
           w.startsWith('девуш') ||
-          w.startsWith('парн'),
+          w.startsWith('парн') ||
+          w == 'people' ||
+          w.startsWith('person') ||
+          w.startsWith('face') ||
+          w.startsWith('friend') ||
+          w == 'man' ||
+          w == 'men' ||
+          w == 'woman' ||
+          w == 'women',
     );
 
-    if (normalized.contains('без людей') || normalized.contains('без лиц')) {
+    if (normalized.contains('без людей') ||
+        normalized.contains('без лиц') ||
+        normalized.contains('no people') ||
+        normalized.contains('no faces') ||
+        normalized.contains('without people')) {
       maxFaces = 0;
       targetCat ??= FileCategory.image;
-    } else if (normalized.contains('селфи') || normalized.contains('портрет')) {
+    } else if (normalized.contains('селфи') ||
+        normalized.contains('портрет') ||
+        normalized.contains('selfie') ||
+        normalized.contains('portrait')) {
       minFaces = 1;
       maxFaces = 1;
       targetCat ??= FileCategory.image;
-    } else if (words.any((w) => w == 'вдвоем' || w == 'пара')) {
+    } else if (words.any((w) => w == 'вдвоем' || w == 'пара' || w == 'couple')) {
       minFaces = 2;
       maxFaces = 2;
       targetCat ??= FileCategory.image;
-    } else if (words.any((w) => w == 'втроем')) {
+    } else if (words.any((w) => w == 'втроем' || w == 'trio')) {
       minFaces = 3;
       maxFaces = 3;
       targetCat ??= FileCategory.image;
@@ -8916,16 +10453,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (prev == 'больше' ||
             prev == 'более' ||
             prev == 'свыше' ||
+            prev == 'over' ||
+            prev == 'more' ||
             prev == '>' ||
             prev2 == 'больше' ||
-            prev2 == 'более') {
+            prev2 == 'более' ||
+            prev2 == 'more') {
           minFaces = parsedNum + 1;
         } else if (prev == 'от' ||
             prev == 'минимум' ||
+            prev == 'min' ||
             prev == '>=' ||
+            (prev2 == 'at' && prev == 'least') ||
             (prev2 == 'не' && (prev == 'меньше' || prev == 'менее'))) {
           minFaces = parsedNum;
-        } else if (prev == 'меньше' || prev == 'менее' || prev == 'до' || prev == '<') {
+        } else if (prev == 'меньше' ||
+            prev == 'менее' ||
+            prev == 'до' ||
+            prev == 'under' ||
+            prev == 'less' ||
+            prev == '<') {
           minFaces = 1;
           maxFaces = math.max(1, parsedNum - 1);
         } else if (parsedNum == 0) {
@@ -8941,9 +10488,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w.startsWith('групп') ||
           w.startsWith('толп') ||
           w.startsWith('корпоратив') ||
-          w.startsWith('семь'))) {
+          w.startsWith('семь') ||
+          w == 'group' ||
+          w == 'team' ||
+          w == 'crowd' ||
+          w == 'family')) {
         minFaces = 3;
-      } else if (normalized.contains('много людей') || normalized.contains('много человек')) {
+      } else if (normalized.contains('много людей') ||
+          normalized.contains('много человек') ||
+          normalized.contains('many people')) {
         minFaces = 4;
       } else if (hasPeopleWord) {
         minFaces = 1;
@@ -9000,20 +10553,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final parts = <String>[];
     if (minFaces != null && maxFaces != null && minFaces == maxFaces) {
-      parts.add('$minFaces ${pluralize(minFaces, 'человек', 'человека', 'человек')}');
+      parts.add(tr('$minFaces ${pluralize(minFaces, 'человек', 'человека', 'человек')}'));
     } else if (minFaces != null && maxFaces == null) {
-      parts.add('от $minFaces ${pluralize(minFaces, 'лица', 'лиц', 'лиц')}');
+      parts.add(tr('от $minFaces ${pluralize(minFaces, 'лица', 'лиц', 'лиц')}'));
     } else if (maxFaces == 0) {
-      parts.add('без людей');
+      parts.add(tr('без людей'));
     } else if (maxFaces != null) {
-      parts.add('до $maxFaces лиц');
+      parts.add(tr('до $maxFaces лиц'));
     }
-    if (wantsScreenshot) parts.add('скриншоты');
-    if (filterYear != null) parts.add('$filterYear г.');
-    if (minSizeBytes != null) parts.add('крупные');
-    if (maxSizeBytes != null) parts.add('мелкие');
+    if (wantsScreenshot) parts.add(tr('скриншоты'));
+    if (filterYear != null) parts.add(tr('$filterYear г.'));
+    if (minSizeBytes != null) parts.add(tr('крупные'));
+    if (maxSizeBytes != null) parts.add(tr('мелкие'));
     if (wantedLabels.isNotEmpty && parts.isEmpty) {
-      parts.add('анализ фото и видео');
+      parts.add(tr('анализ фото и видео'));
     }
 
     return (
@@ -9045,7 +10598,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         : <String>[];
     final tags = <String>[];
     if (faces > 0) {
-      tags.add('$faces ${pluralize(faces, 'лицо', 'лица', 'лиц')}');
+      tags.add(tr('$faces ${pluralize(faces, 'лицо', 'лица', 'лиц')}'));
     }
     for (final l in labels) {
       final ru = _mlLabelToRu[l.toLowerCase()];
@@ -9249,13 +10802,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           Text(
                             single != null
                                 ? single.name
-                                : 'Получено ${pluralize(incoming.length, 'файл', 'файла', 'файлов')}',
+                                : tr('Получено ${pluralize(incoming.length, 'файл', 'файла', 'файлов')}'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                           ),
                           Text(
-                            'Передано в Проводник • ${formatBytes(totalBytes)}',
+                            tr('Передано в Проводник • ${formatBytes(totalBytes)}'),
                             style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                           ),
                         ],
@@ -9267,7 +10820,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 if (single != null)
                   ListTile(
                     leading: const Icon(Icons.open_in_new_rounded, color: Color(0xFF6366F1)),
-                    title: const Text('Открыть в Проводнике', style: TextStyle(fontWeight: FontWeight.w700)),
+                    title: Text(tr('Открыть в Проводнике'), style: TextStyle(fontWeight: FontWeight.w700)),
                     onTap: () {
                       Navigator.pop(ctx);
                       _handlePrimaryTap(single, [single]);
@@ -9275,7 +10828,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ListTile(
                   leading: const Icon(Icons.download_done_rounded, color: Color(0xFF10B981)),
-                  title: const Text('Сохранить в папку Загрузки', style: TextStyle(fontWeight: FontWeight.w700)),
+                  title: Text(tr('Сохранить в папку Загрузки'), style: TextStyle(fontWeight: FontWeight.w700)),
                   onTap: () async {
                     Navigator.pop(ctx);
                     final root = _volumes.isNotEmpty ? _volumes.first.path : '/storage/emulated/0';
@@ -9297,14 +10850,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     await _loadAllData();
                     _jumpToFolder(dlDir.path);
                     _showSnack(
-                      'Сохранено в Загрузки: ${pluralize(saved, 'файл', 'файла', 'файлов')}',
+                      tr('Сохранено в Загрузки: ${pluralize(saved, 'файл', 'файла', 'файлов')}'),
                       isSuccess: true,
                     );
                   },
                 ),
                 ListTile(
                   leading: const Icon(Icons.folder_copy_rounded, color: Color(0xFF3B82F6)),
-                  title: const Text('Выбрать папку для сохранения...', style: TextStyle(fontWeight: FontWeight.w700)),
+                  title: Text(tr('Выбрать папку для сохранения...'), style: TextStyle(fontWeight: FontWeight.w700)),
                   onTap: () {
                     Navigator.pop(ctx);
                     _startMoveItems(incoming);
@@ -9312,7 +10865,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
                 ListTile(
                   leading: const Icon(Icons.wifi_tethering_rounded, color: Color(0xFF0EA5E9)),
-                  title: const Text('Отправить по Wi-Fi (QR)', style: TextStyle(fontWeight: FontWeight.w700)),
+                  title: Text(tr('Отправить по Wi-Fi (QR)'), style: TextStyle(fontWeight: FontWeight.w700)),
                   onTap: () {
                     Navigator.pop(ctx);
                     _openWifiTransfer(incoming);
@@ -9320,7 +10873,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
                 ListTile(
                   leading: const Icon(Icons.lock_rounded, color: Color(0xFF7C3AED)),
-                  title: const Text('Убрать в Личный Сейф', style: TextStyle(fontWeight: FontWeight.w700)),
+                  title: Text(tr('Убрать в Личный Сейф'), style: TextStyle(fontWeight: FontWeight.w700)),
                   onTap: () async {
                     Navigator.pop(ctx);
                     int hidden = 0;
@@ -9330,7 +10883,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     if (hidden > 0) {
                       await _loadAllData();
                       _showSnack(
-                        'Скрыто в Сейф: ${pluralize(hidden, 'файл', 'файла', 'файлов')}',
+                        tr('Скрыто в Сейф: ${pluralize(hidden, 'файл', 'файла', 'файлов')}'),
                         isSuccess: true,
                       );
                     }
@@ -9534,7 +11087,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           : [
               StorageVolume(
                 path: '/storage/emulated/0',
-                label: 'Внутренняя память',
+                label: tr('Внутренняя память'),
                 totalBytes: 0,
                 freeBytes: 0,
                 isRemovable: false,
@@ -9778,11 +11331,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final totalCandBytes = smartCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
         if (smartCandidates.isNotEmpty) {
           _showSnack(
-            'Сканирование завершено • Найдено ${pluralize(smartCandidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})',
+            tr('Сканирование завершено • Найдено ${pluralize(smartCandidates.length, 'файл', 'файла', 'файлов')} (${formatBytes(totalCandBytes)})'),
             isSuccess: true,
           );
         } else {
-          _showSnack('Сканирование завершено • Ненужных файлов не найдено', isSuccess: true);
+          _showSnack(tr('Сканирование завершено • Ненужных файлов не найдено'), isSuccess: true);
         }
       }
     } catch (_) {
@@ -9940,7 +11493,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _recordRecentOpenedFile(item);
     final ok = await NativeBridge.openFile(item.path);
     if (!ok) {
-      _showSnack('Нет подходящего приложения для открытия этого файла', isError: true);
+      _showSnack(tr('Нет подходящего приложения для открытия этого файла'), isError: true);
     }
   }
 
@@ -9961,12 +11514,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _shareItem(ExplorerItem item) async {
     if (item.isDirectory) {
-      _showSnack('Можно поделиться только файлом', isError: true);
+      _showSnack(tr('Можно поделиться только файлом'), isError: true);
       return;
     }
     final ok = await NativeBridge.shareFile(item.path);
     if (!ok) {
-      _showSnack('Не удалось открыть меню «Поделиться»', isError: true);
+      _showSnack(tr('Не удалось открыть меню «Поделиться»'), isError: true);
     }
   }
 
@@ -9984,7 +11537,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final skippedCount = items.length - allowed.length;
     if (allowed.isEmpty) {
       _showSnack(
-        'Системный объект защищён: перемещение и изменение запрещены',
+        tr('Системный объект защищён: перемещение и изменение запрещены'),
         isError: true,
       );
       return;
@@ -10003,10 +11556,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _loadDirectory(allowed.first.parentPath);
     _showSnack(
       skippedCount > 0
-          ? 'Пропущено системных: $skippedCount • Выберите папку для остальных'
+          ? tr('Пропущено системных: $skippedCount • Выберите папку для остальных')
           : allowed.length == 1
-              ? 'Откройте нужную папку и нажмите «Переместить сюда»'
-              : 'Перемещение ${pluralize(allowed.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения',
+              ? tr('Откройте нужную папку и нажмите «Переместить сюда»')
+              : tr('Перемещение ${pluralize(allowed.length, 'объекта', 'объектов', 'объектов')}: откройте папку назначения'),
     );
   }
 
@@ -10031,8 +11584,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _loadDirectory(preferredDir);
     _showSnack(
       items.length == 1
-          ? 'Перемещение из Сейфа: откройте папку и нажмите «Переместить сюда»'
-          : 'Перемещение из Сейфа (${pluralize(items.length, 'файл', 'файла', 'файлов')}): откройте папку назначения',
+          ? tr('Перемещение из Сейфа: откройте папку и нажмите «Переместить сюда»')
+          : tr('Перемещение из Сейфа (${pluralize(items.length, 'файл', 'файла', 'файлов')}): откройте папку назначения'),
     );
   }
 
@@ -10189,8 +11742,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _doneBannerTimer?.cancel();
     if (!mounted) return;
     setState(() {
-      _doneBannerTitle = title;
-      _doneBannerSubtitle = subtitle;
+      _doneBannerTitle = tr(title);
+      _doneBannerSubtitle = tr(subtitle);
       _doneBannerVisible = true;
     });
     _doneBannerTimer = Timer(const Duration(milliseconds: 3200), () {
@@ -10206,25 +11759,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         .toList();
     if (items.isEmpty || _isMoving) {
       if (_pendingMoveItems.isNotEmpty) {
-        _showSnack('Системные объекты защищены: перемещение запрещено', isError: true);
+        _showSnack(tr('Системные объекты защищены: перемещение запрещено'), isError: true);
       }
       return;
     }
 
     final destDir = _currentPath;
     if (isSystemProtectedDirPath(destDir)) {
-      _showSnack('Нельзя перемещать файлы в системную папку', isError: true);
+      _showSnack(tr('Нельзя перемещать файлы в системную папку'), isError: true);
       return;
     }
     if (items.length == 1 && !fromVault) {
       final item = items.first;
       if (destDir == item.parentPath) {
-        _showSnack('Объект уже находится в этой папке');
+        _showSnack(tr('Объект уже находится в этой папке'));
         return;
       }
       if (item.isDirectory &&
           (destDir == item.path || destDir.startsWith('${item.path}/'))) {
-        _showSnack('Нельзя переместить папку саму в себя', isError: true);
+        _showSnack(tr('Нельзя переместить папку саму в себя'), isError: true);
         return;
       }
     }
@@ -10235,7 +11788,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final scanNotifyPaths = <String>[];
     final movedVaultPaths = <String>{};
     _beginOpProgress(
-      fromVault ? 'Перемещение из Сейфа...' : 'Перемещение объектов...',
+      fromVault ? tr('Перемещение из Сейфа...') : tr('Перемещение объектов...'),
       total: items.length,
       subtitle: items.first.name,
     );
@@ -10264,25 +11817,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             final proceed = await showDialog<bool>(
               context: context,
               builder: (ctx) => AlertDialog(
-                title: const Text('Имя уже занято'),
+                title: Text(tr('Имя уже занято')),
                 content: Text(
-                  'В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?',
+                  tr('В этой папке уже есть «${item.name}». Переместить с новым именем «$uniqueName»?'),
                 ),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.pop(ctx, false),
-                    child: const Text('Отмена'),
+                    child: Text(tr('Отмена')),
                   ),
                   FilledButton(
                     onPressed: () => Navigator.pop(ctx, true),
-                    child: const Text('Переместить'),
+                    child: Text(tr('Переместить')),
                   ),
                 ],
               ),
             );
             if (proceed != true) return;
             setState(() => _isMoving = true);
-            _beginOpProgress('Перемещение...', total: 1, subtitle: uniqueName);
+            _beginOpProgress(tr('Перемещение...'), total: 1, subtitle: uniqueName);
             targetPath = uniquePath;
           } else {
             targetPath = _resolveUniquePath(destDir, item.name, item.isDirectory);
@@ -10335,22 +11888,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       if (movedCount == 1) {
         _showDoneBanner(
-          fromVault ? 'Перенесено из Сейфа: $lastMovedName' : 'Перемещено: $lastMovedName',
+          fromVault ? tr('Перенесено из Сейфа: $lastMovedName') : tr('Перемещено: $lastMovedName'),
         );
       } else if (movedCount > 1) {
         _showDoneBanner(
           fromVault
-              ? 'Перенесено из Сейфа: ${pluralize(movedCount, 'файл', 'файла', 'файлов')}'
-              : 'Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}',
+              ? tr('Перенесено из Сейфа: ${pluralize(movedCount, 'файл', 'файла', 'файлов')}')
+              : tr('Перемещено ${pluralize(movedCount, 'объект', 'объекта', 'объектов')}'),
         );
       } else {
-        _showSnack('Объекты уже находятся в этой папке');
+        _showSnack(tr('Объекты уже находятся в этой папке'));
       }
     } catch (_) {
       _endOpProgress();
       if (!mounted) return;
       setState(() => _isMoving = false);
-      _showSnack('Не удалось переместить (проверьте права записи)', isError: true);
+      _showSnack(tr('Не удалось переместить (проверьте права записи)'), isError: true);
     }
   }
 
@@ -10405,12 +11958,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _shareSelectedItems(List<ExplorerItem> selected) async {
     final files = selected.where((e) => !e.isDirectory).map((e) => e.path).toList();
     if (files.isEmpty) {
-      _showSnack('Выберите хотя бы один файл (папки можно упаковать в ZIP)', isError: true);
+      _showSnack(tr('Выберите хотя бы один файл (папки можно упаковать в ZIP)'), isError: true);
       return;
     }
     final ok = await NativeBridge.shareMultipleFiles(files);
     if (!ok) {
-      _showSnack('Не удалось открыть меню «Поделиться»', isError: true);
+      _showSnack(tr('Не удалось открыть меню «Поделиться»'), isError: true);
     }
   }
 
@@ -10420,14 +11973,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final skippedSys = selected.length - deletable.length;
     if (deletable.isEmpty) {
       _showSnack(
-        'Системные файлы защищены: удаление запрещено для безопасности устройства',
+        tr('Системные файлы защищены: удаление запрещено для безопасности устройства'),
         isError: true,
       );
       return;
     }
     if (skippedSys > 0) {
       _showSnack(
-        'Пропущено защищённых системных объектов: $skippedSys',
+        tr('Пропущено защищённых системных объектов: $skippedSys'),
       );
     }
     selected = deletable;
@@ -10438,25 +11991,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Удалить ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}?'),
+        title: Text(tr('Удалить ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}?')),
         content: Text(
-          'Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')} (${formatBytes(totalBytes)}).\n\n'
-          'Можно перенести в безопасную корзину (автоочистка через $_trashRetentionDays дн.) или удалить навсегда без возможности восстановления.',
+          tr('Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')} (${formatBytes(totalBytes)}).\n\n'
+          'Можно перенести в безопасную корзину (автоочистка через $_trashRetentionDays дн.) или удалить навсегда без возможности восстановления.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'permanent'),
             style: TextButton.styleFrom(foregroundColor: const Color(0xFFE11D48)),
-            child: const Text('Навсегда'),
+            child: Text(tr('Навсегда')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, 'trash'),
-            child: const Text('В корзину'),
+            child: Text(tr('В корзину')),
           ),
         ],
       ),
@@ -10465,7 +12018,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (choice == 'trash') {
       _beginOpProgress(
-        'Перенос в корзину...',
+        tr('Перенос в корзину...'),
         total: selected.length,
         subtitle: selected.first.name,
       );
@@ -10492,16 +12045,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _endOpProgress();
       if (moved > 0) {
         _showDoneBanner(
-          'В корзине: ${pluralize(moved, 'объект', 'объекта', 'объектов')}',
+          tr('В корзине: ${pluralize(moved, 'объект', 'объекта', 'объектов')}'),
         );
       } else {
-        _showSnack('Не удалось перенести в корзину', isError: true);
+        _showSnack(tr('Не удалось перенести в корзину'), isError: true);
       }
       return;
     }
 
     _beginOpProgress(
-      'Удаление навсегда...',
+      tr('Удаление навсегда...'),
       total: selected.length,
       subtitle: selected.first.name,
     );
@@ -10532,10 +12085,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _endOpProgress();
     if (deleted > 0) {
       _showDoneBanner(
-        'Удалено навсегда: ${pluralize(deleted, 'объект', 'объекта', 'объектов')}',
+        tr('Удалено навсегда: ${pluralize(deleted, 'объект', 'объекта', 'объектов')}'),
       );
     } else {
-      _showSnack('Не удалось удалить выбранные объекты', isError: true);
+      _showSnack(tr('Не удалось удалить выбранные объекты'), isError: true);
     }
   }
 
@@ -10547,18 +12100,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final now = DateTime.now();
     final defName = selected.length == 1
         ? '${selected.first.name}.zip'
-        : 'Архив_${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}.zip';
+        : tr('Архив_${now.day.toString().padLeft(2, '0')}-${now.month.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}.zip');
     final ctrl = TextEditingController(text: defName);
     final archiveName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Заархивировать в ZIP'),
+        title: Text(tr('Заархивировать в ZIP')),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')}',
+              tr('Выбрано: ${pluralize(selected.length, 'элемент', 'элемента', 'элементов')}'),
               style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
             ),
             const SizedBox(height: 10),
@@ -10566,7 +12119,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               controller: ctrl,
               autofocus: true,
               decoration: InputDecoration(
-                labelText: 'Имя архива',
+                labelText: tr('Имя архива'),
                 border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
               ),
             ),
@@ -10575,12 +12128,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
             icon: const Icon(Icons.folder_zip_rounded, size: 18),
-            label: const Text('Создать ZIP'),
+            label: Text(tr('Создать ZIP')),
           ),
         ],
       ),
@@ -10606,12 +12159,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     setState(() => _isWorkingZip = true);
     _beginOpProgress(
-      'Упаковка в ZIP...',
+      tr('Упаковка в ZIP...'),
       total: 100,
       indeterminate: false,
       immediate: true,
       subtitle: safeName,
-      detail: 'Подсчёт файлов...',
+      detail: tr('Подсчёт файлов...'),
       onCancel: () {
         NativeBridge.cancelCreateZip();
       },
@@ -10626,8 +12179,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final dCount = (p['doneCount'] as num?)?.toInt() ?? 0;
       final tCount = (p['totalCount'] as num?)?.toInt() ?? 0;
       final detailStr = bTot > 0
-          ? '${formatBytes(bDone)} из ${formatBytes(bTot)}${tCount > 1 ? ' • $dCount/$tCount' : ''}'
-          : (tCount > 0 ? 'Файлов: $dCount из $tCount' : 'Сжатие данных...');
+          ? tr('${formatBytes(bDone)} из ${formatBytes(bTot)}${tCount > 1 ? ' • $dCount/$tCount' : ''}')
+          : (tCount > 0 ? tr('Файлов: $dCount из $tCount') : tr('Сжатие данных...'));
       _updateOpProgress(
         pct.clamp(0, 100),
         100,
@@ -10654,7 +12207,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     });
 
     if (res['cancelled'] == true) {
-      _showSnack('Упаковка в ZIP отменена');
+      _showSnack(tr('Упаковка в ZIP отменена'));
       return;
     }
     if (res['ok'] == true) {
@@ -10667,20 +12220,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (srcBytes > outSize && srcBytes > 0) {
         final savedPct = (((srcBytes - outSize) * 100.0) / srcBytes).round();
         if (savedPct >= 2) {
-          savedNote = ' • сжато на $savedPct%';
+          savedNote = tr(' • сжато на $savedPct%');
         }
       }
       if (targetDirOverride != null) {
         _showSnack(
-          'Создан архив $outName (${formatBytes(outSize)}$savedNote) в ${_formatReadablePath(targetDir)}',
+          tr('Создан архив $outName (${formatBytes(outSize)}$savedNote) в ${_formatReadablePath(targetDir)}'),
           isSuccess: true,
         );
       } else {
-        _showDoneBanner('Создан архив $outName (${formatBytes(outSize)}$savedNote)');
+        _showDoneBanner(tr('Создан архив $outName (${formatBytes(outSize)}$savedNote)'));
       }
     } else {
       _showSnack(
-        (res['error'] as String?) ?? 'Ошибка при создании ZIP',
+        (res['error'] as String?) ?? tr('Ошибка при создании ZIP'),
         isError: true,
       );
     }
@@ -10694,7 +12247,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final res = await NativeBridge.extractArchiveEntry(archiveItem.path, entry.name);
     if (!mounted) return null;
     if (res['ok'] != true) {
-      final err = (res['error'] as String?) ?? 'Не удалось открыть файл из архива';
+      final err = (res['error'] as String?) ?? tr('Не удалось открыть файл из архива');
       _showSnack(err, isError: true);
       return err;
     }
@@ -10703,7 +12256,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         entry.name.split('/').where((s) => s.isNotEmpty).last;
     final extractedSize = (res['size'] as num?)?.toInt() ?? entry.size;
     if (extractedPath.isEmpty) {
-      const err = 'Не удалось подготовить файл для предпросмотра';
+      final err = tr('Не удалось подготовить файл для предпросмотра');
       _showSnack(err, isError: true);
       return err;
     }
@@ -10824,7 +12377,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                               ),
                               Text(
-                                '${pluralize(fileCount, 'файл', 'файла', 'файлов')} • Внутри ${formatBytes(totalUnpacked)} (архив ${formatBytes(zipItem.sizeBytes)})',
+                                tr('${pluralize(fileCount, 'файл', 'файла', 'файлов')} • Внутри ${formatBytes(totalUnpacked)} (архив ${formatBytes(zipItem.sizeBytes)})'),
                                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                               ),
                             ],
@@ -10843,7 +12396,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             color: const Color(0xFF6366F1).withAlpha(90),
                           ),
                         ),
-                        child: const Row(
+                        child: Row(
                           children: [
                             SizedBox(
                               width: 14,
@@ -10853,7 +12406,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'Подготовка файла для просмотра без распаковки...',
+                                tr('Подготовка файла для просмотра без распаковки...'),
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -10907,7 +12460,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Нажмите на фото, видео, документ или PDF для просмотра без распаковки',
+                              tr('Нажмите на фото, видео, документ или PDF для просмотра без распаковки'),
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
@@ -10928,7 +12481,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               padding: const EdgeInsets.symmetric(vertical: 28),
                               child: Center(
                                 child: Text(
-                                  'Архив пуст, защищён паролем или неподдерживаемого формата',
+                                  tr('Архив пуст, защищён паролем или неподдерживаемого формата'),
                                   textAlign: TextAlign.center,
                                   style: TextStyle(color: Colors.grey.shade500),
                                 ),
@@ -10997,7 +12550,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       : null,
                                   trailing: e.isDirectory
                                       ? Text(
-                                          'Папка',
+                                          tr('Папка'),
                                           style: TextStyle(
                                             fontSize: 11,
                                             color: Colors.grey.shade500,
@@ -11065,7 +12618,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 color: const Color(0xFFF59E0B).withAlpha(90),
                               ),
                             ),
-                            child: const Row(
+                            child: Row(
                               children: [
                                 Icon(
                                   Icons.visibility_rounded,
@@ -11075,7 +12628,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Просмотр содержимого архива (без полной распаковки)',
+                                    tr('Просмотр содержимого архива (без полной распаковки)'),
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
@@ -11095,8 +12648,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   borderRadius: BorderRadius.circular(14),
                                 ),
                               ),
-                              child: const Text(
-                                'Закрыть просмотр',
+                              child: Text(
+                                tr('Закрыть просмотр'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontWeight: FontWeight.w800),
@@ -11123,8 +12676,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 ),
                                 icon: const Icon(Icons.share_rounded, size: 17),
-                                label: const Text(
-                                  'Поделиться',
+                                label: Text(
+                                  tr('Поделиться'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -11152,8 +12705,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 ),
                                 icon: const Icon(Icons.unarchive_rounded, size: 18),
-                                label: const Text(
-                                  'Распаковать',
+                                label: Text(
+                                  tr('Распаковать'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -11181,7 +12734,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final folderBase = zipItem.name.toLowerCase().endsWith('.zip')
         ? zipItem.name.substring(0, zipItem.name.length - 4)
-        : '${zipItem.name}_распаковано';
+        : tr('${zipItem.name}_распаковано');
     // Если архив открыт из другого приложения (cache/shared_inbox, cache/archive_preview)
     // или из защищённого системного каталога, распаковываем прямо в Загрузки,
     // чтобы APK и остальные файлы никогда не попадали в /data/... и не помечались «Системный».
@@ -11202,8 +12755,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _extractArchiveName = zipItem.name;
       _extractDestDir = destDir;
       _extractDestName = destFolderName;
-      _extractCurrentFile = 'Подготовка архива...';
-      _extractStatusText = 'Распаковка архива...';
+      _extractCurrentFile = tr('Подготовка архива...');
+      _extractStatusText = tr('Распаковка архива...');
       _extractPercent = 0;
       _extractDoneCount = 0;
       _extractTotalCount = 0;
@@ -11256,9 +12809,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _extractDoneCount = count;
         if (_extractTotalCount < count) _extractTotalCount = count;
         if (_extractBytesTotal > 0) _extractBytesDone = _extractBytesTotal;
-        _extractCurrentFile = 'Папка «$destFolderName» готова';
+        _extractCurrentFile = tr('Папка «$destFolderName» готова');
         _extractStatusText =
-            'Готово · ${pluralize(count, 'файл', 'файла', 'файлов')}';
+            tr('Готово · ${pluralize(count, 'файл', 'файла', 'файлов')}');
       });
       _jumpToFolder(destDir);
       unawaited(_refreshStorageVolumesFast());
@@ -11270,12 +12823,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       });
     } else {
-      final errMsg = (res['error'] as String?) ?? 'Ошибка распаковки';
+      final errMsg = (res['error'] as String?) ?? tr('Ошибка распаковки');
       setState(() {
         _extractPanelVisible = true;
         _extractPanelDone = true;
         _extractPanelError = true;
-        _extractStatusText = 'Ошибка распаковки';
+        _extractStatusText = tr('Ошибка распаковки');
         _extractCurrentFile = errMsg;
       });
       _showSnack(errMsg, isError: true);
@@ -11290,9 +12843,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final hasBytes = _extractBytesTotal > 0;
     final detailParts = <String>[];
     if (_extractTotalCount > 0) {
-      detailParts.add('$_extractDoneCount из $_extractTotalCount');
+      detailParts.add(tr('$_extractDoneCount из $_extractTotalCount'));
     } else if (_extractDoneCount > 0) {
-      detailParts.add('$_extractDoneCount шт.');
+      detailParts.add(tr('$_extractDoneCount шт.'));
     }
     if (hasBytes) {
       detailParts.add('${formatBytes(_extractBytesDone)} / ${formatBytes(_extractBytesTotal)}');
@@ -11351,7 +12904,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     Text(
                       _extractPanelDone
                           ? _extractStatusText
-                          : 'Распаковка: $_extractArchiveName',
+                          : tr('Распаковка: $_extractArchiveName'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -11363,7 +12916,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     Text(
                       _extractCurrentFile.isNotEmpty
                           ? _extractCurrentFile
-                          : 'Папка: $_extractDestName',
+                          : tr('Папка: $_extractDestName'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -11382,7 +12935,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  _extractPanelError ? 'Сбой' : '$_extractPercent%',
+                  _extractPanelError ? tr('Сбой') : '$_extractPercent%',
                   style: TextStyle(
                     fontWeight: FontWeight.w900,
                     fontSize: 12.5,
@@ -11404,8 +12957,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       setState(() => _extractPanelVisible = false);
                       _jumpToFolder(_extractDestDir);
                     },
-                    child: const Text(
-                      'Открыть',
+                    child: Text(
+                      tr('Открыть'),
                       style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                     ),
                   ),
@@ -11602,7 +13155,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                     ),
                     Text(
-                      'Теги и Избранное',
+                      tr('Теги и Избранное'),
                       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 3),
@@ -11643,7 +13196,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         }),
                         ActionChip(
                           avatar: const Icon(Icons.add_rounded, size: 17),
-                          label: const Text('Свой тег'),
+                          label: Text(tr('Свой тег')),
                           onPressed: () async {
                             await _showCreateTagDialog();
                             setModalState(() {});
@@ -11660,7 +13213,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Готово'),
+                        child: Text(tr('Готово')),
                       ),
                     ),
                   ],
@@ -11680,7 +13233,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Новый цветной тег'),
+          title: Text(tr('Новый цветной тег')),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -11689,7 +13242,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 controller: ctrl,
                 autofocus: true,
                 decoration: InputDecoration(
-                  hintText: 'Например: Документы, Учёба...',
+                  hintText: tr('Например: Документы, Учёба...'),
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
                 ),
               ),
@@ -11717,10 +13270,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Создать'),
+              child: Text(tr('Создать')),
             ),
           ],
         ),
@@ -11737,7 +13290,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     setState(() => _tags.add(newTag));
     await _saveTags();
-    _showSnack('Тег $formatted создан', isSuccess: true);
+    _showSnack(tr('Тег $formatted создан'), isSuccess: true);
   }
 
   /* =========================================================================
@@ -11822,13 +13375,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<bool> _moveItemToVault(ExplorerItem item) async {
     if (isSystemProtectedItem(item)) {
       _showSnack(
-        'Системный файл защищён: перенос в Сейф и изменение запрещены',
+        tr('Системный файл защищён: перенос в Сейф и изменение запрещены'),
         isError: true,
       );
       return false;
     }
     if (item.isDirectory) {
-      _showSnack('В Сейф можно помещать файлы (фото, PDF, видео, документы)', isError: true);
+      _showSnack(tr('В Сейф можно помещать файлы (фото, PDF, видео, документы)'), isError: true);
       return false;
     }
     if (!await _ensureVaultAuthConfigured()) return false;
@@ -11876,15 +13429,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (files.isEmpty) {
       _showSnack(
         selected.any((e) => isSystemProtectedItem(e))
-            ? 'Системные объекты защищены: перенос в Сейф запрещён'
-            : 'Выберите хотя бы один файл для переноса в Сейф',
+            ? tr('Системные объекты защищены: перенос в Сейф запрещён')
+            : tr('Выберите хотя бы один файл для переноса в Сейф'),
         isError: true,
       );
       return;
     }
     if (!await _ensureVaultAuthConfigured()) return;
     _beginOpProgress(
-      'Перенос в Личный Сейф...',
+      tr('Перенос в Личный Сейф...'),
       total: files.length,
       subtitle: files.first.name,
     );
@@ -11907,7 +13460,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     _endOpProgress();
     _showDoneBanner(
-      'Скрыто в Сейф: ${pluralize(moved, 'файл', 'файла', 'файлов')}',
+      tr('Скрыто в Сейф: ${pluralize(moved, 'файл', 'файла', 'файлов')}'),
     );
   }
 
@@ -12025,23 +13578,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final newName = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Переименовать файл в Сейфе'),
+        title: Text(tr('Переименовать файл в Сейфе')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           decoration: InputDecoration(
-            labelText: 'Новое имя',
+            labelText: tr('Новое имя'),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Сохранить'),
+            child: Text(tr('Сохранить')),
           ),
         ],
       ),
@@ -12049,7 +13602,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     ctrl.dispose();
     if (newName == null || newName.isEmpty || newName == item.name) return false;
     if (newName.contains('/') || newName.contains('\\')) {
-      _showSnack('Имя файла не должно содержать слэши', isError: true);
+      _showSnack(tr('Имя файла не должно содержать слэши'), isError: true);
       return false;
     }
     try {
@@ -12057,7 +13610,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final vaultDir = oldFile.parent.path;
       final newVaultPath = '$vaultDir/${item.id}_$newName';
       if (await File(newVaultPath).exists()) {
-        _showSnack('Файл с таким именем уже существует в Сейфе', isError: true);
+        _showSnack(tr('Файл с таким именем уже существует в Сейфе'), isError: true);
         return false;
       }
       await oldFile.rename(newVaultPath);
@@ -12079,10 +13632,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _saveVaultIndex();
       ThumbnailCache.clear();
       if (mounted) setState(() {});
-      _showSnack('Переименовано: $newName', isSuccess: true);
+      _showSnack(tr('Переименовано: $newName'), isSuccess: true);
       return true;
     } catch (_) {
-      _showSnack('Не удалось переименовать файл в Сейфе', isError: true);
+      _showSnack(tr('Не удалось переименовать файл в Сейфе'), isError: true);
       return false;
     }
   }
@@ -12121,8 +13674,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       _showSnack(
         restored == 1
-            ? 'Возвращено из Сейфа: ${vItems.first.name}'
-            : 'Возвращено из Сейфа: ${pluralize(restored, 'файл', 'файла', 'файлов')}',
+            ? tr('Возвращено из Сейфа: ${vItems.first.name}')
+            : tr('Возвращено из Сейфа: ${pluralize(restored, 'файл', 'файла', 'файлов')}'),
         isSuccess: true,
       );
     }
@@ -12151,8 +13704,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_refreshStorageVolumesFast());
       _showSnack(
         deleted == 1
-            ? 'Удалено из Сейфа: ${vItems.first.name}'
-            : 'Удалено из Сейфа: ${pluralize(deleted, 'файл', 'файла', 'файлов')}',
+            ? tr('Удалено из Сейфа: ${vItems.first.name}')
+            : tr('Удалено из Сейфа: ${pluralize(deleted, 'файл', 'файла', 'файлов')}'),
         isSuccess: true,
       );
     }
@@ -12172,8 +13725,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         return StatefulBuilder(
           builder: (ctx, setDlgState) {
             final title = isSetup
-                ? (confirming ? 'Повторите PIN-код' : 'Задайте PIN для Сейфа')
-                : 'Введите PIN от Сейфа';
+                ? (confirming ? tr('Повторите PIN-код') : tr('Задайте PIN для Сейфа'))
+                : tr('Введите PIN от Сейфа');
 
             void onDigit(String d) {
               if (entered.length >= 4) return;
@@ -12197,7 +13750,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Navigator.pop(ctx, entered);
                     } else {
                       setDlgState(() {
-                        errorText = 'PIN-коды не совпадают';
+                        errorText = tr('PIN-коды не совпадают');
                         entered = '';
                         confirming = false;
                         firstPin = '';
@@ -12209,7 +13762,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     Navigator.pop(ctx, entered);
                   } else {
                     setDlgState(() {
-                      errorText = 'Неверный PIN-код';
+                      errorText = tr('Неверный PIN-код');
                       entered = '';
                     });
                   }
@@ -12340,7 +13893,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               actions: [
                 TextButton(
                   onPressed: () => Navigator.pop(ctx),
-                  child: const Text('Отмена'),
+                  child: Text(tr('Отмена')),
                 ),
               ],
             );
@@ -12384,15 +13937,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                 ),
-                const Text(
-                  'Способ входа в Сейф',
+                Text(
+                  tr('Способ входа в Сейф'),
                   style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   hasPin
-                      ? 'Сейчас активен вход только по PIN-коду (отпечаток отключён).'
-                      : 'Сейчас активен вход только по отпечатку пальца (PIN не установлен).',
+                      ? tr('Сейчас активен вход только по PIN-коду (отпечаток отключён).')
+                      : tr('Сейчас активен вход только по отпечатку пальца (PIN не установлен).'),
                   style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                 ),
                 const SizedBox(height: 14),
@@ -12414,16 +13967,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       color: Color(0xFF7C3AED),
                     ),
                   ),
-                  title: const Text(
-                    'Только по отпечатку пальца',
+                  title: Text(
+                    tr('Только по отпечатку пальца'),
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                   ),
                   subtitle: Text(
                     _canUseBiometrics
                         ? (!hasPin
-                            ? 'Активно • система сразу запрашивает палец'
-                            : 'Удалить PIN-код и входить сразу по отпечатку')
-                        : 'Отпечаток не настроен в системе Android',
+                            ? tr('Активно • система сразу запрашивает палец')
+                            : tr('Удалить PIN-код и входить сразу по отпечатку'))
+                        : tr('Отпечаток не настроен в системе Android'),
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: !hasPin
@@ -12452,13 +14005,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                   title: Text(
-                    hasPin ? 'Изменить PIN-код' : 'Только по PIN-коду',
+                    hasPin ? tr('Изменить PIN-код') : tr('Только по PIN-коду'),
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
                   ),
                   subtitle: Text(
                     hasPin
-                        ? 'Активно • вход только по 4-значному PIN'
-                        : 'Задать PIN-код и отключить вход по отпечатку',
+                        ? tr('Активно • вход только по 4-значному PIN')
+                        : tr('Задать PIN-код и отключить вход по отпечатку'),
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: hasPin
@@ -12476,20 +14029,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted || action == null) return false;
     if (action == 'fingerprint') {
       final ok = await NativeBridge.authenticateBiometric(
-        title: 'Вход по отпечатку',
-        subtitle: 'Приложите палец, чтобы отключить PIN-код',
-        negativeText: 'Отмена',
+        title: tr('Вход по отпечатку'),
+        subtitle: tr('Приложите палец, чтобы отключить PIN-код'),
+        negativeText: tr('Отмена'),
       );
       if (!ok || !mounted) return false;
       await _clearVaultPin();
-      _showSnack('Вход в Сейф: только по отпечатку пальца', isSuccess: true);
+      _showSnack(tr('Вход в Сейф: только по отпечатку пальца'), isSuccess: true);
       return true;
     }
     if (action == 'pin') {
       final pin = await _showPinDialog(isSetup: true);
       if (pin == null || !mounted) return false;
       await _saveVaultPin(pin);
-      _showSnack('Вход в Сейф: только по PIN-коду', isSuccess: true);
+      _showSnack(tr('Вход в Сейф: только по PIN-коду'), isSuccess: true);
       return true;
     }
     return false;
@@ -12508,9 +14061,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } else {
       if (_canUseBiometrics) {
         final unlocked = await NativeBridge.authenticateBiometric(
-          title: 'Личный Сейф',
-          subtitle: 'Приложите палец для входа в Сейф',
-          negativeText: 'Отмена',
+          title: tr('Личный Сейф'),
+          subtitle: tr('Приложите палец для входа в Сейф'),
+          negativeText: tr('Отмена'),
         );
         if (!unlocked) return;
       } else {
@@ -12518,18 +14071,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final wantPin = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: const Text('Отпечаток не настроен'),
-            content: const Text(
-              'На этом устройстве не добавлен отпечаток пальца. Вы можете добавить его в настройках Android или задать PIN-код для Сейфа.',
+            title: Text(tr('Отпечаток не настроен')),
+            content: Text(
+              tr('На этом устройстве не добавлен отпечаток пальца. Вы можете добавить его в настройках Android или задать PIN-код для Сейфа.'),
             ),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(ctx, false),
-                child: const Text('Отмена'),
+                child: Text(tr('Отмена')),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Задать PIN'),
+                child: Text(tr('Задать PIN')),
               ),
             ],
           ),
@@ -12539,7 +14092,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (newPin == null) return;
         await _saveVaultPin(newPin);
         if (!mounted) return;
-        _showSnack('PIN-код для Сейфа установлен', isSuccess: true);
+        _showSnack(tr('PIN-код для Сейфа установлен'), isSuccess: true);
       }
     }
 
@@ -12600,7 +14153,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             final ok = await _restoreFromVault(vItem);
             if (ok) {
               _showSnack(
-                'Возвращено в ${_formatReadablePath(vItem.originalParent)}',
+                tr('Возвращено в ${_formatReadablePath(vItem.originalParent)}'),
                 isSuccess: true,
               );
             }
@@ -12609,7 +14162,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           onRestoreMultiple: _restoreMultipleFromVault,
           onDelete: (vItem) async {
             final ok = await _deleteFromVault(vItem);
-            if (ok) _showSnack('Удалено из Сейфа: ${vItem.name}', isSuccess: true);
+            if (ok) _showSnack(tr('Удалено из Сейфа: ${vItem.name}'), isSuccess: true);
             return ok;
           },
           onDeleteMultiple: _deleteMultipleFromVault,
@@ -12642,7 +14195,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final res = await NativeBridge.audioPlay(item.path);
     if (!mounted) return;
     if (res['ok'] != true) {
-      _showSnack('Не удалось воспроизвести аудио', isError: true);
+      _showSnack(tr('Не удалось воспроизвести аудио'), isError: true);
       return;
     }
     final tracks = (playlist ?? _currentEntries)
@@ -12810,7 +14363,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       hadDirectory: item.isDirectory,
                       notifyMedia: true,
                     );
-                    _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                    _showSnack(tr('Скрыто в Сейф: ${item.name}'), isSuccess: true);
                   }
                   return ok;
                 },
@@ -12823,7 +14376,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 hadDirectory: item.isDirectory,
                 notifyMedia: true,
               );
-              _showSnack('В корзине: ${item.name}', isSuccess: true);
+              _showSnack(tr('В корзине: ${item.name}'), isSuccess: true);
             }
             return ok;
           },
@@ -12846,7 +14399,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         allowTrashFile && isInsideProvodnikTrashPath(item.path);
     if (isSystemProtectedItem(item) && !canEditVaultFile && !canEditTrashFile) {
       _showSnack(
-        'Системный файл защищён от редактирования — открыт только просмотр',
+        tr('Системный файл защищён от редактирования — открыт только просмотр'),
         isError: true,
       );
       await _showPreviewSheet(item);
@@ -12875,27 +14428,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _showCreateNoteSheet() async {
     if (isSystemProtectedDirPath(_currentPath)) {
-      _showSnack('Нельзя создавать файлы внутри системной папки', isError: true);
+      _showSnack(tr('Нельзя создавать файлы внутри системной папки'), isError: true);
       return;
     }
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Новая текстовая заметка'),
+        title: Text(tr('Новая текстовая заметка')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           decoration: InputDecoration(
-            hintText: 'Например: Список_покупок.txt',
+            hintText: tr('Например: Список_покупок.txt'),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Отмена')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Отмена'))),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Создать'),
+            child: Text(tr('Создать')),
           ),
         ],
       ),
@@ -12919,7 +14472,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         category: FileCategory.doc,
       ));
     } catch (_) {
-      _showSnack('Не удалось создать заметку', isError: true);
+      _showSnack(tr('Не удалось создать заметку'), isError: true);
     }
   }
 
@@ -12965,7 +14518,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _showCreateFolderSheet() async {
     if (isSystemProtectedDirPath(_currentPath)) {
-      _showSnack('Нельзя создавать папки внутри системного каталога', isError: true);
+      _showSnack(tr('Нельзя создавать папки внутри системного каталога'), isError: true);
       return;
     }
     final nameCtrl = TextEditingController();
@@ -13002,8 +14555,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'Новая цветная папка',
+                  Text(
+                    tr('Новая цветная папка'),
                     style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 4),
@@ -13016,7 +14569,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     controller: nameCtrl,
                     autofocus: true,
                     decoration: InputDecoration(
-                      hintText: 'Например: Работа, Фото, Важное...',
+                      hintText: tr('Например: Работа, Фото, Важное...'),
                       filled: true,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(16),
@@ -13025,8 +14578,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                   const SizedBox(height: 16),
-                  const Text(
-                    'Выберите цвет',
+                  Text(
+                    tr('Выберите цвет'),
                     style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 10),
@@ -13074,7 +14627,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child: const Text('Отмена'),
+                          child: Text(tr('Отмена')),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -13090,9 +14643,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               await _saveCustomColors();
                               if (ctx.mounted) Navigator.pop(ctx);
                               await _loadDirectory(_currentPath);
-                              _showSnack('Папка «$name» создана', isSuccess: true);
+                              _showSnack(tr('Папка «$name» создана'), isSuccess: true);
                             } catch (_) {
-                              _showSnack('Не удалось создать папку', isError: true);
+                              _showSnack(tr('Не удалось создать папку'), isError: true);
                             }
                           },
                           style: FilledButton.styleFrom(
@@ -13101,7 +14654,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               borderRadius: BorderRadius.circular(16),
                             ),
                           ),
-                          child: const Text('Создать'),
+                          child: Text(tr('Создать')),
                         ),
                       ),
                     ],
@@ -13292,7 +14845,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (isHardLockedSystemPath(item.path) ||
         (!allowSystemOverride && isSystemProtectedItem(item))) {
       _showSnack(
-        'Системный объект защищён: переименование запрещено',
+        tr('Системный объект защищён: переименование запрещено'),
         isError: true,
       );
       return;
@@ -13309,12 +14862,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text('Переименовать'),
+        title: Text(tr('Переименовать')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           decoration: InputDecoration(
-            hintText: item.isDirectory ? 'Новое имя папки' : 'Новое имя файла',
+            hintText: item.isDirectory ? tr('Новое имя папки') : tr('Новое имя файла'),
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
           onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
@@ -13322,11 +14875,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Сохранить'),
+            child: Text(tr('Сохранить')),
           ),
         ],
       ),
@@ -13336,7 +14889,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (rawName == null || rawName.isEmpty) return;
     String newName = rawName.replaceAll(RegExp(r'[/\\:*?"<>|]'), '').trim();
     if (newName.isEmpty) {
-      _showSnack('Недопустимое имя файла', isError: true);
+      _showSnack(tr('Недопустимое имя файла'), isError: true);
       return;
     }
     if (!item.isDirectory && origExt.isNotEmpty && !newName.contains('.')) {
@@ -13346,7 +14899,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final newPath = '${item.parentPath}/$newName';
     if (File(newPath).existsSync() || Directory(newPath).existsSync()) {
-      _showSnack('Объект с именем «$newName» уже существует в этой папке', isError: true);
+      _showSnack(tr('Объект с именем «$newName» уже существует в этой папке'), isError: true);
       return;
     }
 
@@ -13363,9 +14916,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         isDirectory: item.isDirectory,
         fallbackItem: item,
       );
-      _showSnack('Переименовано в «$newName»', isSuccess: true);
+      _showSnack(tr('Переименовано в «$newName»'), isSuccess: true);
     } catch (_) {
-      _showSnack('Ошибка переименования', isError: true);
+      _showSnack(tr('Ошибка переименования'), isError: true);
     }
   }
 
@@ -13383,7 +14936,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Цвет папки «${folder.name}»',
+                tr('Цвет папки «${folder.name}»'),
                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 14),
@@ -13399,7 +14952,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       await _saveCustomColors();
                       if (ctx.mounted) Navigator.pop(ctx);
                       setState(() {});
-                      _showSnack('Цвет папки изменён', isSuccess: true);
+                      _showSnack(tr('Цвет папки изменён'), isSuccess: true);
                     },
                   );
                 }).toList(),
@@ -13590,7 +15143,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _restoreTrashItem(TrashItem item) async {
-    _beginOpProgress('Восстановление...', total: 1, subtitle: item.name);
+    _beginOpProgress(tr('Восстановление...'), total: 1, subtitle: item.name);
     try {
       final parentDir = Directory(item.originalParent);
       if (!await parentDir.exists()) {
@@ -13629,10 +15182,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       unawaited(_refreshStorageVolumesFast());
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
       _endOpProgress();
-      _showDoneBanner('Восстановлено в ${_formatReadablePath(item.originalParent)}');
+      _showDoneBanner(tr('Восстановлено в ${_formatReadablePath(item.originalParent)}'));
     } catch (_) {
       _endOpProgress();
-      _showSnack('Не удалось восстановить файл', isError: true);
+      _showSnack(tr('Не удалось восстановить файл'), isError: true);
     }
   }
 
@@ -13640,7 +15193,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final targets = _trashItems.where((t) => _selectedTrashIds.contains(t.id)).toList();
     if (targets.isEmpty) return;
     _beginOpProgress(
-      'Восстановление из корзины...',
+      tr('Восстановление из корзины...'),
       total: targets.length,
       subtitle: targets.first.name,
     );
@@ -13692,7 +15245,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(_scanAllVolumes(showFeedback: false, silent: true));
     _endOpProgress();
     _showDoneBanner(
-      'Восстановлено: ${pluralize(restored, 'объект', 'объекта', 'объектов')}',
+      tr('Восстановлено: ${pluralize(restored, 'объект', 'объекта', 'объектов')}'),
     );
   }
 
@@ -13703,19 +15256,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Удалить навсегда (${targets.length})?'),
+        title: Text(tr('Удалить навсегда (${targets.length})?')),
         content: Text(
-          '${pluralize(targets.length, 'объект', 'объекта', 'объектов')} (${formatBytes(totalBytes)}) будут удалены безвозвратно.',
+          tr('${pluralize(targets.length, 'объект', 'объекта', 'объектов')} (${formatBytes(totalBytes)}) будут удалены безвозвратно.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить навсегда'),
+            child: Text(tr('Удалить навсегда')),
           ),
         ],
       ),
@@ -13723,7 +15276,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (confirmed != true) return;
 
     _beginOpProgress(
-      'Удаление навсегда...',
+      tr('Удаление навсегда...'),
       total: targets.length,
       subtitle: targets.first.name,
     );
@@ -13759,12 +15312,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(_refreshStorageVolumesFast());
     _endOpProgress();
     _showDoneBanner(
-      'Удалено навсегда: $removed • Освобождено ${formatBytes(freed)}',
+      tr('Удалено навсегда: $removed • Освобождено ${formatBytes(freed)}'),
     );
   }
 
   Future<void> _deleteTrashItemPermanently(TrashItem item) async {
-    _beginOpProgress('Удаление навсегда...', total: 1, subtitle: item.name);
+    _beginOpProgress(tr('Удаление навсегда...'), total: 1, subtitle: item.name);
     try {
       if (item.isDirectory) {
         final d = Directory(item.trashPath);
@@ -13787,10 +15340,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _saveTrashIndex();
       unawaited(_refreshStorageVolumesFast());
       _endOpProgress();
-      _showDoneBanner('Удалено навсегда: ${item.name}');
+      _showDoneBanner(tr('Удалено навсегда: ${item.name}'));
     } catch (_) {
       _endOpProgress();
-      _showSnack('Не удалось удалить окончательно', isError: true);
+      _showSnack(tr('Не удалось удалить окончательно'), isError: true);
     }
   }
 
@@ -13801,19 +15354,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Очистить корзину?'),
+        title: Text(tr('Очистить корзину?')),
         content: Text(
-          '${pluralize(itemsSnapshot.length, 'объект', 'объекта', 'объектов')} (${formatBytes(totalBytes)}) будут удалены безвозвратно.',
+          tr('${pluralize(itemsSnapshot.length, 'объект', 'объекта', 'объектов')} (${formatBytes(totalBytes)}) будут удалены безвозвратно.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Очистить навсегда'),
+            child: Text(tr('Очистить навсегда')),
           ),
         ],
       ),
@@ -13821,7 +15374,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (confirmed != true) return;
 
     _beginOpProgress(
-      'Очистка корзины...',
+      tr('Очистка корзины...'),
       total: itemsSnapshot.length,
       subtitle: itemsSnapshot.first.name,
     );
@@ -13857,7 +15410,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(_refreshStorageVolumesFast());
     _endOpProgress();
     _showDoneBanner(
-      'Корзина очищена • Удалено $removed • Освобождено ${formatBytes(totalBytes)}',
+      tr('Корзина очищена • Удалено $removed • Освобождено ${formatBytes(totalBytes)}'),
     );
   }
 
@@ -13881,7 +15434,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     await _saveTrashIndex();
     if (mounted) setState(() {});
     if (!silent) {
-      _showSnack('Автоочистка корзины: удалено ${expired.length} (${formatBytes(freed)})', isSuccess: true);
+      _showSnack(tr('Автоочистка корзины: удалено ${expired.length} (${formatBytes(freed)})'), isSuccess: true);
     }
   }
 
@@ -13893,7 +15446,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (_isScanningDuplicates) return;
     setState(() {
       _isScanningDuplicates = true;
-      _duplicateScanProgress = 'Группировка файлов по размеру...';
+      _duplicateScanProgress = tr('Группировка файлов по размеру...');
     });
     await Future<void>.delayed(const Duration(milliseconds: 24));
 
@@ -13923,7 +15476,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       done++;
       if (done == 1 || done % 4 == 0 || done == candidates.length) {
         setState(() {
-          _duplicateScanProgress = 'SHA-256: $done из ${candidates.length} файлов...';
+          _duplicateScanProgress = tr('SHA-256: $done из ${candidates.length} файлов...');
         });
       }
       final hash = await NativeBridge.computeFileSha256(file.path);
@@ -13975,11 +15528,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final totalReclaim = unifiedGroups.fold<int>(0, (s, g) => s + g.reclaimableBytes);
       if (unifiedGroups.isNotEmpty) {
         _showSnack(
-          'Найдено ${pluralize(unifiedGroups.length, 'группа', 'группы', 'групп')} дубликатов • Можно освободить ${formatBytes(totalReclaim)}',
+          tr('Найдено ${pluralize(unifiedGroups.length, 'группа', 'группы', 'групп')} дубликатов • Можно освободить ${formatBytes(totalReclaim)}'),
           isSuccess: true,
         );
       } else {
-        _showSnack('Дубликатов и сжатых копий с оригиналами не найдено', isSuccess: true);
+        _showSnack(tr('Дубликатов и сжатых копий с оригиналами не найдено'), isSuccess: true);
       }
     }
   }
@@ -14001,24 +15554,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Удалить выбранные копии?'),
+        title: Text(tr('Удалить выбранные копии?')),
         content: Text(
-          '${pluralize(targets.length, 'дубликат', 'дубликата', 'дубликатов')} (${formatBytes(totalBytes)}).\n\nМожно перенести в безопасную корзину или удалить навсегда. Оригиналы останутся нетронутыми.',
+          tr('${pluralize(targets.length, 'дубликат', 'дубликата', 'дубликатов')} (${formatBytes(totalBytes)}).\n\nМожно перенести в безопасную корзину или удалить навсегда. Оригиналы останутся нетронутыми.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'permanent'),
             style: TextButton.styleFrom(foregroundColor: const Color(0xFFE11D48)),
-            child: const Text('Навсегда'),
+            child: Text(tr('Навсегда')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, 'trash'),
-            child: const Text('В корзину'),
+            child: Text(tr('В корзину')),
           ),
         ],
       ),
@@ -14027,7 +15580,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final isTrash = choice == 'trash';
     _beginOpProgress(
-      isTrash ? 'Перенос копий в корзину...' : 'Удаление копий навсегда...',
+      isTrash ? tr('Перенос копий в корзину...') : tr('Удаление копий навсегда...'),
       total: targets.length,
       subtitle: targets.first.name,
     );
@@ -14071,8 +15624,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _endOpProgress();
     _showDoneBanner(
       isTrash
-          ? 'В корзину перенесено ${pluralize(processedCount, 'копия', 'копии', 'копий')} (${formatBytes(freedBytes)})'
-          : 'Удалено навсегда ${pluralize(processedCount, 'копия', 'копии', 'копий')} (${formatBytes(freedBytes)})',
+          ? tr('В корзину перенесено ${pluralize(processedCount, 'копия', 'копии', 'копий')} (${formatBytes(freedBytes)})')
+          : tr('Удалено навсегда ${pluralize(processedCount, 'копия', 'копии', 'копий')} (${formatBytes(freedBytes)})'),
     );
   }
 
@@ -14221,7 +15774,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (isHardLockedSystemPath(item.path) ||
         (!allowSystemOverride && isSystemProtectedItem(item))) {
       _showSnack(
-        'Системный объект защищён: удаление запрещено для стабильной работы системы',
+        tr('Системный объект защищён: удаление запрещено для стабильной работы системы'),
         isError: true,
       );
       return;
@@ -14229,24 +15782,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Удалить ${item.isDirectory ? 'папку' : 'файл'}?'),
+        title: Text(tr('Удалить ${item.isDirectory ? 'папку' : 'файл'}?')),
         content: Text(
-          '«${item.name}» будет перенесён в безопасную корзину с автоочисткой через $_trashRetentionDays дн. Вы сможете вернуть его в исходную папку одним нажатием.',
+          tr('«${item.name}» будет перенесён в безопасную корзину с автоочисткой через $_trashRetentionDays дн. Вы сможете вернуть его в исходную папку одним нажатием.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'permanent'),
             style: TextButton.styleFrom(foregroundColor: const Color(0xFFE11D48)),
-            child: const Text('Навсегда'),
+            child: Text(tr('Навсегда')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFE11D48)),
             onPressed: () => Navigator.pop(ctx, 'trash'),
-            child: const Text('В корзину'),
+            child: Text(tr('В корзину')),
           ),
         ],
       ),
@@ -14254,7 +15807,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (choice == null || choice == 'cancel') return;
 
     if (choice == 'trash') {
-      _beginOpProgress('Перенос в корзину...', total: 1, subtitle: item.name);
+      _beginOpProgress(tr('Перенос в корзину...'), total: 1, subtitle: item.name);
       final ok = await _moveItemToTrash(
         item,
         allowSystemOverride: allowSystemOverride,
@@ -14266,14 +15819,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           hadDirectory: item.isDirectory,
           notifyMedia: true,
         );
-        _showDoneBanner('В корзине: ${item.name}');
+        _showDoneBanner(tr('В корзине: ${item.name}'));
       } else {
-        _showSnack('Не удалось перенести в корзину', isError: true);
+        _showSnack(tr('Не удалось перенести в корзину'), isError: true);
       }
       return;
     }
 
-    _beginOpProgress('Удаление навсегда...', total: 1, subtitle: item.name);
+    _beginOpProgress(tr('Удаление навсегда...'), total: 1, subtitle: item.name);
     try {
       if (item.isDirectory) {
         await Directory(item.path).delete(recursive: true);
@@ -14286,42 +15839,42 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         hadDirectory: item.isDirectory,
         notifyMedia: true,
       );
-      _showDoneBanner('Удалено навсегда: ${item.name}');
+      _showDoneBanner(tr('Удалено навсегда: ${item.name}'));
     } catch (_) {
       _endOpProgress();
-      _showSnack('Не удалось удалить объект', isError: true);
+      _showSnack(tr('Не удалось удалить объект'), isError: true);
     }
   }
 
   Future<bool> _confirmSystemOverride(ExplorerItem item) async {
     if (isHardLockedSystemPath(item.path)) {
-      _showSnack('Системный раздел ОС Android невозможно разблокировать', isError: true);
+      _showSnack(tr('Системный раздел ОС Android невозможно разблокировать'), isError: true);
       return false;
     }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.warning_amber_rounded, color: Color(0xFFF59E0B)),
             SizedBox(width: 8),
-            Expanded(child: Text('Снять защиту файла?')),
+            Expanded(child: Text(tr('Снять защиту файла?'))),
           ],
         ),
         content: Text(
-          '«${item.name}» отмечен как системный (${systemProtectionReason(item)}).\n\n'
-          'Если вы уверены, что это обычный пользовательский файл (например, скачанный APK или остаток удалённого приложения), вы можете разрешить перемещение, переименование и удаление для этого объекта.',
+          tr('«${item.name}» отмечен как системный (${systemProtectionReason(item)}).\n\n'
+          'Если вы уверены, что это обычный пользовательский файл (например, скачанный APK или остаток удалённого приложения), вы можете разрешить перемещение, переименование и удаление для этого объекта.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: const Color(0xFFF59E0B)),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Разблокировать'),
+            child: Text(tr('Разблокировать')),
           ),
         ],
       ),
@@ -14352,13 +15905,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
               const SizedBox(height: 4),
               Text(
-                'Защита временно снята для этого объекта',
+                tr('Защита временно снята для этого объекта'),
                 style: TextStyle(fontSize: 12, color: Colors.amber.shade700, fontWeight: FontWeight.w700),
               ),
               const Divider(height: 18),
               ListTile(
                 leading: const Icon(Icons.drive_file_move_rounded, color: Color(0xFF3B82F6)),
-                title: const Text('Переместить', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Переместить'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _startMoveItem(item, allowSystemOverride: true);
@@ -14366,7 +15919,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
               ListTile(
                 leading: const Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFFF59E0B)),
-                title: const Text('Переименовать', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Переименовать'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showRenameDialog(item, allowSystemOverride: true);
@@ -14374,8 +15927,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               ),
               ListTile(
                 leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                title: const Text(
-                  'Удалить (в корзину или навсегда)',
+                title: Text(
+                  tr('Удалить (в корзину или навсегда)'),
                   style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFFE11D48)),
                 ),
                 onTap: () {
@@ -14503,7 +16056,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       if (origBytes <= 0 || estBytes <= 0) return '';
       final savedPct = (((origBytes - estBytes) * 100.0) / origBytes).round();
       if (savedPct <= 3) {
-        return '≈ ${formatBytes(estBytes)} (минимум)';
+        return tr('≈ ${formatBytes(estBytes)} (минимум)');
       }
       return '≈ ${formatBytes(estBytes)} (−$savedPct%)';
     }
@@ -14587,7 +16140,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  'После сжатия: $estBadge',
+                                  tr('После сжатия: $estBadge'),
                                   style: TextStyle(
                                     fontSize: 11.2,
                                     fontWeight: FontWeight.w800,
@@ -14650,8 +16203,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Сжатие видео',
+                              Text(
+                                tr('Сжатие видео'),
                                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                               ),
                               Text(
@@ -14668,41 +16221,41 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 14),
                     presetTile(
                       value: 'lossless_visual',
-                      title: 'Без потери качества (рекомендуется)',
+                      title: tr('Без потери качества (рекомендуется)'),
                       subtitle: hasHevc
-                          ? 'Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования'
-                          : 'Оригинальное разрешение • оптимизированный H.264, звук без перекодирования',
+                          ? tr('Оригинальное разрешение • аппаратный H.265 (HEVC), звук без перекодирования')
+                          : tr('Оригинальное разрешение • оптимизированный H.264, звук без перекодирования'),
                       icon: Icons.high_quality_rounded,
                     ),
                     presetTile(
                       value: 'balanced',
-                      title: 'Оптимальное (до 1080p)',
-                      subtitle: 'Чёткая картинка Full HD, вес меньше в 2–3 раза',
+                      title: tr('Оптимальное (до 1080p)'),
+                      subtitle: tr('Чёткая картинка Full HD, вес меньше в 2–3 раза'),
                       icon: Icons.tune_rounded,
                     ),
                     presetTile(
                       value: 'compact',
-                      title: 'Компактное (720p)',
-                      subtitle: 'Минимальный размер для пересылки в мессенджерах',
+                      title: tr('Компактное (720p)'),
+                      subtitle: tr('Минимальный размер для пересылки в мессенджерах'),
                       icon: Icons.send_to_mobile_rounded,
                     ),
                     presetTile(
                       value: 'ultra',
-                      title: 'Максимальное сжатие (в 2–3× меньше)',
-                      subtitle: 'Один проход H.265/H.264 до 540p–720p — лучше качеством, чем повторная перезапись',
+                      title: tr('Максимальное сжатие (в 2–3× меньше)'),
+                      subtitle: tr('Один проход H.265/H.264 до 540p–720p — лучше качеством, чем повторная перезапись'),
                       icon: Icons.bolt_rounded,
                     ),
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                       dense: true,
-                      title: const Text(
-                        'Заменить оригинал после сжатия',
+                      title: Text(
+                        tr('Заменить оригинал после сжатия'),
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
                         replaceOriginal
-                            ? 'Исходное видео перенесётся в корзину, останется сжатая версия'
-                            : 'Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала',
+                            ? tr('Исходное видео перенесётся в корзину, останется сжатая версия')
+                            : tr('Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала'),
                         style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                       ),
                       value: replaceOriginal,
@@ -14726,8 +16279,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         icon: const Icon(Icons.compress_rounded, size: 19),
                         label: Text(
                           activeEstBytes > 0
-                              ? 'Сжать видео (≈ ${formatBytes(activeEstBytes)})'
-                              : 'Сжать видео',
+                              ? tr('Сжать видео (≈ ${formatBytes(activeEstBytes)})')
+                              : tr('Сжать видео'),
                           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -14760,16 +16313,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             Directory(item.parentPath).existsSync())
         ? item.parentPath
         : _resolveDownloadsDirPath();
-    final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.mp4', false);
+    final outPath = _resolveUniquePath(targetDir, tr('${baseName}_сжатое.mp4'), false);
 
     bool running = true;
     _beginOpProgress(
-      'Сжатие видео...',
+      tr('Сжатие видео...'),
       total: 100,
       indeterminate: false,
       immediate: true,
       subtitle: item.name,
-      detail: 'Анализ видео...',
+      detail: tr('Анализ видео...'),
       onCancel: () {
         NativeBridge.cancelVideoCompress();
       },
@@ -14784,7 +16337,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         pct.clamp(0, 100),
         100,
         subtitle: item.name,
-        detail: stage.isNotEmpty ? stage : 'Аппаратное сжатие...',
+        detail: stage.isNotEmpty ? stage : tr('Аппаратное сжатие...'),
         indeterminate: false,
       );
     });
@@ -14804,12 +16357,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (!mounted) return;
     if (res['cancelled'] == true) {
-      _showSnack('Сжатие видео отменено');
+      _showSnack(tr('Сжатие видео отменено'));
       return;
     }
     if (res['ok'] != true) {
       _showSnack(
-        (res['error'] as String?) ?? 'Не удалось сжать видео',
+        (res['error'] as String?) ?? tr('Не удалось сжать видео'),
         isError: res['alreadyOptimal'] != true,
       );
       return;
@@ -14851,7 +16404,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(_scanAllVolumes(showFeedback: false, silent: true));
     _showDoneBanner(
       '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
-      title: 'Видео сжато',
+      title: tr('Видео сжато'),
     );
   }
 
@@ -14919,7 +16472,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     String formatEstBadge(int estBytes) {
       if (origBytes <= 0 || estBytes <= 0) return '';
       final savedPct = (((origBytes - estBytes) * 100.0) / origBytes).round();
-      if (savedPct <= 3) return '≈ ${formatBytes(estBytes)} (минимум)';
+      if (savedPct <= 3) return tr('≈ ${formatBytes(estBytes)} (минимум)');
       return '≈ ${formatBytes(estBytes)} (−$savedPct%)';
     }
 
@@ -14998,7 +16551,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  'После сжатия: $estBadge',
+                                  tr('После сжатия: $estBadge'),
                                   style: const TextStyle(
                                     fontSize: 11.2,
                                     fontWeight: FontWeight.w800,
@@ -15059,8 +16612,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Сжатие изображения',
+                              Text(
+                                tr('Сжатие изображения'),
                                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                               ),
                               Text(
@@ -15077,33 +16630,33 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 14),
                     presetTile(
                       value: 'lossless_visual',
-                      title: 'Без потери качества (рекомендуется)',
-                      subtitle: '100% оригинальное разрешение • современный формат WebP, чёткость как у оригинала',
+                      title: tr('Без потери качества (рекомендуется)'),
+                      subtitle: tr('100% оригинальное разрешение • современный формат WebP, чёткость как у оригинала'),
                       icon: Icons.high_quality_rounded,
                     ),
                     presetTile(
                       value: 'balanced',
-                      title: 'Оптимальное (до 2048 px)',
-                      subtitle: 'Отлично для экрана телефона и фотоархива',
+                      title: tr('Оптимальное (до 2048 px)'),
+                      subtitle: tr('Отлично для экрана телефона и фотоархива'),
                       icon: Icons.tune_rounded,
                     ),
                     presetTile(
                       value: 'compact',
-                      title: 'Компактное (до 1440 px)',
-                      subtitle: 'Минимальный вес для мессенджеров и документов',
+                      title: tr('Компактное (до 1440 px)'),
+                      subtitle: tr('Минимальный вес для мессенджеров и документов'),
                       icon: Icons.send_to_mobile_rounded,
                     ),
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                       dense: true,
-                      title: const Text(
-                        'Заменить оригинал после сжатия',
+                      title: Text(
+                        tr('Заменить оригинал после сжатия'),
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
                         replaceOriginal
-                            ? 'Исходное фото перенесётся в корзину, останется сжатая версия'
-                            : 'Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала',
+                            ? tr('Исходное фото перенесётся в корзину, останется сжатая версия')
+                            : tr('Копия появится рядом и отобразится в «Дубликатах» для быстрой очистки оригинала'),
                         style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                       ),
                       value: replaceOriginal,
@@ -15127,8 +16680,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         icon: const Icon(Icons.compress_rounded, size: 19),
                         label: Text(
                           activeEst > 0
-                              ? 'Сжать изображение (≈ ${formatBytes(activeEst)})'
-                              : 'Сжать изображение',
+                              ? tr('Сжать изображение (≈ ${formatBytes(activeEst)})')
+                              : tr('Сжать изображение'),
                           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -15161,15 +16714,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             Directory(item.parentPath).existsSync())
         ? item.parentPath
         : _resolveDownloadsDirPath();
-    final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.webp', false);
+    final outPath = _resolveUniquePath(targetDir, tr('${baseName}_сжатое.webp'), false);
 
     _beginOpProgress(
-      'Сжатие изображения...',
+      tr('Сжатие изображения...'),
       total: 1,
       indeterminate: true,
       immediate: true,
       subtitle: item.name,
-      detail: 'Оптимизация без потери качества...',
+      detail: tr('Оптимизация без потери качества...'),
     );
 
     Map<String, dynamic> res;
@@ -15186,13 +16739,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted) return;
     if (res['ok'] != true) {
       _showSnack(
-        (res['error'] as String?) ?? 'Не удалось сжать изображение',
+        (res['error'] as String?) ?? tr('Не удалось сжать изображение'),
         isError: true,
       );
       return;
     }
     if (res['alreadyOptimal'] == true) {
-      _showSnack('Изображение уже оптимально сжато — уменьшить вес без потери качества не удалось');
+      _showSnack(tr('Изображение уже оптимально сжато — уменьшить вес без потери качества не удалось'));
       return;
     }
 
@@ -15232,7 +16785,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(_scanAllVolumes(showFeedback: false, silent: true));
     _showDoneBanner(
       '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%, $codec)',
-      title: 'Изображение сжато',
+      title: tr('Изображение сжато'),
     );
   }
 
@@ -15246,7 +16799,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         )
         .toList();
     if (targets.isEmpty) {
-      _showSnack('Выберите хотя бы одно фото или видео для сжатия');
+      _showSnack(tr('Выберите хотя бы одно фото или видео для сжатия'));
       return;
     }
     if (targets.length == 1) {
@@ -15392,7 +16945,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  'Итоговый размер: $estBadge',
+                                  tr('Итоговый размер: $estBadge'),
                                   style: TextStyle(
                                     fontSize: 11.2,
                                     fontWeight: FontWeight.w800,
@@ -15456,11 +17009,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Пакетное сжатие (${targets.length})',
+                                tr('Пакетное сжатие (${targets.length})'),
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                               ),
                               Text(
-                                '${summaryParts.join(' • ')} • Всего ${formatBytes(totalOrigBytes)}',
+                                tr('${summaryParts.join(' • ')} • Всего ${formatBytes(totalOrigBytes)}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -15473,40 +17026,40 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 14),
                     presetTile(
                       value: 'lossless_visual',
-                      title: 'Без потери качества (рекомендуется)',
-                      subtitle: '100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото',
+                      title: tr('Без потери качества (рекомендуется)'),
+                      subtitle: tr('100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото'),
                       icon: Icons.high_quality_rounded,
                     ),
                     presetTile(
                       value: 'balanced',
-                      title: 'Оптимальное',
-                      subtitle: 'Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза',
+                      title: tr('Оптимальное'),
+                      subtitle: tr('Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза'),
                       icon: Icons.tune_rounded,
                     ),
                     presetTile(
                       value: 'compact',
-                      title: 'Компактное',
-                      subtitle: 'Видео 720p, фото до 1440 px — удобно для пересылки',
+                      title: tr('Компактное'),
+                      subtitle: tr('Видео 720p, фото до 1440 px — удобно для пересылки'),
                       icon: Icons.send_to_mobile_rounded,
                     ),
                     if (videos.isNotEmpty)
                       presetTile(
                         value: 'ultra',
-                        title: 'Максимальное сжатие (в 2–3× меньше)',
-                        subtitle: 'Один проход H.265/H.264 для видео + компактное сжатие фото',
+                        title: tr('Максимальное сжатие (в 2–3× меньше)'),
+                        subtitle: tr('Один проход H.265/H.264 для видео + компактное сжатие фото'),
                         icon: Icons.bolt_rounded,
                       ),
                     SwitchListTile(
                       contentPadding: const EdgeInsets.symmetric(horizontal: 4),
                       dense: true,
-                      title: const Text(
-                        'Заменить оригиналы после сжатия',
+                      title: Text(
+                        tr('Заменить оригиналы после сжатия'),
                         style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
                         replaceOriginals
-                            ? 'Исходные файлы перенесутся в корзину, останутся сжатые версии'
-                            : 'Сжатые копии появятся рядом и сгруппируются в «Дубликатах»',
+                            ? tr('Исходные файлы перенесутся в корзину, останутся сжатые версии')
+                            : tr('Сжатые копии появятся рядом и сгруппируются в «Дубликатах»'),
                         style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                       ),
                       value: replaceOriginals,
@@ -15530,8 +17083,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         icon: const Icon(Icons.compress_rounded, size: 19),
                         label: Text(
                           activeEst > 0
-                              ? 'Сжать ${targets.length} файлов (≈ ${formatBytes(activeEst)})'
-                              : 'Сжать ${targets.length} файлов',
+                              ? tr('Сжать ${targets.length} файлов (≈ ${formatBytes(activeEst)})')
+                              : tr('Сжать ${targets.length} файлов'),
                           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -15569,12 +17122,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int totalAfter = 0;
 
     _beginOpProgress(
-      'Пакетное сжатие (0 из ${targets.length})',
+      tr('Пакетное сжатие (0 из ${targets.length})'),
       total: targets.length * 100,
       indeterminate: false,
       immediate: true,
       subtitle: targets.first.name,
-      detail: 'Подготовка...',
+      detail: tr('Подготовка...'),
       onCancel: () {
         cancelled = true;
         NativeBridge.cancelVideoCompress();
@@ -15593,18 +17146,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ? item.parentPath
             : _resolveDownloadsDirPath();
         final outExt = isVideo ? 'mp4' : 'webp';
-        final outPath = _resolveUniquePath(targetDir, '${baseName}_сжатое.$outExt', false);
+        final outPath = _resolveUniquePath(targetDir, tr('${baseName}_сжатое.$outExt'), false);
 
         if (mounted) {
           setState(() {
-            _opProgressTitle = 'Пакетное сжатие (${i + 1} из ${targets.length})';
+            _opProgressTitle = tr('Пакетное сжатие (${i + 1} из ${targets.length})');
           });
         }
         _updateOpProgress(
           i * 100,
           targets.length * 100,
           subtitle: item.name,
-          detail: isVideo ? 'Сжатие видео...' : 'Сжатие изображения...',
+          detail: isVideo ? tr('Сжатие видео...') : tr('Сжатие изображения...'),
           indeterminate: false,
         );
 
@@ -15622,7 +17175,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               i * 100 + pct,
               targets.length * 100,
               subtitle: item.name,
-              detail: stage.isNotEmpty ? '$stage ($pct%)' : 'Сжатие видео... $pct%',
+              detail: stage.isNotEmpty ? '$stage ($pct%)' : tr('Сжатие видео... $pct%'),
               indeterminate: false,
             );
           });
@@ -15695,7 +17248,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           (i + 1) * 100,
           targets.length * 100,
           subtitle: item.name,
-          detail: 'Готово ${i + 1} из ${targets.length}',
+          detail: tr('Готово ${i + 1} из ${targets.length}'),
           indeterminate: false,
         );
       }
@@ -15716,17 +17269,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final savedPct = totalBefore > 0
           ? ((savedBytes * 100.0) / totalBefore).round().clamp(1, 99)
           : 0;
-      final prefix = cancelled ? 'Остановлено • ' : '';
+      final prefix = cancelled ? tr('Остановлено • ') : '';
       _showDoneBanner(
-        '${prefix}Сжато $successCount из ${targets.length}: ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)} (−$savedPct%)',
-        title: 'Пакетное сжатие завершено',
+        tr('${prefix}Сжато $successCount из ${targets.length}: ${formatBytes(totalBefore)} → ${formatBytes(totalAfter)} (−$savedPct%)'),
+        title: tr('Пакетное сжатие завершено'),
       );
     } else if (cancelled) {
-      _showSnack('Пакетное сжатие отменено');
+      _showSnack(tr('Пакетное сжатие отменено'));
     } else if (skippedOptimal > 0) {
-      _showSnack('Все выбранные файлы уже оптимально сжаты');
+      _showSnack(tr('Все выбранные файлы уже оптимально сжаты'));
     } else {
-      _showSnack('Не удалось сжать выбранные медиафайлы', isError: true);
+      _showSnack(tr('Не удалось сжать выбранные медиафайлы'), isError: true);
     }
   }
 
@@ -15814,7 +17367,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 ),
                                 IconButton(
-                                  tooltip: 'Копировать имя файла',
+                                  tooltip: tr('Копировать имя файла'),
                                   visualDensity: VisualDensity.compact,
                                   padding: EdgeInsets.zero,
                                   constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -15826,7 +17379,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   onPressed: () {
                                     HapticFeedback.lightImpact();
                                     Clipboard.setData(ClipboardData(text: item.name));
-                                    _showSnack('Имя скопировано: ${item.name}', isSuccess: true);
+                                    _showSnack(tr('Имя скопировано: ${item.name}'), isSuccess: true);
                                   },
                                 ),
                                 if (isSystem) ...[
@@ -15840,13 +17393,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                         color: const Color(0xFFF59E0B).withAlpha(155),
                                       ),
                                     ),
-                                    child: const Row(
+                                    child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Icon(Icons.shield_rounded, size: 12, color: Color(0xFFF59E0B)),
                                         SizedBox(width: 3),
                                         Text(
-                                          'Системный',
+                                          tr('Системный'),
                                           style: TextStyle(
                                             fontSize: 10.5,
                                             fontWeight: FontWeight.w900,
@@ -15861,7 +17414,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
+                              tr('${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}'),
                               style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                             ),
                           ],
@@ -15892,8 +17445,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           Expanded(
                             child: Text(
                               isHardLocked
-                                  ? '$sysReason. Изменение и удаление запрещены для безопасности системы.'
-                                  : '$sysReason. По умолчанию защищено — при необходимости можно разблокировать ниже.',
+                                  ? tr('$sysReason. Изменение и удаление запрещены для безопасности системы.')
+                                  : tr('$sysReason. По умолчанию защищено — при необходимости можно разблокировать ниже.'),
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -15910,7 +17463,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.folder_open_rounded,
                       color: const Color(0xFF8B5CF6),
-                      title: 'Открыть папку',
+                      title: tr('Открыть папку'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _openItem(item);
@@ -15920,7 +17473,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.play_circle_filled_rounded,
                       color: const Color(0xFF14B8A6),
-                      title: 'Слушать в мини-плеере',
+                      title: tr('Слушать в мини-плеере'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _playAudioItem(item, playlist: _currentEntries);
@@ -15930,7 +17483,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.compress_rounded,
                       color: const Color(0xFF8B5CF6),
-                      title: 'Сжать видео (без потери качества)',
+                      title: tr('Сжать видео (без потери качества)'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showCompressVideoSheet(item);
@@ -15940,7 +17493,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.photo_size_select_large_rounded,
                       color: const Color(0xFF10B981),
-                      title: 'Сжать изображение (без потери качества)',
+                      title: tr('Сжать изображение (без потери качества)'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showCompressImageSheet(item);
@@ -15950,7 +17503,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: archiveVisualForName(item.name).icon,
                       color: const Color(0xFFF59E0B),
-                      title: 'Содержимое',
+                      title: tr('Содержимое'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showZipInspectorSheet(item);
@@ -15960,7 +17513,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.edit_note_rounded,
                       color: const Color(0xFF0EA5E9),
-                      title: 'Редактировать заметку',
+                      title: tr('Редактировать заметку'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _openTextEditor(item);
@@ -15970,7 +17523,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.visibility_rounded,
                       color: const Color(0xFF6366F1),
-                      title: 'Предпросмотр и свойства',
+                      title: tr('Предпросмотр и свойства'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showPreviewSheet(item);
@@ -15980,7 +17533,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.label_rounded,
                       color: const Color(0xFFF59E0B),
-                      title: 'Теги и Избранное',
+                      title: tr('Теги и Избранное'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showTagPickerSheet(item);
@@ -15990,7 +17543,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.lock_rounded,
                       color: const Color(0xFF7C3AED),
-                      title: 'Убрать в Личный Сейф',
+                      title: tr('Убрать в Личный Сейф'),
                       onTap: () async {
                         Navigator.pop(ctx);
                         final ok = await _moveItemToVault(item);
@@ -16000,7 +17553,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             hadDirectory: false,
                             notifyMedia: false,
                           );
-                          _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                          _showSnack(tr('Скрыто в Сейф: ${item.name}'), isSuccess: true);
                         }
                       },
                     ),
@@ -16008,7 +17561,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.palette_rounded,
                       color: const Color(0xFF9333EA),
-                      title: 'Сменить цвет папки',
+                      title: tr('Сменить цвет папки'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showChangeColorSheet(item);
@@ -16018,7 +17571,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.folder_open_rounded,
                       color: const Color(0xFF06B6D4),
-                      title: 'Показать в папке',
+                      title: tr('Показать в папке'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _jumpToFolder(item.parentPath);
@@ -16028,7 +17581,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.share_rounded,
                       color: const Color(0xFF10B981),
-                      title: 'Поделиться',
+                      title: tr('Поделиться'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _shareItem(item);
@@ -16038,7 +17591,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.wifi_tethering_rounded,
                       color: const Color(0xFF0EA5E9),
-                      title: 'Отправить по Wi-Fi (QR)',
+                      title: tr('Отправить по Wi-Fi (QR)'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _openWifiTransfer([item]);
@@ -16049,7 +17602,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.lock_open_rounded,
                       color: const Color(0xFFF59E0B),
-                      title: 'Разблокировать действия',
+                      title: tr('Разблокировать действия'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showSystemOverrideActionsSheet(item);
@@ -16060,7 +17613,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.folder_zip_outlined,
                       color: const Color(0xFFD97706),
-                      title: 'Упаковать в ZIP',
+                      title: tr('Упаковать в ZIP'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _zipSelectedItems([item]);
@@ -16069,7 +17622,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.drive_file_move_rounded,
                       color: const Color(0xFF3B82F6),
-                      title: 'Переместить',
+                      title: tr('Переместить'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _startMoveItem(item);
@@ -16078,7 +17631,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.drive_file_rename_outline_rounded,
                       color: const Color(0xFFF59E0B),
-                      title: 'Переименовать',
+                      title: tr('Переименовать'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _showRenameDialog(item);
@@ -16088,7 +17641,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.delete_outline_rounded,
                       color: const Color(0xFFE11D48),
-                      title: 'Удалить в корзину',
+                      title: tr('Удалить в корзину'),
                       isDestructive: true,
                       onTap: () {
                         Navigator.pop(ctx);
@@ -16315,7 +17868,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 color: Colors.black.withAlpha(145),
                                 borderRadius: BorderRadius.circular(12),
                               ),
-                              child: const Row(
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
@@ -16325,7 +17878,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                   SizedBox(width: 5),
                                   Text(
-                                    'Нажмите Play для просмотра здесь',
+                                    tr('Нажмите Play для просмотра здесь'),
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 11.5,
@@ -16367,13 +17920,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             color: const Color(0xFF0F172A).withAlpha(190),
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.menu_book_rounded, color: Colors.white, size: 15),
                               SizedBox(width: 6),
                               Text(
-                                'Нажмите, чтобы читать PDF здесь',
+                                tr('Нажмите, чтобы читать PDF здесь'),
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 12,
@@ -16400,8 +17953,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   children: [
                     Image.memory(currentThumb, width: 78, height: 78),
                     const SizedBox(height: 8),
-                    const Text(
-                      'Установочный пакет Android (APK)',
+                    Text(
+                      tr('Установочный пакет Android (APK)'),
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
                     ),
                   ],
@@ -16483,7 +18036,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               onTap: () {
                                 HapticFeedback.lightImpact();
                                 Clipboard.setData(ClipboardData(text: item.name));
-                                _showSnack('Имя скопировано: ${item.name}', isSuccess: true);
+                                _showSnack(tr('Имя скопировано: ${item.name}'), isSuccess: true);
                               },
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
@@ -16497,7 +18050,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                     const SizedBox(width: 4),
                                     Text(
-                                      'Имя',
+                                      tr('Имя'),
                                       style: TextStyle(
                                         fontSize: 11.5,
                                         fontWeight: FontWeight.w800,
@@ -16556,8 +18109,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.verified_rounded, size: 18),
-                                  label: const Text(
-                                    'Нужный',
+                                  label: Text(
+                                    tr('Нужный'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16597,7 +18150,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     size: 18,
                                   ),
                                   label: Text(
-                                    isMarked ? 'Снять отметку' : 'В очистку',
+                                    isMarked ? tr('Снять отметку') : tr('В очистку'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16640,7 +18193,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     size: 18,
                                   ),
                                   label: Text(
-                                    playingVideoInline ? 'Остановить' : 'Смотреть',
+                                    playingVideoInline ? tr('Остановить') : tr('Смотреть'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16667,8 +18220,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.fullscreen_rounded, size: 18),
-                                  label: const Text(
-                                    'На весь экран',
+                                  label: Text(
+                                    tr('На весь экран'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16695,8 +18248,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                                  label: const Text(
-                                    'Слушать',
+                                  label: Text(
+                                    tr('Слушать'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16723,8 +18276,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.menu_book_rounded, size: 18),
-                                  label: const Text(
-                                    'Читать PDF',
+                                  label: Text(
+                                    tr('Читать PDF'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16757,8 +18310,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.menu_book_rounded, size: 18),
-                                  label: const Text(
-                                    'Читать',
+                                  label: Text(
+                                    tr('Читать'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16785,8 +18338,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.folder_zip_rounded, size: 18),
-                                  label: const Text(
-                                    'Содержимое',
+                                  label: Text(
+                                    tr('Содержимое'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16819,8 +18372,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.edit_note_rounded, size: 18),
-                                  label: const Text(
-                                    'Редактор',
+                                  label: Text(
+                                    tr('Редактор'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -16846,8 +18399,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 ),
                                 icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                                label: const Text(
-                                  'Открыть',
+                                label: Text(
+                                  tr('Открыть'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -16885,8 +18438,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               size: 18,
                               color: Color(0xFF8B5CF6),
                             ),
-                            label: const Text(
-                              'Сжать видео (без потери качества)',
+                            label: Text(
+                              tr('Сжать видео (без потери качества)'),
                               style: TextStyle(
                                 fontSize: 13.2,
                                 fontWeight: FontWeight.w800,
@@ -16923,8 +18476,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               size: 18,
                               color: Color(0xFF10B981),
                             ),
-                            label: const Text(
-                              'Сжать изображение (без потери качества)',
+                            label: Text(
+                              tr('Сжать изображение (без потери качества)'),
                               style: TextStyle(
                                 fontSize: 13.2,
                                 fontWeight: FontWeight.w800,
@@ -16952,8 +18505,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 ),
                                 icon: const Icon(Icons.share_rounded, size: 15, color: Color(0xFF10B981)),
-                                label: const Text(
-                                  'Поделиться',
+                                label: Text(
+                                  tr('Поделиться'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -17002,7 +18555,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       : const Color(0xFF3B82F6),
                                 ),
                                 label: Text(
-                                  effectiveIsTrash ? 'Восстановить' : 'Перенести',
+                                  effectiveIsTrash ? tr('Восстановить') : tr('Перенести'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -17059,8 +18612,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                   ),
                                   icon: const Icon(Icons.label_rounded, size: 15, color: Color(0xFFF59E0B)),
-                                  label: const Text(
-                                    'Теги',
+                                  label: Text(
+                                    tr('Теги'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -17087,7 +18640,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                         hadDirectory: false,
                                         notifyMedia: false,
                                       );
-                                      _showSnack('Скрыто в Сейф: ${item.name}', isSuccess: true);
+                                      _showSnack(tr('Скрыто в Сейф: ${item.name}'), isSuccess: true);
                                     }
                                   },
                                   style: OutlinedButton.styleFrom(
@@ -17102,7 +18655,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     color: const Color(0xFF7C3AED),
                                   ),
                                   label: Text(
-                                    isVault ? 'Из Сейфа' : 'В Сейф',
+                                    isVault ? tr('Из Сейфа') : tr('В Сейф'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -17150,7 +18703,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   size: 15,
                                 ),
                                 label: Text(
-                                  effectiveIsTrash ? 'Удалить навсегда' : 'Удалить',
+                                  effectiveIsTrash ? tr('Удалить навсегда') : tr('Удалить'),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -17232,12 +18785,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Подтвердите очистку',
+                          Text(
+                            tr('Подтвердите очистку'),
                             style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            'Освободится ${formatBytes(totalBytes)} (${pluralize(selectedItems.length, 'файл', 'файла', 'файлов')})',
+                            tr('Освободится ${formatBytes(totalBytes)} (${pluralize(selectedItems.length, 'файл', 'файла', 'файлов')})'),
                             style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                           ),
                         ],
@@ -17310,7 +18863,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           borderRadius: BorderRadius.circular(16),
                         ),
                       ),
-                      child: const Text('Отмена'),
+                      child: Text(tr('Отмена')),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -17324,8 +18877,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             borderRadius: BorderRadius.circular(16),
                           ),
                         ),
-                        child: const Text(
-                          'Навсегда',
+                        child: Text(
+                          tr('Навсегда'),
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -17341,8 +18894,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             borderRadius: BorderRadius.circular(16),
                           ),
                         ),
-                        child: const Text(
-                          'В корзину',
+                        child: Text(
+                          tr('В корзину'),
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -17360,7 +18913,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final isTrash = choice == 'trash';
 
     _beginOpProgress(
-      isTrash ? 'Перенос в корзину...' : 'Удаление навсегда...',
+      isTrash ? tr('Перенос в корзину...') : tr('Удаление навсегда...'),
       total: selectedItems.length,
       subtitle: selectedItems.first.name,
     );
@@ -17405,8 +18958,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     _showDoneBanner(
       isTrash
-          ? 'В корзине ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)}'
-          : 'Удалено навсегда ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)}',
+          ? tr('В корзине ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)}')
+          : tr('Удалено навсегда ${pluralize(movedCount, 'файл', 'файла', 'файлов')} • ${formatBytes(freedBytes)}'),
     );
   }
 
@@ -17544,13 +19097,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   title: tr('Как в системе'),
                   subtitle: AppL10n.isEn
                       ? 'Auto-detected: $detected'
-                      : 'Определён язык телефона: $detected',
+                      : tr('Определён язык телефона: $detected'),
                 ),
                 langTile(
                   code: 'ru',
                   icon: Icons.translate_rounded,
                   accent: const Color(0xFF0EA5E9),
-                  title: 'Русский',
+                  title: tr('Русский'),
                   subtitle: tr('Интерфейс на русском языке'),
                 ),
                 langTile(
@@ -17578,8 +19131,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ? 'Free ${formatGb(totalFreeBytes)} of ${formatGb(totalCapacityBytes)} (Storage + SD)'
                 : 'Free ${formatGb(totalFreeBytes)} of ${formatGb(totalCapacityBytes)}')
             : (hasSd
-                ? 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)} (Память + SD)'
-                : 'Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)}')
+                ? tr('Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)} (Память + SD)')
+                : tr('Свободно ${formatGb(totalFreeBytes)} из ${formatGb(totalCapacityBytes)}'))
         : tr('Умный файловый менеджер');
 
     return Container(
@@ -17824,17 +19377,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     String buttonLabel;
     if (_isMoving) {
-      buttonLabel = 'Перенос...';
+      buttonLabel = tr('Перенос...');
     } else if (!inBrowser) {
-      buttonLabel = 'К папкам';
+      buttonLabel = tr('К папкам');
     } else if (destIsSystem) {
-      buttonLabel = 'Системная папка';
+      buttonLabel = tr('Системная папка');
     } else if (allSameFolder) {
-      buttonLabel = 'Уже здесь';
+      buttonLabel = tr('Уже здесь');
     } else if (anyIntoSelf) {
-      buttonLabel = 'Нельзя сюда';
+      buttonLabel = tr('Нельзя сюда');
     } else {
-      buttonLabel = isSingle ? 'Переместить сюда' : 'Сюда (${items.length})';
+      buttonLabel = isSingle ? tr('Переместить сюда') : tr('Сюда (${items.length})');
     }
 
     return Container(
@@ -17873,8 +19426,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   children: [
                     Text(
                       isSingle
-                          ? 'Перемещение: ${first.name}'
-                          : 'Перемещение: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}',
+                          ? tr('Перемещение: ${first.name}')
+                          : tr('Перемещение: ${pluralize(items.length, 'объект', 'объекта', 'объектов')}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -17882,8 +19435,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 2),
                     Text(
                       inBrowser
-                          ? 'Куда: ${_formatReadablePath(_currentPath)}'
-                          : 'Перейдите во вкладку «Файлы» и откройте папку',
+                          ? tr('Куда: ${_formatReadablePath(_currentPath)}')
+                          : tr('Перейдите во вкладку «Файлы» и откройте папку'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -17910,7 +19463,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  child: const Text('Отмена'),
+                  child: Text(tr('Отмена')),
                 ),
               ),
               const SizedBox(width: 10),
@@ -18055,11 +19608,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _cleanupCandidates.fold<int>(0, (sum, e) => sum + e.sizeBytes);
 
     final cats = [
-      (FileCategory.image, 'Фото', 'rose'),
-      (FileCategory.video, 'Видео', 'violet'),
-      (FileCategory.audio, 'Аудио', 'emerald'),
-      (FileCategory.doc, 'Документы', 'blue'),
-      (FileCategory.archive, 'Архивы', 'amber'),
+      (FileCategory.image, tr('Фото'), 'rose'),
+      (FileCategory.video, tr('Видео'), 'violet'),
+      (FileCategory.audio, tr('Аудио'), 'emerald'),
+      (FileCategory.doc, tr('Документы'), 'blue'),
+      (FileCategory.archive, tr('Архивы'), 'amber'),
       (FileCategory.apk, 'APK', 'orange'),
     ];
 
@@ -18140,7 +19693,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   Text(
                                     AppL10n.isEn
                                         ? 'Used ${formatBytes(vol.usedBytes)} of ${formatBytes(vol.totalBytes)}'
-                                        : 'Занято ${formatBytes(vol.usedBytes)} из ${formatBytes(vol.totalBytes)}',
+                                        : tr('Занято ${formatBytes(vol.usedBytes)} из ${formatBytes(vol.totalBytes)}'),
                                     style: TextStyle(
                                       fontSize: 12,
                                       color: Colors.grey.shade500,
@@ -18258,7 +19811,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       : hasJunk
                                           ? (AppL10n.isEn
                                               ? 'Free up ${formatBytes(cleanupBytes)}'
-                                              : 'Можно освободить ${formatBytes(cleanupBytes)}')
+                                              : tr('Можно освободить ${formatBytes(cleanupBytes)}'))
                                           : tr('Память в порядке!'),
                                   style: const TextStyle(
                                     color: Colors.white,
@@ -18272,12 +19825,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       ? (_scannedEntriesCount > 0
                                           ? (AppL10n.isEn
                                               ? 'Scanned $_scannedEntriesCount files • Please wait'
-                                              : 'Проверено $_scannedEntriesCount файлов • Подождите результата')
+                                              : tr('Проверено $_scannedEntriesCount файлов • Подождите результата'))
                                           : tr('Идёт анализ памяти и кеша • Подождите...'))
                                       : hasJunk
                                           ? (AppL10n.isEn
-                                              ? '${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} to clean • Preview & confirm'
-                                              : '${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} на очистку • С превью и подтверждением')
+                                              ? tr('${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} to clean • Preview & confirm')
+                                              : tr('${pluralize(_cleanupCandidates.length, 'кандидат', 'кандидата', 'кандидатов')} на очистку • С превью и подтверждением'))
                                           : tr('Давно неиспользуемых и временных файлов не найдено'),
                                   style: TextStyle(
                                     color: Colors.white.withAlpha(228),
@@ -18465,7 +20018,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               ? tr('PIN / Палец')
                               : (AppL10n.isEn
                                   ? '${_vaultItems.length} hidden'
-                                  : '${_vaultItems.length} скрыто'),
+                                  : tr('${_vaultItems.length} скрыто')),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -18756,7 +20309,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               if (_recentOpenedFiles.length > 5)
                 TextButton(
                   onPressed: () => _showAllRecentOpenedSheet(isDark),
-                  child: Text('${tr('Все')} (${_recentOpenedFiles.length}) →'),
+                  child: Text(tr('${tr('Все')} (${_recentOpenedFiles.length}) →')),
                 )
               else if (_recentOpenedFiles.isNotEmpty)
                 TextButton(
@@ -18775,7 +20328,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               child: Text(
                 AppL10n.isEn
                     ? 'No recently opened files yet.\nDocuments and media you open will appear here.'
-                    : 'Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.',
+                    : tr('Вы ещё не открывали файлы.\nОткрытые документы и медиа появятся здесь.'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey.shade500),
               ),
@@ -18801,7 +20354,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final base = dot > 0 ? item.name.substring(0, dot) : item.name;
     final sep = base.indexOf(' - ');
     if (sep > 1 && sep < 42) return base.substring(0, sep).trim();
-    return 'Неизвестный исполнитель';
+    return tr('Неизвестный исполнитель');
   }
 
   Future<void> _prefetchAudioMetaFor(List<ExplorerItem> audioItems) async {
@@ -18928,10 +20481,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     bool includeRelevance = false,
   }) {
     final fields = [
-      if (includeRelevance) ('relevance', 'По совпадению'),
-      ('date', 'Дата'),
-      ('name', 'Имя'),
-      ('size', 'Размер'),
+      if (includeRelevance) ('relevance', tr('По совпадению')),
+      ('date', tr('Дата')),
+      ('name', tr('Имя')),
+      ('size', tr('Размер')),
     ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -18939,7 +20492,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         children: fields.map((s) {
           final active = sortBy == s.$1;
           final isRelevance = s.$1 == 'relevance';
-          final nameOrder = sortAsc ? ' Я–А' : ' А–Я';
+          final nameOrder = sortAsc ? tr(' Я–А') : tr(' А–Я');
           return Padding(
             padding: const EdgeInsets.only(right: 6),
             child: ChoiceChip(
@@ -19141,8 +20694,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ),
                       icon: const Icon(Icons.queue_music_rounded, size: 17),
-                      label: const Text(
-                        'Плейлисты',
+                      label: Text(
+                        tr('Плейлисты'),
                         style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -19214,7 +20767,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Text(
-                                  'Исполнитель',
+                                  tr('Исполнитель'),
                                   style: TextStyle(
                                     fontSize: 12.5,
                                     fontWeight: _sortBy == 'artist'
@@ -19251,9 +20804,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             },
                           ),
                         ),
-                      ...[('date', 'Дата'), ('name', 'Имя'), ('size', 'Размер')].map((s) {
+                      ...[('date', tr('Дата')), ('name', tr('Имя')), ('size', tr('Размер'))].map((s) {
                         final active = _sortBy == s.$1;
-                        final nameOrder = _sortAsc ? ' Я–А' : ' А–Я';
+                        final nameOrder = _sortAsc ? tr(' Я–А') : tr(' А–Я');
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
@@ -19328,7 +20881,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 icon: Icon(
                   _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
                 ),
-                tooltip: _isGridView ? 'Списком' : 'Сеткой',
+                tooltip: _isGridView ? tr('Списком') : tr('Сеткой'),
               ),
             ],
           ),
@@ -19352,9 +20905,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Text(
                         activeTag != null
                             ? (_tagCategoryFilter != null && tagBaseItems.isNotEmpty
-                                ? 'В этой категории с тегом «${activeTag.name}» файлов нет'
-                                : 'С тегом «${activeTag.name}» пока нет файлов')
-                            : 'Здесь пока пусто',
+                                ? tr('В этой категории с тегом «${activeTag.name}» файлов нет')
+                                : tr('С тегом «${activeTag.name}» пока нет файлов'))
+                            : tr('Здесь пока пусто'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontWeight: FontWeight.w700,
@@ -19365,12 +20918,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         const SizedBox(height: 10),
                         FilledButton.tonal(
                           onPressed: () => setState(() => _tagCategoryFilter = null),
-                          child: Text('Показать все (${tagBaseItems.length})'),
+                          child: Text(tr('Показать все (${tagBaseItems.length})')),
                         ),
                       ] else if (activeTag != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          'Нажмите ⋮ на любом файле → «Теги и Избранное»',
+                          tr('Нажмите ⋮ на любом файле → «Теги и Избранное»'),
                           style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                         ),
                       ],
@@ -19451,7 +21004,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          'Выбрано: ${_selectedPaths.length}',
+                          tr('Выбрано: ${_selectedPaths.length}'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -19481,8 +21034,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         style: TextButton.styleFrom(foregroundColor: Colors.white),
                         child: Text(
                           items.isNotEmpty && items.every((e) => _selectedPaths.contains(e.path))
-                              ? 'Снять всё'
-                              : 'Выбрать всё',
+                              ? tr('Снять всё')
+                              : tr('Выбрать всё'),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -19502,7 +21055,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       orElse: () => _activeVolume ??
           StorageVolume(
             path: '/storage/emulated/0',
-            label: 'Память',
+            label: tr('Память'),
             totalBytes: 0,
             freeBytes: 0,
             isRemovable: false,
@@ -19653,13 +21206,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               width: 1,
                             ),
                           ),
-                          child: const Row(
+                          child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.shield_rounded, color: Color(0xFFFBBF24), size: 11),
                               SizedBox(width: 3),
                               Text(
-                                'Системный',
+                                tr('Системный'),
                                 style: TextStyle(
                                   color: Color(0xFFFEF3C7),
                                   fontSize: 9.5,
@@ -19740,7 +21293,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   const SizedBox(height: 1.5),
                   Text(
                     isSystem
-                        ? 'Защищён • нельзя удалить'
+                        ? tr('Защищён • нельзя удалить')
                         : item.isDirectory
                             ? _folderSubtitleFor(item)
                             : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}',
@@ -19841,13 +21394,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 color: const Color(0xFFF59E0B).withAlpha(145),
                               ),
                             ),
-                            child: const Row(
+                            child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Icon(Icons.shield_rounded, size: 11, color: Color(0xFFF59E0B)),
                                 SizedBox(width: 3),
                                 Text(
-                                  'Системный',
+                                  tr('Системный'),
                                   style: TextStyle(
                                     fontSize: 9.8,
                                     fontWeight: FontWeight.w800,
@@ -19863,12 +21416,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 2.5),
                     Text(
                       isSystem
-                          ? 'Нельзя изменить, переместить или удалить • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}'
+                          ? tr('Нельзя изменить, переместить или удалить • ${item.isDirectory ? 'Папка' : formatBytes(item.sizeBytes)}')
                           : subtitleOverride ??
                               (showPath
                                   ? '${_formatReadablePath(item.parentPath)} • ${item.isDirectory ? _folderSubtitleFor(item) : formatBytes(item.sizeBytes)}'
                                   : item.isDirectory
-                                      ? 'Папка • ${_folderSubtitleFor(item)}'
+                                      ? tr('Папка • ${_folderSubtitleFor(item)}')
                                       : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -19997,16 +21550,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
       final sections = _downloadsSortAsc
           ? [
-              ('Ранее', older),
-              ('На этой неделе', week),
-              ('Вчера', yesterday),
-              ('Сегодня', today),
+              (tr('Ранее'), older),
+              (tr('На этой неделе'), week),
+              (tr('Вчера'), yesterday),
+              (tr('Сегодня'), today),
             ]
           : [
-              ('Сегодня', today),
-              ('Вчера', yesterday),
-              ('На этой неделе', week),
-              ('Ранее', older),
+              (tr('Сегодня'), today),
+              (tr('Вчера'), yesterday),
+              (tr('На этой неделе'), week),
+              (tr('Ранее'), older),
             ];
       for (final sec in sections) {
         if (sec.$2.isEmpty) continue;
@@ -20050,8 +21603,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'Последние загрузки',
+                        Text(
+                          tr('Последние загрузки'),
                           style: TextStyle(
                             color: Colors.white,
                             fontSize: 19,
@@ -20060,7 +21613,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${pluralize(_recentDownloads.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                          tr('${pluralize(_recentDownloads.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}'),
                           style: TextStyle(
                             color: Colors.white.withAlpha(235),
                             fontSize: 13,
@@ -20135,8 +21688,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 color: Color(0xFFBAE6FD),
                               ),
                             const SizedBox(width: 9),
-                            const Text(
-                              'Разобрать Загрузки',
+                            Text(
+                              tr('Разобрать Загрузки'),
                               style: TextStyle(
                                 color: Colors.white,
                                 fontWeight: FontWeight.w900,
@@ -20200,7 +21753,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    'Разложено ${pluralize(_lastDownloadSortMoves.length, 'файл', 'файла', 'файлов')} по папкам',
+                    tr('Разложено ${pluralize(_lastDownloadSortMoves.length, 'файл', 'файла', 'файлов')} по папкам'),
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
@@ -20213,8 +21766,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     foregroundColor: const Color(0xFFB45309),
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                   ),
-                  child: const Text(
-                    'Отменить разбор',
+                  child: Text(
+                    tr('Отменить разбор'),
                     style: TextStyle(fontWeight: FontWeight.w900),
                   ),
                 ),
@@ -20249,8 +21802,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     const SizedBox(height: 8),
                     Text(
                       _downloadsCategoryFilter == null
-                          ? 'Загруженных файлов не найдено'
-                          : 'В этой категории загрузок пока нет',
+                          ? tr('Загруженных файлов не найдено')
+                          : tr('В этой категории загрузок пока нет'),
                       style: TextStyle(
                         color: Colors.grey.shade500,
                         fontWeight: FontWeight.w600,
@@ -20303,37 +21856,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     switch (category) {
       case FileCategory.image:
         return (
-          folderName: 'Фото и скриншоты',
+          folderName: tr('Фото и скриншоты'),
           colorKey: 'rose',
           icon: Icons.photo_library_rounded,
         );
       case FileCategory.video:
         return (
-          folderName: 'Видео',
+          folderName: tr('Видео'),
           colorKey: 'violet',
           icon: Icons.movie_rounded,
         );
       case FileCategory.doc:
         return (
-          folderName: 'Документы и чеки',
+          folderName: tr('Документы и чеки'),
           colorKey: 'blue',
           icon: Icons.description_rounded,
         );
       case FileCategory.audio:
         return (
-          folderName: 'Музыка и аудио',
+          folderName: tr('Музыка и аудио'),
           colorKey: 'emerald',
           icon: Icons.music_note_rounded,
         );
       case FileCategory.archive:
         return (
-          folderName: 'Архивы',
+          folderName: tr('Архивы'),
           colorKey: 'amber',
           icon: Icons.folder_zip_rounded,
         );
       case FileCategory.apk:
         return (
-          folderName: 'Приложения APK',
+          folderName: tr('Приложения APK'),
           colorKey: 'orange',
           icon: Icons.android_rounded,
         );
@@ -20341,7 +21894,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       case FileCategory.folder:
       case FileCategory.junk:
         return (
-          folderName: 'Прочее',
+          folderName: tr('Прочее'),
           colorKey: 'slate',
           icon: Icons.insert_drive_file_rounded,
         );
@@ -20385,7 +21938,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final downloadPath = _resolveDownloadsDirPath();
     final dir = Directory(downloadPath);
     if (!await dir.exists()) {
-      _showSnack('Папка Загрузки не найдена', isError: true);
+      _showSnack(tr('Папка Загрузки не найдена'), isError: true);
       return;
     }
 
@@ -20416,7 +21969,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     if (!mounted) return;
     if (looseFiles.isEmpty) {
-      _showSnack('В корне папки Загрузки всё уже разложено!', isSuccess: true);
+      _showSnack(tr('В корне папки Загрузки всё уже разложено!'), isSuccess: true);
       return;
     }
 
@@ -20471,13 +22024,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ),
                     ),
-                    const Text(
-                      'Умный разбор Загрузок',
+                    Text(
+                      tr('Умный разбор Загрузок'),
                       style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Будет разложено ${pluralize(selectedCount, 'файл', 'файла', 'файлов')} (${formatBytes(selectedBytes)}) по ${enabledGroups.length} цветным папкам. Всегда можно отменить в 1 клик.',
+                      tr('Будет разложено ${pluralize(selectedCount, 'файл', 'файла', 'файлов')} (${formatBytes(selectedBytes)}) по ${enabledGroups.length} цветным папкам. Всегда можно отменить в 1 клик.'),
                       style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                     ),
                     const SizedBox(height: 14),
@@ -20543,7 +22096,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                             ),
                                           ),
                                           Text(
-                                            '${pluralize(list.length, 'файл', 'файла', 'файлов')} • ${formatBytes(bytes)}',
+                                            tr('${pluralize(list.length, 'файл', 'файла', 'файлов')} • ${formatBytes(bytes)}'),
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               color: Colors.grey.shade500,
@@ -20604,7 +22157,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 borderRadius: BorderRadius.circular(14),
                               ),
                             ),
-                            child: const Text('Отмена'),
+                            child: Text(tr('Отмена')),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -20623,7 +22176,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ),
                             icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
                             label: Text(
-                              'Разложить ($selectedCount)',
+                              tr('Разложить ($selectedCount)'),
                               style: const TextStyle(fontWeight: FontWeight.w800),
                             ),
                           ),
@@ -20682,13 +22235,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       });
       await _loadAllData();
       _showSnack(
-        'Загрузки разобраны: ${pluralize(moves.length, 'файл', 'файла', 'файлов')}',
+        tr('Загрузки разобраны: ${pluralize(moves.length, 'файл', 'файла', 'файлов')}'),
         isSuccess: true,
       );
     } catch (_) {
       if (mounted) {
         setState(() => _isSortingDownloads = false);
-        _showSnack('Ошибка при разборе Загрузок', isError: true);
+        _showSnack(tr('Ошибка при разборе Загрузок'), isError: true);
       }
     }
   }
@@ -20744,13 +22297,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       });
       await _loadAllData();
       _showSnack(
-        'Разбор отменён • Возвращено ${pluralize(restored, 'файл', 'файла', 'файлов')}',
+        tr('Разбор отменён • Возвращено ${pluralize(restored, 'файл', 'файла', 'файлов')}'),
         isSuccess: true,
       );
     } catch (_) {
       if (mounted) {
         setState(() => _isSortingDownloads = false);
-        _showSnack('Не удалось полностью отменить разбор', isError: true);
+        _showSnack(tr('Не удалось полностью отменить разбор'), isError: true);
       }
     }
   }
@@ -20992,9 +22545,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
             child: Row(
               children: [
-                ('smart', 'Очистка'),
-                ('duplicates', 'Дубликаты'),
-                ('treemap', 'Карта'),
+                ('smart', tr('Очистка')),
+                ('duplicates', tr('Дубликаты')),
+                ('treemap', tr('Карта')),
               ].map((seg) {
                 final active = _cleanupSubTab == seg.$1;
                 return Expanded(
@@ -21334,10 +22887,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final totalBytes = _totalSafeJunkBytesAll();
       final canOptPct = (100.0 - newScore).round();
       if (totalBytes <= 0) {
-        _showDoneBanner('Память оптимизирована на 100%', title: 'Проверка завершена');
+        _showDoneBanner(tr('Память оптимизирована на 100%'), title: tr('Проверка завершена'));
       } else {
         _showSnack(
-          'Найдено ${formatBytes(totalBytes)} • Состояние ${newScore.round()}% (+$canOptPct%)',
+          tr('Найдено ${formatBytes(totalBytes)} • Состояние ${newScore.round()}% (+$canOptPct%)'),
           isSuccess: true,
         );
       }
@@ -21402,7 +22955,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     if (toDelete.isEmpty && !cleanRam && !cleanAppCache && !cleanCookies && !cleanPackageCache) {
       setState(() => _safeHealthDisplayScore = _computeSafeHealthScore());
-      _showDoneBanner('Память уже оптимизирована на 100%');
+      _showDoneBanner(tr('Память уже оптимизирована на 100%'));
       return;
     }
 
@@ -21671,60 +23224,60 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (freedStorageBytes > 0 || deletedCount > 0) {
       parts.add(
         deletedCount > 0
-            ? 'Кэш: ${formatBytes(freedStorageBytes)} ($deletedCount шт.)'
-            : 'Кэш: ${formatBytes(freedStorageBytes)}',
+            ? tr('Кэш: ${formatBytes(freedStorageBytes)} ($deletedCount шт.)')
+            : tr('Кэш: ${formatBytes(freedStorageBytes)}'),
       );
     }
     if (freedRamBytes > 0 || killedProcesses > 0) {
       final ramTxt = freedRamBytes > 0 ? formatBytes(freedRamBytes) : '';
-      final procTxt = killedProcesses > 0 ? '$killedProcesses фон. проц.' : '';
+      final procTxt = killedProcesses > 0 ? tr('$killedProcesses фон. проц.') : '';
       final joined = [ramTxt, procTxt].where((e) => e.isNotEmpty).join(', ');
-      parts.add('ОЗУ: $joined');
+      parts.add(tr('ОЗУ: $joined'));
     }
     _showDoneBanner(
       parts.isEmpty
           ? (lockedFailedCount > 0
-              ? 'Доступный кэш очищен (${realFinalScore.round()}% • защищённые ОС файлы пропущены)'
-              : 'Память оптимизирована (${realFinalScore.round()}%)')
-          : 'Очищено • ${parts.join(' • ')}',
-      title: 'Оптимизация завершена',
+              ? tr('Доступный кэш очищен (${realFinalScore.round()}% • защищённые ОС файлы пропущены)')
+              : tr('Память оптимизирована (${realFinalScore.round()}%)'))
+          : tr('Очищено • ${parts.join(' • ')}'),
+      title: tr('Оптимизация завершена'),
     );
   }
 
   Widget _buildSafeMemoryCleanerCard(bool isDark) {
-    const categories = [
+    final categories = [
       (
         key: 'data_cache',
-        title: 'Файлы данных',
-        subtitle: 'Кэш приложений, WebView и миниатюр',
+        title: tr('Файлы данных'),
+        subtitle: tr('Кэш приложений, WebView и миниатюр'),
         icon: Icons.cached_rounded,
         color: Color(0xFF38BDF8),
       ),
       (
         key: 'useless_cookies',
-        title: 'Бесполезные файлы',
-        subtitle: 'Временные .tmp / .log, куки и журналы',
+        title: tr('Бесполезные файлы'),
+        subtitle: tr('Временные .tmp / .log, куки и журналы'),
         icon: Icons.cleaning_services_rounded,
         color: Color(0xFFDCB458),
       ),
       (
         key: 'packages_apk',
-        title: 'Кэш пакетов',
-        subtitle: 'Кэш установщиков и APK (файлы .apk не удаляются)',
+        title: tr('Кэш пакетов'),
+        subtitle: tr('Кэш установщиков и APK (файлы .apk не удаляются)'),
         icon: Icons.android_rounded,
         color: Color(0xFFFB923C),
       ),
       (
         key: 'remnants',
-        title: 'Остатки данных',
-        subtitle: 'Логи отладки и кэш удалённых программ',
+        title: tr('Остатки данных'),
+        subtitle: tr('Логи отладки и кэш удалённых программ'),
         icon: Icons.auto_delete_rounded,
         color: Color(0xFFA78BFA),
       ),
       (
         key: 'ram_memory',
-        title: 'Память',
-        subtitle: 'Оперативная память (ОЗУ) и фоновые процессы',
+        title: tr('Память'),
+        subtitle: tr('Оперативная память (ОЗУ) и фоновые процессы'),
         icon: Icons.memory_rounded,
         color: Color(0xFF34D399),
       ),
@@ -21752,32 +23305,32 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final scanPct = _safeScanAnimPercent.round().clamp(0, 100);
 
     final statusTitle = _isScanningSafeJunk
-        ? 'Анализ $scanPct%'
+        ? tr('Анализ $scanPct%')
         : _isCleaningSafeJunk
-            ? 'Очистка $cleanPct%'
+            ? tr('Очистка $cleanPct%')
             : !_hasScannedSafeJunk
-                ? 'Подготовка...'
+                ? tr('Подготовка...')
                 : displayScore >= 85.0
-                    ? (totalFoundBytes <= 0 ? 'Оптимизировано' : 'Почти чисто')
+                    ? (totalFoundBytes <= 0 ? tr('Оптимизировано') : tr('Почти чисто'))
                     : displayScore >= 50.0
-                        ? 'Можно ускорить'
-                        : 'Нужна очистка';
+                        ? tr('Можно ускорить')
+                        : tr('Нужна очистка');
 
     final int totalStorageJunkBytes = math.max(0, totalFoundBytes - _ramReclaimableBytes);
 
     final statusSub = _isScanningSafeJunk
-        ? 'Сканируем кэш приложений, пакетов и ОЗУ...'
+        ? tr('Сканируем кэш приложений, пакетов и ОЗУ...')
         : _isCleaningSafeJunk
-            ? 'Обработано $_safeCleanDone из $_safeCleanTotal'
+            ? tr('Обработано $_safeCleanDone из $_safeCleanTotal')
             : !_hasScannedSafeJunk
-                ? 'Нажмите «Очистить» для проверки и ускорения'
+                ? tr('Нажмите «Очистить» для проверки и ускорения')
                 : (totalStorageJunkBytes <= 0 && _ramReclaimableBytes <= 0)
-                    ? 'Кэш и ОЗУ в порядке • Личные файлы защищены'
+                    ? tr('Кэш и ОЗУ в порядке • Личные файлы защищены')
                     : (totalStorageJunkBytes > 0 && _ramReclaimableBytes > 0)
-                        ? 'Кэш и мусор: ${formatBytes(totalStorageJunkBytes)} • ОЗУ: ${formatBytes(_ramReclaimableBytes)}'
+                        ? tr('Кэш и мусор: ${formatBytes(totalStorageJunkBytes)} • ОЗУ: ${formatBytes(_ramReclaimableBytes)}')
                         : totalStorageJunkBytes > 0
-                            ? 'Кэш и мусор: ${formatBytes(totalStorageJunkBytes)}'
-                            : 'Буфер ОЗУ: ${formatBytes(_ramReclaimableBytes)} • Диск чист';
+                            ? tr('Кэш и мусор: ${formatBytes(totalStorageJunkBytes)}')
+                            : tr('Буфер ОЗУ: ${formatBytes(_ramReclaimableBytes)} • Диск чист');
 
     return RepaintBoundary(
       child: Container(
@@ -21891,14 +23444,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                             const SizedBox(height: 3),
                                             Text(
                                               _isScanningSafeJunk
-                                                  ? 'АНАЛИЗ'
+                                                  ? tr('АНАЛИЗ')
                                                   : _isCleaningSafeJunk
-                                                      ? 'ОЧИСТКА'
+                                                      ? tr('ОЧИСТКА')
                                                       : animatedVal >= 85
-                                                          ? 'НОРМА'
+                                                          ? tr('НОРМА')
                                                           : animatedVal >= 50
-                                                              ? 'СРЕДНЕ'
-                                                              : 'ЗАСОР',
+                                                              ? tr('СРЕДНЕ')
+                                                              : tr('ЗАСОР'),
                                               style: TextStyle(
                                                 color: _isScanningSafeJunk
                                                     ? _OptimizationTachometerPainter
@@ -21928,9 +23481,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             children: [
                               Row(
                                 children: [
-                                  const Expanded(
+                                  Expanded(
                                     child: Text(
-                                      'Умная очистка',
+                                      tr('Умная очистка'),
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 18,
@@ -22015,8 +23568,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
                         child: Row(
                           children: [
-                            const Text(
-                              'Категории очистки',
+                            Text(
+                              tr('Категории очистки'),
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 13.5,
@@ -22027,8 +23580,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             Expanded(
                               child: Text(
                                 _hasScannedSafeJunk
-                                    ? '• 5 разделов (${formatBytes(totalFoundBytes)})'
-                                    : '• 5 разделов и ОЗУ',
+                                    ? tr('• 5 разделов (${formatBytes(totalFoundBytes)})')
+                                    : tr('• 5 разделов и ОЗУ'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -22071,12 +23624,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ? (_hasScannedSafeJunk
                                     ? (_ramTotalBytes > 0
                                         ? (bytes > 0
-                                            ? 'Кэш ОЗУ приложения • всего ${formatBytes(_ramTotalBytes)}'
-                                            : 'ОЗУ в порядке • всего ${formatBytes(_ramTotalBytes)}')
+                                            ? tr('Кэш ОЗУ приложения • всего ${formatBytes(_ramTotalBytes)}')
+                                            : tr('ОЗУ в порядке • всего ${formatBytes(_ramTotalBytes)}'))
                                         : cat.subtitle)
                                     : cat.subtitle)
                                 : (_hasScannedSafeJunk
-                                    ? '${pluralize(count, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}'
+                                    ? tr('${pluralize(count, 'объект', 'объекта', 'объектов')} • ${cat.subtitle}')
                                     : cat.subtitle);
                             return InkWell(
                               borderRadius: BorderRadius.circular(12),
@@ -22184,7 +23737,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   const SizedBox(width: 6),
                                   Expanded(
                                     child: Text(
-                                      'Физические файлы и .apk защищены — очищаются только кэш и ОЗУ',
+                                      tr('Физические файлы и .apk защищены — очищаются только кэш и ОЗУ'),
                                       style: TextStyle(
                                         fontSize: 10.3,
                                         fontWeight: FontWeight.w600,
@@ -22311,14 +23864,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                               Flexible(
                                                 child: Text(
                                                   _isScanningSafeJunk
-                                                      ? 'Анализ памяти $scanPct%'
+                                                      ? tr('Анализ памяти $scanPct%')
                                                       : _isCleaningSafeJunk
-                                                          ? 'Очистка $cleanPct%'
+                                                          ? tr('Очистка $cleanPct%')
                                                           : _hasScannedSafeJunk
                                                               ? (totalSelectedBytes > 0
-                                                                  ? 'Очистить ${formatBytes(totalSelectedBytes)}'
-                                                                  : 'Оптимизировано')
-                                                              : 'Очистить и ускорить',
+                                                                  ? tr('Очистить ${formatBytes(totalSelectedBytes)}')
+                                                                  : tr('Оптимизировано'))
+                                                              : tr('Очистить и ускорить'),
                                                   maxLines: 1,
                                                   overflow: TextOverflow.ellipsis,
                                                   style: TextStyle(
@@ -22431,8 +23984,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text(
-                                  'Сканирование памяти',
+                                Text(
+                                  tr('Сканирование памяти'),
                                   style: TextStyle(
                                     color: Color(0xFFF6DCE4),
                                     fontSize: 13.5,
@@ -22443,10 +23996,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 const SizedBox(height: 5),
                                 Text(
                                   _isScanning
-                                      ? 'Сканируем...'
+                                      ? tr('Сканируем...')
                                       : _cleanupCandidates.isNotEmpty
                                           ? formatBytes(totalAvailable)
-                                          : 'Память чиста!',
+                                          : tr('Память чиста!'),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 28,
@@ -22516,7 +24069,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                             ),
                                       const SizedBox(width: 8),
                                       Text(
-                                        _isScanning ? 'Поиск...' : 'Сканировать',
+                                        _isScanning ? tr('Поиск...') : tr('Сканировать'),
                                         style: const TextStyle(
                                           color: Colors.white,
                                           fontSize: 14.5,
@@ -22541,14 +24094,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             Expanded(
                               child: Text(
                                 _isScanning
-                                    ? 'Идёт быстрый фоновый анализ памяти...'
+                                    ? tr('Идёт быстрый фоновый анализ памяти...')
                                     : _visualIndexing
-                                        ? 'Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...'
+                                        ? tr('Анализ медиа: $_visualIndexedCount / $_visualTotalToIndex...')
                                         : _cleanupCandidates.isEmpty
                                             ? (_totalFreedBytesSession > 0
-                                                ? 'За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!'
-                                                : 'Давно неиспользуемых и временных файлов не найдено.')
-                                            : 'Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}',
+                                                ? tr('За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!')
+                                                : tr('Давно неиспользуемых и временных файлов не найдено.'))
+                                            : tr('Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}'),
                                 style: TextStyle(
                                   color: Colors.white.withAlpha(225),
                                   fontSize: 12,
@@ -22565,8 +24118,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   minimumSize: const Size(0, 26),
                                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                 ),
-                                child: const Text(
-                                  'Сбросить нужные',
+                                child: Text(
+                                  tr('Сбросить нужные'),
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
@@ -22601,10 +24154,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                ('all', 'Все (${categoryFiltered.length})'),
-                ('unused', 'Давно не открывались'),
-                ('junk', 'Кэш и логи'),
-                ('large', 'Крупные'),
+                ('all', tr('Все (${categoryFiltered.length})')),
+                ('unused', tr('Давно не открывались')),
+                ('junk', tr('Кэш и логи')),
+                ('large', tr('Крупные')),
               ].map((tab) {
                 final active = _cleanupFilter == tab.$1;
                 return Padding(
@@ -22655,11 +24208,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   size: 20,
                 ),
                 label: Text(
-                  allVisibleSelected ? 'Снять все' : 'Выбрать все показанные',
+                  allVisibleSelected ? tr('Снять все') : tr('Выбрать все показанные'),
                 ),
               ),
               Text(
-                'Выбрано: ${selectedItems.length}',
+                tr('Выбрано: ${selectedItems.length}'),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -22725,7 +24278,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                   const SizedBox(height: 8),
                                   Text(
-                                    'По этому фильтру файлов не найдено',
+                                    tr('По этому фильтру файлов не найдено'),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontSize: 13.5,
@@ -22824,7 +24377,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                       borderRadius: BorderRadius.circular(10),
                                     ),
                                     child: Text(
-                                      item.reasonLabel ?? 'Давно не открывался',
+                                      item.reasonLabel ?? tr('Давно не открывался'),
                                       style: const TextStyle(
                                         color: Color(0xFFE11D48),
                                         fontSize: 10.5,
@@ -22863,7 +24416,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           size: 21,
                           color: Color(0xFF10B981),
                         ),
-                        tooltip: 'Нужный файл — убрать из очистки',
+                        tooltip: tr('Нужный файл — убрать из очистки'),
                       ),
                     ],
                   ),
@@ -22894,7 +24447,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       children: [
                         Expanded(
                           child: Text(
-                            'Выбрано: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                            tr('Выбрано: ${selectedItems.length} • ${formatBytes(selectedBytes)}'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -22918,7 +24471,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                           icon: const Icon(Icons.verified_rounded, size: 15),
                           label: Text(
-                            'Нужные (${selectedItems.length})',
+                            tr('Нужные (${selectedItems.length})'),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                           ),
                         ),
@@ -23017,8 +24570,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                '100% дубликаты (SHA-256)',
+                              Text(
+                                tr('100% дубликаты (SHA-256)'),
                                 style: TextStyle(
                                   color: Colors.white70,
                                   fontSize: 12,
@@ -23028,10 +24581,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               const SizedBox(height: 4),
                               Text(
                                 _isScanningDuplicates
-                                    ? 'Считаем хэши...'
+                                    ? tr('Считаем хэши...')
                                     : _duplicateGroups.isNotEmpty
                                         ? formatBytes(totalReclaim)
-                                        : 'Дубликатов нет',
+                                        : tr('Дубликатов нет'),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 24,
@@ -23059,7 +24612,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                 )
                               : const Icon(Icons.fingerprint_rounded, size: 18),
-                          label: Text(_isScanningDuplicates ? 'Идёт...' : 'Искать'),
+                          label: Text(_isScanningDuplicates ? tr('Идёт...') : tr('Искать')),
                         ),
                       ],
                     ),
@@ -23067,7 +24620,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     Text(
                       _isScanningDuplicates
                           ? _duplicateScanProgress
-                          : 'Сравнение по содержимому (контрольной сумме SHA-256), даже если имена файлов разные.',
+                          : tr('Сравнение по содержимому (контрольной сумме SHA-256), даже если имена файлов разные.'),
                       style: TextStyle(color: Colors.white.withAlpha(235), fontSize: 12),
                     ),
                   ],
@@ -23127,7 +24680,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             const SizedBox(width: 9),
                             Flexible(
                               child: Text(
-                                'Оставить по 1 оригиналу (убрать ${formatBytes(totalReclaim)})',
+                                tr('Оставить по 1 оригиналу (убрать ${formatBytes(totalReclaim)})'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
@@ -23161,7 +24714,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     padding: const EdgeInsets.symmetric(vertical: 28),
                     child: Center(
                       child: Text(
-                        'В этой категории дубликатов нет',
+                        tr('В этой категории дубликатов нет'),
                         style: TextStyle(
                           color: Colors.grey.shade500,
                           fontWeight: FontWeight.w600,
@@ -23218,8 +24771,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             Expanded(
                               child: Text(
                                 group.isCompressedPair
-                                    ? (group.groupLabel ?? 'Сжатая копия + оригинал')
-                                    : '${group.items.length} копии • ${formatBytes(group.sizeBytes)} каждая',
+                                    ? (group.groupLabel ?? tr('Сжатая копия + оригинал'))
+                                    : tr('${group.items.length} копии • ${formatBytes(group.sizeBytes)} каждая'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
@@ -23234,7 +24787,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   borderRadius: BorderRadius.circular(8),
                                 ),
                                 child: Text(
-                                  'Освободит ${formatBytes(group.reclaimableBytes)}',
+                                  tr('Освободит ${formatBytes(group.reclaimableBytes)}'),
                                   style: const TextStyle(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w800,
@@ -23319,11 +24872,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                               child: Text(
                                                 isKeepRecommended
                                                     ? (group.items.length > 2
-                                                        ? 'Оставить • ${formatBytes(item.sizeBytes)}'
-                                                        : 'Сжатое • ${formatBytes(item.sizeBytes)}')
+                                                        ? tr('Оставить • ${formatBytes(item.sizeBytes)}')
+                                                        : tr('Сжатое • ${formatBytes(item.sizeBytes)}'))
                                                     : (_looksLikeCompressedMediaName(item.name)
-                                                        ? 'Копия • ${formatBytes(item.sizeBytes)}'
-                                                        : 'Оригинал • ${formatBytes(item.sizeBytes)}'),
+                                                        ? tr('Копия • ${formatBytes(item.sizeBytes)}')
+                                                        : tr('Оригинал • ${formatBytes(item.sizeBytes)}')),
                                                 style: TextStyle(
                                                   color: isKeepRecommended
                                                       ? const Color(0xFF059669)
@@ -23344,8 +24897,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                                 color: const Color(0xFF10B981).withAlpha(30),
                                                 borderRadius: BorderRadius.circular(8),
                                               ),
-                                              child: const Text(
-                                                'Оригинал',
+                                              child: Text(
+                                                tr('Оригинал'),
                                                 style: TextStyle(
                                                   color: Color(0xFF059669),
                                                   fontSize: 10,
@@ -23399,7 +24952,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          'Выбрано копий: ${selectedItems.length} • ${formatBytes(selectedBytes)}',
+                          tr('Выбрано копий: ${selectedItems.length} • ${formatBytes(selectedBytes)}'),
                           style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
                         ),
                         TextButton(
@@ -23409,8 +24962,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             minimumSize: const Size(0, 28),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text(
-                            'Снять',
+                          child: Text(
+                            tr('Снять'),
                             style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
                           ),
                         ),
@@ -23514,7 +25067,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               IconButton.filledTonal(
                 onPressed: () => _loadTreemapDirectory(Directory(_treemapPath).parent.path),
                 icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                tooltip: 'На уровень выше',
+                tooltip: tr('На уровень выше'),
               ),
             if (!isVolRoot) const SizedBox(width: 8),
             Expanded(
@@ -23528,7 +25081,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                   ),
                   Text(
-                    'Занято в папке: ${formatBytes(totalDirBytes)} • Удерживайте для мультивыбора',
+                    tr('Занято в папке: ${formatBytes(totalDirBytes)} • Удерживайте для мультивыбора'),
                     style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                   ),
                 ],
@@ -23537,7 +25090,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             IconButton(
               onPressed: _isLoadingTreemap ? null : () => _loadTreemapDirectory(_treemapPath, force: true),
               icon: const Icon(Icons.refresh_rounded, size: 20),
-              tooltip: 'Пересчитать карту',
+              tooltip: tr('Пересчитать карту'),
             ),
           ],
         ),
@@ -23549,13 +25102,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               color: isDark ? const Color(0xFF161B26) : Colors.white,
               borderRadius: BorderRadius.circular(22),
             ),
-            child: const Center(
+            child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
-                  Text('Расчёт весов папок...', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text(tr('Расчёт весов папок...'), style: TextStyle(fontWeight: FontWeight.w700)),
                 ],
               ),
             ),
@@ -23570,7 +25123,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
             child: Center(
               child: Text(
-                'В этой папке нет файлов для карты',
+                tr('В этой папке нет файлов для карты'),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.grey.shade500, fontWeight: FontWeight.w600),
               ),
@@ -23625,8 +25178,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             ),
           ),
         const SizedBox(height: 14),
-        const Text(
-          'Крупнейшие элементы в папке',
+        Text(
+          tr('Крупнейшие элементы в папке'),
           style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 8),
@@ -23681,7 +25234,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${pct.toStringAsFixed(1)}%${node.isDirectory ? ' • ${pluralize(node.fileCount, 'файл', 'файла', 'файлов')}' : ''}',
+                            tr('${pct.toStringAsFixed(1)}%${node.isDirectory ? ' • ${pluralize(node.fileCount, 'файл', 'файла', 'файлов')}' : ''}'),
                             style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
                           ),
                         ],
@@ -23730,7 +25283,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           color: Colors.grey.shade500,
                           size: 20,
                         ),
-                        tooltip: 'Действия',
+                        tooltip: tr('Действия'),
                       ),
                     ],
                   ],
@@ -23753,7 +25306,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     TrashItem? trashItem,
   }) async {
     if (FileSystemEntity.typeSync(explorer.path) == FileSystemEntityType.notFound) {
-      _showSnack('Файл в корзине уже недоступен', isError: true);
+      _showSnack(tr('Файл в корзине уже недоступен'), isError: true);
       return;
     }
     if (explorer.isDirectory) {
@@ -23887,7 +25440,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                           ),
                           Text(
-                            'Папка в корзине • ${pluralize(children.length, 'объект', 'объекта', 'объектов')}',
+                            tr('Папка в корзине • ${pluralize(children.length, 'объект', 'объекта', 'объектов')}'),
                             style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                           ),
                         ],
@@ -23905,7 +25458,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           padding: const EdgeInsets.symmetric(vertical: 28),
                           child: Center(
                             child: Text(
-                              'Папка пуста',
+                              tr('Папка пуста'),
                               style: TextStyle(color: Colors.grey.shade500),
                             ),
                           ),
@@ -23936,7 +25489,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                               ),
                               subtitle: Text(
-                                child.isDirectory ? 'Папка' : formatBytes(child.sizeBytes),
+                                child.isDirectory ? tr('Папка') : formatBytes(child.sizeBytes),
                                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                               ),
                               trailing: const Icon(Icons.chevron_right_rounded, size: 20),
@@ -24025,7 +25578,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                     Expanded(
                       child: Text(
-                        'Выбрано в корзине: ${_selectedTrashIds.length}',
+                        tr('Выбрано в корзине: ${_selectedTrashIds.length}'),
                         style: const TextStyle(
                           color: Colors.white,
                           fontWeight: FontWeight.w800,
@@ -24047,7 +25600,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       },
                       style: TextButton.styleFrom(foregroundColor: Colors.white),
                       child: Text(
-                        allTrashSelected ? 'Снять всё' : 'Выбрать всё',
+                        allTrashSelected ? tr('Снять всё') : tr('Выбрать всё'),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
@@ -24068,8 +25621,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         icon: const Icon(Icons.restore_rounded, size: 18),
-                        label: const Text(
-                          'Восстановить',
+                        label: Text(
+                          tr('Восстановить'),
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -24087,8 +25640,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                         ),
                         icon: const Icon(Icons.delete_forever_rounded, size: 18),
-                        label: const Text(
-                          'Навсегда',
+                        label: Text(
+                          tr('Навсегда'),
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -24161,8 +25714,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                               ),
                               const SizedBox(width: 8),
-                              const Text(
-                                'Корзина',
+                              Text(
+                                tr('Корзина'),
                                 style: TextStyle(
                                   color: Color(0xFFFEE2E2),
                                   fontSize: 13.5,
@@ -24174,7 +25727,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            sortedTrash.isEmpty ? 'Корзина пуста' : formatBytes(totalBytes),
+                            sortedTrash.isEmpty ? tr('Корзина пуста') : formatBytes(totalBytes),
                             style: const TextStyle(
                               color: Colors.white,
                               fontSize: 27,
@@ -24186,7 +25739,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           if (sortedTrash.isNotEmpty) ...[
                             const SizedBox(height: 5),
                             Text(
-                              'Нажмите на файл для просмотра или прослушивания',
+                              tr('Нажмите на файл для просмотра или прослушивания'),
                               style: TextStyle(
                                 color: const Color(0xFFFEE2E2).withAlpha(205),
                                 fontSize: 11.5,
@@ -24228,7 +25781,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           child: InkWell(
                             borderRadius: BorderRadius.circular(999),
                             onTap: _emptyTrash,
-                            child: const Padding(
+                            child: Padding(
                               padding: EdgeInsets.symmetric(
                                 horizontal: 16,
                                 vertical: 11,
@@ -24243,7 +25796,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   ),
                                   SizedBox(width: 6),
                                   Text(
-                                    'Очистить',
+                                    tr('Очистить'),
                                     style: TextStyle(
                                       color: Colors.white,
                                       fontSize: 13.5,
@@ -24276,8 +25829,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ],
         Row(
           children: [
-            const Text(
-              'Автоочистка:',
+            Text(
+              tr('Автоочистка:'),
               style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
             ),
             const SizedBox(width: 8),
@@ -24286,7 +25839,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 padding: const EdgeInsets.only(right: 6),
                 child: ChoiceChip(
                   selected: _trashRetentionDays == days,
-                  label: Text('$days дн.', style: const TextStyle(fontSize: 12)),
+                  label: Text(tr('$days дн.'), style: const TextStyle(fontSize: 12)),
                   visualDensity: VisualDensity.compact,
                   onSelected: (_) => _setTrashRetentionDays(days),
                 ),
@@ -24345,14 +25898,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  isFilteredEmpty ? 'В этой категории файлов нет' : 'Удалённых файлов нет',
+                  isFilteredEmpty ? tr('В этой категории файлов нет') : tr('Удалённых файлов нет'),
                   style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   isFilteredEmpty
-                      ? 'Выберите другую категорию выше или сбросьте фильтр.'
-                      : 'При удалении файлы сначала попадут сюда — вы всегда сможете открыть их, просмотреть или вернуть в исходную папку.',
+                      ? tr('Выберите другую категорию выше или сбросьте фильтр.')
+                      : tr('При удалении файлы сначала попадут сюда — вы всегда сможете открыть их, просмотреть или вернуть в исходную папку.'),
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                 ),
@@ -24360,7 +25913,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   const SizedBox(height: 12),
                   FilledButton.tonal(
                     onPressed: () => setState(() => _trashCategoryFilter = null),
-                    child: const Text('Показать все'),
+                    child: Text(tr('Показать все')),
                   ),
                 ],
               ],
@@ -24441,7 +25994,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${formatBytes(item.sizeBytes)} • Осталось $daysLeft дн.',
+                            tr('${formatBytes(item.sizeBytes)} • Осталось $daysLeft дн.'),
                             style: const TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -24449,7 +26002,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ),
                           ),
                           Text(
-                            'Из: ${_formatReadablePath(item.originalParent)}',
+                            tr('Из: ${_formatReadablePath(item.originalParent)}'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(fontSize: 11, color: Colors.grey.shade500),
@@ -24498,7 +26051,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           color: pal.primary,
                           size: 22,
                         ),
-                        tooltip: 'Открыть предпросмотр',
+                        tooltip: tr('Открыть предпросмотр'),
                       ),
                   ],
                 ),
@@ -24514,14 +26067,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           ),
                           icon: const Icon(Icons.restore_rounded, size: 17),
-                          label: const Text('Восстановить', style: TextStyle(fontWeight: FontWeight.w700)),
+                          label: Text(tr('Восстановить'), style: TextStyle(fontWeight: FontWeight.w700)),
                         ),
                       ),
                       const SizedBox(width: 8),
                       IconButton.outlined(
                         onPressed: () => _deleteTrashItemPermanently(item),
                         icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFE11D48), size: 20),
-                        tooltip: 'Удалить навсегда',
+                        tooltip: tr('Удалить навсегда'),
                       ),
                     ],
                   ),
@@ -24553,7 +26106,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 const Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFFEF4444)),
                 const SizedBox(width: 6),
                 Text(
-                  'Поиск в Корзине · найдено: ${matchedTrash.length}',
+                  tr('Поиск в Корзине · найдено: ${matchedTrash.length}'),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w800,
@@ -24567,7 +26120,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: matchedTrash.isEmpty
                 ? Center(
                     child: Text(
-                      'В корзине по запросу «$_searchQuery» ничего не найдено',
+                      tr('В корзине по запросу «$_searchQuery» ничего не найдено'),
                       style: TextStyle(color: Colors.grey.shade500),
                     ),
                   )
@@ -24621,12 +26174,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                               ),
                               IconButton(
-                                tooltip: 'Восстановить',
+                                tooltip: tr('Восстановить'),
                                 onPressed: () => _restoreTrashItem(t),
                                 icon: const Icon(Icons.restore_rounded, color: Color(0xFF10B981)),
                               ),
                               IconButton(
-                                tooltip: 'Удалить навсегда',
+                                tooltip: tr('Удалить навсегда'),
                                 onPressed: () => _deleteTrashItemPermanently(t),
                                 icon: const Icon(Icons.delete_forever_rounded, color: Color(0xFFEF4444)),
                               ),
@@ -24858,10 +26411,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       contentVisuals: _inferredFolderVisualsFor(results),
     );
     final targetMediaLabel = _visualIndexingTarget == FileCategory.video
-        ? 'видео'
+        ? tr('видео')
         : _visualIndexingTarget == FileCategory.image
-            ? 'фото'
-            : 'медиа';
+            ? tr('фото')
+            : tr('медиа');
     final totalMediaInScope = scopePool
         .where((e) =>
             !e.isDirectory &&
@@ -24882,7 +26435,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  'Область поиска: $scopeLabel · найдено ${results.length}',
+                  tr('Область поиска: $scopeLabel · найдено ${results.length}'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -24901,13 +26454,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 16),
             children: [
-              ('all', 'Все'),
-              ('folder', 'Папки'),
-              ('image', 'Фото'),
-              ('video', 'Видео'),
-              ('doc', 'Документы'),
-              ('audio', 'Аудио'),
-              ('archive', 'Архивы/APK'),
+              ('all', tr('Все')),
+              ('folder', tr('Папки')),
+              ('image', tr('Фото')),
+              ('video', tr('Видео')),
+              ('doc', tr('Документы')),
+              ('audio', tr('Аудио')),
+              ('archive', tr('Архивы/APK')),
             ].map((t) {
               return Padding(
                 padding: const EdgeInsets.only(right: 6),
@@ -24964,8 +26517,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       Expanded(
                         child: Text(
                           _visualIndexing
-                              ? 'Быстрый анализ $targetMediaLabel: $_visualIndexedCount из $_visualTotalToIndex...'
-                              : 'Умный поиск${intent.summary.isNotEmpty ? ' · ${intent.summary}' : ''} (проверено $totalMediaInScope $targetMediaLabel)',
+                              ? tr('Быстрый анализ $targetMediaLabel: $_visualIndexedCount из $_visualTotalToIndex...')
+                              : tr('Умный поиск${intent.summary.isNotEmpty ? ' · ${intent.summary}' : ''} (проверено $totalMediaInScope $targetMediaLabel)'),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -24982,8 +26535,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             minimumSize: const Size(0, 26),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text(
-                            'Стоп',
+                          child: Text(
+                            tr('Стоп'),
                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                           ),
                         )
@@ -24998,8 +26551,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             minimumSize: const Size(0, 26),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
-                          child: const Text(
-                            'Перескан',
+                          child: Text(
+                            tr('Перескан'),
                             style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -25033,8 +26586,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       children: [
                         Text(
                           _visualIndexing
-                              ? 'Идёт быстрый анализ $targetMediaLabel — совпадения появятся сразу...'
-                              : 'По запросу «$_searchQuery» в «$scopeLabel» ничего не найдено',
+                              ? tr('Идёт быстрый анализ $targetMediaLabel — совпадения появятся сразу...')
+                              : tr('По запросу «$_searchQuery» в «$scopeLabel» ничего не найдено'),
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey.shade500),
                         ),
@@ -25045,7 +26598,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               targetCategory: intent.targetCategory,
                             ),
                             icon: const Icon(Icons.auto_awesome_rounded, size: 17),
-                            label: const Text('Проиндексировать для умного поиска'),
+                            label: Text(tr('Проиндексировать для умного поиска')),
                           ),
                         ],
                       ],
@@ -25155,7 +26708,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               IconButton(
                 onPressed: _openAudioLibrary,
                 visualDensity: VisualDensity.compact,
-                tooltip: 'Плейлисты и исполнители',
+                tooltip: tr('Плейлисты и исполнители'),
                 icon: const Icon(Icons.queue_music_rounded, size: 21, color: Color(0xFF14B8A6)),
               ),
               if (_audioPlaylist.length > 1)
@@ -25263,8 +26816,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       const SizedBox(width: 4),
                       Text(
                         _audioRepeatMode == 'one'
-                            ? 'Повтор 1'
-                            : (_audioRepeatMode == 'all' ? 'Повтор всех' : 'Повтор'),
+                            ? tr('Повтор 1')
+                            : (_audioRepeatMode == 'all' ? tr('Повтор всех') : tr('Повтор')),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -25301,7 +26854,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                       const SizedBox(width: 4),
                       Text(
-                        'Вперемешку',
+                        tr('Вперемешку'),
                         style: TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
@@ -25350,13 +26903,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         ),
                       ),
                     ),
-                    const Text(
-                      'Теги и Избранное',
+                    Text(
+                      tr('Теги и Избранное'),
                       style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      'Выбрано: ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}',
+                      tr('Выбрано: ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}'),
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                     ),
                     const SizedBox(height: 14),
@@ -25406,7 +26959,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         }),
                         ActionChip(
                           avatar: const Icon(Icons.add_rounded, size: 17),
-                          label: const Text('Свой тег'),
+                          label: Text(tr('Свой тег')),
                           onPressed: () async {
                             await _showCreateTagDialog();
                             setModalState(() {});
@@ -25423,7 +26976,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                         ),
-                        child: const Text('Готово'),
+                        child: Text(tr('Готово')),
                       ),
                     ),
                   ],
@@ -25467,15 +27020,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ),
               ),
-              const Text(
-                'Свойства выбранных объектов',
+              Text(
+                tr('Свойства выбранных объектов'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 14),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Всего объектов', style: TextStyle(color: Colors.grey.shade500)),
+                  Text(tr('Всего объектов'), style: TextStyle(color: Colors.grey.shade500)),
                   Text('${selected.length}', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ],
               ),
@@ -25483,7 +27036,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Файлов / Папок', style: TextStyle(color: Colors.grey.shade500)),
+                  Text(tr('Файлов / Папок'), style: TextStyle(color: Colors.grey.shade500)),
                   Text('$fileCount / $dirCount', style: const TextStyle(fontWeight: FontWeight.w800)),
                 ],
               ),
@@ -25491,7 +27044,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Общий размер', style: TextStyle(color: Colors.grey.shade500)),
+                  Text(tr('Общий размер'), style: TextStyle(color: Colors.grey.shade500)),
                   Text(formatBytes(totalBytes), style: const TextStyle(fontWeight: FontWeight.w900)),
                 ],
               ),
@@ -25504,7 +27057,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                   ),
-                  child: const Text('Закрыть'),
+                  child: Text(tr('Закрыть')),
                 ),
               ),
             ],
@@ -25579,7 +27132,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   tile(
                     icon: Icons.compress_rounded,
                     color: const Color(0xFF8B5CF6),
-                    title: 'Сжать фото и видео (${selected.where((e) => !e.isDirectory && (e.category == FileCategory.video || e.category == FileCategory.image)).length})',
+                    title: tr('Сжать фото и видео (${selected.where((e) => !e.isDirectory && (e.category == FileCategory.video || e.category == FileCategory.image)).length})'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       await _showBatchCompressMediaSheet(selected);
@@ -25589,7 +27142,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 tile(
                   icon: Icons.folder_zip_rounded,
                   color: const Color(0xFFD97706),
-                  title: 'Заархивировать в ZIP',
+                  title: tr('Заархивировать в ZIP'),
                   onTap: () async {
                     Navigator.pop(ctx);
                     await _zipSelectedItems(selected);
@@ -25599,7 +27152,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 tile(
                   icon: Icons.label_rounded,
                   color: const Color(0xFFF59E0B),
-                  title: 'Теги и Избранное',
+                  title: tr('Теги и Избранное'),
                   onTap: () async {
                     Navigator.pop(ctx);
                     await _showBatchTagPickerSheet(selected);
@@ -25609,19 +27162,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 tile(
                   icon: Icons.copy_rounded,
                   color: const Color(0xFF06B6D4),
-                  title: 'Копировать пути (${selected.length})',
+                  title: tr('Копировать пути (${selected.length})'),
                   onTap: () {
                     Navigator.pop(ctx);
                     Clipboard.setData(
                       ClipboardData(text: selected.map((e) => e.path).join('\n')),
                     );
-                    _showDoneBanner('Скопировано путей: ${selected.length}');
+                    _showDoneBanner(tr('Скопировано путей: ${selected.length}'));
                   },
                 ),
                 tile(
                   icon: Icons.info_outline_rounded,
                   color: const Color(0xFF6366F1),
-                  title: 'Свойства (${selected.length})',
+                  title: tr('Свойства (${selected.length})'),
                   onTap: () {
                     Navigator.pop(ctx);
                     _showBatchPropertiesSheet(selected);
@@ -25632,7 +27185,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   tile(
                     icon: Icons.drive_file_rename_outline_rounded,
                     color: const Color(0xFFF59E0B),
-                    title: 'Переименовать',
+                    title: tr('Переименовать'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       _clearSelection();
@@ -25644,7 +27197,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     tile(
                       icon: Icons.visibility_rounded,
                       color: const Color(0xFF6366F1),
-                      title: 'Предпросмотр и свойства',
+                      title: tr('Предпросмотр и свойства'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _clearSelection();
@@ -25655,7 +27208,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     tile(
                       icon: Icons.palette_rounded,
                       color: const Color(0xFF9333EA),
-                      title: 'Сменить цвет папки',
+                      title: tr('Сменить цвет папки'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _clearSelection();
@@ -25666,7 +27219,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     tile(
                       icon: Icons.folder_open_rounded,
                       color: const Color(0xFF06B6D4),
-                      title: 'Показать в папке',
+                      title: tr('Показать в папке'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _clearSelection();
@@ -25712,7 +27265,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             const SizedBox(width: 4),
             Expanded(
               child: Text(
-                'Выбрано: ${_selectedPaths.length}',
+                tr('Выбрано: ${_selectedPaths.length}'),
                 style: const TextStyle(
                   color: Colors.white,
                   fontWeight: FontWeight.w800,
@@ -25740,7 +27293,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 },
                 style: TextButton.styleFrom(foregroundColor: Colors.white),
                 child: Text(
-                  allSelected ? 'Снять всё' : 'Выбрать всё',
+                  allSelected ? tr('Снять всё') : tr('Выбрать всё'),
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
               ),
@@ -25792,7 +27345,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final showPercentHeader = !_opProgressIndeterminate && _opProgressTotal > 0;
     final statusLine = _opProgressTotal == 100
         ? '$pct%'
-        : '$_opProgressDone из $_opProgressTotal • $pct%';
+        : tr('$_opProgressDone из $_opProgressTotal • $pct%');
 
     return Positioned.fill(
       child: ColoredBox(
@@ -25917,7 +27470,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           : () {
                               setState(() {
                                 _opProgressCancelling = true;
-                                _opProgressDetail = 'Отмена операции...';
+                                _opProgressDetail = tr('Отмена операции...');
                               });
                               _opProgressOnCancel?.call();
                             },
@@ -25932,7 +27485,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                       icon: const Icon(Icons.close_rounded, size: 17),
                       label: Text(
-                        _opProgressCancelling ? 'Отмена...' : 'Отменить',
+                        _opProgressCancelling ? tr('Отмена...') : tr('Отменить'),
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 13.5,
@@ -26074,8 +27627,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   child: const Icon(Icons.create_new_folder_rounded, color: Colors.white),
                 ),
-                title: const Text('Новая цветная папка', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Создать папку с выбором цвета'),
+                title: Text(tr('Новая цветная папка'), style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(tr('Создать папку с выбором цвета')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateFolderSheet();
@@ -26093,8 +27646,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   child: const Icon(Icons.note_add_rounded, color: Colors.white),
                 ),
-                title: const Text('Новая заметка (.txt)', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Создать и открыть во встроенном редакторе'),
+                title: Text(tr('Новая заметка (.txt)'), style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(tr('Создать и открыть во встроенном редакторе')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateNoteSheet();
@@ -26112,8 +27665,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   child: const Icon(Icons.description_rounded, color: Colors.white),
                 ),
-                title: const Text('Документ Word (.docx)', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Форматирование, заголовки, списки и сохранение'),
+                title: Text(tr('Документ Word (.docx)'), style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(tr('Форматирование, заголовки, списки и сохранение')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateOfficeFileDialog('docx');
@@ -26131,8 +27684,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   child: const Icon(Icons.table_chart_rounded, color: Colors.white),
                 ),
-                title: const Text('Таблица Excel (.xlsx)', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Ячейки, формулы SUM / AVERAGE и листы'),
+                title: Text(tr('Таблица Excel (.xlsx)'), style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(tr('Ячейки, формулы SUM / AVERAGE и листы')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateOfficeFileDialog('xlsx');
@@ -26150,8 +27703,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                   child: const Icon(Icons.slideshow_rounded, color: Colors.white),
                 ),
-                title: const Text('Презентация (.pptx)', style: TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: const Text('Слайды 16:9, редактор и полноэкранный показ'),
+                title: Text(tr('Презентация (.pptx)'), style: TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(tr('Слайды 16:9, редактор и полноэкранный показ')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showCreateOfficeFileDialog('pptx');
@@ -26166,15 +27719,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _showCreateOfficeFileDialog(String ext) async {
     if (isSystemProtectedDirPath(_currentPath)) {
-      _showSnack('Нельзя создавать документы внутри системной папки', isError: true);
+      _showSnack(tr('Нельзя создавать документы внутри системной папки'), isError: true);
       return;
     }
     final labels = {
-      'docx': ('Новый документ Word', 'Документ'),
-      'xlsx': ('Новая таблица Excel', 'Таблица'),
-      'pptx': ('Новая презентация', 'Презентация'),
+      'docx': (tr('Новый документ Word'), tr('Документ')),
+      'xlsx': (tr('Новая таблица Excel'), tr('Таблица')),
+      'pptx': (tr('Новая презентация'), tr('Презентация')),
     };
-    final info = labels[ext] ?? ('Новый файл', 'Файл');
+    final info = labels[ext] ?? (tr('Новый файл'), tr('Файл'));
     final ctrl = TextEditingController(text: info.$2);
     final chosenName = await showDialog<String>(
       context: context,
@@ -26184,7 +27737,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           controller: ctrl,
           autofocus: true,
           decoration: InputDecoration(
-            labelText: 'Имя файла',
+            labelText: tr('Имя файла'),
             suffixText: '.$ext',
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
           ),
@@ -26192,11 +27745,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Создать'),
+            child: Text(tr('Создать')),
           ),
         ],
       ),
@@ -26210,28 +27763,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (ext == 'docx') {
       ok = await NativeBridge.saveDocxFile(fullPath, [
         {'text': clean, 'isHeading': true, 'level': 1, 'bold': true},
-        {'text': 'Начните вводить текст документа здесь...', 'isHeading': false, 'level': 0},
+        {'text': tr('Начните вводить текст документа здесь...'), 'isHeading': false, 'level': 0},
       ]);
     } else if (ext == 'xlsx') {
       ok = await NativeBridge.saveXlsxFile(fullPath, [
         {
-          'name': 'Лист 1',
+          'name': tr('Лист 1'),
           'rows': [
-            ['Статья', 'Количество', 'Цена', 'Сумма'],
-            ['Позиция 1', '1', '100', '=B2*C2'],
-            ['Итого', '', '', '=SUM(D2:D2)'],
+            [tr('Статья'), tr('Количество'), tr('Цена'), tr('Сумма')],
+            [tr('Позиция 1'), '1', '100', '=B2*C2'],
+            [tr('Итого'), '', '', '=SUM(D2:D2)'],
           ],
         }
       ]);
     } else if (ext == 'pptx') {
       ok = await NativeBridge.savePptxFile(fullPath, [
-        {'title': clean, 'body': 'Подзаголовок презентации\nСоздано в «Проводник»'},
-        {'title': 'Слайд 2', 'body': '• Пункт 1\n• Пункт 2\n• Пункт 3'},
+        {'title': clean, 'body': tr('Подзаголовок презентации\nСоздано в «Проводник»')},
+        {'title': tr('Слайд 2'), 'body': tr('• Пункт 1\n• Пункт 2\n• Пункт 3')},
       ]);
     }
     if (!mounted) return;
     if (!ok) {
-      _showSnack('Не удалось создать файл', isError: true);
+      _showSnack(tr('Не удалось создать файл'), isError: true);
       return;
     }
     await _loadDirectory(_currentPath);
@@ -26723,25 +28276,25 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
       builder: (ctx) => AlertDialog(
         title: Text(
           single != null
-              ? 'Удалить из Сейфа навсегда?'
-              : 'Удалить ${pluralize(targets.length, 'файл', 'файла', 'файлов')} из Сейфа навсегда?',
+              ? tr('Удалить из Сейфа навсегда?')
+              : tr('Удалить ${pluralize(targets.length, 'файл', 'файла', 'файлов')} из Сейфа навсегда?'),
         ),
         content: Text(
           single != null
-              ? 'Файл «${single.name}» будет удалён без возможности восстановления.'
-              : 'Выбранные файлы (${targets.length}) будут удалены без возможности восстановления.',
+              ? tr('Файл «${single.name}» будет удалён без возможности восстановления.')
+              : tr('Выбранные файлы (${targets.length}) будут удалены без возможности восстановления.'),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFFE11D48),
             ),
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Удалить'),
+            child: Text(tr('Удалить')),
           ),
         ],
       ),
@@ -26847,7 +28400,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '${formatBytes(v.sizeBytes)} • ${formatDateRu(v.movedAt)} • Из ${widget.formatReadablePath(v.originalParent)}',
+                              tr('${formatBytes(v.sizeBytes)} • ${formatDateRu(v.movedAt)} • Из ${widget.formatReadablePath(v.originalParent)}'),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
@@ -26862,7 +28415,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     actionTile(
                       icon: Icons.play_circle_filled_rounded,
                       color: const Color(0xFF14B8A6),
-                      title: 'Слушать в мини-плеере',
+                      title: tr('Слушать в мини-плеере'),
                       onTap: () {
                         Navigator.pop(ctx);
                         widget.onPlayAudio(ex, _sortedVaultItems().map(_toExplorer).toList());
@@ -26872,7 +28425,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     actionTile(
                       icon: Icons.menu_book_rounded,
                       color: const Color(0xFFE11D48),
-                      title: 'Читать PDF',
+                      title: tr('Читать PDF'),
                       onTap: () async {
                         Navigator.pop(ctx);
                         await widget.onOpenPdf(ex);
@@ -26883,7 +28436,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     actionTile(
                       icon: Icons.menu_book_rounded,
                       color: const Color(0xFF3B82F6),
-                      title: 'Открыть документ',
+                      title: tr('Открыть документ'),
                       onTap: () async {
                         Navigator.pop(ctx);
                         await widget.onOpenDocument(ex, () async => _refresh());
@@ -26894,7 +28447,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     actionTile(
                       icon: Icons.folder_zip_rounded,
                       color: const Color(0xFFF59E0B),
-                      title: 'Содержимое архива',
+                      title: tr('Содержимое архива'),
                       onTap: () {
                         Navigator.pop(ctx);
                         widget.onOpenArchive(ex);
@@ -26904,7 +28457,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     actionTile(
                       icon: Icons.edit_note_rounded,
                       color: const Color(0xFF0EA5E9),
-                      title: 'Редактор',
+                      title: tr('Редактор'),
                       onTap: () async {
                         Navigator.pop(ctx);
                         await widget.onEditText(ex, () async => _refresh());
@@ -26914,7 +28467,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.visibility_rounded,
                     color: const Color(0xFF6366F1),
-                    title: 'Предпросмотр и свойства',
+                    title: tr('Предпросмотр и свойства'),
                     onTap: () {
                       Navigator.pop(ctx);
                       _openVaultPreview(v);
@@ -26923,7 +28476,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.label_rounded,
                     color: const Color(0xFFF59E0B),
-                    title: 'Теги и Избранное',
+                    title: tr('Теги и Избранное'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       await widget.onTagSingle(ex);
@@ -26933,7 +28486,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.lock_open_rounded,
                     color: const Color(0xFF7C3AED),
-                    title: 'Вернуть из Сейфа',
+                    title: tr('Вернуть из Сейфа'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       await widget.onRestore(v);
@@ -26943,7 +28496,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.share_rounded,
                     color: const Color(0xFF10B981),
-                    title: 'Поделиться',
+                    title: tr('Поделиться'),
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onShareMultiple([ex]);
@@ -26952,7 +28505,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.wifi_tethering_rounded,
                     color: const Color(0xFF0EA5E9),
-                    title: 'Отправить по Wi-Fi (QR)',
+                    title: tr('Отправить по Wi-Fi (QR)'),
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onSendWifi([ex]);
@@ -26961,7 +28514,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.folder_zip_outlined,
                     color: const Color(0xFFD97706),
-                    title: 'Упаковать в ZIP',
+                    title: tr('Упаковать в ZIP'),
                     onTap: () {
                       Navigator.pop(ctx);
                       _runZipForVault([v]);
@@ -26970,7 +28523,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.drive_file_move_rounded,
                     color: const Color(0xFF3B82F6),
-                    title: 'Перенести в другую папку',
+                    title: tr('Перенести в другую папку'),
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onMoveMultiple([v]);
@@ -26979,7 +28532,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.drive_file_rename_outline_rounded,
                     color: const Color(0xFFF59E0B),
-                    title: 'Переименовать',
+                    title: tr('Переименовать'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       await widget.onRename(v);
@@ -26989,7 +28542,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.open_in_new_rounded,
                     color: const Color(0xFF64748B),
-                    title: 'Открыть в другом приложении',
+                    title: tr('Открыть в другом приложении'),
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onOpenExternal(ex);
@@ -26999,7 +28552,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   actionTile(
                     icon: Icons.delete_forever_rounded,
                     color: const Color(0xFFE11D48),
-                    title: 'Удалить из Сейфа навсегда',
+                    title: tr('Удалить из Сейфа навсегда'),
                     isDestructive: true,
                     onTap: () {
                       Navigator.pop(ctx);
@@ -27073,7 +28626,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                 tile(
                   icon: Icons.folder_zip_rounded,
                   color: const Color(0xFFD97706),
-                  title: 'Заархивировать в ZIP',
+                  title: tr('Заархивировать в ZIP'),
                   onTap: () {
                     Navigator.pop(ctx);
                     _runZipForVault(selectedVault);
@@ -27082,7 +28635,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                 tile(
                   icon: Icons.label_rounded,
                   color: const Color(0xFFF59E0B),
-                  title: 'Теги и Избранное',
+                  title: tr('Теги и Избранное'),
                   onTap: () async {
                     Navigator.pop(ctx);
                     await widget.onTagMultiple(selectedExplorer);
@@ -27092,7 +28645,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                 tile(
                   icon: Icons.copy_rounded,
                   color: const Color(0xFF06B6D4),
-                  title: 'Копировать имена (${selectedVault.length})',
+                  title: tr('Копировать имена (${selectedVault.length})'),
                   onTap: () {
                     Navigator.pop(ctx);
                     Clipboard.setData(
@@ -27100,7 +28653,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     );
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
-                        content: Text('Скопировано имён: ${selectedVault.length}'),
+                        content: Text(tr('Скопировано имён: ${selectedVault.length}')),
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
@@ -27109,7 +28662,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                 tile(
                   icon: Icons.info_outline_rounded,
                   color: const Color(0xFF6366F1),
-                  title: 'Свойства (${selectedVault.length})',
+                  title: tr('Свойства (${selectedVault.length})'),
                   onTap: () {
                     Navigator.pop(ctx);
                     widget.onShowBatchProperties(selectedExplorer);
@@ -27121,7 +28674,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                     tile(
                       icon: Icons.edit_note_rounded,
                       color: const Color(0xFF0EA5E9),
-                      title: 'Редактор',
+                      title: tr('Редактор'),
                       onTap: () async {
                         Navigator.pop(ctx);
                         _clearSelection();
@@ -27132,7 +28685,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   tile(
                     icon: Icons.drive_file_rename_outline_rounded,
                     color: const Color(0xFFF59E0B),
-                    title: 'Переименовать',
+                    title: tr('Переименовать'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       _clearSelection();
@@ -27143,7 +28696,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   tile(
                     icon: Icons.visibility_rounded,
                     color: const Color(0xFF6366F1),
-                    title: 'Предпросмотр и свойства',
+                    title: tr('Предпросмотр и свойства'),
                     onTap: () {
                       Navigator.pop(ctx);
                       _clearSelection();
@@ -27153,7 +28706,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   tile(
                     icon: Icons.lock_open_rounded,
                     color: const Color(0xFF7C3AED),
-                    title: 'Вернуть в ${widget.formatReadablePath(single.originalParent)}',
+                    title: tr('Вернуть в ${widget.formatReadablePath(single.originalParent)}'),
                     onTap: () async {
                       Navigator.pop(ctx);
                       _clearSelection();
@@ -27475,7 +29028,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   icon: const Icon(Icons.close_rounded),
                 ),
                 title: Text(
-                  'Выбрано: ${_selectedIds.length}',
+                  tr('Выбрано: ${_selectedIds.length}'),
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
                 ),
                 actions: [
@@ -27492,18 +29045,18 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       });
                     },
                     child: Text(
-                      allSelected ? 'Снять всё' : 'Выбрать всё',
+                      allSelected ? tr('Снять всё') : tr('Выбрать всё'),
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ],
               )
             : AppBar(
-                title: const Row(
+                title: Row(
                   children: [
                     Icon(Icons.lock_open_rounded, size: 20, color: Color(0xFF7C3AED)),
                     SizedBox(width: 8),
-                    Text('Личный Сейф', style: TextStyle(fontWeight: FontWeight.w900)),
+                    Text(tr('Личный Сейф'), style: TextStyle(fontWeight: FontWeight.w900)),
                   ],
                 ),
                 actions: [
@@ -27513,7 +29066,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       icon: Icon(
                         _isGridView ? Icons.view_list_rounded : Icons.grid_view_rounded,
                       ),
-                      tooltip: _isGridView ? 'Вид: список' : 'Вид: плитка',
+                      tooltip: _isGridView ? tr('Вид: список') : tr('Вид: плитка'),
                     ),
                   IconButton(
                     onPressed: () async {
@@ -27521,7 +29074,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       if (changed && mounted) setState(() {});
                     },
                     icon: Icon(hasPin ? Icons.pin_rounded : Icons.fingerprint_rounded),
-                    tooltip: 'Способ входа (Отпечаток / PIN)',
+                    tooltip: tr('Способ входа (Отпечаток / PIN)'),
                   ),
                 ],
               ),
@@ -27550,10 +29103,10 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       children: [
                         Text(
                           _items.isEmpty
-                              ? 'Сейф пуст'
+                              ? tr('Сейф пуст')
                               : _vaultCategoryFilter != null
-                                  ? '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} из ${_items.length} • ${formatBytes(totalBytes)}'
-                                  : '${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}',
+                                  ? tr('${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} из ${_items.length} • ${formatBytes(totalBytes)}')
+                                  : tr('${pluralize(sortedItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(totalBytes)}'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -27563,8 +29116,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                         const SizedBox(height: 2),
                         Text(
                           hasPin
-                              ? 'Вход: только PIN-код • Скрыто от Галереи (.nomedia)'
-                              : 'Вход: только отпечаток пальца • Скрыто от Галереи (.nomedia)',
+                              ? tr('Вход: только PIN-код • Скрыто от Галереи (.nomedia)')
+                              : tr('Вход: только отпечаток пальца • Скрыто от Галереи (.nomedia)'),
                           style: TextStyle(color: Colors.white.withAlpha(230), fontSize: 11.5),
                         ),
                       ],
@@ -27583,8 +29136,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
-                      'Защита',
+                    child: Text(
+                      tr('Защита'),
                       style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -27610,9 +29163,9 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   child: SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
-                      children: [('name', 'Имя'), ('date', 'Дата'), ('size', 'Размер')].map((s) {
+                      children: [('name', tr('Имя')), ('date', tr('Дата')), ('size', tr('Размер'))].map((s) {
                         final active = _vaultSortBy == s.$1;
-                        final nameOrder = _vaultSortAsc ? ' Я–А' : ' А–Я';
+                        final nameOrder = _vaultSortAsc ? tr(' Я–А') : tr(' А–Я');
                         return Padding(
                           padding: const EdgeInsets.only(right: 6),
                           child: ChoiceChip(
@@ -27698,8 +29251,8 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                             const SizedBox(height: 12),
                             Text(
                               _items.isNotEmpty && _vaultCategoryFilter != null
-                                  ? 'В этой категории в Сейфе файлов нет'
-                                  : 'Личных файлов пока нет',
+                                  ? tr('В этой категории в Сейфе файлов нет')
+                                  : tr('Личных файлов пока нет'),
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                             ),
@@ -27707,11 +29260,11 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                             if (_items.isNotEmpty && _vaultCategoryFilter != null)
                               FilledButton.tonal(
                                 onPressed: () => setState(() => _vaultCategoryFilter = null),
-                                child: Text('Показать все (${_items.length})'),
+                                child: Text(tr('Показать все (${_items.length})')),
                               )
                             else
                               Text(
-                                'Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».',
+                                tr('Чтобы скрыть фото, видео или PDF, нажмите ⋮ на файле или выберите несколько файлов → «В Сейф».'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                               ),
@@ -27756,7 +29309,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                       isDark: isDark,
                       selected: selectedExplorer,
                       isWorkingZip: _isWorkingZip,
-                      vaultLabel: 'Из Сейфа',
+                      vaultLabel: tr('Из Сейфа'),
                       vaultIcon: Icons.lock_open_rounded,
                       onDelete: selectedVault.isEmpty
                           ? null
@@ -28124,7 +29677,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                               fav ? Icons.star_rounded : Icons.star_border_rounded,
                               color: fav ? const Color(0xFFFBBF24) : Colors.white,
                             ),
-                            tooltip: 'В Избранное',
+                            tooltip: tr('В Избранное'),
                           ),
                       ],
                     ),
@@ -28154,13 +29707,13 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                       children: [
                         _galleryBtn(
                           icon: Icons.share_rounded,
-                          label: 'Поделиться',
+                          label: tr('Поделиться'),
                           onTap: () => widget.onShare(current),
                         ),
                         if (widget.onMoveToVault != null)
                           _galleryBtn(
                             icon: Icons.lock_rounded,
-                            label: 'В Сейф',
+                            label: tr('В Сейф'),
                             onTap: () async {
                               final ok = await widget.onMoveToVault!(current);
                               if (ok && mounted) _removeCurrentAndAdvance();
@@ -28168,31 +29721,31 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                           ),
                         _galleryBtn(
                           icon: Icons.open_in_new_rounded,
-                          label: 'Открыть',
+                          label: tr('Открыть'),
                           onTap: () => widget.onOpenExternal(current),
                         ),
                         if (!widget.isVault)
                           _galleryBtn(
                             icon: Icons.delete_outline_rounded,
-                            label: 'Удалить',
+                            label: tr('Удалить'),
                             color: const Color(0xFFFB7185),
                             onTap: () async {
                               final confirmed = await showDialog<bool>(
                                 context: context,
                                 builder: (ctx) => AlertDialog(
-                                  title: const Text('Удалить фото в корзину?'),
-                                  content: Text('«${current.name}» будет перемещено в корзину.'),
+                                  title: Text(tr('Удалить фото в корзину?')),
+                                  content: Text(tr('«${current.name}» будет перемещено в корзину.')),
                                   actions: [
                                     TextButton(
                                       onPressed: () => Navigator.pop(ctx, false),
-                                      child: const Text('Отмена'),
+                                      child: Text(tr('Отмена')),
                                     ),
                                     FilledButton(
                                       style: FilledButton.styleFrom(
                                         backgroundColor: const Color(0xFFE11D48),
                                       ),
                                       onPressed: () => Navigator.pop(ctx, true),
-                                      child: const Text('В корзину'),
+                                      child: Text(tr('В корзину')),
                                     ),
                                   ],
                                 ),
@@ -28298,7 +29851,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _error = 'Не удалось открыть файл: $e';
+        _error = tr('Не удалось открыть файл: $e');
       });
     }
   }
@@ -28315,8 +29868,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
         _dirty = false;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Заметка сохранена'),
+        SnackBar(
+          content: Text(tr('Заметка сохранена')),
           behavior: SnackBarBehavior.floating,
           backgroundColor: Color(0xFF059669),
         ),
@@ -28325,8 +29878,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
       if (!mounted) return;
       setState(() => _saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ошибка сохранения файла'),
+        SnackBar(
+          content: Text(tr('Ошибка сохранения файла')),
           behavior: SnackBarBehavior.floating,
           backgroundColor: Color(0xFFE11D48),
         ),
@@ -28350,7 +29903,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
             Text(
-              _dirty ? 'Есть несохранённые изменения • $lines стр.' : '$lines стр. • ${text.length} симв.',
+              _dirty ? tr('Есть несохранённые изменения • $lines стр.') : tr('$lines стр. • ${text.length} симв.'),
               style: TextStyle(fontSize: 11, color: _dirty ? const Color(0xFFF59E0B) : Colors.grey.shade500),
             ),
           ],
@@ -28359,7 +29912,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
           IconButton(
             onPressed: () => setState(() => _mono = !_mono),
             icon: Icon(_mono ? Icons.text_fields_rounded : Icons.code_rounded),
-            tooltip: _mono ? 'Обычный шрифт' : 'Моноширинный шрифт',
+            tooltip: _mono ? tr('Обычный шрифт') : tr('Моноширинный шрифт'),
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
@@ -28372,7 +29925,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(Icons.save_rounded, size: 18),
-              label: const Text('Сохранить'),
+              label: Text(tr('Сохранить')),
             ),
           ),
         ],
@@ -28430,7 +29983,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
                                   height: 1.5,
                                 ),
                                 decoration: InputDecoration(
-                                  hintText: 'Введите текст заметки...',
+                                  hintText: tr('Введите текст заметки...'),
                                   border: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(16),
                                   ),
@@ -28826,7 +30379,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     },
                     onDoubleTap: _locked
                         ? null
-                        : () => _seekTo(_positionMs - 10000, badge: '-10 сек'),
+                        : () => _seekTo(_positionMs - 10000, badge: tr('-10 сек')),
                     child: const SizedBox.expand(),
                   ),
                 ),
@@ -28843,7 +30396,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     },
                     onDoubleTap: _locked
                         ? null
-                        : () => _seekTo(_positionMs + 10000, badge: '+10 сек'),
+                        : () => _seekTo(_positionMs + 10000, badge: tr('+10 сек')),
                     child: const SizedBox.expand(),
                   ),
                 ),
@@ -28883,7 +30436,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                   foregroundColor: Colors.white,
                 ),
                 icon: const Icon(Icons.lock_open_rounded, size: 18),
-                label: const Text('Разблокировать'),
+                label: Text(tr('Разблокировать')),
               ),
             ),
           if (!_locked && widget.isFullscreen && (_showControls || !_isPlaying))
@@ -28953,7 +30506,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                     ),
                     IconButton(
                       onPressed: _cycleAspect,
-                      tooltip: 'Соотношение сторон ($_aspectMode)',
+                      tooltip: tr('Соотношение сторон ($_aspectMode)'),
                       icon: Icon(
                         _aspectMode == 'fill'
                             ? Icons.crop_free_rounded
@@ -28969,12 +30522,12 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                         setState(() => _locked = true);
                         _scheduleHudAutoHide();
                       },
-                      tooltip: 'Заблокировать экран',
+                      tooltip: tr('Заблокировать экран'),
                       icon: const Icon(Icons.lock_outline_rounded, color: Colors.white, size: 21),
                     ),
                     IconButton(
                       onPressed: _toggleOrientation,
-                      tooltip: 'Повернуть экран',
+                      tooltip: tr('Повернуть экран'),
                       icon: Icon(
                         _landscape
                             ? Icons.stay_current_portrait_rounded
@@ -28990,13 +30543,13 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
             Container(
               color: Colors.black.withAlpha(210),
               padding: const EdgeInsets.all(16),
-              child: const Column(
+              child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.error_outline_rounded, color: Colors.white70, size: 36),
                   SizedBox(height: 8),
                   Text(
-                    'Формат видео не поддерживается встроенным плеером.',
+                    tr('Формат видео не поддерживается встроенным плеером.'),
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white, fontSize: 13),
                   ),
@@ -29028,7 +30581,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                   if (widget.isFullscreen) ...[
                     const SizedBox(width: 8),
                     IconButton(
-                      onPressed: () => _seekTo(_positionMs - 10000, badge: '-10 сек'),
+                      onPressed: () => _seekTo(_positionMs - 10000, badge: tr('-10 сек')),
                       iconSize: 36,
                       color: Colors.white,
                       icon: const Icon(Icons.replay_10_rounded),
@@ -29058,7 +30611,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                   if (widget.isFullscreen) ...[
                     const SizedBox(width: 20),
                     IconButton(
-                      onPressed: () => _seekTo(_positionMs + 10000, badge: '+10 сек'),
+                      onPressed: () => _seekTo(_positionMs + 10000, badge: tr('+10 сек')),
                       iconSize: 36,
                       color: Colors.white,
                       icon: const Icon(Icons.forward_10_rounded),
@@ -29168,8 +30721,8 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                         IconButton(
                           visualDensity: VisualDensity.compact,
                           tooltip: widget.isFullscreen
-                              ? 'Выйти из полноэкранного режима'
-                              : 'На весь экран',
+                              ? tr('Выйти из полноэкранного режима')
+                              : tr('На весь экран'),
                           onPressed: widget.isFullscreen
                               ? () => widget.onCloseFullscreen?.call(_positionMs)
                               : _openFullscreen,
@@ -29235,8 +30788,8 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                                   const SizedBox(width: 4),
                                   Text(
                                     _repeatMode == 'one'
-                                        ? 'Зациклено'
-                                        : (_repeatMode == 'all' ? 'Повтор всех' : 'Повтор'),
+                                        ? tr('Зациклено')
+                                        : (_repeatMode == 'all' ? tr('Повтор всех') : tr('Повтор')),
                                     style: const TextStyle(
                                       color: Colors.white,
                                       fontSize: 10.5,
@@ -29263,13 +30816,13 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                                       : Colors.white.withAlpha(24),
                                   borderRadius: BorderRadius.circular(8),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(Icons.shuffle_rounded, color: Colors.white, size: 14),
                                     SizedBox(width: 4),
                                     Text(
-                                      'Вперемешку',
+                                      tr('Вперемешку'),
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 10.5,
@@ -29284,7 +30837,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                           const Spacer(),
                           if (widget.isFullscreen)
                             Text(
-                              '2× тап по краям: ±10 сек',
+                              tr('2× тап по краям: ±10 сек'),
                               style: TextStyle(
                                 color: Colors.white.withAlpha(155),
                                 fontSize: 10.5,
@@ -29375,13 +30928,13 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
     context: context,
     builder: (ctx) => AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      title: const Row(
+      title: Row(
         children: [
           Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFF0EA5E9)),
           SizedBox(width: 10),
           Expanded(
             child: Text(
-              'Переименовать файл',
+              tr('Переименовать файл'),
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
             ),
           ),
@@ -29391,7 +30944,7 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
         controller: ctrl,
         autofocus: true,
         decoration: InputDecoration(
-          hintText: 'Новое имя файла',
+          hintText: tr('Новое имя файла'),
           filled: true,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
@@ -29402,11 +30955,11 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx),
-          child: const Text('Отмена'),
+          child: Text(tr('Отмена')),
         ),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-          child: const Text('Сохранить'),
+          child: Text(tr('Сохранить')),
         ),
       ],
     ),
@@ -29428,8 +30981,8 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
   if (File(newPath).existsSync() || Directory(newPath).existsSync()) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Файл с таким именем уже существует в этой папке'),
+        SnackBar(
+          content: Text(tr('Файл с таким именем уже существует в этой папке')),
           backgroundColor: Color(0xFFE11D48),
         ),
       );
@@ -29445,7 +30998,7 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Переименовано: $sanitized'),
+          content: Text(tr('Переименовано: $sanitized')),
           backgroundColor: const Color(0xFF059669),
         ),
       );
@@ -29455,7 +31008,7 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Не удалось переименовать файл: $e'),
+          content: Text(tr('Не удалось переименовать файл: $e')),
           backgroundColor: const Color(0xFFE11D48),
         ),
       );
@@ -29524,7 +31077,7 @@ PreferredSizeWidget _buildViewerTitleBanner({
                   Icon(Icons.drive_file_rename_outline_rounded, size: 15, color: accent),
                   const SizedBox(width: 4),
                   Text(
-                    'Имя',
+                    tr('Имя'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w800,
@@ -29706,7 +31259,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       setState(() {
         _loading = false;
         _error =
-            'Не удалось открыть PDF-документ во встроенной читалке (возможно, файл защищён паролем или повреждён).';
+            tr('Не удалось открыть PDF-документ во встроенной читалке (возможно, файл защищён паролем или повреждён).');
       });
       return;
     }
@@ -29861,7 +31414,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Перейти на страницу ${draft + 1} из $_pageCount',
+                  tr('Перейти на страницу ${draft + 1} из $_pageCount'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
@@ -29878,7 +31431,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   children: [
                     TextButton(
                       onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Отмена'),
+                      child: Text(tr('Отмена')),
                     ),
                     const Spacer(),
                     FilledButton(
@@ -29886,7 +31439,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                         Navigator.pop(ctx);
                         _goToPage(draft);
                       },
-                      child: const Text('Перейти'),
+                      child: Text(tr('Перейти')),
                     ),
                   ],
                 ),
@@ -29932,7 +31485,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   child: TextButton.icon(
                     onPressed: () => _schedulePageRender(index, forceRetry: true),
                     icon: const Icon(Icons.refresh_rounded),
-                    label: const Text('Повторить страницу'),
+                    label: Text(tr('Повторить страницу')),
                   ),
                 );
               },
@@ -29973,14 +31526,14 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             const Icon(Icons.error_outline_rounded, color: Color(0xFFE11D48), size: 32),
             const SizedBox(height: 8),
             Text(
-              'Не удалось загрузить стр. ${index + 1}',
+              tr('Не удалось загрузить стр. ${index + 1}'),
               style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
               onPressed: () => _schedulePageRender(index, forceRetry: true),
               icon: const Icon(Icons.refresh_rounded, size: 17),
-              label: const Text('Повторить'),
+              label: Text(tr('Повторить')),
             ),
           ],
         ),
@@ -29997,7 +31550,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             ),
             const SizedBox(height: 10),
             Text(
-              'Страница ${index + 1}...',
+              tr('Страница ${index + 1}...'),
               style: const TextStyle(
                 fontSize: 12.5,
                 color: Color(0xFF64748B),
@@ -30054,7 +31607,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             ),
             if (_pageCount > 0)
               Text(
-                'Стр. ${_currentPage + 1}/$_pageCount • ${(_zoomScale * 100).round()}%',
+                tr('Стр. ${_currentPage + 1}/$_pageCount • ${(_zoomScale * 100).round()}%'),
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
           ],
@@ -30071,8 +31624,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               _pdfTheme = _pdfTheme == 'dark' ? 'light' : 'dark';
             }),
             tooltip: _pdfTheme == 'dark'
-                ? 'Светлая тема PDF'
-                : 'Тёмная тема чтения PDF',
+                ? tr('Светлая тема PDF')
+                : tr('Тёмная тема чтения PDF'),
             icon: Icon(
               _pdfTheme == 'dark'
                   ? Icons.light_mode_rounded
@@ -30085,8 +31638,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               _pdfTheme = _pdfTheme == 'sepia' ? 'light' : 'sepia';
             }),
             tooltip: _pdfTheme == 'sepia'
-                ? 'Обычный белый лист'
-                : 'Тёплый режим чтения (Сепия)',
+                ? tr('Обычный белый лист')
+                : tr('Тёплый режим чтения (Сепия)'),
             icon: Icon(
               _pdfTheme == 'sepia'
                   ? Icons.wb_sunny_rounded
@@ -30103,7 +31656,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   _goToPage(_currentPage);
                 });
               },
-              tooltip: _continuousMode ? 'Постраничный режим' : 'Непрерывная лента',
+              tooltip: _continuousMode ? tr('Постраничный режим') : tr('Непрерывная лента'),
               icon: Icon(
                 _continuousMode
                     ? Icons.auto_stories_rounded
@@ -30113,29 +31666,29 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           if (widget.onOpenExternal != null)
             IconButton(
               onPressed: widget.onOpenExternal,
-              tooltip: 'Открыть в другом приложении',
+              tooltip: tr('Открыть в другом приложении'),
               icon: const Icon(Icons.open_in_new_rounded),
             ),
           IconButton(
             onPressed: widget.onSendWifi,
-            tooltip: 'Отправить по Wi-Fi',
+            tooltip: tr('Отправить по Wi-Fi'),
             icon: const Icon(Icons.wifi_tethering_rounded),
           ),
           IconButton(
             onPressed: widget.onShare,
-            tooltip: 'Поделиться',
+            tooltip: tr('Поделиться'),
             icon: const Icon(Icons.share_rounded),
           ),
         ],
       ),
       body: _loading
-          ? const Center(
+          ? Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   CircularProgressIndicator(),
                   SizedBox(height: 12),
-                  Text('Открываем PDF-документ...'),
+                  Text(tr('Открываем PDF-документ...')),
                 ],
               ),
             )
@@ -30169,13 +31722,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                             FilledButton.icon(
                               onPressed: _initPdf,
                               icon: const Icon(Icons.refresh_rounded),
-                              label: const Text('Повторить'),
+                              label: Text(tr('Повторить')),
                             ),
                             if (widget.onOpenExternal != null)
                               OutlinedButton.icon(
                                 onPressed: widget.onOpenExternal,
                                 icon: const Icon(Icons.open_in_new_rounded),
-                                label: const Text('В другом приложении'),
+                                label: Text(tr('В другом приложении')),
                               ),
                           ],
                         ),
@@ -30319,7 +31872,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                   ? () => _goToPage(_currentPage - 1)
                                   : null,
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Предыдущая страница',
+                              tooltip: tr('Предыдущая страница'),
                               icon: const Icon(Icons.chevron_left_rounded),
                             ),
                             InkWell(
@@ -30341,7 +31894,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                   ? () => _goToPage(_currentPage + 1)
                                   : null,
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Следующая страница',
+                              tooltip: tr('Следующая страница'),
                               icon: const Icon(Icons.chevron_right_rounded),
                             ),
                             const Spacer(),
@@ -30350,7 +31903,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                   ? () => _setZoom(_zoomScale - 0.35)
                                   : null,
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Уменьшить масштаб',
+                              tooltip: tr('Уменьшить масштаб'),
                               icon: const Icon(Icons.zoom_out_rounded, size: 21),
                             ),
                             InkWell(
@@ -30373,7 +31926,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                   ? () => _setZoom(_zoomScale + 0.35)
                                   : null,
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Увеличить масштаб',
+                              tooltip: tr('Увеличить масштаб'),
                               icon: const Icon(Icons.zoom_in_rounded, size: 21),
                             ),
                           ],
@@ -31194,7 +32747,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
         align: prev?.align ?? 'left',
         indent: prev?.indent ?? 0,
         lineSpacing: prev?.lineSpacing ?? _docLineSpacing,
-        isPageBreak: lineStr.trim() == '─── Разрыв страницы ───',
+        isPageBreak: (lineStr.trim() == '─── Разрыв страницы ───' || lineStr.trim() == tr('─── Разрыв страницы ───')),
         tableRows: tRows,
       ));
     }
@@ -31317,7 +32870,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       _syncFullDocFromParagraphs(resetRuns: true);
       if (parsed.isEmpty) {
         _error =
-            'Не удалось прочитать документ (возможно, файл защищён паролем). Вы можете создать новый текст в режиме редактора.';
+            tr('Не удалось прочитать документ (возможно, файл защищён паролем). Вы можете создать новый текст в режиме редактора.');
       }
     });
   }
@@ -31376,14 +32929,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       widget.onSaved?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Сохранено: ${savedPath.split('/').last}'),
+          content: Text(tr('Сохранено: ${savedPath.split('/').last}')),
           backgroundColor: const Color(0xFF059669),
         ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось сохранить документ'),
+        SnackBar(
+          content: Text(tr('Не удалось сохранить документ')),
           backgroundColor: Color(0xFFE11D48),
         ),
       );
@@ -31400,31 +32953,31 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.save_as_rounded, color: Color(0xFF3B82F6)),
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Несохранённые изменения',
+                tr('Несохранённые изменения'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
             ),
           ],
         ),
-        content: const Text(
-          'В документе есть несохранённые правки. Сохранить их перед выходом?',
+        content: Text(
+          tr('В документе есть несохранённые правки. Сохранить их перед выходом?'),
           style: TextStyle(fontSize: 14, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'discard'),
-            child: const Text(
-              'Выйти без сохранения',
+            child: Text(
+              tr('Выйти без сохранения'),
               style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w700),
             ),
           ),
@@ -31433,7 +32986,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF10B981),
             ),
-            child: const Text('Сохранить и выйти'),
+            child: Text(tr('Сохранить и выйти')),
           ),
         ],
       ),
@@ -31513,7 +33066,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       _dirty = true;
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Форматирование очищено')),
+      SnackBar(content: Text(tr('Форматирование очищено'))),
     );
   }
 
@@ -31543,7 +33096,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     await Clipboard.setData(ClipboardData(text: selectedText));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Фрагмент скопирован')),
+      SnackBar(content: Text(tr('Фрагмент скопирован'))),
     );
   }
 
@@ -31585,7 +33138,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     final lowerNeedle = needle.toLowerCase();
     if (!lowerCur.contains(lowerNeedle)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Совпадений не найдено')),
+        SnackBar(content: Text(tr('Совпадений не найдено'))),
       );
       return;
     }
@@ -31614,7 +33167,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       _dirty = true;
     });
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Заменено совпадений: $replacedCount')),
+      SnackBar(content: Text(tr('Заменено совпадений: $replacedCount'))),
     );
   }
 
@@ -31631,14 +33184,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Вставить в документ',
+              Text(
+                tr('Вставить в документ'),
                 style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 10),
               ListTile(
                 leading: const Icon(Icons.table_chart_rounded, color: Color(0xFF16A34A)),
-                title: const Text('Таблица (строки × столбцы)', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Таблица (строки × столбцы)'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showInsertTableDialog();
@@ -31646,15 +33199,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.checklist_rounded, color: Color(0xFF2563EB)),
-                title: const Text('Чек-лист (список задач)', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Чек-лист (список задач)'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _insertTextAtCursor('\n☐ Задача 1\n☐ Задача 2\n☐ Задача 3');
+                  _insertTextAtCursor(tr('\n☐ Задача 1\n☐ Задача 2\n☐ Задача 3'));
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.horizontal_rule_rounded, color: Color(0xFF64748B)),
-                title: const Text('Горизонтальная линия', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Горизонтальная линия'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _insertTextAtCursor('\n────────────────────────\n');
@@ -31662,7 +33215,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.calendar_today_rounded, color: Color(0xFFD97706)),
-                title: const Text('Текущая дата и время', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Текущая дата и время'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   final now = DateTime.now();
@@ -31674,18 +33227,18 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.format_quote_rounded, color: Color(0xFF7C3AED)),
-                title: const Text('Цитата', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Цитата'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _insertTextAtCursor('\n❝ Текст цитаты ❞\n');
+                  _insertTextAtCursor(tr('\n❝ Текст цитаты ❞\n'));
                 },
               ),
               ListTile(
                 leading: const Icon(Icons.insert_page_break_rounded, color: Color(0xFF0EA5E9)),
-                title: const Text('Разрыв страницы', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Разрыв страницы'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _insertTextAtCursor('\n─── Разрыв страницы ───\n');
+                  _insertTextAtCursor(tr('\n─── Разрыв страницы ───\n'));
                 },
               ),
             ],
@@ -31703,14 +33256,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: const Text('Вставить таблицу', style: TextStyle(fontWeight: FontWeight.w800)),
+          title: Text(tr('Вставить таблицу'), style: TextStyle(fontWeight: FontWeight.w800)),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Строк:', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text(tr('Строк:'), style: TextStyle(fontWeight: FontWeight.w700)),
                   Row(
                     children: [
                       IconButton(
@@ -31729,7 +33282,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Text('Столбцов:', style: TextStyle(fontWeight: FontWeight.w700)),
+                  Text(tr('Столбцов:'), style: TextStyle(fontWeight: FontWeight.w700)),
                   Row(
                     children: [
                       IconButton(
@@ -31748,8 +33301,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Отмена')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Вставить')),
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Вставить'))),
           ],
         ),
       ),
@@ -31758,7 +33311,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     _pushUndo();
     final tableData = List.generate(
       rows,
-      (r) => List.generate(cols, (c) => r == 0 ? 'Столбец ${c + 1}' : 'Ячейка ${r}_${c + 1}'),
+      (r) => List.generate(cols, (c) => r == 0 ? tr('Столбец ${c + 1}') : tr('Ячейка ${r}_${c + 1}')),
     );
     final summary = tableData.map((r) => r.join(' | ')).join('  ||  ');
     setState(() {
@@ -31789,8 +33342,8 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Структура документа',
+              Text(
+                tr('Структура документа'),
                 style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 8),
@@ -31798,7 +33351,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: Text(
-                    'Заголовков (H1, H2, H3) пока нет. Выделите строку в редакторе и нажмите H1, H2 или H3.',
+                    tr('Заголовков (H1, H2, H3) пока нет. Выделите строку в редакторе и нажмите H1, H2 или H3.'),
                     style: TextStyle(color: Colors.grey.shade500),
                   ),
                 )
@@ -31865,25 +33418,25 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.analytics_rounded, color: Color(0xFF3B82F6)),
             SizedBox(width: 8),
-            Text('Статистика документа', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+            Text(tr('Статистика документа'), style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           ],
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            _statRow('Слов', '$words'),
-            _statRow('Символов (с пробелами)', '$charsAll'),
-            _statRow('Символов (без пробелов)', '$charsNoSp'),
-            _statRow('Абзацев', '${_paragraphs.length}'),
-            _statRow('Время чтения', '~$readMin мин.'),
+            _statRow(tr('Слов'), '$words'),
+            _statRow(tr('Символов (с пробелами)'), '$charsAll'),
+            _statRow(tr('Символов (без пробелов)'), '$charsNoSp'),
+            _statRow(tr('Абзацев'), '${_paragraphs.length}'),
+            _statRow(tr('Время чтения'), tr('~$readMin мин.')),
           ],
         ),
         actions: [
-          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Готово')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Готово'))),
         ],
       ),
     );
@@ -31903,7 +33456,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   }
 
   Future<void> _pickLineSpacing() async {
-    const options = [(1.0, 'Одинарный (1.0)'), (1.15, 'Стандартный (1.15)'), (1.5, 'Полуторный (1.5)'), (2.0, 'Двойной (2.0)')];
+    final options = [(1.0, tr('Одинарный (1.0)')), (1.15, tr('Стандартный (1.15)')), (1.5, tr('Полуторный (1.5)')), (2.0, tr('Двойной (2.0)'))];
     await showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -31916,7 +33469,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Межстрочный интервал', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+              Text(tr('Межстрочный интервал'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               const SizedBox(height: 8),
               for (final opt in options)
                 ListTile(
@@ -31945,40 +33498,40 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   Future<void> _pickInlineColor({required bool isHighlight}) async {
     final swatches = isHighlight
         ? <(String, Color?)>[
-            ('Нет', null),
-            ('Жёлтый', const Color(0xFFFEF08A)),
-            ('Лимон', const Color(0xFFFDE68A)),
-            ('Мята', const Color(0xFFBBF7D0)),
-            ('Салат', const Color(0xFFD9F99D)),
-            ('Голубой', const Color(0xFFBAE6FD)),
-            ('Бирюза', const Color(0xFFA5F3FC)),
-            ('Синий', const Color(0xFFBFDBFE)),
-            ('Розовый', const Color(0xFFFECDD3)),
-            ('Алый', const Color(0xFFFECACA)),
-            ('Персик', const Color(0xFFFED7AA)),
-            ('Лаванда', const Color(0xFFE9D5FF)),
-            ('Фуксия', const Color(0xFFF5D0FE)),
-            ('Серый', const Color(0xFFE2E8F0)),
+            (tr('Нет'), null),
+            (tr('Жёлтый'), const Color(0xFFFEF08A)),
+            (tr('Лимон'), const Color(0xFFFDE68A)),
+            (tr('Мята'), const Color(0xFFBBF7D0)),
+            (tr('Салат'), const Color(0xFFD9F99D)),
+            (tr('Голубой'), const Color(0xFFBAE6FD)),
+            (tr('Бирюза'), const Color(0xFFA5F3FC)),
+            (tr('Синий'), const Color(0xFFBFDBFE)),
+            (tr('Розовый'), const Color(0xFFFECDD3)),
+            (tr('Алый'), const Color(0xFFFECACA)),
+            (tr('Персик'), const Color(0xFFFED7AA)),
+            (tr('Лаванда'), const Color(0xFFE9D5FF)),
+            (tr('Фуксия'), const Color(0xFFF5D0FE)),
+            (tr('Серый'), const Color(0xFFE2E8F0)),
           ]
         : <(String, Color?)>[
-            ('Авто', null),
-            ('Чёрный', const Color(0xFF0F172A)),
-            ('Серый', const Color(0xFF64748B)),
-            ('Красный', const Color(0xFFDC2626)),
-            ('Бордо', const Color(0xFF991B1B)),
-            ('Оранж', const Color(0xFFEA580C)),
-            ('Янтарь', const Color(0xFFD97706)),
-            ('Зелёный', const Color(0xFF16A34A)),
-            ('Изумруд', const Color(0xFF059669)),
-            ('Тил', const Color(0xFF0D9488)),
-            ('Бирюза', const Color(0xFF0891B2)),
-            ('Голубой', const Color(0xFF0284C7)),
-            ('Синий', const Color(0xFF2563EB)),
-            ('Индиго', const Color(0xFF4F46E5)),
-            ('Фиолет', const Color(0xFF7C3AED)),
-            ('Пурпур', const Color(0xFF9333EA)),
-            ('Розовый', const Color(0xFFDB2777)),
-            ('Коричн', const Color(0xFF92400E)),
+            (tr('Авто'), null),
+            (tr('Чёрный'), const Color(0xFF0F172A)),
+            (tr('Серый'), const Color(0xFF64748B)),
+            (tr('Красный'), const Color(0xFFDC2626)),
+            (tr('Бордо'), const Color(0xFF991B1B)),
+            (tr('Оранж'), const Color(0xFFEA580C)),
+            (tr('Янтарь'), const Color(0xFFD97706)),
+            (tr('Зелёный'), const Color(0xFF16A34A)),
+            (tr('Изумруд'), const Color(0xFF059669)),
+            (tr('Тил'), const Color(0xFF0D9488)),
+            (tr('Бирюза'), const Color(0xFF0891B2)),
+            (tr('Голубой'), const Color(0xFF0284C7)),
+            (tr('Синий'), const Color(0xFF2563EB)),
+            (tr('Индиго'), const Color(0xFF4F46E5)),
+            (tr('Фиолет'), const Color(0xFF7C3AED)),
+            (tr('Пурпур'), const Color(0xFF9333EA)),
+            (tr('Розовый'), const Color(0xFFDB2777)),
+            (tr('Коричн'), const Color(0xFF92400E)),
           ];
     await showModalBottomSheet(
       context: context,
@@ -31994,15 +33547,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             children: [
               Text(
                 isHighlight
-                    ? 'Цвет выделения (маркер)'
-                    : 'Цвет текста',
+                    ? tr('Цвет выделения (маркер)')
+                    : tr('Цвет текста'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 4),
               Text(
                 _hasSelection
-                    ? 'Применится к выделенному фрагменту'
-                    : 'Применится к дальнейшему вводу',
+                    ? tr('Применится к выделенному фрагменту')
+                    : tr('Применится к дальнейшему вводу'),
                 style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
               ),
               const SizedBox(height: 12),
@@ -32076,15 +33629,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Шрифт документа',
+                Text(
+                  tr('Шрифт документа'),
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   _hasSelection
-                      ? 'Применится только к выделенному фрагменту'
-                      : 'Применится ко всему документу и дальнейшему вводу',
+                      ? tr('Применится только к выделенному фрагменту')
+                      : tr('Применится ко всему документу и дальнейшему вводу'),
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                 ),
                 const SizedBox(height: 12),
@@ -32297,11 +33850,11 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _currentExt.isEmpty ? 'Документ' : _currentExt.toUpperCase(),
+                _currentExt.isEmpty ? tr('Документ') : _currentExt.toUpperCase(),
                 style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               ),
               Text(
-                '$_wordCount слов${_dirty ? ' • Изменено' : ''}',
+                tr('$_wordCount слов${_dirty ? ' • Изменено' : ''}'),
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
             ],
@@ -32316,7 +33869,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             if (_editMode)
               IconButton(
                 onPressed: _saving ? null : _saveDocument,
-                tooltip: 'Сохранить документ',
+                tooltip: tr('Сохранить документ'),
                 icon: _saving
                     ? const SizedBox(
                         width: 20,
@@ -32346,7 +33899,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                   });
                 }
               },
-              tooltip: _editMode ? 'Режим чтения' : 'Редактировать документ',
+              tooltip: _editMode ? tr('Режим чтения') : tr('Редактировать документ'),
               icon: Icon(
                 _editMode ? Icons.menu_book_rounded : Icons.edit_rounded,
                 size: 23,
@@ -32364,13 +33917,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                   }
                 });
               },
-              tooltip: 'Найти и заменить',
+              tooltip: tr('Найти и заменить'),
               icon: Icon(
                 _searchVisible ? Icons.search_off_rounded : Icons.search_rounded,
               ),
             ),
             PopupMenuButton<String>(
-              tooltip: 'Инструменты Google Документов',
+              tooltip: tr('Инструменты Google Документов'),
               icon: const Icon(Icons.more_vert_rounded),
               onSelected: (v) {
                 switch (v) {
@@ -32401,31 +33954,31 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'outline',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.toc_rounded, color: Color(0xFF6366F1)),
-                    title: Text('Структура документа'),
+                    title: Text(tr('Структура документа')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'stats',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.analytics_outlined, color: Color(0xFF3B82F6)),
-                    title: Text('Статистика (слова и символы)'),
+                    title: Text(tr('Статистика (слова и символы)')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'replace',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.find_replace_rounded, color: Color(0xFF10B981)),
-                    title: Text('Найти и заменить'),
+                    title: Text(tr('Найти и заменить')),
                   ),
                 ),
                 PopupMenuItem(
@@ -32437,34 +33990,34 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                       _printLayout ? Icons.check_box_rounded : Icons.article_outlined,
                       color: const Color(0xFF0EA5E9),
                     ),
-                    title: const Text('Разметка страницы (A4)'),
+                    title: Text(tr('Разметка страницы (A4)')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'theme',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.palette_outlined, color: Color(0xFFD97706)),
-                    title: Text('Сменить тему чтения'),
+                    title: Text(tr('Сменить тему чтения')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'wifi',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.wifi_tethering_rounded),
-                    title: Text('Отправить по Wi-Fi'),
+                    title: Text(tr('Отправить по Wi-Fi')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'share',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.share_rounded),
-                    title: Text('Поделиться'),
+                    title: Text(tr('Поделиться')),
                   ),
                 ),
               ],
@@ -32472,13 +34025,13 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
           ],
         ),
         body: _loading
-            ? const Center(
+            ? Center(
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     CircularProgressIndicator(),
                     SizedBox(height: 12),
-                    Text('Открываем документ...'),
+                    Text(tr('Открываем документ...')),
                   ],
                 ),
               )
@@ -32513,7 +34066,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 FilledButton.icon(
                                   onPressed: widget.onOpenExternal,
                                   icon: const Icon(Icons.open_in_new_rounded),
-                                  label: const Text('Открыть в другом приложении'),
+                                  label: Text(tr('Открыть в другом приложении')),
                                 ),
                               OutlinedButton.icon(
                                 onPressed: () => setState(() {
@@ -32523,7 +34076,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   _syncFullDocFromParagraphs(resetRuns: true);
                                 }),
                                 icon: const Icon(Icons.edit_rounded),
-                                label: const Text('Редактировать'),
+                                label: Text(tr('Редактировать')),
                               ),
                             ],
                           ),
@@ -32554,9 +34107,9 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                       contextMenuBuilder: (ctx, st) =>
                                           buildRussianTextContextMenu(ctx, st),
                                       decoration: InputDecoration(
-                                        hintText: 'Найти в документе...',
+                                        hintText: tr('Найти в документе...'),
                                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
-                                        suffixText: q.isEmpty ? null : '${visibleIndices.length} абз.',
+                                        suffixText: q.isEmpty ? null : tr('${visibleIndices.length} абз.'),
                                         filled: true,
                                         isDense: true,
                                         border: OutlineInputBorder(
@@ -32569,7 +34122,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   ),
                                   const SizedBox(width: 6),
                                   IconButton(
-                                    tooltip: 'Показать замену',
+                                    tooltip: tr('Показать замену'),
                                     onPressed: () => setState(() => _replaceVisible = !_replaceVisible),
                                     icon: Icon(
                                       Icons.find_replace_rounded,
@@ -32588,7 +34141,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                         contextMenuBuilder: (ctx, st) =>
                                             buildRussianTextContextMenu(ctx, st),
                                         decoration: InputDecoration(
-                                          hintText: 'Заменить на...',
+                                          hintText: tr('Заменить на...'),
                                           prefixIcon: const Icon(Icons.edit_note_rounded, size: 20),
                                           filled: true,
                                           isDense: true,
@@ -32607,7 +34160,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                     const SizedBox(width: 4),
                                     FilledButton(
                                       onPressed: () => _replaceMatches(all: true),
-                                      child: const Text('Все'),
+                                      child: Text(tr('Все')),
                                     ),
                                   ],
                                 ),
@@ -32657,41 +34210,41 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   children: [
                                 _wordIconBtn(
                                   icon: Icons.undo_rounded,
-                                  tooltip: 'Отменить',
+                                  tooltip: tr('Отменить'),
                                   groupColor: const Color(0xFFD97706),
                                   enabled: _undoStack.isNotEmpty,
                                   onTap: _undo,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.redo_rounded,
-                                  tooltip: 'Повторить',
+                                  tooltip: tr('Повторить'),
                                   groupColor: const Color(0xFFD97706),
                                   enabled: _redoStack.isNotEmpty,
                                   onTap: _redo,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.add_box_rounded,
-                                  tooltip: 'Вставить (таблицу, чек-лист, дату, линию)',
+                                  tooltip: tr('Вставить (таблицу, чек-лист, дату, линию)'),
                                   groupColor: const Color(0xFF16A34A),
                                   onTap: _showInsertMenu,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.content_cut_rounded,
-                                  tooltip: 'Вырезать',
+                                  tooltip: tr('Вырезать'),
                                   groupColor: const Color(0xFF0D9488),
                                   enabled: _hasSelection,
                                   onTap: _cutSelection,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.content_copy_rounded,
-                                  tooltip: 'Копировать',
+                                  tooltip: tr('Копировать'),
                                   groupColor: const Color(0xFF0D9488),
                                   enabled: _hasSelection,
                                   onTap: _copySelection,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.content_paste_rounded,
-                                  tooltip: 'Вставить из буфера',
+                                  tooltip: tr('Вставить из буфера'),
                                   groupColor: const Color(0xFF0D9488),
                                   onTap: _pasteAtCursor,
                                 ),
@@ -32743,34 +34296,34 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.font_download_rounded,
-                                  tooltip: 'Шрифт',
+                                  tooltip: tr('Шрифт'),
                                   groupColor: const Color(0xFF3B82F6),
                                   active: (probeRun.fontFamily ?? _docFontFamily) != null,
                                   onTap: _pickFontFamily,
                                 ),
                                 _wordColorBtn(
                                   icon: Icons.format_color_text_rounded,
-                                  tooltip: 'Цвет текста',
+                                  tooltip: tr('Цвет текста'),
                                   swatchColor: probeRun.color ?? textColor,
                                   isDefaultSwatch: probeRun.color == null,
                                   onTap: () => _pickInlineColor(isHighlight: false),
                                 ),
                                 _wordColorBtn(
                                   icon: Icons.border_color_rounded,
-                                  tooltip: 'Цвет выделения (маркер)',
+                                  tooltip: tr('Цвет выделения (маркер)'),
                                   swatchColor: probeRun.bgColor,
                                   isDefaultSwatch: probeRun.bgColor == null,
                                   onTap: () => _pickInlineColor(isHighlight: true),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_clear_rounded,
-                                  tooltip: 'Очистить форматирование',
+                                  tooltip: tr('Очистить форматирование'),
                                   groupColor: const Color(0xFFE11D48),
                                   onTap: _clearFormatting,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.text_decrease_rounded,
-                                  tooltip: 'Уменьшить шрифт',
+                                  tooltip: tr('Уменьшить шрифт'),
                                   groupColor: const Color(0xFF3B82F6),
                                   onTap: () {
                                     if (_hasSelection) {
@@ -32784,7 +34337,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.text_increase_rounded,
-                                  tooltip: 'Увеличить шрифт',
+                                  tooltip: tr('Увеличить шрифт'),
                                   groupColor: const Color(0xFF3B82F6),
                                   onTap: () {
                                     if (_hasSelection) {
@@ -32814,69 +34367,69 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   ),
                                 _wordIconBtn(
                                   icon: Icons.format_list_bulleted_rounded,
-                                  tooltip: 'Маркированный список',
+                                  tooltip: tr('Маркированный список'),
                                   groupColor: const Color(0xFF10B981),
                                   active: curPara.text.startsWith('• '),
                                   onTap: () => _toggleLinePrefix('• '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_list_numbered_rounded,
-                                  tooltip: 'Нумерованный список',
+                                  tooltip: tr('Нумерованный список'),
                                   groupColor: const Color(0xFF10B981),
                                   active: RegExp(r'^\d+\.\s').hasMatch(curPara.text),
                                   onTap: () => _toggleLinePrefix('1. '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.check_box_outlined,
-                                  tooltip: 'Чек-лист',
+                                  tooltip: tr('Чек-лист'),
                                   groupColor: const Color(0xFF10B981),
                                   active: curPara.text.startsWith('☐ ') || curPara.text.startsWith('☑ '),
                                   onTap: () => _toggleLinePrefix('☐ '),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_left_rounded,
-                                  tooltip: 'По левому краю',
+                                  tooltip: tr('По левому краю'),
                                   groupColor: const Color(0xFF0284C7),
                                   active: curPara.align == 'left',
                                   onTap: () => _mutateParagraph((p) => p.align = 'left'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_center_rounded,
-                                  tooltip: 'По центру',
+                                  tooltip: tr('По центру'),
                                   groupColor: const Color(0xFF0284C7),
                                   active: curPara.align == 'center',
                                   onTap: () => _mutateParagraph((p) => p.align = 'center'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_right_rounded,
-                                  tooltip: 'По правому краю',
+                                  tooltip: tr('По правому краю'),
                                   groupColor: const Color(0xFF0284C7),
                                   active: curPara.align == 'right',
                                   onTap: () => _mutateParagraph((p) => p.align = 'right'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_align_justify_rounded,
-                                  tooltip: 'По ширине',
+                                  tooltip: tr('По ширине'),
                                   groupColor: const Color(0xFF0284C7),
                                   active: curPara.align == 'justify' || curPara.align == 'both',
                                   onTap: () => _mutateParagraph((p) => p.align = 'justify'),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_line_spacing_rounded,
-                                  tooltip: 'Межстрочный интервал',
+                                  tooltip: tr('Межстрочный интервал'),
                                   groupColor: const Color(0xFF0284C7),
                                   onTap: _pickLineSpacing,
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_indent_decrease_rounded,
-                                  tooltip: 'Уменьшить отступ',
+                                  tooltip: tr('Уменьшить отступ'),
                                   groupColor: const Color(0xFF0284C7),
                                   enabled: curPara.indent > 0,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.max(0, p.indent - 1)),
                                 ),
                                 _wordIconBtn(
                                   icon: Icons.format_indent_increase_rounded,
-                                  tooltip: 'Увеличить отступ',
+                                  tooltip: tr('Увеличить отступ'),
                                   groupColor: const Color(0xFF0284C7),
                                   enabled: curPara.indent < 6,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.min(6, p.indent + 1)),
@@ -32963,9 +34516,9 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                             height: (activePara?.lineSpacing ?? _docLineSpacing).clamp(1.0, 2.5) * 1.25,
                                             color: textColor,
                                           ),
-                                          decoration: const InputDecoration(
+                                          decoration: InputDecoration(
                                             border: InputBorder.none,
-                                            hintText: 'Введите текст документа...',
+                                            hintText: tr('Введите текст документа...'),
                                             isCollapsed: true,
                                           ),
                                           onChanged: (val) {
@@ -33008,7 +34561,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                               Builder(
                                                 builder: (_) {
                                                   final p = _paragraphs[paraIdx];
-                                                  if (p.isPageBreak || p.text.trim() == '─── Разрыв страницы ───') {
+                                                  if (p.isPageBreak || (p.text.trim() == '─── Разрыв страницы ───' || p.text.trim() == tr('─── Разрыв страницы ───'))) {
                                                     return Padding(
                                                       padding: const EdgeInsets.symmetric(vertical: 14),
                                                       child: Row(
@@ -33017,7 +34570,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                                           Padding(
                                                             padding: const EdgeInsets.symmetric(horizontal: 10),
                                                             child: Text(
-                                                              'Разрыв страницы',
+                                                              tr('Разрыв страницы'),
                                                               style: TextStyle(
                                                                 fontSize: 11,
                                                                 fontWeight: FontWeight.w700,
@@ -33202,10 +34755,10 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                         hasSel
                                             ? (AppL10n.isEn
                                                 ? 'Selected: $selLen chars'
-                                                : 'Выделено: $selLen симв.')
+                                                : tr('Выделено: $selLen симв.'))
                                             : (AppL10n.isEn
                                                 ? 'Paragraphs: ${visibleIndices.length} • $_wordCount words • $_charCountWithSpaces chars'
-                                                : 'Абзацев: ${visibleIndices.length} • $_wordCount слов • $_charCountWithSpaces симв.'),
+                                                : tr('Абзацев: ${visibleIndices.length} • $_wordCount слов • $_charCountWithSpaces симв.')),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
@@ -33251,7 +34804,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                         _fontSize = (_fontSize - 1.5).clamp(10.0, 36.0))
                                     : null,
                                 visualDensity: VisualDensity.compact,
-                                tooltip: 'Уменьшить шрифт',
+                                tooltip: tr('Уменьшить шрифт'),
                                 icon: const Icon(Icons.text_decrease_rounded, size: 22),
                               ),
                               InkWell(
@@ -33275,7 +34828,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                         _fontSize = (_fontSize + 1.5).clamp(10.0, 36.0))
                                     : null,
                                 visualDensity: VisualDensity.compact,
-                                tooltip: 'Увеличить шрифт',
+                                tooltip: tr('Увеличить шрифт'),
                                 icon: const Icon(Icons.text_increase_rounded, size: 22),
                               ),
                             ],
@@ -34034,14 +35587,14 @@ class _OfficeSpreadsheetEditorScreenState
   Future<void> _showBordersSheet() async {
     Color? pickedColor = _styleFor(_selRow, _selCol).borderColor;
     String pickedStyle = _styleFor(_selRow, _selCol).borderStyle;
-    const borderPalette = <(String, Color?)>[
-      ('Авто', null),
-      ('Чёрный', Color(0xFF0F172A)),
-      ('Серый', Color(0xFF64748B)),
-      ('Зелёный', Color(0xFF15803D)),
-      ('Синий', Color(0xFF1D4ED8)),
-      ('Красный', Color(0xFFDC2626)),
-      ('Оранж', Color(0xFFD97706)),
+    final borderPalette = <(String, Color?)>[
+      (tr('Авто'), null),
+      (tr('Чёрный'), Color(0xFF0F172A)),
+      (tr('Серый'), Color(0xFF64748B)),
+      (tr('Зелёный'), Color(0xFF15803D)),
+      (tr('Синий'), Color(0xFF1D4ED8)),
+      (tr('Красный'), Color(0xFFDC2626)),
+      (tr('Оранж'), Color(0xFFD97706)),
     ];
     await showModalBottomSheet(
       context: context,
@@ -34059,26 +35612,26 @@ class _OfficeSpreadsheetEditorScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Границы и таблица ($_selectionRefLabel)',
+                  tr('Границы и таблица ($_selectionRefLabel)'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Потяните маркер в правом нижнем углу выделения, чтобы выбрать диапазон.',
+                  tr('Потяните маркер в правом нижнем углу выделения, чтобы выбрать диапазон.'),
                   style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                 ),
                 const SizedBox(height: 12),
-                const Text('Стиль линии',
+                Text(tr('Стиль линии'),
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
                 Wrap(
                   spacing: 6,
                   children: [
-                    for (final entry in const [
-                      ('thin', 'Тонкая'),
-                      ('medium', 'Толстая'),
-                      ('dashed', 'Пунктир'),
-                      ('double', 'Двойная'),
+                    for (final entry in [
+                      ('thin', tr('Тонкая')),
+                      ('medium', tr('Толстая')),
+                      ('dashed', tr('Пунктир')),
+                      ('double', tr('Двойная')),
                     ])
                       ChoiceChip(
                         label: Text(entry.$2),
@@ -34088,7 +35641,7 @@ class _OfficeSpreadsheetEditorScreenState
                   ],
                 ),
                 const SizedBox(height: 10),
-                const Text('Цвет границы',
+                Text(tr('Цвет границы'),
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 6),
                 Wrap(
@@ -34121,7 +35674,7 @@ class _OfficeSpreadsheetEditorScreenState
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(sw.$1, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                            Text(tr(sw.$1), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
                           ],
                         ),
                       ),
@@ -34143,7 +35696,7 @@ class _OfficeSpreadsheetEditorScreenState
                         foregroundColor: Colors.white,
                       ),
                       icon: const Icon(Icons.border_all_rounded, size: 18),
-                      label: const Text('Все границы'),
+                      label: Text(tr('Все границы')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34151,7 +35704,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_outer_rounded, size: 18),
-                      label: const Text('Внешняя рамка'),
+                      label: Text(tr('Внешняя рамка')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34159,7 +35712,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_inner_rounded, size: 18),
-                      label: const Text('Внутренние'),
+                      label: Text(tr('Внутренние')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34167,7 +35720,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_top_rounded, size: 18),
-                      label: const Text('Верхняя'),
+                      label: Text(tr('Верхняя')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34175,7 +35728,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_bottom_rounded, size: 18),
-                      label: const Text('Нижняя'),
+                      label: Text(tr('Нижняя')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34183,7 +35736,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_left_rounded, size: 18),
-                      label: const Text('Левая'),
+                      label: Text(tr('Левая')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34191,7 +35744,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_right_rounded, size: 18),
-                      label: const Text('Правая'),
+                      label: Text(tr('Правая')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34199,7 +35752,7 @@ class _OfficeSpreadsheetEditorScreenState
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.border_horizontal_rounded, size: 18),
-                      label: const Text('Верх и низ'),
+                      label: Text(tr('Верх и низ')),
                     ),
                     OutlinedButton.icon(
                       onPressed: () {
@@ -34210,7 +35763,7 @@ class _OfficeSpreadsheetEditorScreenState
                         foregroundColor: const Color(0xFFE11D48),
                       ),
                       icon: const Icon(Icons.border_clear_rounded, size: 18),
-                      label: const Text('Убрать границы'),
+                      label: Text(tr('Убрать границы')),
                     ),
                   ],
                 ),
@@ -34227,7 +35780,7 @@ class _OfficeSpreadsheetEditorScreenState
     final raw = await NativeBridge.readSpreadsheetSheets(_currentPath);
     final loaded = <_SpreadsheetSheetData>[];
     for (final s in raw) {
-      final name = (s['name'] as String?) ?? 'Лист ${loaded.length + 1}';
+      final name = (s['name'] as String?) ?? tr('Лист ${loaded.length + 1}');
       final rawRows = s['rows'];
       final rows = <List<String>>[];
       int maxCols = 8;
@@ -34324,7 +35877,7 @@ class _OfficeSpreadsheetEditorScreenState
     }
     if (loaded.isEmpty) {
       loaded.add(_SpreadsheetSheetData(
-        name: 'Лист 1',
+        name: tr('Лист 1'),
         rows: List.generate(20, (_) => List.filled(8, '')),
       ));
     }
@@ -34970,8 +36523,8 @@ class _OfficeSpreadsheetEditorScreenState
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(cut
-            ? 'Вырезан диапазон $_selectionRefLabel'
-            : 'Скопирован диапазон $_selectionRefLabel'),
+            ? tr('Вырезан диапазон $_selectionRefLabel')
+            : tr('Скопирован диапазон $_selectionRefLabel')),
         duration: const Duration(milliseconds: 1400),
       ),
     );
@@ -35051,7 +36604,7 @@ class _OfficeSpreadsheetEditorScreenState
     }
     if (!_hasRange) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Выделите несколько ячеек, чтобы объединить их')),
+        SnackBar(content: Text(tr('Выделите несколько ячеек, чтобы объединить их'))),
       );
       return;
     }
@@ -35238,8 +36791,8 @@ class _OfficeSpreadsheetEditorScreenState
             children: [
               Text(
                 isBg
-                    ? 'Заливка ячеек ($_selectionRefLabel)'
-                    : 'Цвет текста ($_selectionRefLabel)',
+                    ? tr('Заливка ячеек ($_selectionRefLabel)')
+                    : tr('Цвет текста ($_selectionRefLabel)'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 12),
@@ -35311,7 +36864,7 @@ class _OfficeSpreadsheetEditorScreenState
   void _addSheet() {
     setState(() {
       _sheets.add(_SpreadsheetSheetData(
-        name: 'Лист ${_sheets.length + 1}',
+        name: tr('Лист ${_sheets.length + 1}'),
         rows: List.generate(15, (_) => List.filled(6, '')),
       ));
       _activeSheetIdx = _sheets.length - 1;
@@ -35331,12 +36884,12 @@ class _OfficeSpreadsheetEditorScreenState
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Удалить лист?'),
-        content: Text('Лист «$sheetName» и все данные на нём будут удалены.'),
+        title: Text(tr('Удалить лист?')),
+        content: Text(tr('Лист «$sheetName» и все данные на нём будут удалены.')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
@@ -35344,7 +36897,7 @@ class _OfficeSpreadsheetEditorScreenState
               backgroundColor: const Color(0xFFE11D48),
               foregroundColor: Colors.white,
             ),
-            child: const Text('Удалить'),
+            child: Text(tr('Удалить')),
           ),
         ],
       ),
@@ -35409,14 +36962,14 @@ class _OfficeSpreadsheetEditorScreenState
       widget.onSaved?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Таблица сохранена: ${targetPath.split('/').last}'),
+          content: Text(tr('Таблица сохранена: ${targetPath.split('/').last}')),
           backgroundColor: const Color(0xFF059669),
         ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось сохранить таблицу'),
+        SnackBar(
+          content: Text(tr('Не удалось сохранить таблицу')),
           backgroundColor: Color(0xFFE11D48),
         ),
       );
@@ -35447,7 +37000,7 @@ class _OfficeSpreadsheetEditorScreenState
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Диапазон $_selectionRefLabel',
+                      tr('Диапазон $_selectionRefLabel'),
                       style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -35468,7 +37021,7 @@ class _OfficeSpreadsheetEditorScreenState
                       foregroundColor: Colors.white,
                     ),
                     icon: const Icon(Icons.backspace_rounded, size: 17),
-                    label: const Text('Очистить диапазон'),
+                    label: Text(tr('Очистить диапазон')),
                   ),
                   OutlinedButton.icon(
                     onPressed: () {
@@ -35476,7 +37029,7 @@ class _OfficeSpreadsheetEditorScreenState
                       _clearSelectedFormatting();
                     },
                     icon: const Icon(Icons.format_clear_rounded, size: 17),
-                    label: const Text('Очистить стили'),
+                    label: Text(tr('Очистить стили')),
                   ),
                   OutlinedButton.icon(
                     onPressed: () {
@@ -35484,7 +37037,7 @@ class _OfficeSpreadsheetEditorScreenState
                       _clearSelectedAll();
                     },
                     icon: const Icon(Icons.delete_sweep_rounded, size: 17),
-                    label: const Text('Очистить всё'),
+                    label: Text(tr('Очистить всё')),
                   ),
                 ],
               ),
@@ -35492,7 +37045,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.content_cut_rounded),
-                title: const Text('Вырезать'),
+                title: Text(tr('Вырезать')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _copySelectedRange(cut: true);
@@ -35501,7 +37054,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.content_copy_rounded),
-                title: const Text('Копировать'),
+                title: Text(tr('Копировать')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _copySelectedRange(cut: false);
@@ -35510,7 +37063,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.content_paste_rounded),
-                title: const Text('Вставить (текст и стили)'),
+                title: Text(tr('Вставить (текст и стили)')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _pasteIntoSelection(valuesOnly: false);
@@ -35519,7 +37072,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.content_paste_go_rounded),
-                title: const Text('Вставить только значения'),
+                title: Text(tr('Вставить только значения')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _pasteIntoSelection(valuesOnly: true);
@@ -35529,7 +37082,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.south_rounded),
-                  title: const Text('Заполнить вниз по верхней строке'),
+                  title: Text(tr('Заполнить вниз по верхней строке')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _fillDownSelection();
@@ -35538,7 +37091,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: Icon(isMerged ? Icons.call_split_rounded : Icons.merge_rounded),
-                title: Text(isMerged ? 'Разъединить ячейки' : 'Объединить ячейки'),
+                title: Text(isMerged ? tr('Разъединить ячейки') : tr('Объединить ячейки')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _toggleMergeSelection();
@@ -35547,7 +37100,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.border_all_rounded),
-                title: const Text('Границы и цвет линий'),
+                title: Text(tr('Границы и цвет линий')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showBordersSheet();
@@ -35556,7 +37109,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.fit_screen_rounded),
-                title: Text('Автоподбор ширины столбца ${_colName(_selCol)}'),
+                title: Text(tr('Автоподбор ширины столбца ${_colName(_selCol)}')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _autoFitColumn(_selCol);
@@ -35565,7 +37118,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.add_box_outlined),
-                title: const Text('Вставить строку выше'),
+                title: Text(tr('Вставить строку выше')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _insertRowAt(_minR);
@@ -35574,7 +37127,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.view_column_rounded),
-                title: const Text('Вставить столбец слева'),
+                title: Text(tr('Вставить столбец слева')),
                 onTap: () {
                   Navigator.pop(ctx);
                   _insertColAt(_minC);
@@ -35606,13 +37159,13 @@ class _OfficeSpreadsheetEditorScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Столбец ${_colName(col)}',
+                  tr('Столбец ${_colName(col)}'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Text('Ширина: ${curW.round()} px',
+                    Text(tr('Ширина: ${curW.round()} px'),
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     Expanded(
                       child: Slider(
@@ -35633,7 +37186,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.fit_screen_rounded),
-                  title: const Text('Автоподбор ширины'),
+                  title: Text(tr('Автоподбор ширины')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _autoFitColumn(col);
@@ -35642,7 +37195,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.arrow_upward_rounded),
-                  title: const Text('Сортировать А → Я'),
+                  title: Text(tr('Сортировать А → Я')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _sortBySelectedColumn(ascending: true);
@@ -35651,7 +37204,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.arrow_downward_rounded),
-                  title: const Text('Сортировать Я → А'),
+                  title: Text(tr('Сортировать Я → А')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _sortBySelectedColumn(ascending: false);
@@ -35660,7 +37213,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.add_rounded),
-                  title: const Text('Вставить столбец слева'),
+                  title: Text(tr('Вставить столбец слева')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _insertColAt(col);
@@ -35669,7 +37222,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.backspace_rounded, color: Color(0xFFE11D48)),
-                  title: const Text('Очистить столбец'),
+                  title: Text(tr('Очистить столбец')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _clearSelectedCell();
@@ -35678,7 +37231,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                  title: const Text('Удалить столбец'),
+                  title: Text(tr('Удалить столбец')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _deleteSelectedCol();
@@ -35711,13 +37264,13 @@ class _OfficeSpreadsheetEditorScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Строка ${row + 1}',
+                  tr('Строка ${row + 1}'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    Text('Высота: ${curH.round()} px',
+                    Text(tr('Высота: ${curH.round()} px'),
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     Expanded(
                       child: Slider(
@@ -35738,7 +37291,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.add_rounded),
-                  title: const Text('Вставить строку выше'),
+                  title: Text(tr('Вставить строку выше')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _insertRowAt(row);
@@ -35747,7 +37300,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.backspace_rounded, color: Color(0xFFE11D48)),
-                  title: const Text('Очистить строку'),
+                  title: Text(tr('Очистить строку')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _clearSelectedCell();
@@ -35756,7 +37309,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                  title: const Text('Удалить строку'),
+                  title: Text(tr('Удалить строку')),
                   onTap: () {
                     Navigator.pop(ctx);
                     _deleteSelectedRow();
@@ -35772,16 +37325,16 @@ class _OfficeSpreadsheetEditorScreenState
 
   Future<void> _showNumberFormatSheet() async {
     final cur = _styleFor(_selRow, _selCol).numFmt;
-    const formats = <(String, String, String)>[
-      ('', 'Авто', '1234.5'),
-      ('int', 'Целое число', '1 235'),
-      ('number', 'Число (0,00)', '1 234,50'),
-      ('rub', 'Рубли (₽)', '1 234,50 ₽'),
-      ('usd', 'Доллары (\$)', '\$1 234,50'),
-      ('eur', 'Евро (€)', '1 234,50 €'),
-      ('percent', 'Процент (%)', '45,0%'),
-      ('date', 'Дата', '12.12.2026'),
-      ('text', 'Обычный текст', 'Без форматирования'),
+    final formats = <(String, String, String)>[
+      ('', tr('Авто'), '1234.5'),
+      ('int', tr('Целое число'), '1 235'),
+      ('number', tr('Число (0,00)'), '1 234,50'),
+      ('rub', tr('Рубли (₽)'), '1 234,50 ₽'),
+      ('usd', tr('Доллары (\$)'), '\$1 234,50'),
+      ('eur', tr('Евро (€)'), '1 234,50 €'),
+      ('percent', tr('Процент (%)'), '45,0%'),
+      ('date', tr('Дата'), '12.12.2026'),
+      ('text', tr('Обычный текст'), tr('Без форматирования')),
     ];
     await showModalBottomSheet(
       context: context,
@@ -35798,7 +37351,7 @@ class _OfficeSpreadsheetEditorScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Формат чисел ($_selectionRefLabel)',
+                tr('Формат чисел ($_selectionRefLabel)'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
@@ -35825,7 +37378,7 @@ class _OfficeSpreadsheetEditorScreenState
   Future<void> _showFontAndSizeSheet() async {
     final curStyle = _styleFor(_selRow, _selCol);
     double size = curStyle.fontSize;
-    String fam = curStyle.fontFamily ?? 'По умолчанию';
+    String fam = curStyle.fontFamily ?? tr('По умолчанию');
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -35842,13 +37395,13 @@ class _OfficeSpreadsheetEditorScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Шрифт и размер ($_selectionRefLabel)',
+                  tr('Шрифт и размер ($_selectionRefLabel)'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    Text('Размер: ${size.round()} pt',
+                    Text(tr('Размер: ${size.round()} pt'),
                         style: const TextStyle(fontWeight: FontWeight.w700)),
                     Expanded(
                       child: Slider(
@@ -35872,7 +37425,7 @@ class _OfficeSpreadsheetEditorScreenState
                     final selected = fam == f;
                     return ChoiceChip(
                       label: Text(
-                        f,
+                        tr(f),
                         style: TextStyle(
                           fontFamily: f == 'По умолчанию' ? null : f,
                           fontWeight: FontWeight.w700,
@@ -35901,22 +37454,22 @@ class _OfficeSpreadsheetEditorScreenState
             ? '${_colName(_selCol)}1:${_colName(_selCol)}$_selRow'
             : '${_colName(_selCol)}1:${_colName(_selCol)}10');
     final templates = <(String, String, String)>[
-      ('SUM / СУММ', '=SUM($ref)', 'Сумма чисел в диапазоне'),
-      ('AVERAGE / СРЗНАЧ', '=AVERAGE($ref)', 'Среднее арифметическое'),
-      ('MIN / МИН', '=MIN($ref)', 'Минимальное значение'),
-      ('MAX / МАКС', '=MAX($ref)', 'Максимальное значение'),
-      ('MEDIAN / МЕДИАНА', '=MEDIAN($ref)', 'Медиана значений'),
-      ('COUNT / СЧЁТ', '=COUNT($ref)', 'Количество числовых ячеек'),
-      ('COUNTA / СЧЁТЗ', '=COUNTA($ref)', 'Количество непустых ячеек'),
-      ('COUNTIF / СЧЁТЕСЛИ', '=COUNTIF($ref; ">0")', 'Подсчёт по условию'),
-      ('SUMIF / СУММЕСЛИ', '=SUMIF($ref; ">0")', 'Сумма по условию'),
-      ('IF / ЕСЛИ', '=IF(${_colName(_selCol)}1>0; "Да"; "Нет")', 'Условие ЕСЛИ'),
-      ('ROUND / ОКРУГЛ', '=ROUND(${_colName(_selCol)}1; 2)', 'Округление числа'),
-      ('ABS', '=ABS(${_colName(_selCol)}1)', 'Модуль числа'),
-      ('SQRT / КОРЕНЬ', '=SQRT(${_colName(_selCol)}1)', 'Квадратный корень'),
-      ('CONCAT / СЦЕПИТЬ', '=CONCAT(A1; " "; B1)', 'Объединить текст'),
-      ('TODAY / СЕГОДНЯ', '=TODAY()', 'Текущая дата'),
-      ('NOW / ТДАТА', '=NOW()', 'Текущая дата и время'),
+      (tr('SUM / СУММ'), '=SUM($ref)', tr('Сумма чисел в диапазоне')),
+      (tr('AVERAGE / СРЗНАЧ'), '=AVERAGE($ref)', tr('Среднее арифметическое')),
+      (tr('MIN / МИН'), '=MIN($ref)', tr('Минимальное значение')),
+      (tr('MAX / МАКС'), '=MAX($ref)', tr('Максимальное значение')),
+      (tr('MEDIAN / МЕДИАНА'), '=MEDIAN($ref)', tr('Медиана значений')),
+      (tr('COUNT / СЧЁТ'), '=COUNT($ref)', tr('Количество числовых ячеек')),
+      (tr('COUNTA / СЧЁТЗ'), '=COUNTA($ref)', tr('Количество непустых ячеек')),
+      (tr('COUNTIF / СЧЁТЕСЛИ'), '=COUNTIF($ref; ">0")', tr('Подсчёт по условию')),
+      (tr('SUMIF / СУММЕСЛИ'), '=SUMIF($ref; ">0")', tr('Сумма по условию')),
+      (tr('IF / ЕСЛИ'), tr('=IF(${_colName(_selCol)}1>0; "Да"; "Нет")'), tr('Условие ЕСЛИ')),
+      (tr('ROUND / ОКРУГЛ'), '=ROUND(${_colName(_selCol)}1; 2)', tr('Округление числа')),
+      ('ABS', '=ABS(${_colName(_selCol)}1)', tr('Модуль числа')),
+      (tr('SQRT / КОРЕНЬ'), '=SQRT(${_colName(_selCol)}1)', tr('Квадратный корень')),
+      (tr('CONCAT / СЦЕПИТЬ'), '=CONCAT(A1; " "; B1)', tr('Объединить текст')),
+      (tr('TODAY / СЕГОДНЯ'), '=TODAY()', tr('Текущая дата')),
+      (tr('NOW / ТДАТА'), '=NOW()', tr('Текущая дата и время')),
     ];
     await showModalBottomSheet(
       context: context,
@@ -35930,14 +37483,14 @@ class _OfficeSpreadsheetEditorScreenState
           height: MediaQuery.of(ctx).size.height * 0.68,
           child: Column(
             children: [
-              const Padding(
+              Padding(
                 padding: EdgeInsets.fromLTRB(18, 14, 18, 8),
                 child: Row(
                   children: [
                     Icon(Icons.functions_rounded, color: Color(0xFF16A34A)),
                     SizedBox(width: 8),
                     Text(
-                      'Вставить функцию (Google Sheets)',
+                      tr('Вставить функцию (Google Sheets)'),
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ],
@@ -35989,15 +37542,15 @@ class _OfficeSpreadsheetEditorScreenState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Закрепление областей',
+              Text(
+                tr('Закрепление областей'),
                 style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.view_headline_rounded),
-                title: const Text('Закрепить 1 строку (шапку)'),
+                title: Text(tr('Закрепить 1 строку (шапку)')),
                 trailing: _sheet.frozenRows == 1
                     ? const Icon(Icons.check_rounded, color: Color(0xFF16A34A))
                     : null,
@@ -36012,7 +37565,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.table_rows_rounded),
-                title: Text('Закрепить до текущей строки (${_selRow + 1})'),
+                title: Text(tr('Закрепить до текущей строки (${_selRow + 1})')),
                 onTap: () {
                   setState(() {
                     _sheet.frozenRows = _selRow + 1;
@@ -36024,7 +37577,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.view_column_rounded),
-                title: const Text('Закрепить 1 столбец'),
+                title: Text(tr('Закрепить 1 столбец')),
                 trailing: _sheet.frozenCols == 1
                     ? const Icon(Icons.check_rounded, color: Color(0xFF16A34A))
                     : null,
@@ -36039,7 +37592,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.layers_clear_rounded, color: Color(0xFFE11D48)),
-                title: const Text('Снять закрепление'),
+                title: Text(tr('Снять закрепление')),
                 onTap: () {
                   setState(() {
                     _sheet.frozenRows = 0;
@@ -36063,13 +37616,13 @@ class _OfficeSpreadsheetEditorScreenState
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Фильтр по столбцу ${_colName(filterCol)}'),
+        title: Text(tr('Фильтр по столбцу ${_colName(filterCol)}')),
         content: TextField(
           controller: ctrl,
           autofocus: true,
           contextMenuBuilder: (c, st) => buildRussianTextContextMenu(c, st),
-          decoration: const InputDecoration(
-            hintText: 'Введите текст или число для показа строк...',
+          decoration: InputDecoration(
+            hintText: tr('Введите текст или число для показа строк...'),
             border: OutlineInputBorder(),
           ),
         ),
@@ -36079,11 +37632,11 @@ class _OfficeSpreadsheetEditorScreenState
               ctrl.clear();
               Navigator.pop(ctx, true);
             },
-            child: const Text('Сбросить'),
+            child: Text(tr('Сбросить')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Применить'),
+            child: Text(tr('Применить')),
           ),
         ],
       ),
@@ -36122,7 +37675,7 @@ class _OfficeSpreadsheetEditorScreenState
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Условное форматирование ($_selectionRefLabel)',
+                  tr('Условное форматирование ($_selectionRefLabel)'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 10),
@@ -36130,12 +37683,12 @@ class _OfficeSpreadsheetEditorScreenState
                   spacing: 6,
                   runSpacing: 6,
                   children: [
-                    for (final item in const [
-                      ('gt', 'Больше >'),
-                      ('lt', 'Меньше <'),
-                      ('eq', 'Равно ='),
-                      ('contains', 'Содержит'),
-                      ('notEmpty', 'Не пусто'),
+                    for (final item in [
+                      ('gt', tr('Больше >')),
+                      ('lt', tr('Меньше <')),
+                      ('eq', tr('Равно =')),
+                      ('contains', tr('Содержит')),
+                      ('notEmpty', tr('Не пусто')),
                     ])
                       ChoiceChip(
                         label: Text(item.$2),
@@ -36149,8 +37702,8 @@ class _OfficeSpreadsheetEditorScreenState
                   TextField(
                     controller: valCtrl,
                     contextMenuBuilder: (c, st) => buildRussianTextContextMenu(c, st),
-                    decoration: const InputDecoration(
-                      labelText: 'Значение условия',
+                    decoration: InputDecoration(
+                      labelText: tr('Значение условия'),
                       border: OutlineInputBorder(),
                       isDense: true,
                     ),
@@ -36196,7 +37749,7 @@ class _OfficeSpreadsheetEditorScreenState
                           Navigator.pop(ctx);
                         },
                         child: Text(
-                          'Сбросить (${_sheet.condRules.length})',
+                          tr('Сбросить (${_sheet.condRules.length})'),
                           style: const TextStyle(color: Color(0xFFE11D48)),
                         ),
                       ),
@@ -36220,7 +37773,7 @@ class _OfficeSpreadsheetEditorScreenState
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF16A34A),
                       ),
-                      child: const Text('Добавить правило'),
+                      child: Text(tr('Добавить правило')),
                     ),
                   ],
                 ),
@@ -36297,7 +37850,7 @@ class _OfficeSpreadsheetEditorScreenState
     });
     _runFindMatches();
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Заменено ячеек: $count')),
+      SnackBar(content: Text(tr('Заменено ячеек: $count'))),
     );
   }
 
@@ -36315,14 +37868,14 @@ class _OfficeSpreadsheetEditorScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Лист «${_sheets[idx].name}»',
+                tr('Лист «${_sheets[idx].name}»'),
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 8),
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.edit_rounded),
-                title: const Text('Переименовать лист'),
+                title: Text(tr('Переименовать лист')),
                 onTap: () async {
                   Navigator.pop(ctx);
                   final ctrl = TextEditingController(text: _sheets[idx].name);
@@ -36330,7 +37883,7 @@ class _OfficeSpreadsheetEditorScreenState
                     context: context,
                     builder: (dCtx) => AlertDialog(
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-                      title: const Text('Название листа'),
+                      title: Text(tr('Название листа')),
                       content: TextField(
                         controller: ctrl,
                         autofocus: true,
@@ -36339,11 +37892,11 @@ class _OfficeSpreadsheetEditorScreenState
                       actions: [
                         TextButton(
                           onPressed: () => Navigator.pop(dCtx, false),
-                          child: const Text('Отмена'),
+                          child: Text(tr('Отмена')),
                         ),
                         FilledButton(
                           onPressed: () => Navigator.pop(dCtx, true),
-                          child: const Text('Сохранить'),
+                          child: Text(tr('Сохранить')),
                         ),
                       ],
                     ),
@@ -36360,11 +37913,11 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.copy_all_rounded),
-                title: const Text('Дублировать лист'),
+                title: Text(tr('Дублировать лист')),
                 onTap: () {
                   Navigator.pop(ctx);
                   setState(() {
-                    final copy = _sheets[idx].deepCopy('${_sheets[idx].name} (копия)');
+                    final copy = _sheets[idx].deepCopy(tr('${_sheets[idx].name} (копия)'));
                     _sheets.insert(idx + 1, copy);
                     _activeSheetIdx = idx + 1;
                     _dirty = true;
@@ -36401,7 +37954,7 @@ class _OfficeSpreadsheetEditorScreenState
                 ListTile(
                   dense: true,
                   leading: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                  title: const Text('Удалить лист',
+                  title: Text(tr('Удалить лист'),
                       style: TextStyle(color: Color(0xFFE11D48))),
                   onTap: () {
                     Navigator.pop(ctx);
@@ -36429,13 +37982,13 @@ class _OfficeSpreadsheetEditorScreenState
       }
     }
     if (nums.isEmpty) {
-      return 'Выбрано: $_selectionRefLabel  •  Заполнено: $nonEmpty';
+      return tr('Выбрано: $_selectionRefLabel  •  Заполнено: $nonEmpty');
     }
     final sum = nums.fold<double>(0, (s, x) => s + x);
     final avg = sum / nums.length;
     final mn = nums.reduce(math.min);
     final mx = nums.reduce(math.max);
-    return 'Сумма: ${_formatNumPlain(sum)}  •  Ср.: ${_formatNumPlain(avg)}  •  Мин: ${_formatNumPlain(mn)}  •  Макс: ${_formatNumPlain(mx)}  •  Кол-во: ${nums.length}';
+    return tr('Сумма: ${_formatNumPlain(sum)}  •  Ср.: ${_formatNumPlain(avg)}  •  Мин: ${_formatNumPlain(mn)}  •  Макс: ${_formatNumPlain(mx)}  •  Кол-во: ${nums.length}');
   }
 
   Future<void> _confirmExitIfDirty() async {
@@ -36447,31 +38000,31 @@ class _OfficeSpreadsheetEditorScreenState
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.table_chart_rounded, color: Color(0xFF16A34A)),
             SizedBox(width: 10),
             Expanded(
               child: Text(
-                'Сохранить таблицу?',
+                tr('Сохранить таблицу?'),
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
               ),
             ),
           ],
         ),
-        content: const Text(
-          'В таблице есть несохранённые изменения. Сохранить перед выходом?',
+        content: Text(
+          tr('В таблице есть несохранённые изменения. Сохранить перед выходом?'),
           style: TextStyle(fontSize: 14, height: 1.4),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'cancel'),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'discard'),
-            child: const Text(
-              'Выйти без сохранения',
+            child: Text(
+              tr('Выйти без сохранения'),
               style: TextStyle(color: Color(0xFFE11D48), fontWeight: FontWeight.w700),
             ),
           ),
@@ -36480,7 +38033,7 @@ class _OfficeSpreadsheetEditorScreenState
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF16A34A),
             ),
-            child: const Text('Сохранить и выйти'),
+            child: Text(tr('Сохранить и выйти')),
           ),
         ],
       ),
@@ -36999,8 +38552,8 @@ class _OfficeSpreadsheetEditorScreenState
                   ),
                   Row(
                     children: [
-                      const Text(
-                        'Форматирование',
+                      Text(
+                        tr('Форматирование'),
                         style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
                       ),
                       const Spacer(),
@@ -37030,8 +38583,8 @@ class _OfficeSpreadsheetEditorScreenState
                     ),
                     child: Row(
                       children: [
-                        segTab(0, 'Текст', Icons.text_fields_rounded),
-                        segTab(1, 'Ячейка', Icons.grid_on_rounded),
+                        segTab(0, tr('Текст'), Icons.text_fields_rounded),
+                        segTab(1, tr('Ячейка'), Icons.grid_on_rounded),
                       ],
                     ),
                   ),
@@ -37108,9 +38661,9 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.font_download_rounded, color: Color(0xFF4F46E5)),
-                      title: const Text('Шрифт и размер', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Шрифт и размер'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Text(
-                        '${st.fontFamily ?? "По умолчанию"} • ${st.fontSize.round()} pt',
+                        tr('${st.fontFamily ?? "По умолчанию"} • ${st.fontSize.round()} pt'),
                         style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                       ),
                       onTap: () async {
@@ -37122,7 +38675,7 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.format_color_text_rounded, color: Color(0xFF0EA5E9)),
-                      title: const Text('Цвет текста', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Цвет текста'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Container(
                         width: 22,
                         height: 22,
@@ -37141,7 +38694,7 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.format_clear_rounded, color: Color(0xFFE11D48)),
-                      title: const Text('Сбросить форматирование', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Сбросить форматирование'), style: TextStyle(fontWeight: FontWeight.w700)),
                       onTap: () {
                         applyAndRefresh((s) {
                           s.bold = false;
@@ -37161,7 +38714,7 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.format_color_fill_rounded, color: Color(0xFF16A34A)),
-                      title: const Text('Цвет заливки', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Цвет заливки'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Container(
                         width: 22,
                         height: 22,
@@ -37180,7 +38733,7 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.border_all_rounded, color: Color(0xFF0EA5E9)),
-                      title: const Text('Границы таблицы', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Границы таблицы'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () async {
                         Navigator.pop(ctx);
@@ -37190,7 +38743,7 @@ class _OfficeSpreadsheetEditorScreenState
                     SwitchListTile(
                       dense: true,
                       secondary: const Icon(Icons.wrap_text_rounded, color: Color(0xFF6366F1)),
-                      title: const Text('Перенос текста', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Перенос текста'), style: TextStyle(fontWeight: FontWeight.w700)),
                       value: st.wrapText,
                       onChanged: (v) => applyAndRefresh((s) => s.wrapText = v),
                     ),
@@ -37199,7 +38752,7 @@ class _OfficeSpreadsheetEditorScreenState
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.merge_rounded, color: Color(0xFF10B981)),
                       title: Text(
-                        mergedHere ? 'Разъединить ячейки' : 'Объединить ячейки',
+                        mergedHere ? tr('Разъединить ячейки') : tr('Объединить ячейки'),
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       onTap: () {
@@ -37211,9 +38764,9 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.pin_rounded, color: Color(0xFF0D9488)),
-                      title: const Text('Формат чисел (₽, %, Дата)', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Формат чисел (₽, %, Дата)'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Text(
-                        st.numFmt.isEmpty ? 'Авто' : st.numFmt,
+                        st.numFmt.isEmpty ? tr('Авто') : st.numFmt,
                         style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
                       ),
                       onTap: () async {
@@ -37225,7 +38778,7 @@ class _OfficeSpreadsheetEditorScreenState
                       dense: true,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       leading: const Icon(Icons.auto_awesome_rounded, color: Color(0xFFEC4899)),
-                      title: const Text('Условное форматирование', style: TextStyle(fontWeight: FontWeight.w700)),
+                      title: Text(tr('Условное форматирование'), style: TextStyle(fontWeight: FontWeight.w700)),
                       trailing: Text(
                         '${_sheet.condRules.length}',
                         style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
@@ -37269,17 +38822,17 @@ class _OfficeSpreadsheetEditorScreenState
                   ),
                 ),
               ),
-              const Padding(
+              Padding(
                 padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 child: Text(
-                  'Вставка и структура',
+                  tr('Вставка и структура'),
                   style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w900),
                 ),
               ),
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.table_rows_rounded, color: Color(0xFF16A34A)),
-                title: const Text('Добавить строку', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Добавить строку'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _addRow();
@@ -37288,7 +38841,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.view_column_rounded, color: Color(0xFF0EA5E9)),
-                title: const Text('Добавить столбец', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Добавить столбец'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _addCol();
@@ -37297,7 +38850,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.functions_rounded, color: Color(0xFF6366F1)),
-                title: const Text('Вставить формулу (fx)', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Вставить формулу (fx)'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _showFormulaPickerSheet();
@@ -37306,7 +38859,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.calculate_rounded, color: Color(0xFF10B981)),
-                title: const Text('Автосумма (Σ SUM)', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Автосумма (Σ SUM)'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _insertAutoSum();
@@ -37316,7 +38869,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.playlist_remove_rounded, color: Color(0xFFE11D48)),
-                title: const Text('Удалить текущую строку', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Удалить текущую строку'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _deleteSelectedRow();
@@ -37325,7 +38878,7 @@ class _OfficeSpreadsheetEditorScreenState
               ListTile(
                 dense: true,
                 leading: const Icon(Icons.delete_sweep_rounded, color: Color(0xFFE11D48)),
-                title: const Text('Удалить текущий столбец', style: TextStyle(fontWeight: FontWeight.w700)),
+                title: Text(tr('Удалить текущий столбец'), style: TextStyle(fontWeight: FontWeight.w700)),
                 onTap: () {
                   Navigator.pop(ctx);
                   _deleteSelectedCol();
@@ -37365,12 +38918,12 @@ class _OfficeSpreadsheetEditorScreenState
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Таблица',
+              Text(
+                tr('Таблица'),
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
               ),
               Text(
-                '${_hasRange ? "Диапазон" : "Ячейка"} $cellRef${_dirty ? ' • Изменено' : ''}',
+                tr('${_hasRange ? "Диапазон" : "Ячейка"} $cellRef${_dirty ? ' • Изменено' : ''}'),
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
             ],
@@ -37384,27 +38937,27 @@ class _OfficeSpreadsheetEditorScreenState
           actions: [
             IconButton(
               onPressed: _undoStack.isNotEmpty ? _undo : null,
-              tooltip: 'Отменить',
+              tooltip: tr('Отменить'),
               icon: const Icon(Icons.undo_rounded, size: 22),
             ),
             IconButton(
               onPressed: _redoStack.isNotEmpty ? _redo : null,
-              tooltip: 'Повторить',
+              tooltip: tr('Повторить'),
               icon: const Icon(Icons.redo_rounded, size: 22),
             ),
             IconButton(
               onPressed: _showFormatSheet,
-              tooltip: 'Форматирование (Текст / Ячейка)',
+              tooltip: tr('Форматирование (Текст / Ячейка)'),
               icon: const Icon(Icons.format_color_text_rounded, size: 23),
             ),
             IconButton(
               onPressed: _showInsertSheet,
-              tooltip: 'Вставить строку, столбец, формулу',
+              tooltip: tr('Вставить строку, столбец, формулу'),
               icon: const Icon(Icons.add_rounded, size: 25),
             ),
             IconButton(
               onPressed: _saving ? null : _save,
-              tooltip: 'Сохранить таблицу',
+              tooltip: tr('Сохранить таблицу'),
               icon: _saving
                   ? const SizedBox(
                       width: 20,
@@ -37414,7 +38967,7 @@ class _OfficeSpreadsheetEditorScreenState
                   : const Icon(Icons.save_rounded, size: 24, color: Color(0xFF16A34A)),
             ),
             PopupMenuButton<String>(
-              tooltip: 'Данные и вид таблицы',
+              tooltip: tr('Данные и вид таблицы'),
               icon: const Icon(Icons.more_vert_rounded),
               onSelected: (v) {
                 switch (v) {
@@ -37451,13 +39004,13 @@ class _OfficeSpreadsheetEditorScreenState
                 }
               },
               itemBuilder: (_) => [
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'find',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.find_replace_rounded, color: Color(0xFF16A34A)),
-                    title: Text('Найти и заменить'),
+                    title: Text(tr('Найти и заменить')),
                   ),
                 ),
                 if (isDark)
@@ -37470,80 +39023,80 @@ class _OfficeSpreadsheetEditorScreenState
                         _sheetLightPaper ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
                         color: const Color(0xFFF59E0B),
                       ),
-                      title: Text(_sheetLightPaper ? 'Тёмный лист' : 'Светлый лист'),
+                      title: Text(_sheetLightPaper ? tr('Тёмный лист') : tr('Светлый лист')),
                     ),
                   ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'sort_asc',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.sort_by_alpha_rounded, color: Color(0xFF8B5CF6)),
-                    title: Text('Сортировка А → Я'),
+                    title: Text(tr('Сортировка А → Я')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'sort_desc',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.sort_rounded, color: Color(0xFF8B5CF6)),
-                    title: Text('Сортировка Я → А'),
+                    title: Text(tr('Сортировка Я → А')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'filter',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.filter_alt_rounded, color: Color(0xFF6366F1)),
-                    title: Text('Фильтр строк'),
+                    title: Text(tr('Фильтр строк')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'freeze',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.ac_unit_rounded, color: Color(0xFF0284C7)),
-                    title: Text('Закрепить строки / столбцы'),
+                    title: Text(tr('Закрепить строки / столбцы')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'cond',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.auto_awesome_rounded, color: Color(0xFFEC4899)),
-                    title: Text('Условное форматирование'),
+                    title: Text(tr('Условное форматирование')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'clear',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.backspace_outlined, color: Color(0xFFE11D48)),
-                    title: Text('Очистить диапазон'),
+                    title: Text(tr('Очистить диапазон')),
                   ),
                 ),
                 const PopupMenuDivider(),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'wifi',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.wifi_tethering_rounded, color: Color(0xFF0EA5E9)),
-                    title: Text('Отправить по Wi-Fi'),
+                    title: Text(tr('Отправить по Wi-Fi')),
                   ),
                 ),
-                const PopupMenuItem(
+                PopupMenuItem(
                   value: 'share',
                   child: ListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     leading: Icon(Icons.share_rounded, color: Color(0xFF10B981)),
-                    title: Text('Поделиться'),
+                    title: Text(tr('Поделиться')),
                   ),
                 ),
               ],
@@ -37568,7 +39121,7 @@ class _OfficeSpreadsheetEditorScreenState
                                   contextMenuBuilder: (c, st) =>
                                       buildRussianTextContextMenu(c, st),
                                   decoration: InputDecoration(
-                                    hintText: 'Найти в таблице...',
+                                    hintText: tr('Найти в таблице...'),
                                     isDense: true,
                                     filled: true,
                                     fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
@@ -37624,7 +39177,7 @@ class _OfficeSpreadsheetEditorScreenState
                                   contextMenuBuilder: (c, st) =>
                                       buildRussianTextContextMenu(c, st),
                                   decoration: InputDecoration(
-                                    hintText: 'Заменить на...',
+                                    hintText: tr('Заменить на...'),
                                     isDense: true,
                                     filled: true,
                                     fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
@@ -37646,7 +39199,7 @@ class _OfficeSpreadsheetEditorScreenState
                                   backgroundColor: const Color(0xFF16A34A),
                                   padding: const EdgeInsets.symmetric(horizontal: 10),
                                 ),
-                                child: const Text('Заменить всё', style: TextStyle(fontSize: 12)),
+                                child: Text(tr('Заменить всё'), style: TextStyle(fontSize: 12)),
                               ),
                             ],
                           ),
@@ -37716,7 +39269,7 @@ class _OfficeSpreadsheetEditorScreenState
                               onClearRange: _clearSelectedCell,
                             ),
                             decoration: InputDecoration(
-                              hintText: 'Значение или формула (=SUM(A1:A5))',
+                              hintText: tr('Значение или формула (=SUM(A1:A5))'),
                               isDense: true,
                               filled: true,
                               fillColor: isDark ? const Color(0xFF0D1117) : Colors.white,
@@ -37752,14 +39305,14 @@ class _OfficeSpreadsheetEditorScreenState
                         children: [
                           _excelToolBtn(
                             label: 'A̲',
-                            tooltip: 'Все настройки текста и ячейки',
+                            tooltip: tr('Все настройки текста и ячейки'),
                             accent: const Color(0xFF16A34A),
                             bold: true,
                             onTap: _showFormatSheet,
                           ),
                           _excelToolBtn(
                             label: 'B',
-                            tooltip: 'Жирный',
+                            tooltip: tr('Жирный'),
                             accent: const Color(0xFF4F46E5),
                             bold: true,
                             active: selStyle.bold,
@@ -37767,7 +39320,7 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelToolBtn(
                             label: 'I',
-                            tooltip: 'Курсив',
+                            tooltip: tr('Курсив'),
                             accent: const Color(0xFF4F46E5),
                             italic: true,
                             active: selStyle.italic,
@@ -37779,7 +39332,7 @@ class _OfficeSpreadsheetEditorScreenState
                                 : (selStyle.align == 'right'
                                     ? Icons.format_align_right_rounded
                                     : Icons.format_align_left_rounded),
-                            tooltip: 'Выравнивание',
+                            tooltip: tr('Выравнивание'),
                             accent: const Color(0xFF0EA5E9),
                             onTap: () => _mutateStyle((s) {
                               s.align = s.align == 'left'
@@ -37789,14 +39342,14 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelColorBtn(
                             icon: Icons.format_color_fill_rounded,
-                            tooltip: 'Цвет заливки',
+                            tooltip: tr('Цвет заливки'),
                             swatchColor: selStyle.bgColor,
                             isDefaultSwatch: selStyle.bgColor == null,
                             onTap: () => _pickCellColor(isBg: true),
                           ),
                           _excelColorBtn(
                             icon: Icons.format_color_text_rounded,
-                            tooltip: 'Цвет текста',
+                            tooltip: tr('Цвет текста'),
                             swatchColor: selStyle.textColor ??
                                 (sheetDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)),
                             isDefaultSwatch: selStyle.textColor == null,
@@ -37804,14 +39357,14 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelToolBtn(
                             icon: Icons.border_all_rounded,
-                            tooltip: 'Границы таблицы',
+                            tooltip: tr('Границы таблицы'),
                             active: selStyle.hasAnyBorder,
                             accent: const Color(0xFF16A34A),
                             onTap: _showBordersSheet,
                           ),
                           _excelToolBtn(
                             icon: Icons.merge_rounded,
-                            tooltip: 'Объединить / Разъединить ячейки',
+                            tooltip: tr('Объединить / Разъединить ячейки'),
                             active: _sheet.merges
                                 .any((m) => m.overlaps(_minR, _minC, _maxR, _maxC)),
                             accent: const Color(0xFF16A34A),
@@ -37819,7 +39372,7 @@ class _OfficeSpreadsheetEditorScreenState
                           ),
                           _excelToolBtn(
                             label: '123',
-                            tooltip: 'Формат чисел (₽, %, Дата)',
+                            tooltip: tr('Формат чисел (₽, %, Дата)'),
                             accent: const Color(0xFF0D9488),
                             active: selStyle.numFmt.isNotEmpty,
                             onTap: _showNumberFormatSheet,
@@ -37827,15 +39380,15 @@ class _OfficeSpreadsheetEditorScreenState
                           _excelToolBtn(
                             icon: Icons.select_all_rounded,
                             tooltip: _rangeSelectMode
-                                ? 'Режим диапазона ВКЛ (нажмите конечную ячейку)'
-                                : 'Выделить диапазон ячеек',
+                                ? tr('Режим диапазона ВКЛ (нажмите конечную ячейку)')
+                                : tr('Выделить диапазон ячеек'),
                             active: _rangeSelectMode,
                             accent: const Color(0xFF0284C7),
                             onTap: () => setState(() => _rangeSelectMode = !_rangeSelectMode),
                           ),
                           _excelToolBtn(
                             icon: Icons.more_horiz_rounded,
-                            tooltip: 'Меню диапазона (Копировать, Вставить, Очистить)',
+                            tooltip: tr('Меню диапазона (Копировать, Вставить, Очистить)'),
                             accent: const Color(0xFF0284C7),
                             onTap: _showRangeContextMenu,
                           ),
@@ -37845,8 +39398,8 @@ class _OfficeSpreadsheetEditorScreenState
                                   ? Icons.dark_mode_rounded
                                   : Icons.light_mode_rounded,
                               tooltip: _sheetLightPaper
-                                  ? 'Переключить на тёмный лист'
-                                  : 'Переключить на светлый лист (как в Google Таблицах)',
+                                  ? tr('Переключить на тёмный лист')
+                                  : tr('Переключить на светлый лист (как в Google Таблицах)'),
                               active: _sheetLightPaper,
                               accent: const Color(0xFFF59E0B),
                               onTap: () => setState(() => _sheetLightPaper = !_sheetLightPaper),
@@ -37867,7 +39420,7 @@ class _OfficeSpreadsheetEditorScreenState
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Фильтр по ${_colName(_rowFilterCol!)}: «$_rowFilterQuery»',
+                              tr('Фильтр по ${_colName(_rowFilterCol!)}: «$_rowFilterQuery»'),
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
@@ -37879,7 +39432,7 @@ class _OfficeSpreadsheetEditorScreenState
                               _rowFilterQuery = '';
                               _rowFilterCol = null;
                             }),
-                            child: const Text('Сбросить'),
+                            child: Text(tr('Сбросить')),
                           ),
                         ],
                       ),
@@ -38390,7 +39943,7 @@ class _OfficeSpreadsheetEditorScreenState
                                 return Padding(
                                   padding: const EdgeInsets.only(right: 8),
                                   child: Tooltip(
-                                    message: 'Удерживайте для меню листа',
+                                    message: tr('Удерживайте для меню листа'),
                                     child: InkWell(
                                       borderRadius: BorderRadius.circular(12),
                                       onTap: () {
@@ -38466,7 +40019,7 @@ class _OfficeSpreadsheetEditorScreenState
                             ),
                           ActionChip(
                             avatar: const Icon(Icons.add_rounded, size: 16),
-                            label: const Text('Лист'),
+                            label: Text(tr('Лист')),
                             onPressed: _addSheet,
                           ),
                         ],
@@ -38572,7 +40125,7 @@ class _OfficePresentationEditorScreenState
             ))
         .toList();
     if (loaded.isEmpty) {
-      loaded.add(_SlideData(title: 'Слайд 1', body: 'Текст презентации'));
+      loaded.add(_SlideData(title: tr('Слайд 1'), body: tr('Текст презентации')));
     }
     if (!mounted) return;
     setState(() {
@@ -38587,7 +40140,7 @@ class _OfficePresentationEditorScreenState
     setState(() {
       _slides.insert(
         _activeIdx + 1,
-        _SlideData(title: 'Слайд ${_slides.length + 1}', body: '• Пункт 1\n• Пункт 2'),
+        _SlideData(title: tr('Слайд ${_slides.length + 1}'), body: tr('• Пункт 1\n• Пункт 2')),
       );
       _activeIdx++;
       _dirty = true;
@@ -38628,14 +40181,14 @@ class _OfficePresentationEditorScreenState
       widget.onSaved?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Презентация сохранена: ${targetPath.split('/').last}'),
+          content: Text(tr('Презентация сохранена: ${targetPath.split('/').last}')),
           backgroundColor: const Color(0xFF059669),
         ),
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Не удалось сохранить презентацию'),
+        SnackBar(
+          content: Text(tr('Не удалось сохранить презентацию')),
           backgroundColor: Color(0xFFE11D48),
         ),
       );
@@ -38760,12 +40313,12 @@ class _OfficePresentationEditorScreenState
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'Презентация',
+            Text(
+              tr('Презентация'),
               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
             Text(
-              'Слайд ${_activeIdx + 1} из ${_slides.length}${_dirty ? ' • Изменено' : ''}',
+              tr('Слайд ${_activeIdx + 1} из ${_slides.length}${_dirty ? ' • Изменено' : ''}'),
               style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
             ),
           ],
@@ -38781,12 +40334,12 @@ class _OfficePresentationEditorScreenState
             onPressed: _slides.isNotEmpty
                 ? () => setState(() => _presenting = true)
                 : null,
-            tooltip: 'Показ слайдов',
+            tooltip: tr('Показ слайдов'),
             icon: const Icon(Icons.play_arrow_rounded, color: Color(0xFF06B6D4)),
           ),
           IconButton(
             onPressed: _saving ? null : _save,
-            tooltip: 'Сохранить презентацию',
+            tooltip: tr('Сохранить презентацию'),
             icon: _saving
                 ? const SizedBox(
                     width: 18,
@@ -38797,12 +40350,12 @@ class _OfficePresentationEditorScreenState
           ),
           IconButton(
             onPressed: widget.onSendWifi,
-            tooltip: 'Отправить по Wi-Fi',
+            tooltip: tr('Отправить по Wi-Fi'),
             icon: const Icon(Icons.wifi_tethering_rounded),
           ),
           IconButton(
             onPressed: widget.onShare,
-            tooltip: 'Поделиться',
+            tooltip: tr('Поделиться'),
             icon: const Icon(Icons.share_rounded),
           ),
         ],
@@ -38846,7 +40399,7 @@ class _OfficePresentationEditorScreenState
                             children: [
                               Text(
                                 activeSlide.title.isEmpty
-                                    ? 'Заголовок слайда'
+                                    ? tr('Заголовок слайда')
                                     : activeSlide.title,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -38878,7 +40431,7 @@ class _OfficePresentationEditorScreenState
                       TextField(
                         controller: _titleCtrl,
                         decoration: InputDecoration(
-                          labelText: 'Заголовок слайда',
+                          labelText: tr('Заголовок слайда'),
                           filled: true,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
@@ -38897,7 +40450,7 @@ class _OfficePresentationEditorScreenState
                         maxLines: 6,
                         minLines: 4,
                         decoration: InputDecoration(
-                          labelText: 'Текст слайда',
+                          labelText: tr('Текст слайда'),
                           alignLabelWithHint: true,
                           filled: true,
                           border: OutlineInputBorder(
@@ -38917,7 +40470,7 @@ class _OfficePresentationEditorScreenState
                           FilledButton.tonalIcon(
                             onPressed: _addSlide,
                             icon: const Icon(Icons.add_to_photos_rounded, size: 18),
-                            label: const Text('Новый слайд'),
+                            label: Text(tr('Новый слайд')),
                           ),
                           const SizedBox(width: 10),
                           if (_slides.length > 1)
@@ -38925,7 +40478,7 @@ class _OfficePresentationEditorScreenState
                               onPressed: _deleteSlide,
                               icon: const Icon(Icons.delete_outline_rounded,
                                   size: 18, color: Color(0xFFE11D48)),
-                              label: const Text('Удалить слайд'),
+                              label: Text(tr('Удалить слайд')),
                             ),
                         ],
                       ),
@@ -39193,7 +40746,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     }
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Плейлист «$artist» сохранён (${tracks.length} трек.)')),
+        SnackBar(content: Text(tr('Плейлист «$artist» сохранён (${tracks.length} трек.)'))),
       );
     }
   }
@@ -39207,7 +40760,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     if (sep > 1 && sep < 42) {
       return base.substring(0, sep).trim();
     }
-    return 'Неизвестный исполнитель';
+    return tr('Неизвестный исполнитель');
   }
 
   String _titleFor(ExplorerItem item) {
@@ -39263,29 +40816,29 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        title: const Text(
-          'Новый плейлист',
+        title: Text(
+          tr('Новый плейлист'),
           style: TextStyle(fontWeight: FontWeight.w800),
         ),
         content: TextField(
           controller: ctrl,
           autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'Например: В дорогу, Спорт, Любимые',
+          decoration: InputDecoration(
+            hintText: tr('Например: В дорогу, Спорт, Любимые'),
             border: OutlineInputBorder(),
           ),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () {
               final text = ctrl.text.trim();
               if (text.isNotEmpty) Navigator.pop(ctx, text);
             },
-            child: const Text('Создать'),
+            child: Text(tr('Создать')),
           ),
         ],
       ),
@@ -39302,7 +40855,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
     await _savePlaylists([pl, ..._playlists]);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Плейлист «$createdName» создан')),
+        SnackBar(content: Text(tr('Плейлист «$createdName» создан'))),
       );
     }
   }
@@ -39321,7 +40874,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Добавить «${_titleFor(track)}» в плейлист',
+                tr('Добавить «${_titleFor(track)}» в плейлист'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5),
@@ -39332,8 +40885,8 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                   backgroundColor: Color(0xFF14B8A6),
                   child: Icon(Icons.add_rounded, color: Colors.white),
                 ),
-                title: const Text(
-                  'Создать новый плейлист',
+                title: Text(
+                  tr('Создать новый плейлист'),
                   style: TextStyle(fontWeight: FontWeight.w700),
                 ),
                 onTap: () {
@@ -39350,7 +40903,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                     color: exists ? const Color(0xFF10B981) : const Color(0xFF6366F1),
                   ),
                   title: Text(pl.name, style: const TextStyle(fontWeight: FontWeight.w700)),
-                  subtitle: Text('${pl.trackPaths.length} трек.'),
+                  subtitle: Text(tr('${pl.trackPaths.length} трек.')),
                   onTap: () async {
                     Navigator.pop(ctx);
                     if (exists) return;
@@ -39361,7 +40914,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                     await _savePlaylists(updated);
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Добавлено в «${pl.name}»')),
+                        SnackBar(content: Text(tr('Добавлено в «${pl.name}»'))),
                       );
                     }
                   },
@@ -39444,7 +40997,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                 backgroundColor: const Color(0xFF14B8A6),
                               ),
                               icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                              label: const Text('Играть'),
+                              label: Text(tr('Играть')),
                             ),
                         ],
                       ),
@@ -39459,7 +41012,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                             setModalState(() {});
                           },
                           icon: const Icon(Icons.playlist_add_rounded),
-                          label: const Text('Добавить или убрать треки'),
+                          label: Text(tr('Добавить или убрать треки')),
                         ),
                       ),
                     ),
@@ -39468,7 +41021,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                       child: tracks.isEmpty
                           ? Center(
                               child: Text(
-                                'В плейлисте пока нет треков',
+                                tr('В плейлисте пока нет треков'),
                                 style: TextStyle(color: Colors.grey.shade500),
                               ),
                             )
@@ -39546,13 +41099,13 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                     children: [
                       Expanded(
                         child: Text(
-                          'Треки для «${playlist.name}» (${selected.length})',
+                          tr('Треки для «${playlist.name}» (${selected.length})'),
                           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                         ),
                       ),
                       FilledButton(
                         onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('Сохранить'),
+                        child: Text(tr('Сохранить')),
                       ),
                     ],
                   ),
@@ -39665,7 +41218,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
           style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
         ),
         trailing: IconButton(
-          tooltip: 'Добавить в плейлист',
+          tooltip: tr('Добавить в плейлист'),
           icon: const Icon(Icons.playlist_add_rounded),
           onPressed: () => _showAddToPlaylistSheet(item),
         ),
@@ -39718,25 +41271,25 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
       length: 3,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'Аудиотека',
+          title: Text(
+            tr('Аудиотека'),
             style: TextStyle(fontWeight: FontWeight.w900),
           ),
           actions: [
             IconButton(
               onPressed: () => _createPlaylistDialog(),
-              tooltip: 'Создать плейлист',
+              tooltip: tr('Создать плейлист'),
               icon: const Icon(Icons.playlist_add_rounded),
             ),
           ],
-          bottom: const TabBar(
+          bottom: TabBar(
             indicatorColor: Color(0xFF14B8A6),
             labelColor: Color(0xFF14B8A6),
             labelStyle: TextStyle(fontWeight: FontWeight.w800),
             tabs: [
-              Tab(text: 'Все треки'),
-              Tab(text: 'Исполнители'),
-              Tab(text: 'Плейлисты'),
+              Tab(text: tr('Все треки')),
+              Tab(text: tr('Исполнители')),
+              Tab(text: tr('Плейлисты')),
             ],
           ),
         ),
@@ -39753,7 +41306,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                 controller: _searchCtrl,
                 onChanged: (v) => setState(() => _searchQuery = v),
                 decoration: InputDecoration(
-                  hintText: 'Поиск по названию трека или исполнителю...',
+                  hintText: tr('Поиск по названию трека или исполнителю...'),
                   prefixIcon: const Icon(Icons.search_rounded, size: 21),
                   suffixIcon: _searchQuery.isNotEmpty
                       ? IconButton(
@@ -39787,10 +41340,10 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                           scrollDirection: Axis.horizontal,
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                           children: [
-                            for (final opt in const [
-                              ('artist', 'По исполнителю'),
-                              ('name', 'По названию'),
-                              ('date', 'По дате'),
+                            for (final opt in [
+                              ('artist', tr('По исполнителю')),
+                              ('name', tr('По названию')),
+                              ('date', tr('По дате')),
                             ])
                               Padding(
                                 padding: const EdgeInsets.only(right: 8),
@@ -39817,8 +41370,8 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                             ? Center(
                                 child: Text(
                                   q.isEmpty
-                                      ? 'Аудиофайлы на устройстве не найдены'
-                                      : 'По запросу «$_searchQuery» треки не найдены',
+                                      ? tr('Аудиофайлы на устройстве не найдены')
+                                      : tr('По запросу «$_searchQuery» треки не найдены'),
                                   style: TextStyle(color: Colors.grey.shade500),
                                 ),
                               )
@@ -39840,7 +41393,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                   artistKeys.isEmpty
                       ? Center(
                           child: Text(
-                            'Нет исполнителей',
+                            tr('Нет исполнителей'),
                             style: TextStyle(color: Colors.grey.shade500),
                           ),
                         )
@@ -39890,7 +41443,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                   ),
                                 ),
                                 subtitle: Text(
-                                  '${pluralize(tracks.length, 'трек', 'трека', 'треков')}$totalDur',
+                                  tr('${pluralize(tracks.length, 'трек', 'трека', 'треков')}$totalDur'),
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: Colors.grey.shade500,
@@ -39900,7 +41453,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     IconButton(
-                                      tooltip: 'Сохранить как плейлист',
+                                      tooltip: tr('Сохранить как плейлист'),
                                       visualDensity: VisualDensity.compact,
                                       icon: const Icon(
                                         Icons.playlist_add_check_rounded,
@@ -39910,7 +41463,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                           _saveArtistAsPlaylist(artist, tracks),
                                     ),
                                     IconButton(
-                                      tooltip: 'Слушать плейлист исполнителя',
+                                      tooltip: tr('Слушать плейлист исполнителя'),
                                       visualDensity: VisualDensity.compact,
                                       icon: const Icon(
                                         Icons.play_circle_filled_rounded,
@@ -39972,8 +41525,8 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                             ),
                           ),
                           icon: const Icon(Icons.add_rounded),
-                          label: const Text(
-                            'Создать плейлист',
+                          label: Text(
+                            tr('Создать плейлист'),
                             style: TextStyle(fontWeight: FontWeight.w800),
                           ),
                         ),
@@ -39983,7 +41536,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                         Padding(
                           padding: const EdgeInsets.only(left: 4, bottom: 8),
                           child: Text(
-                            'Мои плейлисты',
+                            tr('Мои плейлисты'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
@@ -40036,7 +41589,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                 ),
                               ),
                               trailing: IconButton(
-                                tooltip: 'Удалить плейлист',
+                                tooltip: tr('Удалить плейлист'),
                                 icon: const Icon(
                                   Icons.delete_outline_rounded,
                                   color: Color(0xFFE11D48),
@@ -40059,7 +41612,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                         Padding(
                           padding: const EdgeInsets.only(left: 4, bottom: 8),
                           child: Text(
-                            'Плейлисты по исполнителям (${autoArtistKeys.length})',
+                            tr('Плейлисты по исполнителям (${autoArtistKeys.length})'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
@@ -40114,7 +41667,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                 ),
                               ),
                               trailing: IconButton(
-                                tooltip: 'Слушать плейлист',
+                                tooltip: tr('Слушать плейлист'),
                                 icon: const Icon(
                                   Icons.play_circle_filled_rounded,
                                   color: Color(0xFF14B8A6),
@@ -40142,7 +41695,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                               ),
                               const SizedBox(height: 10),
                               Text(
-                                'У вас пока нет плейлистов.\nСоздайте первый или добавьте треки с тегами исполнителей!',
+                                tr('У вас пока нет плейлистов.\nСоздайте первый или добавьте треки с тегами исполнителей!'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 13.5,
@@ -40799,11 +42352,11 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         );
       }
     } catch (_) {}
-    _addLog('Адрес (порт $_devicePort) и ключ доступа обновлены — старые ссылки заблокированы');
+    _addLog(tr('Адрес (порт $_devicePort) и ключ доступа обновлены — старые ссылки заблокированы'));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Адрес, порт и ключ доступа обновлены. Старые ссылки больше не работают.'),
+        SnackBar(
+          content: Text(tr('Адрес, порт и ключ доступа обновлены. Старые ссылки больше не работают.')),
         ),
       );
     }
@@ -40861,22 +42414,22 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Данные вашей точки доступа'),
+        title: Text(tr('Данные вашей точки доступа')),
         content: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Укажите имя и пароль, которые вы один раз задали в настройках телефона (Режим модема / Точка доступа). Они сохранятся локально, чтобы показывать QR-код быстрого подключения.',
+              Text(
+                tr('Укажите имя и пароль, которые вы один раз задали в настройках телефона (Режим модема / Точка доступа). Они сохранятся локально, чтобы показывать QR-код быстрого подключения.'),
                 style: TextStyle(fontSize: 12.5, height: 1.35),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: ssidCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Имя Wi-Fi сети (SSID)',
-                  hintText: 'Например: MyPhone',
+                decoration: InputDecoration(
+                  labelText: tr('Имя Wi-Fi сети (SSID)'),
+                  hintText: tr('Например: MyPhone'),
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -40884,9 +42437,9 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
               const SizedBox(height: 10),
               TextField(
                 controller: passCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Пароль (от 8 символов или пусто)',
-                  hintText: 'Например: 12345678',
+                decoration: InputDecoration(
+                  labelText: tr('Пароль (от 8 символов или пусто)'),
+                  hintText: tr('Например: 12345678'),
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
@@ -40902,15 +42455,15 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                 passCtrl.clear();
                 Navigator.of(ctx).pop(true);
               },
-              child: const Text('Очистить'),
+              child: Text(tr('Очистить')),
             ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Отмена'),
+            child: Text(tr('Отмена')),
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Сохранить'),
+            child: Text(tr('Сохранить')),
           ),
         ],
       ),
@@ -40953,7 +42506,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _hotspotPassword = null;
       _showWifiJoinQr = false;
     });
-    _addLog('Локальная точка доступа остановлена системой');
+    _addLog(tr('Локальная точка доступа остановлена системой'));
   }
 
   void _cleanupPendingTempFilesSync() {
@@ -41011,31 +42564,31 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     return <_WifiTargetFolder>[
       _WifiTargetFolder(
         relPath: 'Download',
-        label: 'Загрузки',
+        label: tr('Загрузки'),
         fullPath: dlPath,
         isQuick: true,
       ),
       _WifiTargetFolder(
         relPath: 'Documents',
-        label: 'Документы',
+        label: tr('Документы'),
         fullPath: '$root/Documents',
         isQuick: true,
       ),
       _WifiTargetFolder(
         relPath: 'Pictures',
-        label: 'Изображения',
+        label: tr('Изображения'),
         fullPath: '$root/Pictures',
         isQuick: true,
       ),
       _WifiTargetFolder(
         relPath: 'Movies',
-        label: 'Видео',
+        label: tr('Видео'),
         fullPath: '$root/Movies',
         isQuick: true,
       ),
       _WifiTargetFolder(
         relPath: 'Music',
-        label: 'Музыка',
+        label: tr('Музыка'),
         fullPath: '$root/Music',
         isQuick: true,
       ),
@@ -41120,18 +42673,18 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           );
         });
       }
-      _addLog('Подтверждён → ${item.folderLabel}: $savedName (${formatBytes(item.bytes)})');
+      _addLog(tr('Подтверждён → ${item.folderLabel}: $savedName (${formatBytes(item.bytes)})'));
       if (!silent && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Сохранено в «${item.folderLabel}»: $savedName')),
+          SnackBar(content: Text(tr('Сохранено в «${item.folderLabel}»: $savedName'))),
         );
       }
       return true;
     } catch (e) {
-      _addLog('Ошибка сохранения ${item.originalName}: $e');
+      _addLog(tr('Ошибка сохранения ${item.originalName}: $e'));
       if (!silent && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Не удалось сохранить ${item.originalName}: $e')),
+          SnackBar(content: Text(tr('Не удалось сохранить ${item.originalName}: $e'))),
         );
       }
       return false;
@@ -41154,10 +42707,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _pendingUploads.removeWhere((p) => p.id == item.id);
       });
     }
-    _addLog('Отклонён файл: ${item.originalName}');
+    _addLog(tr('Отклонён файл: ${item.originalName}'));
     if (!silent && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Отклонён: ${item.originalName}')),
+        SnackBar(content: Text(tr('Отклонён: ${item.originalName}'))),
       );
     }
   }
@@ -41177,7 +42730,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Подтверждено и сохранено: ${pluralize(accepted, 'файл', 'файла', 'файлов')}',
+              tr('Подтверждено и сохранено: ${pluralize(accepted, 'файл', 'файла', 'файлов')}'),
             ),
           ),
         );
@@ -41197,7 +42750,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Отклонено: ${pluralize(batch.length, 'файл', 'файла', 'файлов')}',
+            tr('Отклонено: ${pluralize(batch.length, 'файл', 'файла', 'файлов')}'),
           ),
         ),
       );
@@ -41540,7 +43093,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   ) async {
     final fileLen = await file.length();
     if (fileLen > 95 * 1024 * 1024) {
-      throw Exception('Файл «$fileName» больше 95 МБ (лимит бесплатного канала).');
+      throw Exception(tr('Файл «$fileName» больше 95 МБ (лимит бесплатного канала).'));
     }
     final boundary = '----ProvodnikBoundary${DateTime.now().microsecondsSinceEpoch}';
     final safeName = fileName.replaceAll('"', '_').replaceAll('\r', '').replaceAll('\n', '');
@@ -41574,14 +43127,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       final resp = await req.close().timeout(const Duration(minutes: 4));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw Exception('Сервер передачи вернул HTTP ${resp.statusCode}');
+        throw Exception(tr('Сервер передачи вернул HTTP ${resp.statusCode}'));
       }
       final parsed = jsonDecode(body);
       final rawUrl = (parsed is Map && parsed['data'] is Map)
           ? (parsed['data']['url'] ?? '').toString().trim()
           : '';
       if (rawUrl.isEmpty) {
-        throw Exception('Не удалось получить ссылку на загруженный файл');
+        throw Exception(tr('Не удалось получить ссылку на загруженный файл'));
       }
       final normalizedWeb = rawUrl.startsWith('http://')
           ? rawUrl.replaceFirst('http://', 'https://')
@@ -41614,7 +43167,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       final resp = await req.close().timeout(const Duration(seconds: 20));
       await resp.drain<void>();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw Exception('Не удалось зарегистрировать код передачи (HTTP ${resp.statusCode})');
+        throw Exception(tr('Не удалось зарегистрировать код передачи (HTTP ${resp.statusCode})'));
       }
     } finally {
       client.close(force: true);
@@ -41625,7 +43178,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     if (_netUploading) return;
     if (_sharedFiles.isEmpty) {
       setState(() {
-        _netError = 'Сначала выберите файлы в «Проводнике» и нажмите «Передать», либо добавьте их ниже.';
+        _netError = tr('Сначала выберите файлы в «Проводнике» и нажмите «Передать», либо добавьте их ниже.');
       });
       return;
     }
@@ -41634,7 +43187,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _netUploadProgress = 0.0;
       _netError = null;
       _netShareCode = null;
-      _netStatusText = 'Подготовка отправки...';
+      _netStatusText = tr('Подготовка отправки...');
     });
 
     try {
@@ -41644,11 +43197,11 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         final item = _sharedFiles[i];
         final file = File(item.path);
         if (!await file.exists()) {
-          throw Exception('Файл не найден: ${item.name}');
+          throw Exception(tr('Файл не найден: ${item.name}'));
         }
         if (mounted) {
           setState(() {
-            _netStatusText = 'Отправка (${i + 1}/$total): ${item.name}';
+            _netStatusText = tr('Отправка (${i + 1}/$total): ${item.name}');
           });
         }
         final entry = await _uploadFileToTempRelay(file, item.name, (p) {
@@ -41661,7 +43214,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
 
       if (mounted) {
         setState(() {
-          _netStatusText = 'Создание 6-значного кода...';
+          _netStatusText = tr('Создание 6-значного кода...');
           _netUploadProgress = 0.98;
         });
       }
@@ -41679,15 +43232,15 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _netUploading = false;
         _netUploadProgress = 1.0;
         _netShareCode = digits;
-        _netStatusText = 'Готово! Файлы доступны 60 минут.';
+        _netStatusText = tr('Готово! Файлы доступны 60 минут.');
       });
-      _addLog('Интернет-передача создана · код ${digits.substring(0, 3)} ${digits.substring(3)}');
+      _addLog(tr('Интернет-передача создана · код ${digits.substring(0, 3)} ${digits.substring(3)}'));
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _netUploading = false;
         _netStatusText = '';
-        _netError = 'Не удалось отправить через интернет: ${e.toString().replaceFirst("Exception: ", "")}';
+        _netError = tr('Не удалось отправить через интернет: ${e.toString().replaceFirst("Exception: ", "")}');
       });
     }
   }
@@ -41695,12 +43248,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   Future<void> _showInAppFilePicker() async {
     final root = widget.storageRootPath;
     final quickDirs = <Map<String, String>>[
-      {'label': 'Загрузки', 'path': widget.downloadDirPath},
-      {'label': 'Камера', 'path': '$root/DCIM/Camera'},
-      {'label': 'Картинки', 'path': '$root/Pictures'},
-      {'label': 'Видео', 'path': '$root/Movies'},
-      {'label': 'Документы', 'path': '$root/Documents'},
-      {'label': 'Память', 'path': root},
+      {'label': tr('Загрузки'), 'path': widget.downloadDirPath},
+      {'label': tr('Камера'), 'path': '$root/DCIM/Camera'},
+      {'label': tr('Картинки'), 'path': '$root/Pictures'},
+      {'label': tr('Видео'), 'path': '$root/Movies'},
+      {'label': tr('Документы'), 'path': '$root/Documents'},
+      {'label': tr('Память'), 'path': root},
     ];
     String currentDir = widget.downloadDirPath;
     if (!Directory(currentDir).existsSync()) {
@@ -41794,14 +43347,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       }).take(250).toList();
     }
 
-    const catChips = [
-      ('all', 'Все'),
-      ('image', 'Фото'),
-      ('video', 'Видео'),
-      ('doc', 'Документы'),
-      ('audio', 'Аудио'),
-      ('archive', 'Архивы'),
-      ('folders', 'Папки'),
+    final catChips = [
+      ('all', tr('Все')),
+      ('image', tr('Фото')),
+      ('video', tr('Видео')),
+      ('doc', tr('Документы')),
+      ('audio', tr('Аудио')),
+      ('archive', tr('Архивы')),
+      ('folders', tr('Папки')),
     ];
 
     final confirmed = await showModalBottomSheet<bool>(
@@ -41854,14 +43407,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
-                                'Выбрать файлы для отправки',
+                              Text(
+                                tr('Выбрать файлы для отправки'),
                                 style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
                               ),
                               Text(
                                 activeCat == 'folders'
-                                    ? currentDir.replaceFirst(root, 'Память')
-                                    : 'Найдено: ${entries.length} • Выбрано: ${pickedPaths.length}',
+                                    ? currentDir.replaceFirst(root, tr('Память'))
+                                    : tr('Найдено: ${entries.length} • Выбрано: ${pickedPaths.length}'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -41883,7 +43436,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                             ),
                           ),
                           child: Text(
-                            'Готово (${pickedPaths.length})',
+                            tr('Готово (${pickedPaths.length})'),
                             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
                           ),
                         ),
@@ -41897,7 +43450,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                       controller: searchCtrl,
                       onChanged: (v) => setSheetState(() => pickerQuery = v),
                       decoration: InputDecoration(
-                        hintText: 'Поиск по имени файла...',
+                        hintText: tr('Поиск по имени файла...'),
                         prefixIcon: const Icon(Icons.search_rounded, size: 20),
                         suffixIcon: pickerQuery.isNotEmpty
                             ? IconButton(
@@ -41984,8 +43537,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                         ? Center(
                             child: Text(
                               pickerQuery.isNotEmpty
-                                  ? 'По запросу «$pickerQuery» файлы не найдены'
-                                  : 'Файлы не найдены',
+                                  ? tr('По запросу «$pickerQuery» файлы не найдены')
+                                  : tr('Файлы не найдены'),
                               style: TextStyle(color: Colors.grey.shade500),
                             ),
                           )
@@ -41995,7 +43548,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                             itemBuilder: (_, i) {
                               final item = entries[i];
                               final selected = pickedPaths.contains(item.path);
-                              final folderHint = item.parentPath.replaceFirst(root, 'Память');
+                              final folderHint = item.parentPath.replaceFirst(root, tr('Память'));
                               return ListTile(
                                 dense: true,
                                 shape: RoundedRectangleBorder(
@@ -42038,7 +43591,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                                 ),
                                 subtitle: Text(
                                   item.isDirectory
-                                      ? 'Папка'
+                                      ? tr('Папка')
                                       : '${formatBytes(item.sizeBytes)} • $folderHint',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -42107,7 +43660,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     final rawInput = _netCodeController.text.trim();
     if (rawInput.isEmpty) {
       setState(() {
-        _netError = 'Введите 6-значный код, полученный на другом устройстве.';
+        _netError = tr('Введите 6-значный код, полученный на другом устройстве.');
       });
       return;
     }
@@ -42116,7 +43669,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     final digits = rawInput.replaceAll(RegExp(r'[^0-9]'), '');
     if (digits.length != 6) {
       setState(() {
-        _netError = 'Введите 6-значный код отправителя (например, 482 915).';
+        _netError = tr('Введите 6-значный код отправителя (например, 482 915).');
       });
       return;
     }
@@ -42136,7 +43689,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       final resp = await req.close().timeout(const Duration(seconds: 20));
       final body = await resp.transform(utf8.decoder).join();
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw Exception('Ошибка связи с сервером кода (HTTP ${resp.statusCode})');
+        throw Exception(tr('Ошибка связи с сервером кода (HTTP ${resp.statusCode})'));
       }
 
       Map<String, dynamic>? found;
@@ -42155,7 +43708,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       if (found == null || found['files'] is! List || (found['files'] as List).isEmpty) {
         setState(() {
           _netCheckingCode = false;
-          _netError = 'По коду ${digits.substring(0, 3)} ${digits.substring(3)} файлы не найдены (проверьте цифры или срок действия 60 мин).';
+          _netError = tr('По коду ${digits.substring(0, 3)} ${digits.substring(3)} файлы не найдены (проверьте цифры или срок действия 60 мин).');
         });
         return;
       }
@@ -42170,12 +43723,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _netIncomingFiles = parsedFiles;
         _netError = null;
       });
-      _addLog('Найдены файлы по коду: ${parsedFiles.length} шт.');
+      _addLog(tr('Найдены файлы по коду: ${parsedFiles.length} шт.'));
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _netCheckingCode = false;
-        _netError = 'Не удалось проверить код: ${e.toString().replaceFirst("Exception: ", "")}';
+        _netError = tr('Не удалось проверить код: ${e.toString().replaceFirst("Exception: ", "")}');
       });
     } finally {
       client.close(force: true);
@@ -42188,7 +43741,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _netDownloading = true;
       _netDownloadProgress = 0.0;
       _netError = null;
-      _netDownloadLabel = 'Подготовка скачивания...';
+      _netDownloadLabel = tr('Подготовка скачивания...');
     });
 
     final client = HttpClient();
@@ -42209,7 +43762,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
 
         if (mounted) {
           setState(() {
-            _netDownloadLabel = 'Скачивание (${i + 1}/${files.length}): $safeName';
+            _netDownloadLabel = tr('Скачивание (${i + 1}/${files.length}): $safeName');
           });
         }
 
@@ -42217,7 +43770,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         req.headers.set('User-Agent', 'ProvodnikAndroid/1.8');
         final resp = await req.close().timeout(const Duration(minutes: 4));
         if (resp.statusCode < 200 || resp.statusCode >= 300) {
-          throw Exception('Файл «$safeName» недоступен (HTTP ${resp.statusCode})');
+          throw Exception(tr('Файл «$safeName» недоступен (HTTP ${resp.statusCode})'));
         }
 
         final totalLen = resp.contentLength > 0
@@ -42251,7 +43804,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
               0,
               _WifiReceivedItem(
                 name: outFile.path.split('/').last,
-                folderLabel: 'Загрузки (Интернет)',
+                folderLabel: tr('Загрузки (Интернет)'),
                 bytes: received,
                 timeStr: t,
               ),
@@ -42265,18 +43818,18 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       setState(() {
         _netDownloading = false;
         _netDownloadProgress = 1.0;
-        _netDownloadLabel = 'Сохранено в Загрузки: $savedCount шт.';
+        _netDownloadLabel = tr('Сохранено в Загрузки: $savedCount шт.');
       });
-      _addLog('Принято через интернет: $savedCount шт. → Загрузки');
+      _addLog(tr('Принято через интернет: $savedCount шт. → Загрузки'));
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Сохранено в Загрузки: $savedCount шт.')),
+        SnackBar(content: Text(tr('Сохранено в Загрузки: $savedCount шт.'))),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _netDownloading = false;
         _netDownloadLabel = '';
-        _netError = 'Ошибка скачивания: ${e.toString().replaceFirst("Exception: ", "")}';
+        _netError = tr('Ошибка скачивания: ${e.toString().replaceFirst("Exception: ", "")}');
       });
     } finally {
       client.close(force: true);
@@ -42323,19 +43876,19 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Отправить по коду',
+                          tr('Отправить по коду'),
                           style: TextStyle(
                             fontWeight: FontWeight.w900,
                             fontSize: 16,
                           ),
                         ),
                         Text(
-                          'Прикрепите файлы и передайте 6-значный код получателю',
+                          tr('Прикрепите файлы и передайте 6-значный код получателю'),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: Color(0xFF8B5CF6),
@@ -42364,8 +43917,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   icon: const Icon(Icons.add_circle_outline_rounded, size: 19),
                   label: Text(
                     _sharedFiles.isEmpty
-                        ? 'Прикрепить файлы'
-                        : 'Изменить файлы (${_sharedFiles.length})',
+                        ? tr('Прикрепить файлы')
+                        : tr('Изменить файлы (${_sharedFiles.length})'),
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                   ),
                 ),
@@ -42418,7 +43971,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
-                      'И ещё ${_sharedFiles.length - 6} файлов...',
+                      tr('И ещё ${_sharedFiles.length - 6} файлов...'),
                       style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
                     ),
                   ),
@@ -42458,8 +44011,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                     icon: const Icon(Icons.send_rounded, size: 18),
                     label: Text(
                       _netShareCode == null
-                          ? 'Отправить и получить код (${_sharedFiles.length})'
-                          : 'Сгенерировать новый код',
+                          ? tr('Отправить и получить код (${_sharedFiles.length})')
+                          : tr('Сгенерировать новый код'),
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                     ),
                   ),
@@ -42478,8 +44031,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                   ),
                   child: Column(
                     children: [
-                      const Text(
-                        'Код для получения файлов (действует 60 минут):',
+                      Text(
+                        tr('Код для получения файлов (действует 60 минут):'),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Colors.white,
@@ -42492,7 +44045,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                         onTap: () {
                           Clipboard.setData(ClipboardData(text: _netShareCode!));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Код скопирован в буфер обмена')),
+                            SnackBar(content: Text(tr('Код скопирован в буфер обмена'))),
                           );
                         },
                         child: Container(
@@ -42519,7 +44072,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: _netShareCode!));
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Код скопирован в буфер обмена')),
+                            SnackBar(content: Text(tr('Код скопирован в буфер обмена'))),
                           );
                         },
                         style: FilledButton.styleFrom(
@@ -42530,8 +44083,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                           ),
                         ),
                         icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: const Text(
-                          'Скопировать код',
+                        label: Text(
+                          tr('Скопировать код'),
                           style: TextStyle(fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -42573,16 +44126,16 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                     ),
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Получить по коду',
+                          tr('Получить по коду'),
                           style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
                         ),
                         Text(
-                          'Введите 6-значный код от отправителя',
+                          tr('Введите 6-значный код от отправителя'),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: Color(0xFF10B981),
@@ -42604,7 +44157,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                       maxLength: 7,
                       decoration: InputDecoration(
                         counterText: '',
-                        hintText: 'Код, напр. 482 915',
+                        hintText: tr('Код, напр. 482 915'),
                         filled: true,
                         fillColor: isDark ? const Color(0xFF111622) : const Color(0xFFF8FAFC),
                         contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -42613,7 +44166,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                           borderSide: BorderSide.none,
                         ),
                         suffixIcon: IconButton(
-                          tooltip: 'Вставить код',
+                          tooltip: tr('Вставить код'),
                           onPressed: () async {
                             final data = await Clipboard.getData(Clipboard.kTextPlain);
                             final txt = (data?.text ?? '').replaceAll(RegExp(r'[^0-9]'), '');
@@ -42657,7 +44210,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                               color: Colors.white,
                             ),
                           )
-                        : const Text('Получить', style: TextStyle(fontWeight: FontWeight.w800)),
+                        : Text(tr('Получить'), style: TextStyle(fontWeight: FontWeight.w800)),
                   ),
                 ],
               ),
@@ -42697,14 +44250,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                     ),
                     icon: const Icon(Icons.download_rounded, size: 18),
                     label: Text(
-                      'Скачать все в Загрузки (${_netIncomingFiles.length})',
+                      tr('Скачать все в Загрузки (${_netIncomingFiles.length})'),
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
                 ),
                 const SizedBox(height: 8),
                 ..._netIncomingFiles.map((f) {
-                  final name = (f['name'] ?? 'Файл').toString();
+                  final name = (f['name'] ?? tr('Файл')).toString();
                   final sz = (f['size'] as num?)?.toInt() ?? 0;
                   return ListTile(
                     contentPadding: EdgeInsets.zero,
@@ -42716,12 +44269,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
-                    subtitle: Text(sz > 0 ? formatBytes(sz) : 'Прямая ссылка'),
+                    subtitle: Text(sz > 0 ? formatBytes(sz) : tr('Прямая ссылка')),
                     trailing: TextButton(
                       onPressed: _netDownloading
                           ? null
                           : () => _downloadInternetFiles([f]),
-                      child: const Text('Скачать'),
+                      child: Text(tr('Скачать')),
                     ),
                   );
                 }),
@@ -42763,14 +44316,14 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _hotspotError = null;
       });
       await _startServer(preferHotspot: true, explicitIp: ip);
-      _addLog('Обнаружена точка доступа: $ip');
+      _addLog(tr('Обнаружена точка доступа: $ip'));
       return;
     }
     if (showNotFoundError) {
       setState(() {
         _manualHotspotDetected = false;
         _hotspotError =
-            'Активная точка доступа не найдена. Нажмите «Запустить точку доступа» выше или включите «Точку доступа / Режим модема» в настройках телефона.';
+            tr('Активная точка доступа не найдена. Нажмите «Запустить точку доступа» выше или включите «Точку доступа / Режим модема» в настройках телефона.');
       });
     } else {
       setState(() {
@@ -42798,21 +44351,21 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlgState) => AlertDialog(
-          title: const Text('Имя и пароль точки доступа'),
+          title: Text(tr('Имя и пароль точки доступа')),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Укажите удобное имя сети и постоянный пароль — они сохранятся в приложении и применятся сразу.',
+                Text(
+                  tr('Укажите удобное имя сети и постоянный пароль — они сохранятся в приложении и применятся сразу.'),
                   style: TextStyle(fontSize: 12.5, height: 1.35),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: ssidCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Имя сети (латиница / цифры)',
+                  decoration: InputDecoration(
+                    labelText: tr('Имя сети (латиница / цифры)'),
                     hintText: 'Provodnik',
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -42821,8 +44374,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                 const SizedBox(height: 10),
                 TextField(
                   controller: passCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Постоянный пароль (от 8 символов)',
+                  decoration: InputDecoration(
+                    labelText: tr('Постоянный пароль (от 8 символов)'),
                     hintText: '12345678',
                     border: OutlineInputBorder(),
                     isDense: true,
@@ -42845,20 +44398,20 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           actions: [
             TextButton(
               onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Отмена'),
+              child: Text(tr('Отмена')),
             ),
             FilledButton(
               onPressed: () {
                 final p = passCtrl.text.trim();
                 if (p.length < 8) {
                   setDlgState(
-                    () => formErr = 'Стандарт Wi-Fi WPA2 требует минимум 8 символов пароля.',
+                    () => formErr = tr('Стандарт Wi-Fi WPA2 требует минимум 8 символов пароля.'),
                   );
                   return;
                 }
                 Navigator.of(ctx).pop(true);
               },
-              child: const Text('Применить'),
+              child: Text(tr('Применить')),
             ),
           ],
         ),
@@ -42906,13 +44459,13 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
     final ok = (res['ok'] as bool?) ?? false;
     if (!ok) {
       final msg = (res['message'] as String?) ??
-          'Не удалось автоматически запустить точку доступа. Попробуйте включить её в настройках телефона.';
+          tr('Не удалось автоматически запустить точку доступа. Попробуйте включить её в настройках телефона.');
       setState(() {
         _hotspotStarting = false;
         _hotspotActive = false;
         _hotspotError = msg;
       });
-      _addLog('Точка доступа: $msg');
+      _addLog(tr('Точка доступа: $msg'));
       return;
     }
 
@@ -42925,7 +44478,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _hotspotPassword = pass;
       _hotspotError = null;
     });
-    _addLog('Локальная точка доступа создана: $_hotspotSsid');
+    _addLog(tr('Локальная точка доступа создана: $_hotspotSsid'));
 
     // Даём системе до ~2.5 сек поднять IPv4 интерфейс (p2p0/ap0/swlan0/192.168.49.x/192.168.43.x)
     String? detectedIp;
@@ -42970,7 +44523,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       _error = null;
       _starting = false;
     });
-    _addLog('Локальная точка доступа остановлена');
+    _addLog(tr('Локальная точка доступа остановлена'));
   }
 
   Future<void> _startServer({bool? preferHotspot, String? explicitIp}) async {
@@ -42994,8 +44547,8 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _starting = false;
         _serverUrl = null;
         _error = useHotspot
-            ? 'Не удалось получить IP точки доступа.\nУбедитесь, что точка доступа включена, и нажмите «Обновить».'
-            : 'Не найден локальный Wi-Fi адрес.\nПодключите телефон к Wi-Fi сети или переключитесь на вкладку «Точка доступа» для работы без интернета.';
+            ? tr('Не удалось получить IP точки доступа.\nУбедитесь, что точка доступа включена, и нажмите «Обновить».')
+            : tr('Не найден локальный Wi-Fi адрес.\nПодключите телефон к Wi-Fi сети или переключитесь на вкладку «Точка доступа» для работы без интернета.');
       });
       return;
     }
@@ -43015,12 +44568,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         _serverUrl = url;
         _starting = false;
       });
-      _addLog(useHotspot ? 'Личный сервер точки доступа: $url' : 'Личный сервер запущен: $url');
+      _addLog(useHotspot ? tr('Личный сервер точки доступа: $url') : tr('Личный сервер запущен: $url'));
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _starting = false;
-        _error = 'Не удалось запустить сервер обмена: $e';
+        _error = tr('Не удалось запустить сервер обмена: $e');
       });
     }
   }
@@ -43046,10 +44599,10 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   }
 
   Future<void> _sendUnauthorized(HttpRequest req) async {
-    final remote = req.connectionInfo?.remoteAddress.address ?? 'неизвестно';
+    final remote = req.connectionInfo?.remoteAddress.address ?? tr('неизвестно');
     final path = req.uri.path;
     if (path != '/favicon.ico') {
-      _addLog('Заблокирован чужой доступ ($remote)');
+      _addLog(tr('Заблокирован чужой доступ ($remote)'));
     }
     req.response.statusCode = HttpStatus.forbidden;
     final isApi = path == '/folders' ||
@@ -43061,11 +44614,11 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       req.response.headers.contentType = ContentType.json;
       req.response.write(jsonEncode({
         'ok': false,
-        'error': 'Доступ запрещён. Откройте личную ссылку или QR-код из приложения Проводник.',
+        'error': tr('Доступ запрещён. Откройте личную ссылку или QR-код из приложения Проводник.'),
       }));
     } else {
       req.response.headers.contentType = ContentType.html;
-      req.response.write('''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ ограничен</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1120;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:24px}.box{max-width:420px;background:#161d2f;border:1px solid #334155;border-radius:20px;padding:26px;text-align:center}h1{font-size:19px;margin:0 0 10px;color:#fb7185}p{font-size:14px;line-height:1.5;color:#cbd5e1;margin:0}</style></head><body><div class="box"><h1>Доступ ограничен</h1><p>Этот сервер «Проводника» защищён персональным ключом устройства. Отсканируйте QR-код или откройте полную личную ссылку с экрана телефона.</p></div></body></html>''');
+      req.response.write(AppL10n.localizeWebHtml('''<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Доступ ограничен</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0b1120;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;padding:24px}.box{max-width:420px;background:#161d2f;border:1px solid #334155;border-radius:20px;padding:26px;text-align:center}h1{font-size:19px;margin:0 0 10px;color:#fb7185}p{font-size:14px;line-height:1.5;color:#cbd5e1;margin:0}</style></head><body><div class="box"><h1>Доступ ограничен</h1><p>Этот сервер «Проводника» защищён персональным ключом устройства. Отсканируйте QR-код или откройте полную личную ссылку с экрана телефона.</p></div></body></html>'''));
     }
     await req.response.close();
   }
@@ -43144,12 +44697,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
             if (mounted) {
               setState(() => _sharedClientStatus[idx] = 'accepted');
             }
-            _addLog('ПК подтвердил получение: ${item.name}');
+            _addLog(tr('ПК подтвердил получение: ${item.name}'));
           } else if (action == 'reject') {
             if (mounted) {
               setState(() => _sharedClientStatus[idx] = 'rejected');
             }
-            _addLog('ПК отклонил файл: ${item.name}');
+            _addLog(tr('ПК отклонил файл: ${item.name}'));
           } else if (action == 'pending') {
             if (mounted) {
               setState(() => _sharedClientStatus[idx] = 'pending');
@@ -43167,7 +44720,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         final idx = int.tryParse(path.substring('/download/'.length));
         if (idx == null || idx < 0 || idx >= _sharedFiles.length) {
           req.response.statusCode = HttpStatus.notFound;
-          req.response.write('Файл не найден');
+          req.response.write(tr('Файл не найден'));
           await req.response.close();
           return;
         }
@@ -43175,7 +44728,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
         final file = File(item.path);
         if (!await file.exists()) {
           req.response.statusCode = HttpStatus.notFound;
-          req.response.write('Файл недоступен');
+          req.response.write(tr('Файл недоступен'));
           await req.response.close();
           return;
         }
@@ -43189,7 +44742,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           'Content-Disposition',
           'attachment; filename="$asciiName"; filename*=UTF-8\'\'$encodedName',
         );
-        _addLog('Передача на ПК: ${item.name}');
+        _addLog(tr('Передача на ПК: ${item.name}'));
         await req.response.addStream(file.openRead());
         await req.response.close();
         return;
@@ -43231,12 +44784,12 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           try {
             if (await stagedFile.exists()) await stagedFile.delete();
           } catch (_) {}
-          _addLog('Ошибка приёма $safeName: $e');
+          _addLog(tr('Ошибка приёма $safeName: $e'));
           req.response.statusCode = HttpStatus.internalServerError;
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode({
             'ok': false,
-            'error': 'Не удалось принять файл на телефон: $e',
+            'error': tr('Не удалось принять файл на телефон: $e'),
           }));
           await req.response.close();
           return;
@@ -43259,7 +44812,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           req.response.headers.contentType = ContentType.json;
           req.response.write(jsonEncode({
             'ok': false,
-            'error': 'Временный файл не найден после загрузки',
+            'error': tr('Временный файл не найден после загрузки'),
           }));
           await req.response.close();
           return;
@@ -43291,7 +44844,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
             );
           });
         }
-        _addLog('Ожидает подтверждения (${target.label}): $safeName (${formatBytes(written)})');
+        _addLog(tr('Ожидает подтверждения (${target.label}): $safeName (${formatBytes(written)})'));
 
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.json;
@@ -43311,7 +44864,7 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
       req.response.statusCode = HttpStatus.notFound;
       await req.response.close();
     } catch (e) {
-      _addLog('Ошибка запроса: $e');
+      _addLog(tr('Ошибка запроса: $e'));
       try {
         req.response.statusCode = HttpStatus.internalServerError;
         req.response.headers.contentType = ContentType.json;
@@ -43346,23 +44899,23 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
   String _categoryTagFor(FileCategory cat) {
     switch (cat) {
       case FileCategory.image:
-        return 'Фото';
+        return tr('Фото');
       case FileCategory.video:
-        return 'Видео';
+        return tr('Видео');
       case FileCategory.audio:
-        return 'Аудио';
+        return tr('Аудио');
       case FileCategory.doc:
-        return 'Документ';
+        return tr('Документ');
       case FileCategory.archive:
-        return 'Архив';
+        return tr('Архив');
       case FileCategory.apk:
         return 'APK';
       case FileCategory.folder:
-        return 'Папка';
+        return tr('Папка');
       case FileCategory.junk:
-        return 'Файл';
+        return tr('Файл');
       case FileCategory.other:
-        return 'Файл';
+        return tr('Файл');
     }
   }
 
@@ -44309,11 +45862,13 @@ function uploadSingleFile(file, targetDir, onProgress) {
 </script>
 </body>
 </html>''';
-    return template
-        .replaceFirst('__FILES_JSON__', filesJson)
-        .replaceFirst('__FOLDERS_JSON__', foldersJson)
-        .replaceFirst('__DEFAULT_THEME__', defaultTheme)
-        .replaceFirst('__ACCESS_KEY__', _deviceToken);
+    return AppL10n.localizeWebHtml(
+      template
+          .replaceFirst('__FILES_JSON__', filesJson)
+          .replaceFirst('__FOLDERS_JSON__', foldersJson)
+          .replaceFirst('__DEFAULT_THEME__', defaultTheme)
+          .replaceFirst('__ACCESS_KEY__', _deviceToken),
+    );
   }
 
   Widget _buildSharedClientBadge(int idx) {
@@ -44325,8 +45880,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
           color: const Color(0xFF10B981).withAlpha(32),
           borderRadius: BorderRadius.circular(8),
         ),
-        child: const Text(
-          'Принят на ПК ✓',
+        child: Text(
+          tr('Принят на ПК ✓'),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -44342,8 +45897,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
           color: const Color(0xFFF43F5E).withAlpha(28),
           borderRadius: BorderRadius.circular(8),
         ),
-        child: const Text(
-          'Отклонён ПК',
+        child: Text(
+          tr('Отклонён ПК'),
           style: TextStyle(
             fontSize: 11,
             fontWeight: FontWeight.w800,
@@ -44358,8 +45913,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
         color: const Color(0xFFF59E0B).withAlpha(32),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: const Text(
-        'Ждёт ПК',
+      child: Text(
+        tr('Ждёт ПК'),
         style: TextStyle(
           fontSize: 11,
           fontWeight: FontWeight.w800,
@@ -44385,8 +45940,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text(
-            'Wi-Fi Передатчик',
+          title: Text(
+            tr('Wi-Fi Передатчик'),
             style: TextStyle(fontWeight: FontWeight.w900),
           ),
           leading: IconButton(
@@ -44403,7 +45958,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                 }
               },
               icon: const Icon(Icons.refresh_rounded),
-              tooltip: 'Обновить адрес',
+              tooltip: tr('Обновить адрес'),
             ),
           ],
         ),
@@ -44495,7 +46050,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'Точка',
+                                  tr('Точка'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -44538,7 +46093,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               const SizedBox(width: 4),
                               Flexible(
                                 child: Text(
-                                  'Интернет',
+                                  tr('Интернет'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -44594,14 +46149,14 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Ожидают подтверждения (${_pendingUploads.length})',
+                                  tr('Ожидают подтверждения (${_pendingUploads.length})'),
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w900,
                                     fontSize: 15,
                                   ),
                                 ),
                                 Text(
-                                  'Файлы не сохранятся, пока вы их не подтвердите',
+                                  tr('Файлы не сохранятся, пока вы их не подтвердите'),
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     color: Colors.grey.shade500,
@@ -44628,7 +46183,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               ),
                               icon: const Icon(Icons.done_all_rounded, size: 18),
                               label: Text(
-                                'Подтвердить все (${_pendingUploads.length})',
+                                tr('Подтвердить все (${_pendingUploads.length})'),
                                 style: const TextStyle(fontWeight: FontWeight.w800),
                               ),
                             ),
@@ -44649,8 +46204,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 borderRadius: BorderRadius.circular(13),
                               ),
                             ),
-                            child: const Text(
-                              'Отклонить все',
+                            child: Text(
+                              tr('Отклонить все'),
                               style: TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 12.5,
@@ -44712,7 +46267,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   foregroundColor: Colors.white,
                                 ),
                                 icon: const Icon(Icons.check_rounded, size: 19),
-                                tooltip: 'Принять файл',
+                                tooltip: tr('Принять файл'),
                               ),
                               const SizedBox(width: 4),
                               IconButton.outlined(
@@ -44726,7 +46281,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   ),
                                 ),
                                 icon: const Icon(Icons.close_rounded, size: 19),
-                                tooltip: 'Отклонить файл',
+                                tooltip: tr('Отклонить файл'),
                               ),
                             ],
                           ),
@@ -44769,19 +46324,19 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Точка доступа (без роутера)',
+                                    tr('Точка доступа (без роутера)'),
                                     style: TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 15.5,
                                     ),
                                   ),
                                   Text(
-                                    'Прямая передача на ПК и телефоны рядом',
+                                    tr('Прямая передача на ПК и телефоны рядом'),
                                     style: TextStyle(
                                       fontSize: 11.8,
                                       color: Color(0xFF0D9488),
@@ -44818,8 +46373,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 : const Icon(Icons.bolt_rounded, size: 20),
                             label: Text(
                               _hotspotStarting
-                                  ? 'Запуск точки доступа...'
-                                  : 'Запустить точку доступа',
+                                  ? tr('Запуск точки доступа...')
+                                  : tr('Запустить точку доступа'),
                               style: const TextStyle(
                                 fontWeight: FontWeight.w900,
                                 fontSize: 14,
@@ -44843,8 +46398,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   ),
                                 ),
                                 icon: const Icon(Icons.settings_rounded, size: 17),
-                                label: const Text(
-                                  'Системная точка',
+                                label: Text(
+                                  tr('Системная точка'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -44869,8 +46424,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   ),
                                 ),
                                 icon: const Icon(Icons.radar_rounded, size: 17),
-                                label: const Text(
-                                  'Уже включена',
+                                label: Text(
+                                  tr('Уже включена'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -44941,19 +46496,19 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               ),
                             ),
                             const SizedBox(width: 10),
-                            const Expanded(
+                            Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Точка доступа активна',
+                                    tr('Точка доступа активна'),
                                     style: TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 14.5,
                                     ),
                                   ),
                                   Text(
-                                    'Подключите ПК или телефон к этой Wi-Fi сети',
+                                    tr('Подключите ПК или телефон к этой Wi-Fi сети'),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: Color(0xFF0D9488),
@@ -44985,7 +46540,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               Row(
                                 children: [
                                   Text(
-                                    'Сеть: ',
+                                    tr('Сеть: '),
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: Colors.grey.shade500,
@@ -45011,19 +46566,19 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                         ClipboardData(text: _hotspotSsid!),
                                       );
                                       ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(
-                                          content: Text('Имя Wi-Fi сети скопировано'),
+                                        SnackBar(
+                                          content: Text(tr('Имя Wi-Fi сети скопировано')),
                                         ),
                                       );
                                     },
                                     icon: const Icon(Icons.copy_rounded, size: 17),
-                                    tooltip: 'Скопировать имя сети',
+                                    tooltip: tr('Скопировать имя сети'),
                                   ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     onPressed: _showEditActiveHotspotDialog,
                                     icon: const Icon(Icons.edit_rounded, size: 17),
-                                    tooltip: 'Изменить имя и пароль точки доступа',
+                                    tooltip: tr('Изменить имя и пароль точки доступа'),
                                   ),
                                 ],
                               ),
@@ -45034,7 +46589,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               Row(
                                 children: [
                                   Text(
-                                    'Пароль: ',
+                                    tr('Пароль: '),
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: Colors.grey.shade500,
@@ -45043,7 +46598,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   Expanded(
                                     child: Text(
                                       (_hotspotPassword ?? '').isEmpty
-                                          ? 'Без пароля'
+                                          ? tr('Без пароля')
                                           : _hotspotPassword!,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -45062,19 +46617,19 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                           ClipboardData(text: _hotspotPassword!),
                                         );
                                         ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(
-                                            content: Text('Пароль Wi-Fi скопирован'),
+                                          SnackBar(
+                                            content: Text(tr('Пароль Wi-Fi скопирован')),
                                           ),
                                         );
                                       },
                                       icon: const Icon(Icons.copy_rounded, size: 17),
-                                      tooltip: 'Скопировать пароль',
+                                      tooltip: tr('Скопировать пароль'),
                                     ),
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     onPressed: _showEditActiveHotspotDialog,
                                     icon: const Icon(Icons.edit_rounded, size: 17),
-                                    tooltip: 'Изменить пароль точки доступа',
+                                    tooltip: tr('Изменить пароль точки доступа'),
                                   ),
                                 ],
                               ),
@@ -45111,7 +46666,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 ),
                                 icon: const Icon(Icons.qr_code_2_rounded, size: 17),
                                 label: Text(
-                                  _showWifiJoinQr ? 'Скрыть QR Wi-Fi' : 'QR входа в Wi-Fi',
+                                  _showWifiJoinQr ? tr('Скрыть QR Wi-Fi') : tr('QR входа в Wi-Fi'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -45138,8 +46693,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 ),
                               ),
                               icon: const Icon(Icons.stop_circle_outlined, size: 17),
-                              label: const Text(
-                                'Остановить',
+                              label: Text(
+                                tr('Остановить'),
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 12,
@@ -45173,9 +46728,9 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               size: 22,
                             ),
                             const SizedBox(width: 10),
-                            const Expanded(
+                            Expanded(
                               child: Text(
-                                'Точка доступа активна',
+                                tr('Точка доступа активна'),
                                 style: TextStyle(
                                   fontWeight: FontWeight.w900,
                                   fontSize: 14.2,
@@ -45186,13 +46741,13 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               visualDensity: VisualDensity.compact,
                               onPressed: _showEditSavedHotspotDialog,
                               icon: const Icon(Icons.edit_rounded, size: 19),
-                              tooltip: 'Указать/изменить имя и пароль для QR',
+                              tooltip: tr('Указать/изменить имя и пароль для QR'),
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
                               onPressed: () => NativeBridge.openHotspotSettings(),
                               icon: const Icon(Icons.settings_rounded, size: 19),
-                              tooltip: 'Настройки точки доступа',
+                              tooltip: tr('Настройки точки доступа'),
                             ),
                           ],
                         ),
@@ -45216,7 +46771,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '$_savedHotspotSsid  •  ${_savedHotspotPass.isEmpty ? "Без пароля" : _savedHotspotPass}',
+                                    tr('$_savedHotspotSsid  •  ${_savedHotspotPass.isEmpty ? "Без пароля" : _savedHotspotPass}'),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
@@ -45237,17 +46792,17 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                       ),
                                     );
                                     ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(content: Text('Скопировано')),
+                                      SnackBar(content: Text(tr('Скопировано'))),
                                     );
                                   },
                                   icon: const Icon(Icons.copy_rounded, size: 16),
-                                  tooltip: 'Скопировать',
+                                  tooltip: tr('Скопировать'),
                                 ),
                                 IconButton(
                                   visualDensity: VisualDensity.compact,
                                   onPressed: _showEditSavedHotspotDialog,
                                   icon: const Icon(Icons.edit_rounded, size: 16),
-                                  tooltip: 'Изменить имя и пароль',
+                                  tooltip: tr('Изменить имя и пароль'),
                                 ),
                               ],
                             ),
@@ -45280,8 +46835,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               icon: const Icon(Icons.qr_code_2_rounded, size: 17),
                               label: Text(
                                 _showSavedHotspotQr
-                                    ? 'Скрыть QR подключения к Wi-Fi'
-                                    : 'QR подключения к Wi-Fi',
+                                    ? tr('Скрыть QR подключения к Wi-Fi')
+                                    : tr('QR подключения к Wi-Fi'),
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 12.2,
@@ -45329,7 +46884,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         FilledButton.tonalIcon(
                           onPressed: () => _startServer(),
                           icon: const Icon(Icons.refresh_rounded),
-                          label: const Text('Повторить'),
+                          label: Text(tr('Повторить')),
                         ),
                       ] else if (_serverUrl != null) ...[
                         Container(
@@ -45354,8 +46909,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                               Flexible(
                                 child: Text(
                                   _hotspotMode
-                                      ? 'Шаг 2 · Постоянный адрес этого телефона'
-                                      : 'Постоянный адрес для закладок браузера',
+                                      ? tr('Шаг 2 · Постоянный адрес этого телефона')
+                                      : tr('Постоянный адрес для закладок браузера'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
@@ -45372,8 +46927,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         const SizedBox(height: 14),
                         Text(
                           _hotspotMode
-                              ? 'Введите этот постоянный адрес в браузере ПК (или отсканируйте QR):'
-                              : 'Сохраните этот адрес в закладки ПК — он остаётся неизменным при перезапуске:',
+                              ? tr('Введите этот постоянный адрес в браузере ПК (или отсканируйте QR):')
+                              : tr('Сохраните этот адрес в закладки ПК — он остаётся неизменным при перезапуске:'),
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: Colors.white,
@@ -45386,8 +46941,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                           onTap: () {
                             Clipboard.setData(ClipboardData(text: _serverUrl!));
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Постоянная ссылка скопирована в буфер обмена'),
+                              SnackBar(
+                                content: Text(tr('Постоянная ссылка скопирована в буфер обмена')),
                               ),
                             );
                           },
@@ -45443,7 +46998,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                 borderRadius: BorderRadius.circular(10),
                               ),
                               child: Text(
-                                'Порт $_devicePort • Ключ: $_deviceToken',
+                                tr('Порт $_devicePort • Ключ: $_deviceToken'),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 11.2,
@@ -45464,7 +47019,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                   borderRadius: BorderRadius.circular(10),
                                   border: Border.all(color: Colors.white.withAlpha(110)),
                                 ),
-                                child: const Row(
+                                child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Icon(
@@ -45474,7 +47029,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                                     ),
                                     SizedBox(width: 5),
                                     Text(
-                                      'Сменить адрес и ключ',
+                                      tr('Сменить адрес и ключ'),
                                       style: TextStyle(
                                         color: Colors.white,
                                         fontSize: 11.5,
@@ -45490,8 +47045,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         const SizedBox(height: 10),
                         Text(
                           _hotspotMode
-                              ? 'Адрес и ключ закреплены за этим устройством и не меняются при закрытии. Без этой ссылки посторонние получают отказ (403).'
-                              : 'Адрес и ключ закреплены за этим устройством и сохраняются после перезапуска. Нажмите «Сменить адрес и ключ», чтобы отозвать старую ссылку.',
+                              ? tr('Адрес и ключ закреплены за этим устройством и не меняются при закрытии. Без этой ссылки посторонние получают отказ (403).')
+                              : tr('Адрес и ключ закреплены за этим устройством и сохраняются после перезапуска. Нажмите «Сменить адрес и ключ», чтобы отозвать старую ссылку.'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             color: Colors.white.withAlpha(220),
@@ -45525,7 +47080,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            'Подтверждено и сохранено (${_receivedFiles.length})',
+                            tr('Подтверждено и сохранено (${_receivedFiles.length})'),
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
@@ -45570,8 +47125,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                     children: [
                       Text(
                         _sharedFiles.isEmpty
-                            ? 'Режим приёма файлов с ПК'
-                            : 'Раздаётся ${pluralize(_sharedFiles.length, 'файл', 'файла', 'файлов')}',
+                            ? tr('Режим приёма файлов с ПК')
+                            : tr('Раздаётся ${pluralize(_sharedFiles.length, 'файл', 'файла', 'файлов')}'),
                         style: const TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -45580,7 +47135,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                       const SizedBox(height: 6),
                       if (_sharedFiles.isEmpty)
                         Text(
-                          'Откройте ссылку выше в браузере на ПК, выберите папку назначения и перетащите нужные файлы. Они появятся здесь для подтверждения.',
+                          tr('Откройте ссылку выше в браузере на ПК, выберите папку назначения и перетащите нужные файлы. Они появятся здесь для подтверждения.'),
                           style: TextStyle(fontSize: 12.5, color: Colors.grey.shade500),
                         )
                       else
@@ -45618,8 +47173,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Журнал передачи',
+                      Text(
+                        tr('Журнал передачи'),
                         style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                       ),
                       const SizedBox(height: 8),
@@ -45671,7 +47226,7 @@ function uploadSingleFile(file, targetDir, onProgress) {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Text(
-                        'Неподтверждённых файлов: ${_pendingUploads.length} (при выходе они будут отменены)',
+                        tr('Неподтверждённых файлов: ${_pendingUploads.length} (при выходе они будут отменены)'),
                         textAlign: TextAlign.center,
                         style: const TextStyle(
                           fontSize: 11.5,
@@ -45691,8 +47246,8 @@ function uploadSingleFile(file, targetDir, onProgress) {
                         ),
                       ),
                       icon: const Icon(Icons.stop_circle_outlined),
-                      label: const Text(
-                        'Остановить передачу и выйти',
+                      label: Text(
+                        tr('Остановить передачу и выйти'),
                         style: TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -45830,14 +47385,14 @@ class UniversalMultiSelectBar extends StatelessWidget {
                 btn(
                   width: slotW,
                   icon: Icons.label_rounded,
-                  label: 'Теги',
+                  label: tr('Теги'),
                   color: const Color(0xFFD97706),
                   onTap: hasAny ? onTags : null,
                 ),
                 btn(
                   width: slotW,
                   icon: Icons.share_rounded,
-                  label: 'Поделиться',
+                  label: tr('Поделиться'),
                   color: const Color(0xFF10B981),
                   onTap: hasAny ? onShare : null,
                 ),
@@ -45851,21 +47406,21 @@ class UniversalMultiSelectBar extends StatelessWidget {
                 btn(
                   width: slotW,
                   icon: vaultIcon,
-                  label: vaultLabel,
+                  label: tr(vaultLabel),
                   color: const Color(0xFF7C3AED),
                   onTap: hasFiles ? onVault : null,
                 ),
                 btn(
                   width: slotW,
                   icon: Icons.delete_outline_rounded,
-                  label: 'Удалить',
+                  label: tr('Удалить'),
                   color: const Color(0xFFE11D48),
                   onTap: hasAny ? onDelete : null,
                 ),
                 btn(
                   width: slotW,
                   icon: Icons.drive_file_move_rounded,
-                  label: 'Перенести',
+                  label: tr('Перенести'),
                   color: const Color(0xFF3B82F6),
                   onTap: hasAny ? onMove : null,
                 ),
@@ -45873,21 +47428,21 @@ class UniversalMultiSelectBar extends StatelessWidget {
                   btn(
                     width: slotW,
                     icon: Icons.compress_rounded,
-                    label: 'Сжать',
+                    label: tr('Сжать'),
                     color: const Color(0xFF8B5CF6),
                     onTap: hasFiles ? onCompress : null,
                   ),
                 btn(
                   width: slotW,
                   icon: Icons.folder_zip_rounded,
-                  label: isWorkingZip ? 'ZIP...' : 'В ZIP',
+                  label: isWorkingZip ? 'ZIP...' : tr('В ZIP'),
                   color: const Color(0xFFF59E0B),
                   onTap: hasAny && !isWorkingZip ? onZip : null,
                 ),
                 btn(
                   width: slotW,
                   icon: Icons.more_horiz_rounded,
-                  label: 'Ещё',
+                  label: tr('Ещё'),
                   color: isDark ? Colors.white70 : const Color(0xFF475569),
                   onTap: hasAny ? onMore : null,
                 ),
@@ -45961,60 +47516,43 @@ class _TimelineScreenState extends State<TimelineScreen> {
   static const int _calendarStartYear = 2012;
   static const int _calendarEndYear = 2035;
 
-  static const _monthsGenitiveRu = [
-    'января',
-    'февраля',
-    'марта',
-    'апреля',
-    'мая',
-    'июня',
-    'июля',
-    'августа',
-    'сентября',
-    'октября',
-    'ноября',
-    'декабря',
+  static const _monthsGenitiveRuList = [
+    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря',
   ];
+  static const _monthsGenitiveEnList = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  static List<String> get _monthsGenitiveRu =>
+      AppL10n.isEn ? _monthsGenitiveEnList : _monthsGenitiveRuList;
 
-  static const _monthsShortRu = [
-    'янв',
-    'фев',
-    'мар',
-    'апр',
-    'мая',
-    'июн',
-    'июл',
-    'авг',
-    'сен',
-    'окт',
-    'ноя',
-    'дек',
+  static const _monthsShortRuList = [
+    'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
+    'июл', 'авг', 'сен', 'окт', 'ноя', 'дек',
   ];
+  static const _monthsShortEnList = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  static List<String> get _monthsShortRu =>
+      AppL10n.isEn ? _monthsShortEnList : _monthsShortRuList;
 
-  static const _monthsNominativeRu = [
-    'Январь',
-    'Февраль',
-    'Март',
-    'Апрель',
-    'Май',
-    'Июнь',
-    'Июль',
-    'Август',
-    'Сентябрь',
-    'Октябрь',
-    'Ноябрь',
-    'Декабрь',
+  static const _monthsNominativeRuList = [
+    'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+    'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь',
   ];
+  static const _monthsNominativeEnList = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ];
+  static List<String> get _monthsNominativeRu =>
+      AppL10n.isEn ? _monthsNominativeEnList : _monthsNominativeRuList;
 
-  static const _weekdaysRu = [
-    'Пн',
-    'Вт',
-    'Ср',
-    'Чт',
-    'Пт',
-    'Сб',
-    'Вс',
-  ];
+  static const _weekdaysRuList = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+  static const _weekdaysEnList = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  static List<String> get _weekdaysRu =>
+      AppL10n.isEn ? _weekdaysEnList : _weekdaysRuList;
 
   @override
   void initState() {
@@ -46048,7 +47586,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
       return _formatDayHeading(s);
     }
     final daysCount = e.difference(s).inDays + 1;
-    return '${_formatShortDay(s)} — ${_formatShortDay(e)} • ${pluralize(daysCount, 'день', 'дня', 'дней')}';
+    return tr('${_formatShortDay(s)} — ${_formatShortDay(e)} • ${pluralize(daysCount, 'день', 'дня', 'дней')}');
   }
 
   String _formatDayHeading(DateTime day) {
@@ -46056,8 +47594,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
     final diff = now.difference(day).inDays;
     final wd = _weekdaysRu[(day.weekday - 1).clamp(0, 6)];
     final base = '${day.day} ${_monthsGenitiveRu[day.month - 1]} ${day.year} • $wd';
-    if (diff == 0) return 'Сегодня • $base';
-    if (diff == 1) return 'Вчера • $base';
+    if (diff == 0) return tr('Сегодня • $base');
+    if (diff == 1) return tr('Вчера • $base');
     return base;
   }
 
@@ -46281,22 +47819,22 @@ class _TimelineScreenState extends State<TimelineScreen> {
 
               String headerSubtitle() {
                 if (draftStart == null) {
-                  return 'Листайте влево/вправо • 1 или 2 даты для диапазона';
+                  return tr('Листайте влево/вправо • 1 или 2 даты для диапазона');
                 }
                 if (draftEnd == null || draftEnd == draftStart) {
-                  return '${_formatShortDay(draftStart!)} — нажмите 2-ю дату для диапазона';
+                  return tr('${_formatShortDay(draftStart!)} — нажмите 2-ю дату для диапазона');
                 }
                 final span = draftEnd!.difference(draftStart!).inDays + 1;
-                return '${_formatShortDay(draftStart!)} — ${_formatShortDay(draftEnd!)} (${pluralize(span, 'день', 'дня', 'дней')})';
+                return tr('${_formatShortDay(draftStart!)} — ${_formatShortDay(draftEnd!)} (${pluralize(span, 'день', 'дня', 'дней')})');
               }
 
               String applyButtonLabel() {
-                if (draftStart == null) return 'Все дни';
+                if (draftStart == null) return tr('Все дни');
                 if (draftEnd == null || draftEnd == draftStart) {
-                  return 'Показать ${_formatShortDay(draftStart!)}';
+                  return tr('Показать ${_formatShortDay(draftStart!)}');
                 }
                 final span = draftEnd!.difference(draftStart!).inDays + 1;
-                return 'Показать ${pluralize(span, 'день', 'дня', 'дней')}';
+                return tr('Показать ${pluralize(span, 'день', 'дня', 'дней')}');
               }
 
               Widget buildMonthGrid(DateTime month) {
@@ -46511,8 +48049,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                         children: [
                           Expanded(
                             child: ChoiceChip(
-                              label: const Text(
-                                'Диапазон месяцев',
+                              label: Text(
+                                tr('Диапазон месяцев'),
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                               ),
                               selected: monthRangeMode,
@@ -46527,8 +48065,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: ChoiceChip(
-                              label: const Text(
-                                'Перейти к месяцу',
+                              label: Text(
+                                tr('Перейти к месяцу'),
                                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
                               ),
                               selected: !monthRangeMode,
@@ -46547,7 +48085,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                       Row(
                         children: [
                           Text(
-                            'Год',
+                            tr('Год'),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
@@ -46600,8 +48138,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                         children: [
                           Text(
                             monthRangeMode
-                                ? 'Нажмите 1 или 2 месяца для диапазона'
-                                : 'Выберите месяц для перехода',
+                                ? tr('Нажмите 1 или 2 месяца для диапазона')
+                                : tr('Выберите месяц для перехода'),
                             style: TextStyle(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w700,
@@ -46617,8 +48155,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                 draftStart = null;
                                 draftEnd = null;
                               }),
-                              child: const Text(
-                                'Сбросить',
+                              child: Text(
+                                tr('Сбросить'),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w800,
@@ -46958,8 +48496,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                 ),
                               ),
                               icon: const Icon(Icons.today_rounded, size: 17),
-                              label: const Text(
-                                'Сегодня',
+                              label: Text(
+                                tr('Сегодня'),
                                 style: TextStyle(fontWeight: FontWeight.w800),
                               ),
                             ),
@@ -46977,8 +48515,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                     vertical: 8,
                                   ),
                                 ),
-                                child: const Text(
-                                  'Сбросить',
+                                child: Text(
+                                  tr('Сбросить'),
                                   style: TextStyle(fontWeight: FontWeight.w700),
                                 ),
                               ),
@@ -47170,13 +48708,13 @@ class _TimelineScreenState extends State<TimelineScreen> {
       );
     }
 
-    const chips = [
-      (key: 'all', label: 'Все', icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
-      (key: 'image', label: 'Фото', icon: Icons.photo_library_rounded, color: Color(0xFFF43F5E)),
-      (key: 'video', label: 'Видео', icon: Icons.videocam_rounded, color: Color(0xFF8B5CF6)),
-      (key: 'doc', label: 'Документы', icon: Icons.description_rounded, color: Color(0xFF2563EB)),
-      (key: 'downloads', label: 'Загрузки', icon: Icons.download_done_rounded, color: Color(0xFF06B6D4)),
-      (key: 'audio', label: 'Аудио', icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
+    final chips = [
+      (key: 'all', label: tr('Все'), icon: Icons.apps_rounded, color: Color(0xFF3B82F6)),
+      (key: 'image', label: tr('Фото'), icon: Icons.photo_library_rounded, color: Color(0xFFF43F5E)),
+      (key: 'video', label: tr('Видео'), icon: Icons.videocam_rounded, color: Color(0xFF8B5CF6)),
+      (key: 'doc', label: tr('Документы'), icon: Icons.description_rounded, color: Color(0xFF2563EB)),
+      (key: 'downloads', label: tr('Загрузки'), icon: Icons.download_done_rounded, color: Color(0xFF06B6D4)),
+      (key: 'audio', label: tr('Аудио'), icon: Icons.music_note_rounded, color: Color(0xFF10B981)),
       (key: 'apk', label: 'APK', icon: Icons.android_rounded, color: Color(0xFFF97316)),
     ];
 
@@ -47223,8 +48761,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
               : null,
           title: Text(
             _isSelecting
-                ? 'Выбрано: ${_selectedPaths.length}'
-                : 'Временная шкала',
+                ? tr('Выбрано: ${_selectedPaths.length}')
+                : tr('Временная шкала'),
             style: const TextStyle(fontWeight: FontWeight.w900),
           ),
           actions: _isSelecting
@@ -47244,7 +48782,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                       });
                     },
                     child: Text(
-                      allVisibleSelected ? 'Снять всё' : 'Выбрать всё',
+                      allVisibleSelected ? tr('Снять всё') : tr('Выбрать всё'),
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
@@ -47254,12 +48792,12 @@ class _TimelineScreenState extends State<TimelineScreen> {
                     IconButton(
                       onPressed: _clearDateFilter,
                       icon: const Icon(Icons.event_busy_rounded),
-                      tooltip: 'Сбросить даты',
+                      tooltip: tr('Сбросить даты'),
                     ),
                   IconButton(
                     onPressed: _showDesignerCalendar,
                     icon: const Icon(Icons.calendar_month_rounded),
-                    tooltip: 'Открыть календарь',
+                    tooltip: tr('Открыть календарь'),
                   ),
                 ],
         ),
@@ -47391,8 +48929,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                             Flexible(
                               child: Text(
                                 _sortBy == 'date'
-                                    ? (_sortDesc ? 'Дата: новые ↓' : 'Дата: старые ↑')
-                                    : 'По дате',
+                                    ? (_sortDesc ? tr('Дата: новые ↓') : tr('Дата: старые ↑'))
+                                    : tr('По дате'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -47446,8 +48984,8 @@ class _TimelineScreenState extends State<TimelineScreen> {
                             Flexible(
                               child: Text(
                                 _sortBy == 'size'
-                                    ? (_sortDesc ? 'Размер: крупные ↓' : 'Размер: мелкие ↑')
-                                    : 'По размеру',
+                                    ? (_sortDesc ? tr('Размер: крупные ↓') : tr('Размер: мелкие ↑'))
+                                    : tr('По размеру'),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -47500,7 +49038,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                       ),
                       TextButton(
                         onPressed: _clearDateFilter,
-                        child: const Text('Все дни'),
+                        child: Text(tr('Все дни')),
                       ),
                     ],
                   ),
@@ -47524,9 +49062,9 @@ class _TimelineScreenState extends State<TimelineScreen> {
                             Text(
                               _hasDateFilter
                                   ? (_isDateRange
-                                      ? 'За выбранный диапазон дат файлов не найдено'
-                                      : 'За выбранный день файлов не найдено')
-                                  : 'Файлы для отображения не найдены',
+                                      ? tr('За выбранный диапазон дат файлов не найдено')
+                                      : tr('За выбранный день файлов не найдено'))
+                                  : tr('Файлы для отображения не найдены'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 15,
@@ -47538,7 +49076,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                               const SizedBox(height: 12),
                               FilledButton.tonal(
                                 onPressed: _clearDateFilter,
-                                child: const Text('Показать все дни'),
+                                child: Text(tr('Показать все дни')),
                               ),
                             ],
                           ],
@@ -47588,7 +49126,7 @@ class _TimelineScreenState extends State<TimelineScreen> {
                                         ),
                                       ),
                                       Text(
-                                        '${pluralize(dayItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(dayBytes)}',
+                                        tr('${pluralize(dayItems.length, 'файл', 'файла', 'файлов')} • ${formatBytes(dayBytes)}'),
                                         style: TextStyle(
                                           fontSize: 11.5,
                                           color: Colors.grey.shade500,
