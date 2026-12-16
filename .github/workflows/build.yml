@@ -591,6 +591,8 @@ jobs:
            private var speechRecognizer: SpeechRecognizer? = null
            private var voiceKeepListening: Boolean = false
            private var voiceBaseText: String = ""
+           @Volatile private var appLang: String = "ru"
+           private fun isEnUi(): Boolean = appLang.startsWith("en", ignoreCase = true)
            private var voiceLocale: String = "ru-RU"
            private var pendingVoiceResult: MethodChannel.Result? = null
            private var voiceRestartRunnable: Runnable? = null
@@ -791,7 +793,7 @@ jobs:
                   list.add(
                    mapOf(
                     "path" to primary.absolutePath,
-                    "label" to "Внутренняя память",
+                    "label" to (if (isEnUi()) "Internal storage" else "Внутренняя память"),
                     "totalBytes" to totalB,
                     "freeBytes" to freeB,
                     "isRemovable" to false
@@ -813,7 +815,8 @@ jobs:
                   seen.add(rootPath)
                   try {
                    val stat = StatFs(rootPath)
-                   val label = if (sdIndex == 1) "SD-карта" else "SD-карта $sdIndex"
+                   val sdBase = if (isEnUi()) "SD card" else "SD-карта"
+                   val label = if (sdIndex == 1) sdBase else "$sdBase $sdIndex"
                    sdIndex++
                    list.add(
                     mapOf(
@@ -831,7 +834,7 @@ jobs:
                  list.add(
                   mapOf(
                    "path" to "/storage/emulated/0",
-                   "label" to "Внутренняя память",
+                   "label" to (if (isEnUi()) "Internal storage" else "Внутренняя память"),
                    "totalBytes" to 0L,
                    "freeBytes" to 0L,
                    "isRemovable" to false
@@ -896,7 +899,7 @@ jobs:
                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                val chooser = Intent.createChooser(intent, "Открыть с помощью").apply {
+                val chooser = Intent.createChooser(intent, if (isEnUi()) "Open with" else "Открыть с помощью").apply {
                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -1023,9 +1026,10 @@ jobs:
                result.success(isBiometricAvailable())
               }
               "authenticateBiometric" -> {
-               val title = call.argument<String>("title") ?: "Личный Сейф"
-               val subtitle = call.argument<String>("subtitle") ?: "Приложите палец для входа"
-               val negativeText = call.argument<String>("negativeText") ?: "Отмена"
+               val en = isEnUi()
+               val title = call.argument<String>("title") ?: (if (en) "Personal Vault" else "Личный Сейф")
+               val subtitle = call.argument<String>("subtitle") ?: (if (en) "Touch sensor to unlock" else "Приложите палец для входа")
+               val negativeText = call.argument<String>("negativeText") ?: (if (en) "Cancel" else "Отмена")
                authenticateBiometricInternal(title, subtitle, negativeText, result)
               }
               "audioPlay" -> {
@@ -1291,9 +1295,15 @@ jobs:
                 runOnUiThread { result.success(info) }
                }
               }
+              "setAppLocale" -> {
+               val lang = (call.argument<String>("lang") ?: "ru").trim().lowercase()
+               appLang = if (lang.startsWith("en")) "en" else "ru"
+               voiceLocale = if (appLang == "en") "en-US" else "ru-RU"
+               result.success(true)
+              }
               "startVoiceInput" -> {
                val initialText = call.argument<String>("initialText") ?: ""
-               val locale = call.argument<String>("locale") ?: "ru-RU"
+               val locale = call.argument<String>("locale") ?: (if (isEnUi()) "en-US" else "ru-RU")
                startVoiceInputRequest(initialText, locale, result)
               }
               "stopVoiceInput" -> {
@@ -2118,13 +2128,14 @@ jobs:
             result: MethodChannel.Result
            ) {
             voiceBaseText = initialText.trim()
-            voiceLocale = if (locale.isBlank()) "ru-RU" else locale
+            voiceLocale = if (locale.isBlank()) (if (isEnUi()) "en-US" else "ru-RU") else locale
+            val en = voiceLocale.startsWith("en", ignoreCase = true) || isEnUi()
             if (!SpeechRecognizer.isRecognitionAvailable(this)) {
              result.success(
               mapOf(
                "ok" to false,
                "code" to "unavailable",
-               "message" to "На устройстве не найдена служба распознавания речи Android."
+               "message" to (if (en) "Android speech recognition service is not available on this device." else "На устройстве не найдена служба распознавания речи Android.")
               )
              )
              return
@@ -2217,11 +2228,12 @@ jobs:
               if (!voiceKeepListening) return
               if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                stopVoiceInputInternal()
+               val en = voiceLocale.startsWith("en", ignoreCase = true) || isEnUi()
                nativeChannel?.invokeMethod(
                 "onVoiceState",
                 mapOf(
                  "listening" to false,
-                 "error" to "Нет разрешения на использование микрофона"
+                 "error" to (if (en) "Microphone permission is required for voice input" else "Нет разрешения на использование микрофона")
                 )
                )
                return
@@ -2268,11 +2280,12 @@ jobs:
               result.success(mapOf("ok" to true))
              } catch (e: Exception) {
               voiceKeepListening = false
+              val en = voiceLocale.startsWith("en", ignoreCase = true) || isEnUi()
               result.success(
                mapOf(
                 "ok" to false,
                 "code" to "start_failed",
-                "message" to "Не удалось запустить микрофон: ${e.message ?: "ошибка"}"
+                "message" to (if (en) "Failed to start microphone: ${e.message ?: "error"}" else "Не удалось запустить микрофон: ${e.message ?: "ошибка"}")
                )
               )
              }
@@ -4248,11 +4261,12 @@ jobs:
               if (granted) {
                startVoiceListeningInternal(pending)
               } else {
+               val en = voiceLocale.startsWith("en", ignoreCase = true) || isEnUi()
                pending.success(
                 mapOf(
                  "ok" to false,
                  "code" to "permission_denied",
-                 "message" to "Разрешите доступ к микрофону в настройках телефона для голосового поиска."
+                 "message" to (if (en) "Allow microphone access in phone settings for voice search." else "Разрешите доступ к микрофону в настройках телефона для голосового поиска.")
                 )
                )
               }
@@ -5032,7 +5046,11 @@ jobs:
                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
               }
              }
-             val chooserTitle = if (uris.size == 1) "Поделиться файлом" else "Поделиться файлами (${uris.size})"
+             val chooserTitle = if (uris.size == 1) {
+              if (isEnUi()) "Share file" else "Поделиться файлом"
+             } else {
+              if (isEnUi()) "Share files (${uris.size})" else "Поделиться файлами (${uris.size})"
+             }
              val chooser = Intent.createChooser(shareIntent, chooserTitle).apply {
               addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
               addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
