@@ -950,6 +950,22 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<Map<String, dynamic>?> extractPdfPageContent(
+    String path,
+    int pageIndex,
+  ) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'extractPdfPageContent',
+        {'path': path, 'pageIndex': pageIndex},
+      );
+      if (raw == null) return null;
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<Map<String, dynamic>?> saveEditedPdf({
     required String sourcePath,
     required String outputPath,
@@ -7926,6 +7942,37 @@ class AppL10n {
     'Рисовать': 'Draw',
     'Фигуры': 'Shapes',
     'Страницы': 'Pages',
+    'Таблицы': 'Tables',
+    'Править текст': 'Edit text',
+    '+ Текст': '+ Text',
+    'Список блоков': 'Text list',
+    '+ Таблица': '+ Table',
+    'Редактировать текст': 'Edit text',
+    'Новый текстовый блок': 'New text block',
+    'Удалить блок': 'Delete block',
+    'Ширина блока': 'Box width',
+    'Фон перекрытия': 'Cover background',
+    'Все текстовые блоки страницы': 'All text blocks on page',
+    'На этой странице не найден текстовый слой (возможно, это скан). Вы можете добавить новый текст или таблицу.': 'No selectable text layer found on this page (it may be a scan). You can add new text or a table.',
+    'Нажмите на любой текст на странице, чтобы изменить или удалить его': 'Tap any text on the page to edit or delete it',
+    'Нажмите на таблицу на странице или создайте новую': 'Tap a table on the page or insert a new one',
+    'Анализ текста и таблиц...': 'Analyzing text and tables...',
+    'Редактор таблицы PDF': 'PDF Table Editor',
+    'Новая таблица': 'New table',
+    'Строка': 'Row',
+    'Столбец': 'Column',
+    'Строки': 'Rows',
+    'Столбцы': 'Columns',
+    '+ Строка': '+ Row',
+    '− Строка': '− Row',
+    '+ Столбец': '+ Col',
+    '− Столбец': '− Col',
+    'Шапка': 'Header',
+    'Удалить таблицу': 'Delete table',
+    'Введите значение ячейки...': 'Enter cell value...',
+    'Удалён': 'Deleted',
+    'Восстановить блок': 'Restore block',
+    'Добавить': 'Add',
     'Сохранена копия': 'Saved copy',
     'Сжатие фото': 'Compress photos',
     'Сжать фото': 'Compress photos',
@@ -32497,18 +32544,323 @@ class _PdfAnnotation {
   }
 }
 
+class _PdfTextBlock {
+  final String id;
+  final bool isOriginal;
+  final String text;
+  final String origText;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final double origX;
+  final double origY;
+  final double origW;
+  final double origH;
+  final double fontSize;
+  final bool bold;
+  final bool italic;
+  final int color;
+  final int bgColor;
+  final String align; // left | center | right
+  final bool modified;
+  final bool deleted;
+
+  const _PdfTextBlock({
+    required this.id,
+    required this.isOriginal,
+    required this.text,
+    required this.origText,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.origX,
+    required this.origY,
+    required this.origW,
+    required this.origH,
+    this.fontSize = 0.022,
+    this.bold = false,
+    this.italic = false,
+    this.color = 0xFF12161C,
+    this.bgColor = 0xFFFFFFFF,
+    this.align = 'left',
+    this.modified = false,
+    this.deleted = false,
+  });
+
+  factory _PdfTextBlock.fromMap(Map<dynamic, dynamic> m) {
+    final x = (m['x'] as num?)?.toDouble() ?? 0.08;
+    final y = (m['y'] as num?)?.toDouble() ?? 0.08;
+    final w = (m['w'] as num?)?.toDouble() ?? 0.5;
+    final h = (m['h'] as num?)?.toDouble() ?? 0.04;
+    final txt = (m['text'] as String?) ?? '';
+    return _PdfTextBlock(
+      id: (m['id'] as String?) ?? 'txt_${DateTime.now().microsecondsSinceEpoch}',
+      isOriginal: (m['isOriginal'] as bool?) ?? true,
+      text: txt,
+      origText: (m['origText'] as String?) ?? txt,
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      origX: (m['origX'] as num?)?.toDouble() ?? x,
+      origY: (m['origY'] as num?)?.toDouble() ?? y,
+      origW: (m['origW'] as num?)?.toDouble() ?? w,
+      origH: (m['origH'] as num?)?.toDouble() ?? h,
+      fontSize: ((m['fontSize'] as num?)?.toDouble() ?? 0.022).clamp(0.012, 0.09),
+      bold: (m['bold'] as bool?) ?? false,
+      italic: (m['italic'] as bool?) ?? false,
+      color: (m['color'] as num?)?.toInt() ?? 0xFF12161C,
+      bgColor: (m['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      align: (m['align'] as String?) ?? 'left',
+      modified: false,
+      deleted: false,
+    );
+  }
+
+  _PdfTextBlock copyWith({
+    String? text,
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+    double? fontSize,
+    bool? bold,
+    bool? italic,
+    int? color,
+    int? bgColor,
+    String? align,
+    bool? modified,
+    bool? deleted,
+  }) {
+    return _PdfTextBlock(
+      id: id,
+      isOriginal: isOriginal,
+      text: text ?? this.text,
+      origText: origText,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      w: w ?? this.w,
+      h: h ?? this.h,
+      origX: origX,
+      origY: origY,
+      origW: origW,
+      origH: origH,
+      fontSize: fontSize ?? this.fontSize,
+      bold: bold ?? this.bold,
+      italic: italic ?? this.italic,
+      color: color ?? this.color,
+      bgColor: bgColor ?? this.bgColor,
+      align: align ?? this.align,
+      modified: modified ?? this.modified,
+      deleted: deleted ?? this.deleted,
+    );
+  }
+
+  Map<String, dynamic> toEditMap() => <String, dynamic>{
+        'id': id,
+        'isOriginal': isOriginal,
+        'text': text,
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+        'origX': origX,
+        'origY': origY,
+        'origW': origW,
+        'origH': origH,
+        'fontSize': fontSize,
+        'bold': bold,
+        'italic': italic,
+        'color': color,
+        'bgColor': bgColor,
+        'align': align,
+        'deleted': deleted,
+      };
+}
+
+class _PdfTableBlock {
+  final String id;
+  final bool isOriginal;
+  final double x;
+  final double y;
+  final double w;
+  final double h;
+  final double origX;
+  final double origY;
+  final double origW;
+  final double origH;
+  final List<List<String>> rows;
+  final List<double> colWidths;
+  final double fontSize;
+  final bool headerRow;
+  final int headerBg;
+  final int bgColor;
+  final int textColor;
+  final int borderColor;
+  final bool modified;
+  final bool deleted;
+
+  const _PdfTableBlock({
+    required this.id,
+    required this.isOriginal,
+    required this.x,
+    required this.y,
+    required this.w,
+    required this.h,
+    required this.origX,
+    required this.origY,
+    required this.origW,
+    required this.origH,
+    required this.rows,
+    required this.colWidths,
+    this.fontSize = 0.018,
+    this.headerRow = true,
+    this.headerBg = 0xFFE2EAF8,
+    this.bgColor = 0xFFFFFFFF,
+    this.textColor = 0xFF12161C,
+    this.borderColor = 0xFF94A3B8,
+    this.modified = false,
+    this.deleted = false,
+  });
+
+  int get rowCount => rows.length;
+  int get colCount => rows.isEmpty ? 0 : rows.first.length;
+
+  factory _PdfTableBlock.fromMap(Map<dynamic, dynamic> m) {
+    final x = (m['x'] as num?)?.toDouble() ?? 0.06;
+    final y = (m['y'] as num?)?.toDouble() ?? 0.12;
+    final w = (m['w'] as num?)?.toDouble() ?? 0.88;
+    final h = (m['h'] as num?)?.toDouble() ?? 0.18;
+    final rawRows = (m['rows'] as List?) ?? const [];
+    final parsedRows = rawRows
+        .map<List<String>>(
+          (r) => (r is List) ? r.map<String>((c) => '${c ?? ''}').toList() : <String>[],
+        )
+        .where((r) => r.isNotEmpty)
+        .toList();
+    final cols = parsedRows.isEmpty ? 2 : parsedRows.map((r) => r.length).reduce(math.max);
+    final normalizedRows = parsedRows.map((r) {
+      final copy = List<String>.from(r);
+      while (copy.length < cols) {
+        copy.add('');
+      }
+      return copy;
+    }).toList();
+    final rawWidths = (m['colWidths'] as List?)
+        ?.map<double>((e) => (e is num) ? e.toDouble() : (1.0 / cols))
+        .toList();
+    final widths = (rawWidths != null && rawWidths.length == cols)
+        ? rawWidths
+        : List<double>.filled(cols, 1.0 / math.max(1, cols));
+    return _PdfTableBlock(
+      id: (m['id'] as String?) ?? 'tbl_${DateTime.now().microsecondsSinceEpoch}',
+      isOriginal: (m['isOriginal'] as bool?) ?? true,
+      x: x,
+      y: y,
+      w: w,
+      h: h,
+      origX: (m['origX'] as num?)?.toDouble() ?? x,
+      origY: (m['origY'] as num?)?.toDouble() ?? y,
+      origW: (m['origW'] as num?)?.toDouble() ?? w,
+      origH: (m['origH'] as num?)?.toDouble() ?? h,
+      rows: normalizedRows,
+      colWidths: widths,
+      fontSize: ((m['fontSize'] as num?)?.toDouble() ?? 0.018).clamp(0.011, 0.042),
+      headerRow: (m['headerRow'] as bool?) ?? true,
+      headerBg: (m['headerBg'] as num?)?.toInt() ?? 0xFFE2EAF8,
+      bgColor: (m['bgColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      textColor: (m['textColor'] as num?)?.toInt() ?? 0xFF12161C,
+      borderColor: (m['borderColor'] as num?)?.toInt() ?? 0xFF94A3B8,
+      modified: false,
+      deleted: false,
+    );
+  }
+
+  _PdfTableBlock copyWith({
+    double? x,
+    double? y,
+    double? w,
+    double? h,
+    List<List<String>>? rows,
+    List<double>? colWidths,
+    double? fontSize,
+    bool? headerRow,
+    int? headerBg,
+    int? bgColor,
+    int? textColor,
+    int? borderColor,
+    bool? modified,
+    bool? deleted,
+  }) {
+    return _PdfTableBlock(
+      id: id,
+      isOriginal: isOriginal,
+      x: x ?? this.x,
+      y: y ?? this.y,
+      w: w ?? this.w,
+      h: h ?? this.h,
+      origX: origX,
+      origY: origY,
+      origW: origW,
+      origH: origH,
+      rows: (rows ?? this.rows).map((r) => List<String>.from(r)).toList(),
+      colWidths: List<double>.from(colWidths ?? this.colWidths),
+      fontSize: fontSize ?? this.fontSize,
+      headerRow: headerRow ?? this.headerRow,
+      headerBg: headerBg ?? this.headerBg,
+      bgColor: bgColor ?? this.bgColor,
+      textColor: textColor ?? this.textColor,
+      borderColor: borderColor ?? this.borderColor,
+      modified: modified ?? this.modified,
+      deleted: deleted ?? this.deleted,
+    );
+  }
+
+  Map<String, dynamic> toEditMap() => <String, dynamic>{
+        'id': id,
+        'isOriginal': isOriginal,
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
+        'origX': origX,
+        'origY': origY,
+        'origW': origW,
+        'origH': origH,
+        'rows': rows.map((r) => List<String>.from(r)).toList(),
+        'colWidths': List<double>.from(colWidths),
+        'fontSize': fontSize,
+        'headerRow': headerRow,
+        'headerBg': headerBg,
+        'bgColor': bgColor,
+        'textColor': textColor,
+        'borderColor': borderColor,
+        'deleted': deleted,
+      };
+}
+
 class _PdfEditPage {
   final int sourceIndex; // -1 = blank page
   final int rotation; // 0, 90, 180, 270
   final double baseRatio; // h / w of unrotated page
   final List<_PdfAnnotation> annotations;
+  final List<_PdfTextBlock> textBlocks;
+  final List<_PdfTableBlock> tables;
+  bool contentLoaded;
 
   _PdfEditPage({
     required this.sourceIndex,
     this.rotation = 0,
     this.baseRatio = 1.414,
     List<_PdfAnnotation>? annotations,
-  }) : annotations = annotations ?? <_PdfAnnotation>[];
+    List<_PdfTextBlock>? textBlocks,
+    List<_PdfTableBlock>? tables,
+    this.contentLoaded = false,
+  })  : annotations = annotations ?? <_PdfAnnotation>[],
+        textBlocks = textBlocks ?? <_PdfTextBlock>[],
+        tables = tables ?? <_PdfTableBlock>[];
 
   double get effectiveRatio {
     final norm = ((rotation % 360) + 360) % 360;
@@ -32522,17 +32874,231 @@ class _PdfEditPage {
         rotation: rotation,
         baseRatio: baseRatio,
         annotations: annotations.map((a) => a.copyWith()).toList(),
+        textBlocks: textBlocks.map((b) => b.copyWith()).toList(),
+        tables: tables.map((t) => t.copyWith()).toList(),
+        contentLoaded: contentLoaded,
       );
 }
 
 class _PdfAnnotationsPainter extends CustomPainter {
   final List<_PdfAnnotation> annotations;
   final _PdfAnnotation? liveAnnotation;
+  final List<_PdfTextBlock> textBlocks;
+  final List<_PdfTableBlock> tables;
+  final bool isEditMode;
+  final String activeEditGroup;
 
   const _PdfAnnotationsPainter({
     required this.annotations,
     this.liveAnnotation,
+    this.textBlocks = const <_PdfTextBlock>[],
+    this.tables = const <_PdfTableBlock>[],
+    this.isEditMode = false,
+    this.activeEditGroup = 'text',
   });
+
+  void _paintTextBlocks(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    for (final b in textBlocks) {
+      final hasEdit = b.modified || b.deleted || !b.isOriginal;
+      if (hasEdit && b.isOriginal) {
+        final origRect = Rect.fromLTWH(
+          b.origX * w - 1.5,
+          b.origY * h - 1.5,
+          b.origW * w + 3.0,
+          b.origH * h + 3.0,
+        );
+        canvas.drawRect(origRect, Paint()..color = Color(b.bgColor).withAlpha(255));
+      }
+      if (hasEdit && !b.deleted && b.text.isNotEmpty) {
+        final fs = (b.fontSize * w).clamp(7.0, 72.0);
+        final boxW = (b.w * w).clamp(24.0, w);
+        final textAlign = b.align == 'center'
+            ? TextAlign.center
+            : (b.align == 'right' ? TextAlign.right : TextAlign.left);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: b.text,
+            style: TextStyle(
+              color: Color(b.color),
+              fontSize: fs,
+              fontWeight: b.bold ? FontWeight.w700 : FontWeight.w400,
+              fontStyle: b.italic ? FontStyle.italic : FontStyle.normal,
+              height: 1.22,
+            ),
+          ),
+          textAlign: textAlign,
+          textDirection: TextDirection.ltr,
+        )..layout(minWidth: boxW, maxWidth: boxW);
+        tp.paint(canvas, Offset(b.x * w, b.y * h));
+      }
+      if (isEditMode && activeEditGroup == 'text') {
+        final rect = Rect.fromLTWH(
+          b.x * w - 2,
+          b.y * h - 2,
+          (b.w * w).clamp(20.0, w) + 4,
+          (b.h * h).clamp(14.0, h) + 4,
+        );
+        final rr = RRect.fromRectAndRadius(rect, const Radius.circular(3));
+        final Color borderCol = b.deleted
+            ? const Color(0xFFE11D48)
+            : (hasEdit ? const Color(0xFF6366F1) : const Color(0xFF2563EB).withAlpha(135));
+        canvas.drawRRect(
+          rr,
+          Paint()
+            ..color = borderCol.withAlpha(b.deleted ? 28 : (hasEdit ? 24 : 14))
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawRRect(
+          rr,
+          Paint()
+            ..color = borderCol
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = hasEdit ? 1.4 : 0.9,
+        );
+      }
+    }
+  }
+
+  void _paintTables(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    for (int ti = 0; ti < tables.length; ti++) {
+      final tb = tables[ti];
+      final hasEdit = tb.modified || tb.deleted || !tb.isOriginal;
+      if (hasEdit && tb.isOriginal) {
+        final origRect = Rect.fromLTWH(
+          tb.origX * w - 2.0,
+          tb.origY * h - 2.0,
+          tb.origW * w + 4.0,
+          tb.origH * h + 4.0,
+        );
+        canvas.drawRect(origRect, Paint()..color = Color(tb.bgColor).withAlpha(255));
+      }
+      final tx = tb.x * w;
+      final ty = tb.y * h;
+      final tw = (tb.w * w).clamp(48.0, w);
+      final minTh = (tb.h * h).clamp(24.0, h);
+      double totalTh = minTh;
+
+      if (hasEdit && !tb.deleted && tb.rows.isNotEmpty) {
+        final colCount = tb.colCount.clamp(1, 12);
+        final fs = (tb.fontSize * w).clamp(7.0, 22.0);
+        final sumCw = tb.colWidths.fold<double>(0.0, (a, b) => a + b);
+        final colPx = List<double>.generate(colCount, (c) {
+          if (c < tb.colWidths.length && sumCw > 0.001) {
+            return (tb.colWidths[c] / sumCw) * tw;
+          }
+          return tw / colCount;
+        });
+        const padX = 4.0;
+        const padY = 3.5;
+        final baseRowH = minTh / tb.rows.length;
+        final cellPainters = <List<TextPainter>>[];
+        final rowHeights = <double>[];
+        for (int r = 0; r < tb.rows.length; r++) {
+          final isHeader = tb.headerRow && r == 0;
+          final rowP = <TextPainter>[];
+          double rh = baseRowH;
+          for (int c = 0; c < colCount; c++) {
+            final cellTxt = c < tb.rows[r].length ? tb.rows[r][c] : '';
+            final tp = TextPainter(
+              text: TextSpan(
+                text: cellTxt,
+                style: TextStyle(
+                  color: Color(tb.textColor),
+                  fontSize: fs,
+                  fontWeight: isHeader ? FontWeight.w700 : FontWeight.w400,
+                  height: 1.2,
+                ),
+              ),
+              textDirection: TextDirection.ltr,
+            )..layout(maxWidth: (colPx[c] - padX * 2).clamp(12.0, tw));
+            rowP.add(tp);
+            rh = math.max(rh, tp.height + padY * 2);
+          }
+          cellPainters.add(rowP);
+          rowHeights.add(rh);
+        }
+        totalTh = rowHeights.fold<double>(0.0, (a, b) => a + b);
+        canvas.drawRect(
+          Rect.fromLTWH(tx, ty, tw, totalTh),
+          Paint()..color = Color(tb.bgColor).withAlpha(255),
+        );
+        if (tb.headerRow && rowHeights.isNotEmpty) {
+          canvas.drawRect(
+            Rect.fromLTWH(tx, ty, tw, rowHeights.first),
+            Paint()..color = Color(tb.headerBg).withAlpha(255),
+          );
+        }
+        final borderP = Paint()
+          ..color = Color(tb.borderColor)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.9;
+        double ry = ty;
+        for (int r = 0; r <= tb.rows.length; r++) {
+          canvas.drawLine(Offset(tx, ry), Offset(tx + tw, ry), borderP);
+          if (r < rowHeights.length) ry += rowHeights[r];
+        }
+        double rx = tx;
+        for (int c = 0; c <= colCount; c++) {
+          canvas.drawLine(Offset(rx, ty), Offset(rx, ty + totalTh), borderP);
+          if (c < colPx.length) rx += colPx[c];
+        }
+        double curY = ty;
+        for (int r = 0; r < cellPainters.length; r++) {
+          double curX = tx;
+          for (int c = 0; c < colCount; c++) {
+            cellPainters[r][c].paint(canvas, Offset(curX + padX, curY + padY));
+            curX += colPx[c];
+          }
+          curY += rowHeights[r];
+        }
+      }
+
+      if (isEditMode && activeEditGroup == 'tables') {
+        final rect = Rect.fromLTWH(tx - 2, ty - 2, tw + 4, totalTh + 4);
+        final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4));
+        final Color col = tb.deleted ? const Color(0xFFE11D48) : const Color(0xFF059669);
+        canvas.drawRRect(
+          rr,
+          Paint()
+            ..color = col.withAlpha(tb.deleted ? 28 : 18)
+            ..style = PaintingStyle.fill,
+        );
+        canvas.drawRRect(
+          rr,
+          Paint()
+            ..color = col
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.6,
+        );
+        final badgeTp = TextPainter(
+          text: TextSpan(
+            text: 'T${ti + 1} · ${tb.rowCount}×${tb.colCount}',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        final badgeRect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(
+            tx,
+            math.max(0.0, ty - badgeTp.height - 6),
+            badgeTp.width + 10,
+            badgeTp.height + 4,
+          ),
+          const Radius.circular(4),
+        );
+        canvas.drawRRect(badgeRect, Paint()..color = col);
+        badgeTp.paint(canvas, Offset(badgeRect.left + 5, badgeRect.top + 2));
+      }
+    }
+  }
 
   void _paintOne(Canvas canvas, Size size, _PdfAnnotation a) {
     final w = size.width;
@@ -32662,6 +33228,8 @@ class _PdfAnnotationsPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    _paintTextBlocks(canvas, size);
+    _paintTables(canvas, size);
     for (final a in annotations) {
       _paintOne(canvas, size, a);
     }
@@ -32711,18 +33279,20 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   final Set<int> _pagedPointers = <int>{};
   List<double> _pageRatios = const [];
 
-  // Редактор PDF (аннотации + операции со страницами + Undo/Redo)
+  // Редактор PDF (текст, таблицы, аннотации, операции со страницами + Undo/Redo)
   bool _isEditMode = false;
   bool _savingPdf = false;
   bool _hasUnsavedEdits = false;
+  bool _extractingPageContent = false;
+  final Set<int> _loadingContentPages = <int>{};
   List<_PdfEditPage> _editPages = <_PdfEditPage>[];
   final List<List<_PdfEditPage>> _undoStack = <List<_PdfEditPage>>[];
   final List<List<_PdfEditPage>> _redoStack = <List<_PdfEditPage>>[];
-  String _activeEditGroup = 'draw'; // hand | draw | text | shapes | pages
-  String _editTool = 'ink'; // hand | ink | highlight | eraser | text | stamp | rect | arrow | line | redact
-  Color _editColor = const Color(0xFFE11D48);
+  String _activeEditGroup = 'text'; // text | tables | draw | shapes | pages
+  String _editTool = 'edit_text'; // hand | edit_text | add_text | edit_table | add_table | ink | highlight | eraser | stamp | rect | arrow | line | redact
+  Color _editColor = const Color(0xFF12161C);
   double _editStroke = 0.0055;
-  double _editFontSize = 0.030;
+  double _editFontSize = 0.024;
   bool _editTextBold = false;
   String _selectedStampText = 'ОДОБРЕНО';
   int? _drawingPageIdx;
@@ -32933,11 +33503,53 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     }
     if (found != _currentPage && mounted) {
       setState(() => _currentPage = found);
+      if (_isEditMode) {
+        unawaited(_ensurePageContentLoaded(found));
+      }
     }
     _schedulePageRenderForDisplay(found);
     if (found + 1 < _editPages.length) _schedulePageRenderForDisplay(found + 1);
     if (found + 2 < _editPages.length) _schedulePageRenderForDisplay(found + 2);
     if (found - 1 >= 0) _schedulePageRenderForDisplay(found - 1);
+  }
+
+  Future<void> _ensurePageContentLoaded(int displayIdx) async {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final pg = _editPages[displayIdx];
+    if (pg.contentLoaded || pg.sourceIndex < 0) return;
+    if (!_loadingContentPages.add(displayIdx)) return;
+    final gen = _sessionGen;
+    if (mounted) setState(() => _extractingPageContent = _loadingContentPages.isNotEmpty);
+    try {
+      final res = await NativeBridge.extractPdfPageContent(_currentPath, pg.sourceIndex);
+      if (!mounted || gen != _sessionGen || displayIdx >= _editPages.length) return;
+      final target = _editPages[displayIdx];
+      if (target.contentLoaded) return;
+      if (res != null && res['ok'] == true) {
+        final rawTexts = (res['textBlocks'] as List?) ?? const [];
+        final rawTables = (res['tables'] as List?) ?? const [];
+        final parsedTexts = rawTexts
+            .whereType<Map>()
+            .map((m) => _PdfTextBlock.fromMap(m))
+            .toList();
+        final parsedTables = rawTables
+            .whereType<Map>()
+            .map((m) => _PdfTableBlock.fromMap(m))
+            .toList();
+        setState(() {
+          target.textBlocks.addAll(parsedTexts);
+          target.tables.addAll(parsedTables);
+          target.contentLoaded = true;
+        });
+      } else {
+        target.contentLoaded = true;
+      }
+    } finally {
+      _loadingContentPages.remove(displayIdx);
+      if (mounted) {
+        setState(() => _extractingPageContent = _loadingContentPages.isNotEmpty);
+      }
+    }
   }
 
   void _schedulePageRenderForDisplay(int displayIdx, {bool forceRetry = false}) {
@@ -33196,6 +33808,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         rotation: (old.rotation + 90) % 360,
         baseRatio: old.baseRatio,
         annotations: old.annotations.map((a) => a.copyWith()).toList(),
+        textBlocks: old.textBlocks.map((b) => b.copyWith()).toList(),
+        tables: old.tables.map((t) => t.copyWith()).toList(),
+        contentLoaded: old.contentLoaded,
       );
     });
   }
@@ -33252,74 +33867,852 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     });
   }
 
-  // ---- Добавление текста / штампа / ластика по касанию страницы ----
-  Future<void> _promptAddTextAnnotation(int displayIdx, Offset normPos) async {
-    final ctrl = TextEditingController();
-    bool bold = _editTextBold;
-    Color textColor = _editColor;
-    double fs = _editFontSize;
-    final confirmed = await showDialog<bool>(
+  // ---- Редактирование существующего и нового текста PDF ----
+  Future<void> _openTextBlockEditorSheet(
+    int displayIdx,
+    _PdfTextBlock block, {
+    bool isNew = false,
+  }) async {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final ctrl = TextEditingController(text: block.text);
+    double fs = block.fontSize.clamp(0.012, 0.085);
+    double boxW = block.w.clamp(0.14, (1.0 - block.x).clamp(0.14, 0.96));
+    bool bold = block.bold;
+    bool italic = block.italic;
+    String align = block.align;
+    Color textColor = Color(block.color);
+    Color bgColor = Color(block.bgColor);
+    final Color autoBg = Color(block.bgColor);
+
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sCtx) => StatefulBuilder(
+        builder: (sCtx, setSheet) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            12,
+            18,
+            MediaQuery.of(sCtx).viewInsets.bottom + 18,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    const Icon(Icons.edit_note_rounded, color: Color(0xFF6366F1)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isNew ? tr('Новый текстовый блок') : tr('Редактировать текст'),
+                        style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (!isNew && block.isOriginal && (block.modified || block.deleted))
+                      TextButton(
+                        onPressed: () => Navigator.pop(sCtx, 'reset'),
+                        child: Text(tr('Сбросить')),
+                      ),
+                    if (!isNew)
+                      IconButton(
+                        tooltip: tr('Удалить блок'),
+                        onPressed: () => Navigator.pop(sCtx, 'delete'),
+                        icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  maxLines: 6,
+                  minLines: 2,
+                  decoration: InputDecoration(
+                    hintText: tr('Введите текст или комментарий...'),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                    contentPadding: const EdgeInsets.all(12),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Text(
+                      '${tr('Размер')} ${(fs * 595).round()}pt',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: fs,
+                        min: 0.012,
+                        max: 0.075,
+                        onChanged: (v) => setSheet(() => fs = v),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    Text(
+                      '${tr('Ширина блока')} ${(boxW * 100).round()}%',
+                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    Expanded(
+                      child: Slider(
+                        value: boxW.clamp(0.14, (1.0 - block.x).clamp(0.14, 0.96)),
+                        min: 0.14,
+                        max: (1.0 - block.x).clamp(0.15, 0.96),
+                        onChanged: (v) => setSheet(() => boxW = v),
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilterChip(
+                      selected: bold,
+                      label: const Text('B', style: TextStyle(fontWeight: FontWeight.w900)),
+                      onSelected: (v) => setSheet(() => bold = v),
+                    ),
+                    FilterChip(
+                      selected: italic,
+                      label: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700)),
+                      onSelected: (v) => setSheet(() => italic = v),
+                    ),
+                    ChoiceChip(
+                      selected: align == 'left',
+                      label: const Icon(Icons.format_align_left_rounded, size: 17),
+                      onSelected: (_) => setSheet(() => align = 'left'),
+                    ),
+                    ChoiceChip(
+                      selected: align == 'center',
+                      label: const Icon(Icons.format_align_center_rounded, size: 17),
+                      onSelected: (_) => setSheet(() => align = 'center'),
+                    ),
+                    ChoiceChip(
+                      selected: align == 'right',
+                      label: const Icon(Icons.format_align_right_rounded, size: 17),
+                      onSelected: (_) => setSheet(() => align = 'right'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Wrap(
+                        spacing: 8,
+                        children: _kEditPalette.map((c) {
+                          final sel = c.toARGB32() == textColor.toARGB32();
+                          return GestureDetector(
+                            onTap: () => setSheet(() => textColor = c),
+                            child: Container(
+                              width: 26,
+                              height: 26,
+                              decoration: BoxDecoration(
+                                color: c,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: sel ? const Color(0xFF6366F1) : Colors.grey.withAlpha(120),
+                                  width: sel ? 3 : 1,
+                                ),
+                              ),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ),
+                if (block.isOriginal) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        '${tr('Фон перекрытия')}: ',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(width: 6),
+                      for (final bgOpt in <(Color, String)>[
+                        (autoBg, tr('Авто')),
+                        (Colors.white, ''),
+                        (const Color(0xFFF8FAFC), ''),
+                        (const Color(0xFFFEFCE8), ''),
+                      ])
+                        GestureDetector(
+                          onTap: () => setSheet(() => bgColor = bgOpt.$1),
+                          child: Container(
+                            height: 24,
+                            padding: bgOpt.$2.isNotEmpty
+                                ? const EdgeInsets.symmetric(horizontal: 8)
+                                : EdgeInsets.zero,
+                            width: bgOpt.$2.isNotEmpty ? null : 24,
+                            margin: const EdgeInsets.only(right: 6),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: bgOpt.$1,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: bgColor.toARGB32() == bgOpt.$1.toARGB32()
+                                    ? const Color(0xFF6366F1)
+                                    : Colors.grey.withAlpha(120),
+                                width: bgColor.toARGB32() == bgOpt.$1.toARGB32() ? 2.4 : 1,
+                              ),
+                            ),
+                            child: bgOpt.$2.isNotEmpty
+                                ? Text(
+                                    bgOpt.$2,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: bgOpt.$1.computeLuminance() > 0.5
+                                          ? Colors.black87
+                                          : Colors.white,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(sCtx, 'cancel'),
+                      child: Text(tr('Отмена')),
+                    ),
+                    const Spacer(),
+                    FilledButton.icon(
+                      onPressed: () => Navigator.pop(sCtx, 'save'),
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: Text(tr('Применить')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final updatedText = ctrl.text.trimRight();
+    ctrl.dispose();
+    if (!mounted || action == null || action == 'cancel') return;
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+
+    final list = _editPages[displayIdx].textBlocks;
+    final idx = list.indexWhere((b) => b.id == block.id);
+    if (action == 'delete') {
+      _pushUndoSnapshot();
+      setState(() {
+        if (idx >= 0) {
+          if (list[idx].isOriginal) {
+            list[idx] = list[idx].copyWith(deleted: true, modified: true);
+          } else {
+            list.removeAt(idx);
+          }
+        }
+      });
+      return;
+    }
+    if (action == 'reset' && idx >= 0 && list[idx].isOriginal) {
+      _pushUndoSnapshot();
+      setState(() {
+        final o = list[idx];
+        list[idx] = o.copyWith(
+          text: o.origText,
+          x: o.origX,
+          y: o.origY,
+          w: o.origW,
+          h: o.origH,
+          modified: false,
+          deleted: false,
+        );
+      });
+      return;
+    }
+    if (action == 'save') {
+      if (isNew && updatedText.trim().isEmpty) return;
+      _pushUndoSnapshot();
+      setState(() {
+        _editTextBold = bold;
+        _editColor = textColor;
+        _editFontSize = fs;
+        final nextBlock = block.copyWith(
+          text: updatedText,
+          w: boxW,
+          fontSize: fs,
+          bold: bold,
+          italic: italic,
+          color: textColor.toARGB32(),
+          bgColor: bgColor.toARGB32(),
+          align: align,
+          modified: true,
+          deleted: updatedText.trim().isEmpty && block.isOriginal,
+        );
+        if (idx >= 0) {
+          list[idx] = nextBlock;
+        } else {
+          list.add(nextBlock);
+        }
+      });
+    }
+  }
+
+  Future<void> _openNewTextBlockAt(int displayIdx, Offset normPos) async {
+    final nx = normPos.dx.clamp(0.04, 0.72);
+    final ny = normPos.dy.clamp(0.04, 0.92);
+    final draft = _PdfTextBlock(
+      id: 'txt_new_${DateTime.now().microsecondsSinceEpoch}',
+      isOriginal: false,
+      text: '',
+      origText: '',
+      x: nx,
+      y: ny,
+      w: (0.94 - nx).clamp(0.24, 0.78),
+      h: 0.05,
+      origX: nx,
+      origY: ny,
+      origW: 0.5,
+      origH: 0.05,
+      fontSize: _editFontSize.clamp(0.016, 0.05),
+      bold: _editTextBold,
+      color: _editColor.toARGB32(),
+      bgColor: 0xFFFFFFFF,
+      modified: true,
+    );
+    await _openTextBlockEditorSheet(displayIdx, draft, isNew: true);
+  }
+
+  Future<void> _openAllTextBlocksSheet(int displayIdx) async {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    await _ensurePageContentLoaded(displayIdx);
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sCtx) {
+        final blocks = _editPages[displayIdx].textBlocks;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.68,
+          maxChildSize: 0.92,
+          minChildSize: 0.35,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withAlpha(90),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${tr('Все текстовые блоки страницы')} (${blocks.length})',
+                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(sCtx);
+                        _openNewTextBlockAt(displayIdx, const Offset(0.08, 0.14));
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: Text(tr('+ Текст')),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 10),
+              Expanded(
+                child: blocks.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                            tr('На этой странице не найден текстовый слой (возможно, это скан). Вы можете добавить новый текст или таблицу.'),
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: Colors.grey.shade600, fontSize: 13.5),
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        controller: scrollCtrl,
+                        padding: const EdgeInsets.fromLTRB(14, 6, 14, 18),
+                        itemCount: blocks.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 6),
+                        itemBuilder: (_, i) {
+                          final b = blocks[i];
+                          return ListTile(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              side: BorderSide(
+                                color: b.deleted
+                                    ? const Color(0xFFE11D48).withAlpha(110)
+                                    : (b.modified || !b.isOriginal
+                                        ? const Color(0xFF6366F1).withAlpha(130)
+                                        : Colors.grey.withAlpha(55)),
+                              ),
+                            ),
+                            title: Text(
+                              b.text.isEmpty ? b.origText : b.text,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: b.bold ? FontWeight.w700 : FontWeight.w500,
+                                decoration: b.deleted ? TextDecoration.lineThrough : null,
+                              ),
+                            ),
+                            subtitle: b.deleted
+                                ? Text(tr('Удалён'), style: const TextStyle(color: Color(0xFFE11D48), fontSize: 11.5, fontWeight: FontWeight.w700))
+                                : (b.modified || !b.isOriginal
+                                    ? Text(tr('Изменён'), style: const TextStyle(color: Color(0xFF6366F1), fontSize: 11.5, fontWeight: FontWeight.w700))
+                                    : null),
+                            trailing: const Icon(Icons.edit_rounded, size: 18),
+                            onTap: () {
+                              Navigator.pop(sCtx);
+                              _openTextBlockEditorSheet(displayIdx, b);
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // ---- Интерактивный редактор таблиц PDF ----
+  Future<void> _openTableEditorSheet(
+    int displayIdx,
+    _PdfTableBlock table, {
+    bool isNew = false,
+  }) async {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    List<List<String>> grid = table.rows.map((r) => List<String>.from(r)).toList();
+    if (grid.isEmpty) {
+      grid = [
+        ['', '', ''],
+        ['', '', ''],
+      ];
+    }
+    List<double> widths = List<double>.from(table.colWidths);
+    while (widths.length < grid.first.length) {
+      widths.add(1.0 / grid.first.length);
+    }
+    bool headerRow = table.headerRow;
+    double fontSize = table.fontSize.clamp(0.011, 0.036);
+    int selR = 0;
+    int selC = 0;
+    final cellCtrl = TextEditingController(text: grid[0][0]);
+
+    String colLetter(int idx) {
+      const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      if (idx < abc.length) return abc[idx];
+      return 'C${idx + 1}';
+    }
+
+    void syncSelection(int r, int c, void Function(void Function()) setSheet) {
+      selR = r.clamp(0, grid.length - 1);
+      selC = c.clamp(0, grid[selR].length - 1);
+      cellCtrl.text = grid[selR][selC];
+      cellCtrl.selection = TextSelection.collapsed(offset: cellCtrl.text.length);
+      setSheet(() {});
+    }
+
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sCtx) => StatefulBuilder(
+        builder: (sCtx, setSheet) {
+          final isDark = Theme.of(sCtx).brightness == Brightness.dark;
+          final colCount = grid.first.length;
+          return SizedBox(
+            height: MediaQuery.of(sCtx).size.height * 0.86,
+            child: Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(sCtx).viewInsets.bottom),
+              child: Column(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(top: 10, bottom: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.table_chart_rounded, color: Color(0xFF059669)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '${tr('Редактор таблицы PDF')} (${grid.length}×$colCount)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                        if (!isNew)
+                          IconButton(
+                            tooltip: tr('Удалить таблицу'),
+                            onPressed: () => Navigator.pop(sCtx, 'delete'),
+                            icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                          ),
+                        FilledButton.icon(
+                          onPressed: () => Navigator.pop(sCtx, 'save'),
+                          icon: const Icon(Icons.check_rounded, size: 18),
+                          label: Text(tr('Готово')),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded, size: 16),
+                          label: Text(tr('+ Строка'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          onPressed: () {
+                            grid.add(List<String>.filled(colCount, ''));
+                            syncSelection(grid.length - 1, selC, setSheet);
+                          },
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: const Icon(Icons.remove_rounded, size: 16),
+                          label: Text(tr('− Строка'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          onPressed: grid.length > 1
+                              ? () {
+                                  grid.removeAt(selR.clamp(0, grid.length - 1));
+                                  syncSelection(selR, selC, setSheet);
+                                }
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: const Icon(Icons.add_rounded, size: 16),
+                          label: Text(tr('+ Столбец'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          onPressed: colCount < 10
+                              ? () {
+                                  for (final r in grid) {
+                                    r.add('');
+                                  }
+                                  widths = List<double>.filled(grid.first.length, 1.0 / grid.first.length);
+                                  syncSelection(selR, grid.first.length - 1, setSheet);
+                                }
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        ActionChip(
+                          avatar: const Icon(Icons.remove_rounded, size: 16),
+                          label: Text(tr('− Столбец'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          onPressed: colCount > 1
+                              ? () {
+                                  final rmC = selC.clamp(0, colCount - 1);
+                                  for (final r in grid) {
+                                    r.removeAt(rmC);
+                                  }
+                                  widths = List<double>.filled(grid.first.length, 1.0 / grid.first.length);
+                                  syncSelection(selR, rmC, setSheet);
+                                }
+                              : null,
+                        ),
+                        const SizedBox(width: 6),
+                        FilterChip(
+                          selected: headerRow,
+                          label: Text(tr('Шапка'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          onSelected: (v) => setSheet(() => headerRow = v),
+                        ),
+                        const SizedBox(width: 6),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: fontSize > 0.012
+                              ? () => setSheet(() => fontSize = (fontSize - 0.002).clamp(0.011, 0.036))
+                              : null,
+                          icon: const Icon(Icons.text_decrease_rounded, size: 18),
+                        ),
+                        Text('${(fontSize * 595).round()}pt', style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800)),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: fontSize < 0.035
+                              ? () => setSheet(() => fontSize = (fontSize + 0.002).clamp(0.011, 0.036))
+                              : null,
+                          icon: const Icon(Icons.text_increase_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF059669).withAlpha(30),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${colLetter(selC)}${selR + 1}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF059669),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: cellCtrl,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              hintText: tr('Введите значение ячейки...'),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            ),
+                            onChanged: (v) {
+                              grid[selR][selC] = v;
+                              setSheet(() {});
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const SizedBox(width: 34),
+                                for (int c = 0; c < colCount; c++)
+                                  Container(
+                                    width: 126,
+                                    padding: const EdgeInsets.symmetric(vertical: 5),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: selC == c
+                                          ? const Color(0xFF6366F1).withAlpha(32)
+                                          : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                      border: Border.all(color: Colors.grey.withAlpha(70), width: 0.6),
+                                    ),
+                                    child: Text(
+                                      colLetter(c),
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            for (int r = 0; r < grid.length; r++)
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 34,
+                                    height: 44,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: selR == r
+                                          ? const Color(0xFF6366F1).withAlpha(32)
+                                          : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+                                      border: Border.all(color: Colors.grey.withAlpha(70), width: 0.6),
+                                    ),
+                                    child: Text(
+                                      '${r + 1}',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                                    ),
+                                  ),
+                                  for (int c = 0; c < colCount; c++)
+                                    GestureDetector(
+                                      onTap: () => syncSelection(r, c, setSheet),
+                                      child: Container(
+                                        width: 126,
+                                        height: 44,
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                        alignment: Alignment.centerLeft,
+                                        decoration: BoxDecoration(
+                                          color: (selR == r && selC == c)
+                                              ? const Color(0xFF6366F1).withAlpha(isDark ? 65 : 28)
+                                              : (headerRow && r == 0
+                                                  ? const Color(0xFF059669).withAlpha(isDark ? 45 : 20)
+                                                  : (isDark ? const Color(0xFF0F172A) : Colors.white)),
+                                          border: Border.all(
+                                            color: (selR == r && selC == c)
+                                                ? const Color(0xFF6366F1)
+                                                : Colors.grey.withAlpha(80),
+                                            width: (selR == r && selC == c) ? 1.8 : 0.6,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          grid[r][c],
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: (headerRow && r == 0)
+                                                ? FontWeight.w800
+                                                : FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    cellCtrl.dispose();
+    if (!mounted || result == null) return;
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final list = _editPages[displayIdx].tables;
+    final idx = list.indexWhere((t) => t.id == table.id);
+
+    if (result == 'delete') {
+      _pushUndoSnapshot();
+      setState(() {
+        if (idx >= 0) {
+          if (list[idx].isOriginal) {
+            list[idx] = list[idx].copyWith(deleted: true, modified: true);
+          } else {
+            list.removeAt(idx);
+          }
+        }
+      });
+      return;
+    }
+    if (result == 'save') {
+      _pushUndoSnapshot();
+      final nextTable = table.copyWith(
+        rows: grid,
+        colWidths: widths,
+        headerRow: headerRow,
+        fontSize: fontSize,
+        modified: true,
+        deleted: false,
+      );
+      setState(() {
+        if (idx >= 0) {
+          list[idx] = nextTable;
+        } else {
+          list.add(nextTable);
+        }
+      });
+    }
+  }
+
+  Future<void> _openCreateTableDialog(int displayIdx, {Offset? normPos}) async {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    int rCount = 4;
+    int cCount = 3;
+    bool header = true;
+    final ok = await showDialog<bool>(
       context: context,
       builder: (dCtx) => StatefulBuilder(
-        builder: (dCtx, setDialogState) => AlertDialog(
+        builder: (dCtx, setD) => AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
           title: Text(
-            tr('Добавить текст в PDF'),
+            tr('Новая таблица'),
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: ctrl,
-                autofocus: true,
-                maxLines: 3,
-                minLines: 1,
-                decoration: InputDecoration(
-                  hintText: tr('Введите текст или комментарий...'),
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                ),
-              ),
-              const SizedBox(height: 12),
               Row(
                 children: [
-                  Text(tr('Размер'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  Text('${tr('Строки')}: $rCount', style: const TextStyle(fontWeight: FontWeight.w700)),
                   Expanded(
                     child: Slider(
-                      value: fs,
-                      min: 0.018,
-                      max: 0.065,
-                      onChanged: (v) => setDialogState(() => fs = v),
+                      value: rCount.toDouble(),
+                      min: 2,
+                      max: 12,
+                      divisions: 10,
+                      onChanged: (v) => setD(() => rCount = v.round()),
                     ),
-                  ),
-                  FilterChip(
-                    selected: bold,
-                    label: const Text('B', style: TextStyle(fontWeight: FontWeight.w900)),
-                    onSelected: (v) => setDialogState(() => bold = v),
                   ),
                 ],
               ),
-              Wrap(
-                spacing: 8,
-                children: _kEditPalette.where((c) => c != Colors.white).map((c) {
-                  final sel = c.toARGB32() == textColor.toARGB32();
-                  return GestureDetector(
-                    onTap: () => setDialogState(() => textColor = c),
-                    child: Container(
-                      width: 26,
-                      height: 26,
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: sel ? const Color(0xFF6366F1) : Colors.black26,
-                          width: sel ? 3 : 1,
-                        ),
-                      ),
+              Row(
+                children: [
+                  Text('${tr('Столбцы')}: $cCount', style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Expanded(
+                    child: Slider(
+                      value: cCount.toDouble(),
+                      min: 2,
+                      max: 8,
+                      divisions: 6,
+                      onChanged: (v) => setD(() => cCount = v.round()),
                     ),
-                  );
-                }).toList(),
+                  ),
+                ],
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('Шапка'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                value: header,
+                onChanged: (v) => setD(() => header = v),
               ),
             ],
           ),
@@ -33336,26 +34729,88 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         ),
       ),
     );
-    final entered = ctrl.text.trim();
-    ctrl.dispose();
-    if (confirmed != true || entered.isEmpty || !mounted) return;
-    _pushUndoSnapshot();
-    setState(() {
-      _editTextBold = bold;
-      _editColor = textColor;
-      _editFontSize = fs;
-      _editPages[displayIdx].annotations.add(
-        _PdfAnnotation(
-          type: 'text',
-          color: textColor.toARGB32(),
-          x: normPos.dx.clamp(0.03, 0.90),
-          y: normPos.dy.clamp(0.05, 0.96),
-          text: entered,
-          fontSize: fs,
-          bold: bold,
-        ),
-      );
-    });
+    if (ok != true || !mounted) return;
+    final ty = (normPos?.dy ?? 0.16).clamp(0.06, 0.72);
+    final rows = List<List<String>>.generate(
+      rCount,
+      (r) => List<String>.generate(
+        cCount,
+        (c) => (header && r == 0) ? '${tr('Столбец')} ${c + 1}' : '',
+      ),
+    );
+    final draft = _PdfTableBlock(
+      id: 'tbl_new_${DateTime.now().microsecondsSinceEpoch}',
+      isOriginal: false,
+      x: 0.06,
+      y: ty,
+      w: 0.88,
+      h: (rCount * 0.045).clamp(0.10, 0.55),
+      origX: 0.06,
+      origY: ty,
+      origW: 0.88,
+      origH: 0.18,
+      rows: rows,
+      colWidths: List<double>.filled(cCount, 1.0 / cCount),
+      headerRow: header,
+      modified: true,
+    );
+    await _openTableEditorSheet(displayIdx, draft, isNew: true);
+  }
+
+  void _handleContentTap(int displayIdx, Offset normPos) {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final pg = _editPages[displayIdx];
+    if (_editTool == 'edit_text') {
+      _PdfTextBlock? hit;
+      for (final b in pg.textBlocks.reversed) {
+        if (normPos.dx >= b.x - 0.015 &&
+            normPos.dx <= b.x + b.w + 0.015 &&
+            normPos.dy >= b.y - 0.012 &&
+            normPos.dy <= b.y + b.h + 0.012) {
+          hit = b;
+          break;
+        }
+      }
+      if (hit != null) {
+        _openTextBlockEditorSheet(displayIdx, hit);
+      } else {
+        _openNewTextBlockAt(displayIdx, normPos);
+      }
+      return;
+    }
+    if (_editTool == 'add_text') {
+      _openNewTextBlockAt(displayIdx, normPos);
+      return;
+    }
+    if (_editTool == 'edit_table') {
+      _PdfTableBlock? hit;
+      for (final tb in pg.tables.reversed) {
+        if (normPos.dx >= tb.x - 0.015 &&
+            normPos.dx <= tb.x + tb.w + 0.015 &&
+            normPos.dy >= tb.y - 0.015 &&
+            normPos.dy <= tb.y + tb.h + 0.02) {
+          hit = tb;
+          break;
+        }
+      }
+      if (hit != null) {
+        _openTableEditorSheet(displayIdx, hit);
+      } else {
+        _openCreateTableDialog(displayIdx, normPos: normPos);
+      }
+      return;
+    }
+    if (_editTool == 'add_table') {
+      _openCreateTableDialog(displayIdx, normPos: normPos);
+      return;
+    }
+    if (_editTool == 'stamp') {
+      _placeStampAt(displayIdx, normPos);
+      return;
+    }
+    if (_editTool == 'eraser') {
+      _eraseNear(displayIdx, normPos);
+    }
   }
 
   void _placeStampAt(int displayIdx, Offset normPos) {
@@ -33514,11 +34969,21 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     }
 
     final payload = _editPages.map((pg) {
+      final textEdits = pg.textBlocks
+          .where((b) => b.modified || b.deleted || !b.isOriginal)
+          .map((b) => b.toEditMap())
+          .toList();
+      final tableEdits = pg.tables
+          .where((t) => t.modified || t.deleted || !t.isOriginal)
+          .map((t) => t.toEditMap())
+          .toList();
       return <String, dynamic>{
         'sourceIndex': pg.sourceIndex,
         'rotation': pg.rotation,
         'widthPt': 595,
         'heightPt': (595 * pg.baseRatio).round().clamp(300, 1800),
+        if (textEdits.isNotEmpty) 'textEdits': textEdits,
+        if (tableEdits.isNotEmpty) 'tableEdits': tableEdits,
         'annotations': pg.annotations.map((a) => a.toMap()).toList(),
       };
     }).toList();
@@ -33777,34 +35242,51 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       }
     }
 
-    final bool canInteract = _isEditMode && _editTool != 'hand' && !_isPinching;
+    final bool isDragDrawTool = _isEditMode &&
+        !_isPinching &&
+        const {'ink', 'highlight', 'eraser', 'rect', 'arrow', 'line', 'redact'}
+            .contains(_editTool);
+    final bool isTapContentTool = _isEditMode &&
+        !_isPinching &&
+        const {'edit_text', 'add_text', 'edit_table', 'add_table', 'stamp'}
+            .contains(_editTool);
+
     final Widget annotationsLayer = CustomPaint(
       size: Size(cardW, cardH),
       painter: _PdfAnnotationsPainter(
         annotations: pg.annotations,
         liveAnnotation: _drawingPageIdx == displayIndex ? _liveAnnotation : null,
+        textBlocks: pg.textBlocks,
+        tables: pg.tables,
+        isEditMode: _isEditMode,
+        activeEditGroup: _activeEditGroup,
       ),
     );
 
     Widget interactiveOverlay = annotationsLayer;
-    if (canInteract) {
+    if (isTapContentTool) {
       interactiveOverlay = GestureDetector(
-        behavior: HitTestBehavior.opaque,
+        behavior: HitTestBehavior.translucent,
         onTapUp: (details) {
           final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
           final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
-          final pt = Offset(nx, ny);
           setState(() => _currentPage = displayIndex);
-          if (_editTool == 'text') {
-            _promptAddTextAnnotation(displayIndex, pt);
-          } else if (_editTool == 'stamp') {
-            _placeStampAt(displayIndex, pt);
-          } else if (_editTool == 'eraser') {
-            _eraseNear(displayIndex, pt);
+          _handleContentTap(displayIndex, Offset(nx, ny));
+        },
+        child: annotationsLayer,
+      );
+    } else if (isDragDrawTool) {
+      interactiveOverlay = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) {
+          if (_editTool == 'eraser') {
+            final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+            final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+            setState(() => _currentPage = displayIndex);
+            _eraseNear(displayIndex, Offset(nx, ny));
           }
         },
         onPanStart: (details) {
-          if (_editTool == 'text' || _editTool == 'stamp') return;
           final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
           final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
           final pt = Offset(nx, ny);
@@ -34058,32 +35540,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       );
     }
 
+    final curPg = (_currentPage >= 0 && _currentPage < _editPages.length)
+        ? _editPages[_currentPage]
+        : null;
+
     Widget subControls;
-    if (_activeEditGroup == 'hand') {
-      subControls = Row(
-        children: [
-          Icon(Icons.pan_tool_rounded, size: 16, color: Colors.grey.shade500),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              tr('Прокрутка и масштабирование пальцами активны'),
-              style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: _zoomScale > 1.05 ? () => _setZoom(_zoomScale - 0.35) : null,
-            icon: const Icon(Icons.zoom_out_rounded, size: 19),
-          ),
-          Text('${(_zoomScale * 100).round()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: _zoomScale < 3.9 ? () => _setZoom(_zoomScale + 0.35) : null,
-            icon: const Icon(Icons.zoom_in_rounded, size: 19),
-          ),
-        ],
-      );
-    } else if (_activeEditGroup == 'draw') {
+    if (_activeEditGroup == 'text') {
+      final blkCount = curPg?.textBlocks.length ?? 0;
       subControls = Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -34091,25 +35554,15 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                toolChip(toolId: 'ink', icon: Icons.draw_rounded, label: 'Перо'),
-                toolChip(toolId: 'highlight', icon: Icons.border_color_rounded, label: 'Маркер'),
-                toolChip(toolId: 'eraser', icon: Icons.auto_fix_off_rounded, label: 'Ластик'),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          colorRow(),
-        ],
-      );
-    } else if (_activeEditGroup == 'text') {
-      subControls = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                toolChip(toolId: 'text', icon: Icons.text_fields_rounded, label: 'Текст'),
+                toolChip(toolId: 'edit_text', icon: Icons.edit_note_rounded, label: 'Править текст'),
+                toolChip(toolId: 'add_text', icon: Icons.add_box_rounded, label: '+ Текст'),
+                toolChip(
+                  toolId: 'list_text',
+                  icon: Icons.format_list_bulleted_rounded,
+                  label: '${tr('Список блоков')} ($blkCount)',
+                  isSelected: false,
+                  onTap: () => _openAllTextBlocksSheet(_currentPage),
+                ),
                 toolChip(toolId: 'stamp', icon: Icons.approval_rounded, label: 'Штамп'),
                 if (_editTool == 'stamp') ...[
                   for (final st in <(String, String)>[
@@ -34134,11 +35587,74 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           ),
           const SizedBox(height: 5),
           Text(
-            _editTool == 'stamp'
-                ? tr('Нажмите в нужное место страницы, чтобы поставить штамп')
-                : tr('Нажмите в нужное место страницы, чтобы добавить текст'),
+            _extractingPageContent
+                ? tr('Анализ текста и таблиц...')
+                : (_editTool == 'stamp'
+                    ? tr('Нажмите в нужное место страницы, чтобы поставить штамп')
+                    : (_editTool == 'add_text'
+                        ? tr('Нажмите в нужное место страницы, чтобы добавить текст')
+                        : tr('Нажмите на любой текст на странице, чтобы изменить или удалить его'))),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
           ),
+        ],
+      );
+    } else if (_activeEditGroup == 'tables') {
+      final pgTables = curPg?.tables ?? const <_PdfTableBlock>[];
+      subControls = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                toolChip(
+                  toolId: 'add_table',
+                  icon: Icons.add_chart_rounded,
+                  label: '+ Таблица',
+                  isSelected: false,
+                  onTap: () => _openCreateTableDialog(_currentPage),
+                ),
+                for (int ti = 0; ti < pgTables.length; ti++)
+                  if (!pgTables[ti].deleted)
+                    toolChip(
+                      toolId: 'tbl_$ti',
+                      icon: Icons.table_chart_rounded,
+                      label: 'T${ti + 1} (${pgTables[ti].rowCount}×${pgTables[ti].colCount})',
+                      isSelected: false,
+                      onTap: () => _openTableEditorSheet(_currentPage, pgTables[ti]),
+                    ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            _extractingPageContent
+                ? tr('Анализ текста и таблиц...')
+                : tr('Нажмите на таблицу на странице или создайте новую'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
+          ),
+        ],
+      );
+    } else if (_activeEditGroup == 'draw') {
+      subControls = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                toolChip(toolId: 'ink', icon: Icons.draw_rounded, label: 'Перо'),
+                toolChip(toolId: 'highlight', icon: Icons.border_color_rounded, label: 'Маркер'),
+                toolChip(toolId: 'eraser', icon: Icons.auto_fix_off_rounded, label: 'Ластик'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          colorRow(),
         ],
       );
     } else if (_activeEditGroup == 'shapes') {
@@ -34239,13 +35755,30 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             Row(
               children: [
                 groupTab(
-                  id: 'hand',
-                  icon: Icons.pan_tool_alt_rounded,
-                  label: 'Обзор',
-                  onTap: () => setState(() {
-                    _activeEditGroup = 'hand';
-                    _editTool = 'hand';
-                  }),
+                  id: 'text',
+                  icon: Icons.text_fields_rounded,
+                  label: 'Текст',
+                  onTap: () {
+                    setState(() {
+                      _activeEditGroup = 'text';
+                      if (!['edit_text', 'add_text', 'stamp'].contains(_editTool)) {
+                        _editTool = 'edit_text';
+                      }
+                    });
+                    unawaited(_ensurePageContentLoaded(_currentPage));
+                  },
+                ),
+                groupTab(
+                  id: 'tables',
+                  icon: Icons.table_chart_rounded,
+                  label: 'Таблицы',
+                  onTap: () {
+                    setState(() {
+                      _activeEditGroup = 'tables';
+                      _editTool = 'edit_table';
+                    });
+                    unawaited(_ensurePageContentLoaded(_currentPage));
+                  },
                 ),
                 groupTab(
                   id: 'draw',
@@ -34255,17 +35788,6 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                     _activeEditGroup = 'draw';
                     if (!['ink', 'highlight', 'eraser'].contains(_editTool)) {
                       _editTool = 'ink';
-                    }
-                  }),
-                ),
-                groupTab(
-                  id: 'text',
-                  icon: Icons.text_fields_rounded,
-                  label: 'Текст',
-                  onTap: () => setState(() {
-                    _activeEditGroup = 'text';
-                    if (!['text', 'stamp'].contains(_editTool)) {
-                      _editTool = 'text';
                     }
                   }),
                 ),
@@ -34306,7 +35828,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             ? const Color(0xFFE9DFCA)
             : (isDark ? const Color(0xFF0E131D) : const Color(0xFFE6EBF3));
     final totalPages = _editPages.length;
-    final bool drawingLockScroll = _isEditMode && _editTool != 'hand';
+    final bool drawingLockScroll = _isEditMode &&
+        const {'ink', 'highlight', 'eraser', 'rect', 'arrow', 'line', 'redact'}
+            .contains(_editTool);
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -34371,9 +35895,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                     onPressed: () {
                       setState(() {
                         _isEditMode = true;
-                        _activeEditGroup = 'draw';
-                        _editTool = 'ink';
+                        _activeEditGroup = 'text';
+                        _editTool = 'edit_text';
                       });
+                      unawaited(_ensurePageContentLoaded(_currentPage));
+                      if (_currentPage + 1 < _editPages.length) {
+                        unawaited(_ensurePageContentLoaded(_currentPage + 1));
+                      }
                     },
                     tooltip: tr('Редактировать PDF'),
                     icon: const Icon(Icons.edit_rounded, color: Color(0xFF6366F1)),
@@ -34621,6 +36149,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                                 _schedulePageRenderForDisplay(p);
                                 if (p + 1 < totalPages) _schedulePageRenderForDisplay(p + 1);
                                 if (p - 1 >= 0) _schedulePageRenderForDisplay(p - 1);
+                                if (_isEditMode) {
+                                  unawaited(_ensurePageContentLoaded(p));
+                                }
                               },
                               itemBuilder: (_, i) => GestureDetector(
                                 onDoubleTapDown: drawingLockScroll
