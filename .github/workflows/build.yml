@@ -10450,11 +10450,44 @@ jobs:
       - name: Проверка кода и быстрая сборка релизного APK (arm64 + 32-bit)
         working-directory: app
         run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat << 'GRADLE_MIRROR_EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          def gcsMavenCentral = "https://maven-central.storage-download.googleapis.com/maven2/"
+          gradle.beforeSettings { settings ->
+            settings.pluginManagement.repositories {
+              maven { url = gcsMavenCentral }
+            }
+          }
+          allprojects {
+            buildscript {
+              repositories {
+                maven { url = gcsMavenCentral }
+              }
+            }
+            repositories {
+              maven { url = gcsMavenCentral }
+            }
+          }
+          GRADLE_MIRROR_EOF
           flutter pub get
           flutter analyze lib --no-fatal-infos --no-fatal-warnings
           BUILD_NUM=$(( 10000 + ${{ github.run_number }} ))
           echo "Сборка v1.8.${{ github.run_number }} (base build-number=$BUILD_NUM)"
-          flutter build apk --release --split-per-abi --build-name=1.8.${{ github.run_number }} --build-number="$BUILD_NUM"
+          BUILD_OK=0
+          for ATTEMPT in 1 2 3; do
+            echo "Попытка сборки APK $ATTEMPT/3..."
+            if flutter build apk --release --split-per-abi --build-name=1.8.${{ github.run_number }} --build-number="$BUILD_NUM"; then
+              BUILD_OK=1
+              break
+            fi
+            if [ "$ATTEMPT" -lt 3 ]; then
+              echo "Временная ошибка сети/Gradle, повтор через 15 сек..."
+              sleep 15
+            fi
+          done
+          if [ "$BUILD_OK" -ne 1 ]; then
+            exit 1
+          fi
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk ../Provodnik.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk ../Provodnik-32bit.apk
           ls -lh ../Provodnik.apk ../Provodnik-32bit.apk
