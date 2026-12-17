@@ -24426,7 +24426,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final activeCatTab = _cleanupCategoryFilter == null
         ? null
         : kUniversalFileTypeFilterTabs.firstWhere(
-            (t) => t.category == _cleanupCategoryFilter,
+            (t) => t.cat == _cleanupCategoryFilter,
             orElse: () => kUniversalFileTypeFilterTabs.first,
           );
     final Color scanCardTop = activeCatTab == null
@@ -30384,7 +30384,6 @@ class _PinchZoomListener extends StatefulWidget {
   final VoidCallback onPinchStart;
   final ValueChanged<double> onPinchUpdate;
   final VoidCallback? onPinchEnd;
-  final void Function(Offset localFocal)? onPinchFocalStart;
   final void Function(double scale, Offset localFocal, Offset focalDelta)?
       onPinchFocalUpdate;
 
@@ -30393,7 +30392,6 @@ class _PinchZoomListener extends StatefulWidget {
     required this.onPinchStart,
     required this.onPinchUpdate,
     this.onPinchEnd,
-    this.onPinchFocalStart,
     this.onPinchFocalUpdate,
   });
 
@@ -30431,7 +30429,6 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
         _lastFocal = _currentFocal();
         _pinching = true;
         widget.onPinchStart();
-        widget.onPinchFocalStart?.call(_lastFocal!);
       }
     }
   }
@@ -30455,7 +30452,6 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
         _lastFocal = focal;
         _pinching = true;
         widget.onPinchStart();
-        widget.onPinchFocalStart?.call(focal);
       }
     }
   }
@@ -30713,10 +30709,6 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                                     path: res.path,
                                     name: res.name,
                                     parentPath: current.parentPath,
-                                    extension: p
-                                        .extension(res.name)
-                                        .replaceFirst('.', '')
-                                        .toLowerCase(),
                                     sizeBytes: current.sizeBytes,
                                     isDirectory: false,
                                     modified: current.modified,
@@ -32795,7 +32787,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       context,
       currentPath: _currentPath,
       currentName: _currentName,
-      newName: nextName,
+      requestedName: nextName,
       beforeRename: () async {
         _sessionGen++;
         await NativeBridge.closePdfDocument();
