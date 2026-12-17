@@ -2165,8 +2165,14 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
   // Явные незавершённые временные хвосты установщика (например, *.apk.tmp) допустимы
   if (lowerName.endsWith('.apk.tmp') ||
       lowerName.endsWith('.apk.part') ||
+      lowerName.endsWith('.apk.crdownload') ||
+      lowerName.endsWith('.apk.download') ||
       lowerName.endsWith('.apks.tmp') ||
-      lowerName.endsWith('.xapk.tmp')) {
+      lowerName.endsWith('.apks.part') ||
+      lowerName.endsWith('.xapk.tmp') ||
+      lowerName.endsWith('.xapk.part') ||
+      lowerName.endsWith('.obb.tmp') ||
+      lowerName.endsWith('.obb.part')) {
     return false;
   }
 
@@ -2187,11 +2193,15 @@ bool isUserPhysicalFileProtectedFromSmartClean(String path, String name) {
       lowerPath.contains('/cache/') ||
       lowerPath.contains('/caches/') ||
       lowerPath.contains('/code_cache/') ||
+      lowerPath.contains('/.apk_cache/') ||
+      lowerPath.contains('/.installer_cache/') ||
       lowerPath.contains('/.thumbnails/') ||
       lowerPath.contains('/.microthumbnailfile/') ||
       lowerPath.contains('/.tmp/') ||
       lowerPath.contains('/tmp/') ||
       lowerPath.contains('/temp/') ||
+      lowerPath.contains('/logs/') ||
+      lowerPath.contains('/crash/') ||
       lowerPath.contains('/debug_log/') ||
       lowerPath.contains('/.debug_log/') ||
       lowerPath.contains('/bugreport/') ||
@@ -2309,6 +2319,13 @@ bool isSmartCleanAllowedTransientPath(String lowerPath) {
   }
   return lowerPath.contains('/miui/debug_log') ||
       lowerPath.contains('/miui/.debug_log') ||
+      lowerPath.contains('/miui/bugreport') ||
+      lowerPath.contains('/miui/gallery/cloud/.cache') ||
+      lowerPath.contains('/miui/gallery/cloud/.microthumbnailfile') ||
+      lowerPath.contains('/ramdump') ||
+      lowerPath.contains('/diag_logs') ||
+      lowerPath.contains('/.apk_cache') ||
+      lowerPath.contains('/.installer_cache') ||
       lowerPath.contains('/telegram/telegram cache') ||
       lowerPath.contains('/whatsapp/.shared') ||
       lowerPath.contains('/whatsapp/.trash') ||
@@ -2321,6 +2338,10 @@ bool isSmartCleanAllowedTransientPath(String lowerPath) {
       lowerPath.endsWith('/tmp') ||
       lowerPath.contains('/temp/') ||
       lowerPath.endsWith('/temp') ||
+      lowerPath.contains('/logs/') ||
+      lowerPath.endsWith('/logs') ||
+      lowerPath.contains('/crash/') ||
+      lowerPath.endsWith('/crash') ||
       lowerPath.contains('/.thumbnails');
 }
 
@@ -2827,6 +2848,7 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
 ({
   List<({String path, int size, bool isDir})> dataCache,
   List<({String path, int size, bool isDir})> uselessCookies,
+  List<({String path, int size, bool isDir})> packagesApk,
   List<({String path, int size, bool isDir})> remnants,
 }) _scanSafeJunkDirsIsolate(
   ({
@@ -2834,10 +2856,13 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
     List<String> whitelist,
     List<String> lockedKeys,
     bool skipThumbData,
+    bool skipUselessNative,
+    bool skipPkgCacheNative,
   }) args,
 ) {
   final dataCache = <({String path, int size, bool isDir})>[];
   final uselessCookies = <({String path, int size, bool isDir})>[];
+  final packagesApk = <({String path, int size, bool isDir})>[];
   final remnants = <({String path, int size, bool isDir})>[];
   final whitelistSet = args.whitelist.toSet();
   final lockedKeySet = args.lockedKeys.toSet();
@@ -2924,8 +2949,10 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
 
   const safeCacheSubdirNames = {
     'cache', '.cache', 'caches', 'glide_cache', 'image_cache', 'video_cache',
-    'exoplayer', 'webviewcache', 'adcache', '.adcache', 'unityads', 'pangle',
-    'applovin', 'vungle',
+    'exoplayer', 'webviewcache',
+  };
+  const safeRemnantSubdirNames = {
+    'adcache', '.adcache', 'unityads', 'pangle', 'applovin', 'vungle',
   };
   const safeTempSubdirNames = {
     'tmp', '.tmp', 'temp', 'logs', 'crash', 'debug_log', '.debug_log',
@@ -2961,26 +2988,41 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
       collectDir(Directory(p), dataCache, maxDepth: 3);
     }
 
-    // 3) Временные папки загрузок и куки-хвосты
+    // 3) Временные папки загрузок, журналы отладки и бесполезные файлы
     for (final p in [
       '$root/.tmp',
       '$root/tmp',
       '$root/temp',
       '$root/Download/.tmp',
       '$root/Downloads/.tmp',
+      if (!args.skipUselessNative) ...[
+        '$root/MIUI/debug_log',
+        '$root/MIUI/.debug_log',
+        '$root/MIUI/bugreport',
+        '$root/RAMDUMP',
+        '$root/diag_logs',
+      ],
     ]) {
       collectDir(Directory(p), uselessCookies, maxDepth: 3);
     }
 
-    // 4) Служебные логи отладки и временный кэш мессенджеров (без пользовательских медиа и бэкапов)
+    // 3б) Временные кэши установщиков пакетов (сами .apk/.apks/.xapk защищены всегда)
+    if (!args.skipPkgCacheNative) {
+      for (final p in [
+        '$root/Download/.apk_cache',
+        '$root/Download/.installer_cache',
+        '$root/Downloads/.apk_cache',
+        '$root/Downloads/.installer_cache',
+      ]) {
+        collectDir(Directory(p), packagesApk, maxDepth: 3);
+      }
+    }
+
+    // 4) Остатки данных и временный кэш мессенджеров (без пользовательских медиа и бэкапов)
     for (final p in [
-      '$root/MIUI/debug_log',
-      '$root/MIUI/.debug_log',
-      '$root/MIUI/bugreport',
-      '$root/RAMDUMP',
-      '$root/diag_logs',
       '$root/lost+found',
       '$root/Telegram/Telegram Cache',
+      '$root/Android/media/org.telegram.messenger/Telegram/Telegram Cache',
       '$root/WhatsApp/.Shared',
       '$root/WhatsApp/.Trash',
       '$root/Android/media/com.whatsapp/WhatsApp/.Shared',
@@ -3009,8 +3051,12 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
             collectDir(top, dataCache, maxDepth: 3);
             continue;
           }
-          if (safeTempSubdirNames.contains(lowTop)) {
+          if (safeRemnantSubdirNames.contains(lowTop)) {
             collectDir(top, remnants, maxDepth: 3);
+            continue;
+          }
+          if (safeTempSubdirNames.contains(lowTop)) {
+            collectDir(top, uselessCookies, maxDepth: 3);
             continue;
           }
           try {
@@ -3020,8 +3066,10 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
               final lowSub = sub.path.split('/').last.toLowerCase();
               if (safeCacheSubdirNames.contains(lowSub)) {
                 collectDir(sub, dataCache, maxDepth: 3);
-              } else if (safeTempSubdirNames.contains(lowSub)) {
+              } else if (safeRemnantSubdirNames.contains(lowSub)) {
                 collectDir(sub, remnants, maxDepth: 3);
+              } else if (safeTempSubdirNames.contains(lowSub)) {
+                collectDir(sub, uselessCookies, maxDepth: 3);
               }
             }
           } catch (_) {}
@@ -3035,6 +3083,7 @@ List<ExplorerItem> _loadDirectoryIsolate(String dirPath) {
   return (
     dataCache: dataCache,
     uselessCookies: uselessCookies,
+    packagesApk: packagesApk,
     remnants: remnants,
   );
 }
@@ -4024,6 +4073,8 @@ class ThumbnailCache {
     return snippet;
   }
 
+  static int get entryCount => _bytesCache.length + _textCache.length;
+
   static int estimatedBytes() {
     int sum = 0;
     for (final v in _bytesCache.values) {
@@ -4097,6 +4148,19 @@ class FolderPreviewCache {
     _cache.removeWhere((k, _) => k.startsWith('$path/'));
     _inFlight.remove(path);
     _inFlight.remove(parent);
+  }
+
+  static int get entryCount => _cache.length;
+
+  static int estimatedBytes() {
+    int sum = 0;
+    for (final info in _cache.values) {
+      sum += 128;
+      for (final e in info.entries) {
+        sum += (e.thumbBytes?.lengthInBytes ?? 0) + 64;
+      }
+    }
+    return sum;
   }
 
   static void clear() {
@@ -8481,6 +8545,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _ramReclaimableBytes = 0;
   int _ramTotalBytes = 0;
   int _ramBgProcesses = 0;
+  int _ramCachedItemsCount = 0;
   int _nativeAppCacheBytes = 0;
   int _nativeAppCacheCount = 0;
   int _nativePackageCacheBytes = 0;
@@ -22841,8 +22906,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     final ramMb = includeRam ? (_ramReclaimableBytes / (1024.0 * 1024.0)) : 0.0;
     final storageMb = totalBytes / (1024.0 * 1024.0);
-    if ((totalCount == 0 && totalBytes == 0 && ramMb < 1.0) ||
-        (storageMb < 0.25 && ramMb < 1.0 && totalCount < 5)) {
+    final totalAllBytes = totalBytes + (includeRam ? _ramReclaimableBytes : 0);
+    if (totalAllBytes < 32 * 1024 && totalCount == 0) {
       return 100.0;
     }
 
@@ -22850,8 +22915,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final ramPenalty = (ramMb / 12.0).clamp(0.0, 28.0);
     final countPenalty = (totalCount / 50.0).clamp(0.0, 10.0);
     final rawPenalty = storagePenalty + ramPenalty + countPenalty;
-    if (rawPenalty < 0.8) return 100.0;
-    final penalty = rawPenalty.clamp(1.0, 88.0);
+    final penalty = math.max(1.0, rawPenalty).clamp(1.0, 88.0);
     return (100.0 - penalty).clamp(12.0, 99.0);
   }
 
@@ -22887,6 +22951,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int ramReclaimable = 0;
     int ramTotal = 0;
     int ramBgProcs = 0;
+    int ramCachedItems = 0;
     int nativeCacheBytes = 0;
     int nativeCacheCount = 0;
     int nativePkgCacheBytes = 0;
@@ -22894,7 +22959,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int nativeCookieBytes = 0;
     int nativeCookieCount = 0;
     bool nativeThumbDataHandled = false;
-    final installedPkgs = <String>{};
+    bool nativeUselessHandled = false;
+    bool nativePkgCacheHandled = false;
 
     void addSafe(
       List<({String path, int size, bool isDir})> target,
@@ -22931,9 +22997,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final whitelistSnapshot = _cleanupWhitelist.toList();
       final lockedSnapshot = _safeLockedFileKeys.toList();
 
-      // 1) Нативный анализ (проверяет реальную запись + Os.stat для sparse .thumbdata + WebView/куки/ОЗУ)
+      // 1) Нативный анализ (проверяет реальную запись + Os.stat для sparse .thumbdata + логи/куки/кэш пакетов/ОЗУ)
       final nativeInfo = await NativeBridge.analyzeSystemMemoryAndJunk();
       nativeThumbDataHandled = nativeInfo['nativeThumbDataHandled'] == true;
+      nativeUselessHandled = nativeInfo['nativeUselessHandled'] == true;
+      nativePkgCacheHandled = nativeInfo['nativePackageCacheHandled'] == true;
 
       final dirScan = await _runIsolateWorker(
         _scanSafeJunkDirsIsolate,
@@ -22942,11 +23010,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           whitelist: whitelistSnapshot,
           lockedKeys: lockedSnapshot,
           skipThumbData: nativeThumbDataHandled,
+          skipUselessNative: nativeUselessHandled,
+          skipPkgCacheNative: nativePkgCacheHandled,
         ),
       ).catchError(
         (_) => (
           dataCache: <({String path, int size, bool isDir})>[],
           uselessCookies: <({String path, int size, bool isDir})>[],
+          packagesApk: <({String path, int size, bool isDir})>[],
           remnants: <({String path, int size, bool isDir})>[],
         ),
       );
@@ -22960,37 +23031,42 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
       final bool hasNewRamModel = (nativeInfo['ramModelVersion'] as num?)?.toInt() == 2;
       final bool inRamCooldown = _lastSafeRamCleanAt != null &&
-          DateTime.now().difference(_lastSafeRamCleanAt!) < const Duration(seconds: 90);
+          DateTime.now().difference(_lastSafeRamCleanAt!) < const Duration(seconds: 60);
       final int rawNativeRam = (nativeInfo['reclaimableRamBytes'] as num?)?.toInt() ?? 0;
       final int nativeRamReclaimable = (hasNewRamModel && !inRamCooldown)
           ? math.min(math.max(0, rawNativeRam), 32 * 1024 * 1024)
           : 0;
       final int flutterImageCacheBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
       final int thumbRamBytes = ThumbnailCache.estimatedBytes();
-      final int dartRamCacheBytes = flutterImageCacheBytes + thumbRamBytes;
-      final int dartRamThreshold = inRamCooldown ? 8 * 1024 * 1024 : 4 * 1024 * 1024;
-      ramReclaimable =
-          nativeRamReclaimable + (dartRamCacheBytes >= dartRamThreshold ? dartRamCacheBytes : 0);
+      final int folderPreviewRamBytes = FolderPreviewCache.estimatedBytes();
+      final int dartRamCacheBytes =
+          flutterImageCacheBytes + thumbRamBytes + folderPreviewRamBytes;
+      final int dartRamThreshold = inRamCooldown ? 512 * 1024 : 64 * 1024;
+      final bool includeDartRam = dartRamCacheBytes >= dartRamThreshold;
+      ramReclaimable = nativeRamReclaimable + (includeDartRam ? dartRamCacheBytes : 0);
       ramTotal = (nativeInfo['totalRamBytes'] as num?)?.toInt() ?? 0;
       ramBgProcs = (nativeInfo['backgroundProcessCount'] as num?)?.toInt() ?? 0;
+      ramCachedItems = ramBgProcs +
+          (includeDartRam
+              ? (PaintingBinding.instance.imageCache.currentSize +
+                  ThumbnailCache.entryCount +
+                  FolderPreviewCache.entryCount)
+              : 0);
       nativeCacheBytes = (nativeInfo['appCacheBytes'] as num?)?.toInt() ?? 0;
       nativeCacheCount = (nativeInfo['appCacheCount'] as num?)?.toInt() ?? 0;
       nativePkgCacheBytes = (nativeInfo['packageCacheBytes'] as num?)?.toInt() ?? 0;
       nativePkgCacheCount = (nativeInfo['packageCacheCount'] as num?)?.toInt() ?? 0;
       nativeCookieBytes = (nativeInfo['cookieCacheBytes'] as num?)?.toInt() ?? 0;
       nativeCookieCount = (nativeInfo['cookieCacheCount'] as num?)?.toInt() ?? 0;
-      final rawPkgs = nativeInfo['installedPackages'];
-      if (rawPkgs is List) {
-        for (final p in rawPkgs) {
-          installedPkgs.add(p.toString().toLowerCase());
-        }
-      }
 
       for (final e in dirScan.dataCache) {
         addSafe(dataCache, e.path, e.size, e.isDir);
       }
       for (final e in dirScan.uselessCookies) {
         addSafe(uselessCookies, e.path, e.size, e.isDir);
+      }
+      for (final e in dirScan.packagesApk) {
+        addSafe(packagesApk, e.path, e.size, e.isDir);
       }
       for (final e in dirScan.remnants) {
         addSafe(remnants, e.path, e.size, e.isDir);
@@ -22999,8 +23075,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       // 2) Строгий проход по проиндексированным файлам: ТОЛЬКО временный кэш, логи и мусор.
       // Физические файлы пользователя (включая .apk/.apks/.xapk, фото, видео, документы, книги, архивы)
       // НИКОГДА не попадают в умную очистку!
-      const cacheExts = {'tmp', 'temp', 'cache', 'dmp', 'exo'};
-      const uselessExts = {'log', 'crash', 'chk', 'part', 'crdownload'};
+      const cacheExts = {'cache', 'exo'};
+      const uselessExts = {'tmp', 'temp', 'dmp', 'log', 'crash', 'chk', 'part', 'crdownload'};
 
       for (final f in _indexedFiles) {
         if (f.isDirectory) continue;
@@ -23013,17 +23089,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         final lowerPath = f.path.toLowerCase();
         final ext = f.extension.toLowerCase();
 
-        // Если .thumbdata* уже учтены нативно через Os.stat (реальные блоки диска), не дублируем
+        // Если нативный слой уже учёл эти папки через Os.stat, не дублируем
         if (nativeThumbDataHandled &&
-            lowerPath.contains('/.thumbnails/') &&
-            lowerName.startsWith('.thumbdata')) {
+            (lowerPath.contains('/.thumbnails/') ||
+                lowerPath.contains('/miui/gallery/cloud/.cache/') ||
+                lowerPath.contains('/miui/gallery/cloud/.microthumbnailfile/'))) {
+          continue;
+        }
+        if (nativeUselessHandled &&
+            (lowerPath.contains('/miui/debug_log/') ||
+                lowerPath.contains('/miui/.debug_log/') ||
+                lowerPath.contains('/miui/bugreport/') ||
+                lowerPath.contains('/ramdump/') ||
+                lowerPath.contains('/diag_logs/'))) {
+          continue;
+        }
+        if (nativePkgCacheHandled &&
+            (lowerPath.contains('/.apk_cache/') ||
+                lowerPath.contains('/.installer_cache/'))) {
           continue;
         }
 
         if (lowerName.endsWith('.apk.tmp') ||
             lowerName.endsWith('.apk.part') ||
+            lowerName.endsWith('.apk.crdownload') ||
+            lowerName.endsWith('.apk.download') ||
             lowerName.endsWith('.apks.tmp') ||
-            lowerName.endsWith('.xapk.tmp')) {
+            lowerName.endsWith('.apks.part') ||
+            lowerName.endsWith('.xapk.tmp') ||
+            lowerName.endsWith('.xapk.part') ||
+            lowerName.endsWith('.obb.tmp') ||
+            lowerName.endsWith('.obb.part')) {
           addSafe(packagesApk, f.path, f.sizeBytes, false);
         } else if (cacheExts.contains(ext) ||
             (!nativeThumbDataHandled &&
@@ -23034,11 +23130,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         } else if (uselessExts.contains(ext) ||
             lowerName == 'thumbs.db' ||
             lowerName == '.ds_store' ||
-            lowerName == 'desktop.ini') {
-          addSafe(uselessCookies, f.path, f.sizeBytes, false);
-        } else if (lowerPath.contains('/debug_log/') ||
+            lowerName == 'desktop.ini' ||
+            lowerPath.contains('/debug_log/') ||
             lowerPath.contains('/.debug_log/') ||
-            lowerPath.contains('/lost+found/')) {
+            lowerPath.contains('/bugreport/') ||
+            lowerPath.contains('/ramdump/') ||
+            lowerPath.contains('/diag_logs/')) {
+          addSafe(uselessCookies, f.path, f.sizeBytes, false);
+        } else if (lowerPath.contains('/lost+found/') ||
+            lowerPath.contains('/telegram cache/') ||
+            lowerPath.contains('/whatsapp/.shared/') ||
+            lowerPath.contains('/whatsapp/.trash/')) {
           addSafe(remnants, f.path, f.sizeBytes, false);
         }
       }
@@ -23068,6 +23170,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _ramReclaimableBytes = ramReclaimable;
     _ramTotalBytes = ramTotal;
     _ramBgProcesses = ramBgProcs;
+    _ramCachedItemsCount = ramCachedItems;
     _nativeAppCacheBytes = nativeCacheBytes;
     _nativeAppCacheCount = nativeCacheCount;
     _nativePackageCacheBytes = nativePkgCacheBytes;
@@ -23111,7 +23214,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   int _safeCategoryCount(String key) {
-    if (key == 'ram_memory') return _ramBgProcesses;
+    if (key == 'ram_memory') {
+      return _ramCachedItemsCount > 0 ? _ramCachedItemsCount : _ramBgProcesses;
+    }
     final list = _safeJunkBuckets[key] ?? const [];
     final fileCount = list.where((e) => !e.isDir).length;
     if (key == 'data_cache') return fileCount + _nativeAppCacheCount;
@@ -23143,13 +23248,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     final cleanRam = _selectedSafeJunkCats.contains('ram_memory') &&
-        (_ramReclaimableBytes > 0 || _ramBgProcesses > 0);
-    final cleanAppCache =
-        _selectedSafeJunkCats.contains('data_cache') && _nativeAppCacheBytes > 0;
-    final cleanCookies =
-        _selectedSafeJunkCats.contains('useless_cookies') && _nativeCookieCacheBytes > 0;
-    final cleanPackageCache =
-        _selectedSafeJunkCats.contains('packages_apk') && _nativePackageCacheBytes > 0;
+        (_ramReclaimableBytes > 0 || _ramBgProcesses > 0 || _ramCachedItemsCount > 0);
+    final cleanAppCache = _selectedSafeJunkCats.contains('data_cache') &&
+        (_nativeAppCacheBytes > 0 || _nativeAppCacheCount > 0);
+    final cleanCookies = _selectedSafeJunkCats.contains('useless_cookies') &&
+        (_nativeCookieCacheBytes > 0 || _nativeCookieCacheCount > 0);
+    final cleanPackageCache = _selectedSafeJunkCats.contains('packages_apk') &&
+        (_nativePackageCacheBytes > 0 || _nativePackageCacheCount > 0);
 
     final toDelete = <({String path, int size, bool isDir})>[];
     for (final cat in _selectedSafeJunkCats) {
@@ -23296,18 +23401,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 3) Сброс внутреннего кэша изображений/миниатюр в ОЗУ + нативная очистка кэша, куки и ОЗУ
+    // 3) Сброс внутреннего кэша изображений/миниатюр/папок в ОЗУ + нативная очистка кэша, куки и ОЗУ
     int dartFreedRamBytes = 0;
     if (cleanAppCache || cleanRam) {
       try {
         final beforeImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
         final beforeThumbBytes = ThumbnailCache.estimatedBytes();
+        final beforeFolderPreviewBytes = FolderPreviewCache.estimatedBytes();
         PaintingBinding.instance.imageCache.clear();
         PaintingBinding.instance.imageCache.clearLiveImages();
         ThumbnailCache.clear();
         final afterImgBytes = PaintingBinding.instance.imageCache.currentSizeBytes;
-        dartFreedRamBytes =
-            math.max(0, beforeImgBytes - afterImgBytes) + beforeThumbBytes;
+        dartFreedRamBytes = math.max(0, beforeImgBytes - afterImgBytes) +
+            beforeThumbBytes +
+            beforeFolderPreviewBytes;
       } catch (_) {}
     }
 
@@ -23373,6 +23480,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (cleanRam) {
       _ramReclaimableBytes = 0;
       _ramBgProcesses = 0;
+      _ramCachedItemsCount = 0;
       _safeJunkBuckets['ram_memory'] = const [];
       _lastSafeRamCleanAt = DateTime.now();
     }
