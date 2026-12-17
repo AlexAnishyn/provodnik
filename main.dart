@@ -950,6 +950,40 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<Map<String, dynamic>?> saveEditedPdf({
+    required String sourcePath,
+    required String outputPath,
+    required List<Map<String, dynamic>> pages,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'saveEditedPdf',
+        {
+          'sourcePath': sourcePath,
+          'outputPath': outputPath,
+          'pages': pages,
+        },
+      );
+      if (raw == null) return null;
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getFileMetadata(String path) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getFileMetadata',
+        {'path': path},
+      );
+      if (raw == null) return <String, dynamic>{};
+      return Map<String, dynamic>.from(raw);
+    } catch (_) {
+      return <String, dynamic>{};
+    }
+  }
+
   static Future<Map<String, dynamic>?> extractDocumentText(String path) async {
     try {
       final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -7853,6 +7887,102 @@ class AppL10n {
     'Не удалось декодировать изображение': 'Could not decode image',
     'Ошибка чтения пикселей изображения': 'Error reading image pixels',
     'Не удалось закодировать изображение': 'Could not encode image',
+    'Нажмите для полного экрана': 'Tap for fullscreen',
+    'Всего в очистке': 'Total in cleanup',
+    'Редактор PDF': 'PDF Editor',
+    'Редактировать PDF': 'Edit PDF',
+    'Сохранить PDF': 'Save PDF',
+    'Сохранить PDF-документ': 'Save PDF document',
+    'Сохранить изменения': 'Save changes',
+    'Сохранить как копию': 'Save as copy',
+    'Оригинал останется нетронутым': 'Original file will remain intact',
+    'PDF-документ успешно сохранён': 'PDF document saved successfully',
+    'Не удалось сохранить PDF-файл': 'Failed to save PDF file',
+    'Закрыть редактор': 'Close editor',
+    'Сохранить правки в PDF перед выходом из редактора?': 'Save your PDF edits before closing the editor?',
+    'Прокрутка и масштабирование пальцами активны': 'Scroll and pinch-to-zoom are active',
+    'Перо': 'Pen',
+    'Маркер': 'Highlighter',
+    'Ластик': 'Eraser',
+    'Штамп': 'Stamp',
+    'ОДОБРЕНО': 'APPROVED',
+    'ПОДПИСАНО': 'SIGNED',
+    'КОПИЯ': 'COPY',
+    'Нажмите в нужное место страницы, чтобы поставить штамп': 'Tap anywhere on the page to place a stamp',
+    'Нажмите в нужное место страницы, чтобы добавить текст': 'Tap anywhere on the page to add text',
+    'Добавить текст в PDF': 'Add text to PDF',
+    'Введите текст или комментарий...': 'Enter text or comment...',
+    'Рамка': 'Box',
+    'Стрелка': 'Arrow',
+    'Линия': 'Line',
+    'Скрыть': 'Redact',
+    'Повернуть 90°': 'Rotate 90°',
+    'Пустой лист': 'Blank page',
+    'Дублировать': 'Duplicate',
+    'Выше': 'Move up',
+    'Ниже': 'Move down',
+    'Удалить стр.': 'Delete page',
+    'Нельзя удалить единственную страницу документа': 'Cannot delete the only page in the document',
+    'Рисовать': 'Draw',
+    'Фигуры': 'Shapes',
+    'Страницы': 'Pages',
+    'Сохранена копия': 'Saved copy',
+    'Сжатие фото': 'Compress photos',
+    'Сжать фото': 'Compress photos',
+    'Сжатие фото и видео': 'Compress photos & videos',
+    '100% оригинальное разрешение • WebP 88% без видимой потери деталей': '100% original resolution • WebP 88% with no visible loss',
+    '100% оригинальное разрешение • H.265/H.264 с сохранением чёткости': '100% original resolution • H.265/H.264 preserving sharpness',
+    'Фото до 2048 px (WebP 80%) — экономия памяти в 2–3 раза': 'Photos up to 2048 px (WebP 80%) — saves 2–3× space',
+    'Видео до 1080p — оптимальный баланс чёткости и размера': 'Video up to 1080p — ideal balance of quality and size',
+    'Фото до 1440 px (WebP 72%) — удобно для мессенджеров': 'Photos up to 1440 px (WebP 72%) — ideal for messengers',
+    'Видео 720p — компактный размер для быстрой пересылки': '720p video — compact size for fast sharing',
+    'Один проход H.265/H.264 • максимальное уменьшение размера видео': 'Single-pass H.265/H.264 • maximum video size reduction',
+    'байт': 'bytes',
+    'Основная информация': 'General info',
+    'Содержимое папки': 'Folder contents',
+    'Подробные метаданные': 'Detailed metadata',
+    'Расположение': 'Location',
+    'Сводка': 'Summary',
+    'Состав по типам': 'Breakdown by type',
+    'Формат': 'Format',
+    'Изменён': 'Modified',
+    'Дата файла': 'File date',
+    'Доступ': 'Access',
+    'Чтение и запись': 'Read & write',
+    'Только чтение': 'Read only',
+    'Ограничен': 'Restricted',
+    'Атрибут': 'Attribute',
+    'Скрытый файл': 'Hidden file',
+    'Файлов внутри': 'Files inside',
+    'Подпапок': 'Subfolders',
+    'Вес файлов в папке': 'Direct files size',
+    'Разрешение': 'Resolution',
+    'Длительность': 'Duration',
+    'Битрейт': 'Bitrate',
+    'Частота кадров': 'Frame rate',
+    'Аудиодорожка': 'Audio track',
+    'Есть': 'Yes',
+    'Ориентация': 'Orientation',
+    'Дата съёмки': 'Date taken',
+    'Параметры съёмки': 'Capture settings',
+    'GPS-координаты': 'GPS coordinates',
+    'Координаты скопированы': 'Coordinates copied',
+    'Название трека': 'Track title',
+    'Альбом': 'Album',
+    'Жанр': 'Genre',
+    'Страниц в PDF': 'PDF pages',
+    'Размер листа': 'Page size',
+    'Приложение': 'App',
+    'Пакет': 'Package',
+    'Версия': 'Version',
+    'Файлов в архиве': 'Archive entries',
+    'Без сжатия': 'Uncompressed',
+    'Сжатие': 'Compression',
+    'Строк': 'Lines',
+    'Символов': 'Characters',
+    'Полный путь': 'Full path',
+    'Период изменений': 'Modified range',
+    'Файл с таким именем уже существует': 'A file with this name already exists',
   };
 }
 
@@ -14613,6 +14743,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }
             return ok;
           },
+          onRenamed: (oldItem, newPath, newName) {
+            _handleViewerRenamed(oldItem, newPath, newName);
+          },
         ),
       ),
     );
@@ -14638,17 +14771,21 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await _showPreviewSheet(item);
       return;
     }
+    var activeItem = item;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TextNoteEditorScreen(
-          item: item,
+          item: activeItem,
+          onRenamed: (newPath, newName) {
+            activeItem = _handleViewerRenamed(activeItem, newPath, newName);
+          },
           onSaved: () async {
             ThumbnailCache.clear();
             if (canEditVaultFile) {
-              await _refreshVaultFileSize(item.path);
+              await _refreshVaultFileSize(activeItem.path);
               if (onVaultSaved != null) await onVaultSaved();
             } else if (canEditTrashFile) {
-              await _refreshTrashFileSize(item.path);
+              await _refreshTrashFileSize(activeItem.path);
               if (onTrashSaved != null) await onTrashSaved();
             } else {
               await _loadAllData();
@@ -17211,6 +17348,47 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }
 
             final activeEst = estMap[selectedPreset] ?? 0;
+            final bool onlyPhotos = images.isNotEmpty && videos.isEmpty;
+            final bool onlyVideos = videos.isNotEmpty && images.isEmpty;
+            final String sheetTitle = onlyPhotos
+                ? '${tr('Сжатие фото')} (${images.length})'
+                : onlyVideos
+                    ? '${tr('Сжатие видео')} (${videos.length})'
+                    : '${tr('Сжатие фото и видео')} (${targets.length})';
+            final IconData sheetIcon = onlyPhotos
+                ? Icons.photo_size_select_large_rounded
+                : onlyVideos
+                    ? Icons.video_settings_rounded
+                    : Icons.compress_rounded;
+            final Gradient sheetGrad = onlyPhotos
+                ? kPalette['rose']!.gradient
+                : kPalette['violet']!.gradient;
+            final String losslessSub = onlyPhotos
+                ? tr('100% оригинальное разрешение • WebP 88% без видимой потери деталей')
+                : onlyVideos
+                    ? tr('100% оригинальное разрешение • H.265/H.264 с сохранением чёткости')
+                    : tr('100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото');
+            final String balancedSub = onlyPhotos
+                ? tr('Фото до 2048 px (WebP 80%) — экономия памяти в 2–3 раза')
+                : onlyVideos
+                    ? tr('Видео до 1080p — оптимальный баланс чёткости и размера')
+                    : tr('Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза');
+            final String compactSub = onlyPhotos
+                ? tr('Фото до 1440 px (WebP 72%) — удобно для мессенджеров')
+                : onlyVideos
+                    ? tr('Видео 720p — компактный размер для быстрой пересылки')
+                    : tr('Видео 720p, фото до 1440 px — удобно для пересылки');
+            final String ultraSub = onlyVideos
+                ? tr('Один проход H.265/H.264 • максимальное уменьшение размера видео')
+                : tr('Один проход H.265/H.264 для видео + компактное сжатие фото');
+            final String actionBtnBase = onlyPhotos
+                ? '${tr('Сжать фото')} (${images.length})'
+                : onlyVideos
+                    ? '${tr('Сжать видео')} (${videos.length})'
+                    : tr('Сжать ${targets.length} файлов');
+            final String actionBtnLabel = activeEst > 0
+                ? '$actionBtnBase (≈ ${formatBytes(activeEst)})'
+                : actionBtnBase;
 
             return SafeArea(
               child: SingleChildScrollView(
@@ -17236,10 +17414,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(
-                            gradient: kPalette['violet']!.gradient,
+                            gradient: sheetGrad,
                             borderRadius: BorderRadius.circular(14),
                           ),
-                          child: const Icon(Icons.compress_rounded, color: Colors.white),
+                          child: Icon(sheetIcon, color: Colors.white),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -17247,7 +17425,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                tr('Пакетное сжатие (${targets.length})'),
+                                sheetTitle,
                                 style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
                               ),
                               Text(
@@ -17265,26 +17443,26 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     presetTile(
                       value: 'lossless_visual',
                       title: tr('Без потери качества (рекомендуется)'),
-                      subtitle: tr('100% оригинальное разрешение • H.265/H.264 для видео, WebP 88% для фото'),
+                      subtitle: losslessSub,
                       icon: Icons.high_quality_rounded,
                     ),
                     presetTile(
                       value: 'balanced',
                       title: tr('Оптимальное'),
-                      subtitle: tr('Видео до 1080p, фото до 2048 px — экономия памяти в 2–3 раза'),
+                      subtitle: balancedSub,
                       icon: Icons.tune_rounded,
                     ),
                     presetTile(
                       value: 'compact',
                       title: tr('Компактное'),
-                      subtitle: tr('Видео 720p, фото до 1440 px — удобно для пересылки'),
+                      subtitle: compactSub,
                       icon: Icons.send_to_mobile_rounded,
                     ),
                     if (videos.isNotEmpty)
                       presetTile(
                         value: 'ultra',
                         title: tr('Максимальное сжатие (в 2–3× меньше)'),
-                        subtitle: tr('Один проход H.265/H.264 для видео + компактное сжатие фото'),
+                        subtitle: ultraSub,
                         icon: Icons.bolt_rounded,
                       ),
                     SwitchListTile(
@@ -17292,7 +17470,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       dense: true,
                       title: Text(
                         tr('Заменить оригиналы после сжатия'),
-                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
                       subtitle: Text(
                         replaceOriginals
@@ -17313,16 +17491,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           'replace': replaceOriginals,
                         }),
                         style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF8B5CF6),
+                          backgroundColor: onlyPhotos
+                              ? const Color(0xFFE11D48)
+                              : const Color(0xFF8B5CF6),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
                         icon: const Icon(Icons.compress_rounded, size: 19),
                         label: Text(
-                          activeEst > 0
-                              ? tr('Сжать ${targets.length} файлов (≈ ${formatBytes(activeEst)})')
-                              : tr('Сжать ${targets.length} файлов'),
+                          actionBtnLabel,
                           style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
                         ),
                       ),
@@ -18011,19 +18189,60 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             final currentText = largeText;
             Widget previewBox;
             if (item.category == FileCategory.image) {
-              previewBox = ClipRRect(
-                borderRadius: BorderRadius.circular(20),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 280),
-                  child: Image.file(
-                    File(item.path),
-                    width: double.infinity,
-                    fit: BoxFit.contain,
-                    cacheWidth: 900,
-                    errorBuilder: (_, _, _) => const SizedBox(
-                      height: 120,
-                      child: Center(child: Icon(Icons.broken_image_rounded, size: 48)),
-                    ),
+              previewBox = GestureDetector(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openPhotoGallery(item, [item], isVault: isVault);
+                },
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: Stack(
+                    alignment: Alignment.bottomRight,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        child: Image.file(
+                          File(item.path),
+                          width: double.infinity,
+                          fit: BoxFit.contain,
+                          cacheWidth: 900,
+                          errorBuilder: (_, _, _) => const SizedBox(
+                            height: 120,
+                            child: Center(child: Icon(Icons.broken_image_rounded, size: 48)),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        right: 10,
+                        bottom: 10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withAlpha(155),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.fullscreen_rounded,
+                                color: Colors.white,
+                                size: 15,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                tr('Нажмите для полного экрана'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               );
@@ -18039,6 +18258,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     title: item.name,
                     height: 230,
                     playlist: videoPlaylist.isNotEmpty ? videoPlaylist : [item],
+                    onRenamed: (oldPath, newPath, newName) {
+                      if (oldPath == item.path) {
+                        item = _handleViewerRenamed(item, newPath, newName);
+                        if (!sheetClosed && ctx.mounted) setModalState(() {});
+                      } else {
+                        final match = _indexedFiles.where((e) => e.path == oldPath);
+                        if (match.isNotEmpty) {
+                          _handleViewerRenamed(match.first, newPath, newName);
+                        }
+                      }
+                    },
                   ),
                 );
               } else {
@@ -18267,11 +18497,25 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Text(
-                              item.name,
+                            child: _InlineRenameTitle(
+                              fileName: item.name,
                               maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
+                              darkSurface: isDark,
                               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                              onSubmitRename: (nextName) async {
+                                final res = await _performInViewerRename(
+                                  ctx,
+                                  currentPath: item.path,
+                                  currentName: item.name,
+                                  requestedName: nextName,
+                                );
+                                if (res == null) return false;
+                                item = _handleViewerRenamed(item, res.path, res.name);
+                                if (!sheetClosed && ctx.mounted) {
+                                  setModalState(() {});
+                                }
+                                return true;
+                              },
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -18412,73 +18656,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ],
                       Row(
                         children: [
-                          if (item.category == FileCategory.video) ...[
-                            Expanded(
-                              child: SizedBox(
-                                height: 46,
-                                child: FilledButton.icon(
-                                  onPressed: () {
-                                    if (playingVideoInline) {
-                                      setModalState(() => playingVideoInline = false);
-                                    } else {
-                                      startInlineVideo();
-                                    }
-                                  },
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: playingVideoInline
-                                        ? const Color(0xFF475569)
-                                        : const Color(0xFF8B5CF6),
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                  icon: Icon(
-                                    playingVideoInline
-                                        ? Icons.stop_rounded
-                                        : Icons.play_arrow_rounded,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    playingVideoInline ? tr('Остановить') : tr('Смотреть'),
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                          ] else if (item.category == FileCategory.image) ...[
-                            Expanded(
-                              child: SizedBox(
-                                height: 46,
-                                child: FilledButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _openPhotoGallery(item, [item], isVault: isVault);
-                                  },
-                                  style: FilledButton.styleFrom(
-                                    backgroundColor: const Color(0xFF6366F1),
-                                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(14),
-                                    ),
-                                  ),
-                                  icon: const Icon(Icons.fullscreen_rounded, size: 18),
-                                  label: Text(
-                                    tr('На весь экран'),
-                                    maxLines: 1,
-                                    softWrap: false,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                          ] else if (item.category == FileCategory.audio) ...[
+                          if (item.category == FileCategory.audio) ...[
                             Expanded(
                               child: SizedBox(
                                 height: 46,
@@ -24236,12 +24414,53 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final totalAvailable =
         _cleanupCandidates.fold<int>(0, (s, f) => s + f.sizeBytes);
+    final categoryAvailable =
+        categoryFiltered.fold<int>(0, (s, f) => s + f.sizeBytes);
     final selectedItems = _cleanupCandidates
         .where((f) => _selectedCleanupPaths.contains(f.path))
         .toList();
     final selectedBytes = selectedItems.fold<int>(0, (s, f) => s + f.sizeBytes);
     final allVisibleSelected = filtered.isNotEmpty &&
         filtered.every((f) => _selectedCleanupPaths.contains(f.path));
+
+    final activeCatTab = _cleanupCategoryFilter == null
+        ? null
+        : kUniversalFileTypeFilterTabs.firstWhere(
+            (t) => t.category == _cleanupCategoryFilter,
+            orElse: () => kUniversalFileTypeFilterTabs.first,
+          );
+    final Color scanCardTop = activeCatTab == null
+        ? const Color(0xFF711432)
+        : Color.lerp(activeCatTab.color, Colors.black, 0.30)!;
+    final Color scanCardMid = activeCatTab == null
+        ? const Color(0xFF4F0C22)
+        : Color.lerp(activeCatTab.color, Colors.black, 0.54)!;
+    final Color scanCardBot = activeCatTab == null
+        ? const Color(0xFF330716)
+        : Color.lerp(activeCatTab.color, Colors.black, 0.72)!;
+    final Color scanCardBorder = activeCatTab == null
+        ? const Color(0xFFFF7AA2).withAlpha(108)
+        : Color.lerp(activeCatTab.color, Colors.white, 0.45)!.withAlpha(132);
+    final Color scanCardSheen = activeCatTab == null
+        ? const Color(0xFFB52B56)
+        : Color.lerp(activeCatTab.color, Colors.white, 0.14)!;
+    final Color scanCardShadow = activeCatTab == null
+        ? const Color(0xFF560A24).withAlpha(isDark ? 150 : 95)
+        : Color.lerp(activeCatTab.color, Colors.black, 0.44)!.withAlpha(isDark ? 155 : 98);
+    final Color scanBtnTop = activeCatTab == null
+        ? const Color(0xFF8B5867).withAlpha(155)
+        : Color.lerp(activeCatTab.color, Colors.white, 0.18)!.withAlpha(160);
+    final Color scanBtnBot = activeCatTab == null
+        ? const Color(0xFF4B212F).withAlpha(195)
+        : Color.lerp(activeCatTab.color, Colors.black, 0.48)!.withAlpha(200);
+    final Color scanLabelColor = activeCatTab == null
+        ? const Color(0xFFF6DCE4)
+        : Color.lerp(activeCatTab.color, Colors.white, 0.80)!;
+
+    final int displayedScanBytes =
+        activeCatTab == null ? totalAvailable : categoryAvailable;
+    final int displayedScanCount =
+        activeCatTab == null ? _cleanupCandidates.length : categoryFiltered.length;
 
     final headerBlock = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -24250,28 +24469,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _buildSafeMemoryCleanerCard(isDark),
         const SizedBox(height: 12),
 
-        // 2) Нижняя карточка «Сканирование памяти» — глубокий гранатово-бордовый глянец с диагональным бликом
+        // 2) Нижняя динамическая карточка «Сканирование памяти» — подстраивает цвет и вес под выбранную категорию
         RepaintBoundary(
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(24),
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
-                colors: [
-                  Color(0xFF711432),
-                  Color(0xFF4F0C22),
-                  Color(0xFF330716),
-                ],
-                stops: [0.0, 0.55, 1.0],
+                colors: [scanCardTop, scanCardMid, scanCardBot],
+                stops: const [0.0, 0.55, 1.0],
               ),
-              border: Border.all(
-                color: const Color(0xFFFF7AA2).withAlpha(108),
-                width: 1.15,
-              ),
+              border: Border.all(color: scanCardBorder, width: 1.15),
               boxShadow: [
                 BoxShadow(
-                  color: const Color(0xFF560A24).withAlpha(isDark ? 150 : 95),
+                  color: scanCardShadow,
                   blurRadius: 20,
                   offset: const Offset(0, 8),
                 ),
@@ -24280,9 +24494,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             child: ClipRRect(
               borderRadius: BorderRadius.circular(23),
               child: CustomPaint(
-                painter: const _DiagonalSheenPainter(
-                  sheenColor: Color(0xFFB52B56),
-                ),
+                painter: _DiagonalSheenPainter(sheenColor: scanCardSheen),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 18, 16, 18),
                   child: Column(
@@ -24295,22 +24507,43 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  tr('Сканирование памяти'),
-                                  style: TextStyle(
-                                    color: Color(0xFFF6DCE4),
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.1,
-                                  ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (activeCatTab != null) ...[
+                                      Icon(
+                                        activeCatTab.icon,
+                                        color: scanLabelColor,
+                                        size: 15,
+                                      ),
+                                      const SizedBox(width: 5),
+                                    ],
+                                    Flexible(
+                                      child: Text(
+                                        activeCatTab == null
+                                            ? tr('Сканирование памяти')
+                                            : '${tr('Сканирование памяти')} • ${tr(activeCatTab.label)}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: scanLabelColor,
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w600,
+                                          letterSpacing: 0.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 5),
                                 Text(
                                   _isScanning
                                       ? tr('Сканируем...')
-                                      : _cleanupCandidates.isNotEmpty
-                                          ? formatBytes(totalAvailable)
-                                          : tr('Память чиста!'),
+                                      : displayedScanCount > 0
+                                          ? formatBytes(displayedScanBytes)
+                                          : (_cleanupCandidates.isEmpty
+                                              ? tr('Память чиста!')
+                                              : tr('Нет файлов')),
                                   style: const TextStyle(
                                     color: Colors.white,
                                     fontSize: 28,
@@ -24329,10 +24562,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               gradient: LinearGradient(
                                 begin: Alignment.topCenter,
                                 end: Alignment.bottomCenter,
-                                colors: [
-                                  const Color(0xFF8B5867).withAlpha(155),
-                                  const Color(0xFF4B212F).withAlpha(195),
-                                ],
+                                colors: [scanBtnTop, scanBtnBot],
                               ),
                               border: Border.all(
                                 color: Colors.white.withAlpha(175),
@@ -24398,7 +24628,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       if (_isScanning ||
                           _cleanupCandidates.isEmpty ||
                           _cleanupWhitelist.isNotEmpty ||
-                          _visualIndexing) ...[
+                          _visualIndexing ||
+                          activeCatTab != null) ...[
                         const SizedBox(height: 10),
                         Row(
                           children: [
@@ -24412,7 +24643,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                             ? (_totalFreedBytesSession > 0
                                                 ? tr('За эту сессию освобождено ${formatBytes(_totalFreedBytesSession)}!')
                                                 : tr('Давно неиспользуемых и временных файлов не найдено.'))
-                                            : tr('Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}'),
+                                            : activeCatTab != null
+                                                ? '${tr(activeCatTab.label)}: $displayedScanCount • ${tr('Всего в очистке')}: ${formatBytes(totalAvailable)}'
+                                                : tr('Кандидатов: ${_cleanupCandidates.length} • Подтверждено нужных: ${_cleanupWhitelist.length}'),
                                 style: TextStyle(
                                   color: Colors.white.withAlpha(225),
                                   fontSize: 12,
@@ -24431,7 +24664,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ),
                                 child: Text(
                                   tr('Сбросить нужные'),
-                                  style: TextStyle(
+                                  style: const TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w800,
                                   ),
@@ -27311,78 +27544,558 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  String _formatExactBytes(int bytes) {
+    final s = bytes.toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write(' ');
+      buf.write(s[i]);
+    }
+    return '${buf.toString()} ${tr('байт')}';
+  }
+
+  String _formatMediaDurationMs(int ms) {
+    if (ms <= 0) return '0:00';
+    final totalSec = (ms / 1000).round();
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '$m:${s.toString().padLeft(2, '0')}';
+  }
+
   Future<void> _showBatchPropertiesSheet(List<ExplorerItem> selected) async {
     if (selected.isEmpty) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final single = selected.length == 1 ? selected.first : null;
+    final Future<Map<String, dynamic>>? metaFuture =
+        single != null ? NativeBridge.getFileMetadata(single.path) : null;
+
     final dirCount = selected.where((e) => e.isDirectory).length;
     final fileCount = selected.length - dirCount;
     final totalBytes = selected.fold<int>(
       0,
       (s, e) => s + (e.isDirectory ? _folderSizeFor(e) : e.sizeBytes),
     );
+
+    // Группировка по категориям для множественного выбора
+    final Map<FileCategory, ({int count, int bytes})> catStats = {};
+    DateTime? oldestDt;
+    DateTime? newestDt;
+    final Set<String> parents = <String>{};
+    for (final it in selected) {
+      parents.add(it.parentPath);
+      if (oldestDt == null || it.modified.isBefore(oldestDt)) oldestDt = it.modified;
+      if (newestDt == null || it.modified.isAfter(newestDt)) newestDt = it.modified;
+      final prev = catStats[it.category];
+      final sz = it.isDirectory ? _folderSizeFor(it) : it.sizeBytes;
+      catStats[it.category] = (
+        count: (prev?.count ?? 0) + 1,
+        bytes: (prev?.bytes ?? 0) + sz,
+      );
+    }
+    final sortedCats = catStats.entries.toList()
+      ..sort((a, b) => b.value.bytes.compareTo(a.value.bytes));
+
+    Widget sectionCard({
+      required String title,
+      required IconData icon,
+      required Color color,
+      required List<Widget> rows,
+    }) {
+      if (rows.isEmpty) return const SizedBox.shrink();
+      return Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF171E2C) : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isDark ? Colors.white.withAlpha(18) : const Color(0xFFE2E8F0),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 16, color: color),
+                const SizedBox(width: 6),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: color,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ...rows,
+          ],
+        ),
+      );
+    }
+
+    Widget kvRow(String label, String value, {VoidCallback? onCopy}) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 124,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Colors.grey.shade500,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: GestureDetector(
+                onTap: onCopy,
+                child: Text(
+                  value,
+                  textAlign: TextAlign.right,
+                  style: const TextStyle(
+                    fontSize: 12.8,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     await showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
       ),
       builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withAlpha(90),
-                    borderRadius: BorderRadius.circular(8),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.84,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.withAlpha(90),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
-              ),
-              Text(
-                tr('Свойства выбранных объектов'),
-                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(tr('Всего объектов'), style: TextStyle(color: Colors.grey.shade500)),
-                  Text('${selected.length}', style: const TextStyle(fontWeight: FontWeight.w800)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(tr('Файлов / Папок'), style: TextStyle(color: Colors.grey.shade500)),
-                  Text('$fileCount / $dirCount', style: const TextStyle(fontWeight: FontWeight.w800)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(tr('Общий размер'), style: TextStyle(color: Colors.grey.shade500)),
-                  Text(formatBytes(totalBytes), style: const TextStyle(fontWeight: FontWeight.w900)),
-                ],
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(ctx),
-                  style: FilledButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: Text(tr('Закрыть')),
+                Row(
+                  children: [
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF6366F1).withAlpha(28),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(
+                        single != null
+                            ? (single.isDirectory
+                                ? Icons.folder_rounded
+                                : iconForCategory(single.category))
+                            : Icons.info_outline_rounded,
+                        color: const Color(0xFF6366F1),
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            single != null
+                                ? single.name
+                                : tr('Свойства выбранных объектов (${selected.length})'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            single != null
+                                ? '${single.isDirectory ? tr('Папка') : labelForCategory(single.category)} • ${formatBytes(totalBytes)}'
+                                : '${formatBytes(totalBytes)} • ${_formatExactBytes(totalBytes)}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade500,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                if (single != null)
+                  FutureBuilder<Map<String, dynamic>>(
+                    future: metaFuture,
+                    builder: (_, snap) {
+                      final meta = snap.data ?? const <String, dynamic>{};
+                      final isLoading = snap.connectionState == ConnectionState.waiting;
+                      final exactSize = (meta['sizeBytes'] as num?)?.toInt() ?? totalBytes;
+                      final mime = (meta['mimeType'] as String?) ?? '';
+                      final ext = single.extension.toUpperCase();
+                      final readable = meta['readable'] == true;
+                      final writable = meta['writable'] == true;
+                      final hidden = meta['hidden'] == true;
+                      final changedMs = (meta['changedMs'] as num?)?.toInt() ?? 0;
+
+                      final generalRows = <Widget>[
+                        if (!single.isDirectory)
+                          kvRow(
+                            tr('Формат'),
+                            ext.isNotEmpty
+                                ? (mime.isNotEmpty ? '.$ext ($mime)' : '.$ext')
+                                : (mime.isNotEmpty ? mime : labelForCategory(single.category)),
+                          ),
+                        kvRow(
+                          tr('Размер'),
+                          '${formatBytes(exactSize)} (${_formatExactBytes(exactSize)})',
+                        ),
+                        kvRow(tr('Изменён'), formatDateRu(single.modified)),
+                        if (changedMs > 0)
+                          kvRow(
+                            tr('Дата файла'),
+                            formatDateRu(DateTime.fromMillisecondsSinceEpoch(changedMs)),
+                          ),
+                        if (meta.containsKey('readable'))
+                          kvRow(
+                            tr('Доступ'),
+                            writable
+                                ? tr('Чтение и запись')
+                                : (readable ? tr('Только чтение') : tr('Ограничен')),
+                          ),
+                        if (hidden) kvRow(tr('Атрибут'), tr('Скрытый файл')),
+                      ];
+
+                      final folderRows = <Widget>[];
+                      if (single.isDirectory && meta.containsKey('filesCount')) {
+                        folderRows.add(kvRow(tr('Файлов внутри'), '${meta['filesCount']}'));
+                        folderRows.add(kvRow(tr('Подпапок'), '${meta['dirsCount'] ?? 0}'));
+                        final directSz = (meta['directSizeBytes'] as num?)?.toInt() ?? 0;
+                        if (directSz > 0) {
+                          folderRows.add(kvRow(tr('Вес файлов в папке'), formatBytes(directSz)));
+                        }
+                      }
+
+                      final mediaRows = <Widget>[];
+                      final w = (meta['width'] as num?)?.toInt() ?? 0;
+                      final h = (meta['height'] as num?)?.toInt() ?? 0;
+                      if (w > 0 && h > 0) {
+                        final mp = (w * h) / 1000000.0;
+                        mediaRows.add(
+                          kvRow(
+                            tr('Разрешение'),
+                            single.category == FileCategory.image
+                                ? '$w × $h px (${mp.toStringAsFixed(1)} MP)'
+                                : '$w × $h px',
+                          ),
+                        );
+                      }
+                      final durMs = (meta['durationMs'] as num?)?.toInt() ?? 0;
+                      if (durMs > 0) {
+                        mediaRows.add(kvRow(tr('Длительность'), _formatMediaDurationMs(durMs)));
+                      }
+                      final bitrate = (meta['bitrate'] as num?)?.toInt() ?? 0;
+                      if (bitrate > 0) {
+                        final brText = bitrate >= 1000000
+                            ? '${(bitrate / 1000000.0).toStringAsFixed(1)} Mbps'
+                            : '${(bitrate / 1000.0).round()} kbps';
+                        mediaRows.add(kvRow(tr('Битрейт'), brText));
+                      }
+                      final fps = (meta['fps'] as num?)?.toDouble() ?? 0.0;
+                      if (fps > 0.5 && fps < 245) {
+                        mediaRows.add(kvRow(tr('Частота кадров'), '${fps.toStringAsFixed(1)} fps'));
+                      }
+                      if (meta.containsKey('hasAudio')) {
+                        mediaRows.add(
+                          kvRow(
+                            tr('Аудиодорожка'),
+                            meta['hasAudio'] == true ? tr('Есть') : tr('Нет'),
+                          ),
+                        );
+                      }
+                      final rot = (meta['rotation'] as num?)?.toInt();
+                      if (rot != null && rot != 0) {
+                        mediaRows.add(kvRow(tr('Ориентация'), '$rot°'));
+                      }
+                      final dateTaken = (meta['dateTaken'] as String?) ?? '';
+                      if (dateTaken.isNotEmpty) {
+                        mediaRows.add(kvRow(tr('Дата съёмки'), dateTaken));
+                      }
+                      final camMake = (meta['cameraMake'] as String?) ?? '';
+                      final camModel = (meta['cameraModel'] as String?) ?? '';
+                      if (camMake.isNotEmpty || camModel.isNotEmpty) {
+                        final cam = camModel.toLowerCase().startsWith(camMake.toLowerCase())
+                            ? camModel
+                            : '$camMake $camModel'.trim();
+                        mediaRows.add(kvRow(tr('Камера'), cam));
+                      }
+                      final photoParams = <String>[
+                        if ((meta['aperture'] as String?)?.isNotEmpty == true)
+                          meta['aperture'] as String,
+                        if ((meta['exposure'] as String?)?.isNotEmpty == true)
+                          meta['exposure'] as String,
+                        if ((meta['iso'] as String?)?.isNotEmpty == true)
+                          meta['iso'] as String,
+                        if ((meta['focalLength'] as String?)?.isNotEmpty == true)
+                          meta['focalLength'] as String,
+                      ];
+                      if (photoParams.isNotEmpty) {
+                        mediaRows.add(kvRow(tr('Параметры съёмки'), photoParams.join(' • ')));
+                      }
+                      final gpsLat = (meta['gpsLat'] as num?)?.toDouble();
+                      final gpsLon = (meta['gpsLon'] as num?)?.toDouble();
+                      if (gpsLat != null && gpsLon != null) {
+                        final gpsStr =
+                            '${gpsLat.toStringAsFixed(5)}, ${gpsLon.toStringAsFixed(5)}';
+                        mediaRows.add(
+                          kvRow(
+                            tr('GPS-координаты'),
+                            gpsStr,
+                            onCopy: () {
+                              Clipboard.setData(ClipboardData(text: gpsStr));
+                              _showDoneBanner(tr('Координаты скопированы'));
+                            },
+                          ),
+                        );
+                      }
+
+                      // Аудио теги
+                      if ((meta['title'] as String?)?.isNotEmpty == true) {
+                        mediaRows.add(kvRow(tr('Название трека'), meta['title'] as String));
+                      }
+                      if ((meta['artist'] as String?)?.isNotEmpty == true) {
+                        mediaRows.add(kvRow(tr('Исполнитель'), meta['artist'] as String));
+                      }
+                      if ((meta['album'] as String?)?.isNotEmpty == true) {
+                        mediaRows.add(kvRow(tr('Альбом'), meta['album'] as String));
+                      }
+                      if ((meta['year'] as String?)?.isNotEmpty == true) {
+                        mediaRows.add(kvRow(tr('Год'), meta['year'] as String));
+                      }
+                      if ((meta['genre'] as String?)?.isNotEmpty == true) {
+                        mediaRows.add(kvRow(tr('Жанр'), meta['genre'] as String));
+                      }
+
+                      // PDF
+                      final pdfPages = (meta['pageCount'] as num?)?.toInt() ?? 0;
+                      if (pdfPages > 0) {
+                        mediaRows.add(kvRow(tr('Страниц в PDF'), '$pdfPages'));
+                        final pw = (meta['pageWidthPt'] as num?)?.toInt() ?? 0;
+                        final ph = (meta['pageHeightPt'] as num?)?.toInt() ?? 0;
+                        if (pw > 0 && ph > 0) {
+                          final wMm = (pw * 0.3528).round();
+                          final hMm = (ph * 0.3528).round();
+                          mediaRows.add(kvRow(tr('Размер листа'), '$wMm × $hMm мм ($pw×$ph pt)'));
+                        }
+                      }
+
+                      // APK
+                      if ((meta['packageName'] as String?)?.isNotEmpty == true) {
+                        if ((meta['appName'] as String?)?.isNotEmpty == true) {
+                          mediaRows.add(kvRow(tr('Приложение'), meta['appName'] as String));
+                        }
+                        mediaRows.add(kvRow(tr('Пакет'), meta['packageName'] as String));
+                        final vn = (meta['versionName'] as String?) ?? '';
+                        final vc = (meta['versionCode'] as num?)?.toInt();
+                        if (vn.isNotEmpty || vc != null) {
+                          mediaRows.add(kvRow(tr('Версия'), vc != null ? '$vn ($vc)' : vn));
+                        }
+                        final minSdk = (meta['minSdk'] as num?)?.toInt();
+                        final tgtSdk = (meta['targetSdk'] as num?)?.toInt();
+                        if (minSdk != null || tgtSdk != null) {
+                          mediaRows.add(
+                            kvRow(
+                              'Android SDK',
+                              'min ${minSdk ?? '?'} / target ${tgtSdk ?? '?'}',
+                            ),
+                          );
+                        }
+                      }
+
+                      // Архив
+                      final zipEntries = (meta['entryCount'] as num?)?.toInt() ?? 0;
+                      if (zipEntries > 0) {
+                        mediaRows.add(kvRow(tr('Файлов в архиве'), '$zipEntries'));
+                        final uncomp = (meta['uncompressedBytes'] as num?)?.toInt() ?? 0;
+                        if (uncomp > 0) {
+                          mediaRows.add(kvRow(tr('Без сжатия'), formatBytes(uncomp)));
+                          final savedPct = ((1.0 - (exactSize / uncomp)) * 100).round().clamp(0, 99);
+                          mediaRows.add(kvRow(tr('Сжатие'), '$savedPct%'));
+                        }
+                      }
+
+                      // Текст
+                      if (meta.containsKey('lineCount')) {
+                        mediaRows.add(kvRow(tr('Строк'), '${meta['lineCount']}'));
+                        mediaRows.add(kvRow(tr('Слов'), '${meta['wordCount'] ?? 0}'));
+                        mediaRows.add(kvRow(tr('Символов'), '${meta['charCount'] ?? 0}'));
+                      }
+
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          sectionCard(
+                            title: tr('Основная информация'),
+                            icon: Icons.description_outlined,
+                            color: const Color(0xFF6366F1),
+                            rows: generalRows,
+                          ),
+                          if (folderRows.isNotEmpty)
+                            sectionCard(
+                              title: tr('Содержимое папки'),
+                              icon: Icons.folder_open_rounded,
+                              color: const Color(0xFFF59E0B),
+                              rows: folderRows,
+                            ),
+                          if (isLoading)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 10),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                ),
+                              ),
+                            )
+                          else if (mediaRows.isNotEmpty)
+                            sectionCard(
+                              title: tr('Подробные метаданные'),
+                              icon: Icons.analytics_outlined,
+                              color: const Color(0xFF10B981),
+                              rows: mediaRows,
+                            ),
+                          sectionCard(
+                            title: tr('Расположение'),
+                            icon: Icons.folder_outlined,
+                            color: const Color(0xFF0EA5E9),
+                            rows: [
+                              kvRow(tr('Папка'), _formatReadablePath(single.parentPath)),
+                              kvRow(
+                                tr('Полный путь'),
+                                single.path,
+                                onCopy: () {
+                                  Clipboard.setData(ClipboardData(text: single.path));
+                                  _showDoneBanner(tr('Путь скопирован'));
+                                },
+                              ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  )
+                else ...[
+                  sectionCard(
+                    title: tr('Сводка'),
+                    icon: Icons.summarize_outlined,
+                    color: const Color(0xFF6366F1),
+                    rows: [
+                      kvRow(tr('Всего объектов'), '${selected.length}'),
+                      kvRow(tr('Файлов / Папок'), '$fileCount / $dirCount'),
+                      kvRow(
+                        tr('Общий размер'),
+                        '${formatBytes(totalBytes)} (${_formatExactBytes(totalBytes)})',
+                      ),
+                      if (oldestDt != null && newestDt != null)
+                        kvRow(
+                          tr('Период изменений'),
+                          '${formatDateRu(oldestDt)} — ${formatDateRu(newestDt)}',
+                        ),
+                      kvRow(
+                        tr('Расположение'),
+                        parents.length == 1
+                            ? _formatReadablePath(parents.first)
+                            : tr('Разные папки (${parents.length})'),
+                      ),
+                    ],
+                  ),
+                  if (sortedCats.isNotEmpty)
+                    sectionCard(
+                      title: tr('Состав по типам'),
+                      icon: Icons.pie_chart_outline_rounded,
+                      color: const Color(0xFF10B981),
+                      rows: sortedCats
+                          .map(
+                            (e) => kvRow(
+                              '${labelForCategory(e.key)} (${e.value.count})',
+                              formatBytes(e.value.bytes),
+                            ),
+                          )
+                          .toList(),
+                    ),
+                ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    if (single != null) ...[
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: single.path));
+                            _showDoneBanner(tr('Путь скопирован'));
+                          },
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                          icon: const Icon(Icons.copy_rounded, size: 17),
+                          label: Text(tr('Копировать путь')),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(tr('Закрыть')),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -27445,40 +28158,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     borderRadius: BorderRadius.circular(8),
                   ),
                 ),
-                if (selected.any(
-                  (e) =>
-                      !e.isDirectory &&
-                      (e.category == FileCategory.video ||
-                          e.category == FileCategory.image),
-                ))
-                  tile(
-                    icon: Icons.compress_rounded,
-                    color: const Color(0xFF8B5CF6),
-                    title: tr('Сжать фото и видео (${selected.where((e) => !e.isDirectory && (e.category == FileCategory.video || e.category == FileCategory.image)).length})'),
-                    onTap: () async {
-                      Navigator.pop(ctx);
-                      await _showBatchCompressMediaSheet(selected);
-                      onAfterMutate?.call();
-                    },
-                  ),
                 tile(
-                  icon: Icons.folder_zip_rounded,
-                  color: const Color(0xFFD97706),
-                  title: tr('Заархивировать в ZIP'),
-                  onTap: () async {
+                  icon: Icons.info_outline_rounded,
+                  color: const Color(0xFF6366F1),
+                  title: tr('Свойства (${selected.length})'),
+                  onTap: () {
                     Navigator.pop(ctx);
-                    await _zipSelectedItems(selected);
-                    onAfterMutate?.call();
-                  },
-                ),
-                tile(
-                  icon: Icons.label_rounded,
-                  color: const Color(0xFFF59E0B),
-                  title: tr('Теги и Избранное'),
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await _showBatchTagPickerSheet(selected);
-                    onAfterMutate?.call();
+                    _showBatchPropertiesSheet(selected);
                   },
                 ),
                 tile(
@@ -27491,15 +28177,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ClipboardData(text: selected.map((e) => e.path).join('\n')),
                     );
                     _showDoneBanner(tr('Скопировано путей: ${selected.length}'));
-                  },
-                ),
-                tile(
-                  icon: Icons.info_outline_rounded,
-                  color: const Color(0xFF6366F1),
-                  title: tr('Свойства (${selected.length})'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _showBatchPropertiesSheet(selected);
                   },
                 ),
                 if (single != null) ...[
@@ -27519,7 +28196,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     tile(
                       icon: Icons.visibility_rounded,
                       color: const Color(0xFF6366F1),
-                      title: tr('Предпросмотр и свойства'),
+                      title: tr('Предпросмотр'),
                       onTap: () {
                         Navigator.pop(ctx);
                         _clearSelection();
@@ -28980,22 +29657,12 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 tile(
-                  icon: Icons.folder_zip_rounded,
-                  color: const Color(0xFFD97706),
-                  title: tr('Заархивировать в ZIP'),
+                  icon: Icons.info_outline_rounded,
+                  color: const Color(0xFF6366F1),
+                  title: tr('Свойства (${selectedVault.length})'),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _runZipForVault(selectedVault);
-                  },
-                ),
-                tile(
-                  icon: Icons.label_rounded,
-                  color: const Color(0xFFF59E0B),
-                  title: tr('Теги и Избранное'),
-                  onTap: () async {
-                    Navigator.pop(ctx);
-                    await widget.onTagMultiple(selectedExplorer);
-                    _refresh();
+                    widget.onShowBatchProperties(selectedExplorer);
                   },
                 ),
                 tile(
@@ -29013,15 +29680,6 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                         behavior: SnackBarBehavior.floating,
                       ),
                     );
-                  },
-                ),
-                tile(
-                  icon: Icons.info_outline_rounded,
-                  color: const Color(0xFF6366F1),
-                  title: tr('Свойства (${selectedVault.length})'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    widget.onShowBatchProperties(selectedExplorer);
                   },
                 ),
                 if (single != null && singleExplorer != null) ...[
@@ -29052,7 +29710,7 @@ class _VaultScreenState extends State<VaultScreen> with WidgetsBindingObserver {
                   tile(
                     icon: Icons.visibility_rounded,
                     color: const Color(0xFF6366F1),
-                    title: tr('Предпросмотр и свойства'),
+                    title: tr('Предпросмотр'),
                     onTap: () {
                       Navigator.pop(ctx);
                       _clearSelection();
@@ -29726,12 +30384,17 @@ class _PinchZoomListener extends StatefulWidget {
   final VoidCallback onPinchStart;
   final ValueChanged<double> onPinchUpdate;
   final VoidCallback? onPinchEnd;
+  final void Function(Offset localFocal)? onPinchFocalStart;
+  final void Function(double scale, Offset localFocal, Offset focalDelta)?
+      onPinchFocalUpdate;
 
   const _PinchZoomListener({
     required this.child,
     required this.onPinchStart,
     required this.onPinchUpdate,
     this.onPinchEnd,
+    this.onPinchFocalStart,
+    this.onPinchFocalUpdate,
   });
 
   @override
@@ -29741,6 +30404,7 @@ class _PinchZoomListener extends StatefulWidget {
 class _PinchZoomListenerState extends State<_PinchZoomListener> {
   final Map<int, Offset> _pointers = <int, Offset>{};
   double? _initialDistance;
+  Offset? _lastFocal;
   bool _pinching = false;
 
   double _currentDistance() {
@@ -29749,30 +30413,49 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
     return (pts[0] - pts[1]).distance;
   }
 
+  Offset _currentFocal() {
+    final pts = _pointers.values.toList(growable: false);
+    if (pts.length < 2) return Offset.zero;
+    return Offset(
+      (pts[0].dx + pts[1].dx) * 0.5,
+      (pts[0].dy + pts[1].dy) * 0.5,
+    );
+  }
+
   void _onDown(PointerDownEvent e) {
-    _pointers[e.pointer] = e.position;
+    _pointers[e.pointer] = e.localPosition;
     if (_pointers.length == 2) {
       final d = _currentDistance();
       if (d > 8.0) {
         _initialDistance = d;
+        _lastFocal = _currentFocal();
         _pinching = true;
         widget.onPinchStart();
+        widget.onPinchFocalStart?.call(_lastFocal!);
       }
     }
   }
 
   void _onMove(PointerMoveEvent e) {
     if (!_pointers.containsKey(e.pointer)) return;
-    _pointers[e.pointer] = e.position;
+    _pointers[e.pointer] = e.localPosition;
     if (_pointers.length == 2) {
       final base = _initialDistance;
       final cur = _currentDistance();
+      final focal = _currentFocal();
       if (base != null && base > 8.0 && cur > 8.0) {
-        widget.onPinchUpdate(cur / base);
+        final prev = _lastFocal ?? focal;
+        final delta = focal - prev;
+        _lastFocal = focal;
+        final ratio = cur / base;
+        widget.onPinchUpdate(ratio);
+        widget.onPinchFocalUpdate?.call(ratio, focal, delta);
       } else if (cur > 8.0) {
         _initialDistance = cur;
+        _lastFocal = focal;
         _pinching = true;
         widget.onPinchStart();
+        widget.onPinchFocalStart?.call(focal);
       }
     }
   }
@@ -29781,6 +30464,7 @@ class _PinchZoomListenerState extends State<_PinchZoomListener> {
     _pointers.remove(pointer);
     if (_pointers.length < 2) {
       _initialDistance = null;
+      _lastFocal = null;
       if (_pinching) {
         _pinching = false;
         widget.onPinchEnd?.call();
@@ -29811,6 +30495,7 @@ class PhotoGalleryScreen extends StatefulWidget {
   final Future<void> Function(ExplorerItem item) onOpenExternal;
   final Future<bool> Function(ExplorerItem item)? onMoveToVault;
   final Future<bool> Function(ExplorerItem item) onDelete;
+  final void Function(ExplorerItem oldItem, String newPath, String newName)? onRenamed;
 
   const PhotoGalleryScreen({
     super.key,
@@ -29823,6 +30508,7 @@ class PhotoGalleryScreen extends StatefulWidget {
     required this.onOpenExternal,
     required this.onMoveToVault,
     required this.onDelete,
+    this.onRenamed,
   });
 
   @override
@@ -30006,18 +30692,45 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                current.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                              _InlineRenameTitle(
+                                fileName: current.name,
+                                darkSurface: true,
+                                accentColor: const Color(0xFF38BDF8),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w800,
                                   fontSize: 14,
                                 ),
+                                onSubmitRename: (nextName) async {
+                                  final res = await _performInViewerRename(
+                                    context,
+                                    currentPath: current.path,
+                                    currentName: current.name,
+                                    requestedName: nextName,
+                                  );
+                                  if (res == null || !mounted) return false;
+                                  final updated = ExplorerItem(
+                                    path: res.path,
+                                    name: res.name,
+                                    parentPath: current.parentPath,
+                                    extension: p
+                                        .extension(res.name)
+                                        .replaceFirst('.', '')
+                                        .toLowerCase(),
+                                    sizeBytes: current.sizeBytes,
+                                    isDirectory: false,
+                                    modified: current.modified,
+                                    category: detectCategory(res.name, false),
+                                  );
+                                  setState(() => _photos[_index] = updated);
+                                  widget.onRenamed?.call(current, res.path, res.name);
+                                  return true;
+                                },
                               ),
                               Text(
-                                '${_index + 1} / ${_photos.length} • ${formatBytes(current.sizeBytes)}',
+                                '${_index + 1} / ${_photos.length} • ${formatBytes(current.sizeBytes)} • ${formatDateRu(current.modified)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(color: Colors.white70, fontSize: 11.5),
                               ),
                             ],
@@ -30157,11 +30870,13 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
 class TextNoteEditorScreen extends StatefulWidget {
   final ExplorerItem item;
   final Future<void> Function() onSaved;
+  final void Function(String newPath, String newName)? onRenamed;
 
   const TextNoteEditorScreen({
     super.key,
     required this.item,
     required this.onSaved,
+    this.onRenamed,
   });
 
   @override
@@ -30170,6 +30885,8 @@ class TextNoteEditorScreen extends StatefulWidget {
 
 class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   final TextEditingController _ctrl = TextEditingController();
+  late String _currentPath;
+  late String _currentName;
   bool _loading = true;
   bool _dirty = false;
   bool _saving = false;
@@ -30182,6 +30899,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _currentPath = widget.item.path;
+    _currentName = widget.item.name;
     _loadContent();
   }
 
@@ -30194,7 +30913,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
 
   Future<void> _loadContent() async {
     try {
-      final f = File(widget.item.path);
+      final f = File(_currentPath);
       final bytes = await f.readAsBytes();
       final text = utf8.decode(bytes, allowMalformed: true);
       if (!mounted) return;
@@ -30216,7 +30935,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      await File(widget.item.path).writeAsString(_ctrl.text, encoding: utf8);
+      await File(_currentPath).writeAsString(_ctrl.text, encoding: utf8);
       await widget.onSaved();
       if (!mounted) return;
       setState(() {
@@ -30227,7 +30946,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
         SnackBar(
           content: Text(tr('Заметка сохранена')),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: Color(0xFF059669),
+          backgroundColor: const Color(0xFF059669),
         ),
       );
     } catch (_) {
@@ -30237,14 +30956,31 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
         SnackBar(
           content: Text(tr('Ошибка сохранения файла')),
           behavior: SnackBarBehavior.floating,
-          backgroundColor: Color(0xFFE11D48),
+          backgroundColor: const Color(0xFFE11D48),
         ),
       );
     }
   }
 
+  Future<bool> _renameTextInline(String nextName) async {
+    final res = await _performInViewerRename(
+      context,
+      currentPath: _currentPath,
+      currentName: _currentName,
+      requestedName: nextName,
+    );
+    if (res == null || !mounted) return false;
+    setState(() {
+      _currentPath = res.path;
+      _currentName = res.name;
+    });
+    widget.onRenamed?.call(res.path, res.name);
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final text = _ctrl.text;
     final lines = text.isEmpty ? 0 : text.split('\n').length;
     return Scaffold(
@@ -30252,11 +30988,11 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              widget.item.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            _InlineRenameTitle(
+              fileName: _currentName,
+              darkSurface: isDark,
               style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              onSubmitRename: _renameTextInline,
             ),
             Text(
               _dirty ? tr('Есть несохранённые изменения • $lines стр.') : tr('$lines стр. • ${text.length} симв.'),
@@ -30409,6 +31145,7 @@ class InlineVideoPlayerWidget extends StatefulWidget {
   final bool isFullscreen;
   final List<ExplorerItem> playlist;
   final ValueChanged<int>? onCloseFullscreen;
+  final void Function(String oldPath, String newPath, String newName)? onRenamed;
 
   const InlineVideoPlayerWidget({
     super.key,
@@ -30419,6 +31156,7 @@ class InlineVideoPlayerWidget extends StatefulWidget {
     this.isFullscreen = false,
     this.playlist = const [],
     this.onCloseFullscreen,
+    this.onRenamed,
   });
 
   @override
@@ -30654,6 +31392,15 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
           title: _activeTitle,
           initialPositionMs: currentPos,
           playlist: widget.playlist,
+          onRenamed: (oldPath, newPath, newName) {
+            if (mounted && oldPath == _activePath) {
+              setState(() {
+                _activePath = newPath;
+                _activeTitle = newName;
+              });
+            }
+            widget.onRenamed?.call(oldPath, newPath, newName);
+          },
         ),
       ),
     );
@@ -30828,15 +31575,48 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                       ),
                     ),
                     Expanded(
-                      child: Text(
-                        _activeTitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: _InlineRenameTitle(
+                        fileName: _activeTitle,
+                        darkSurface: true,
+                        accentColor: const Color(0xFF38BDF8),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 15,
                           fontWeight: FontWeight.w800,
                         ),
+                        onEditStart: () => _hudTimer?.cancel(),
+                        onEditEnd: _scheduleHudAutoHide,
+                        onSubmitRename: (nextName) async {
+                          final oldPath = _activePath;
+                          final resumePos = _positionMs;
+                          final ch = _channel;
+                          final res = await _performInViewerRename(
+                            context,
+                            currentPath: oldPath,
+                            currentName: _activeTitle,
+                            requestedName: nextName,
+                            beforeRename: () async {
+                              _pollTimer?.cancel();
+                              if (ch != null) {
+                                try {
+                                  await ch.invokeMethod('pause');
+                                } catch (_) {}
+                              }
+                            },
+                          );
+                          if (res == null || !mounted) return false;
+                          _channel = null;
+                          setState(() {
+                            _activePath = res.path;
+                            _activeTitle = res.name;
+                            _activeInitialPos = resumePos;
+                            _prepared = false;
+                            _isPlaying = false;
+                            _hasError = false;
+                          });
+                          widget.onRenamed?.call(oldPath, res.path, res.name);
+                          return true;
+                        },
                       ),
                     ),
                     InkWell(
@@ -31217,6 +31997,7 @@ class FullScreenVideoScreen extends StatefulWidget {
   final String title;
   final int initialPositionMs;
   final List<ExplorerItem> playlist;
+  final void Function(String oldPath, String newPath, String newName)? onRenamed;
 
   const FullScreenVideoScreen({
     super.key,
@@ -31224,6 +32005,7 @@ class FullScreenVideoScreen extends StatefulWidget {
     required this.title,
     this.initialPositionMs = 0,
     this.playlist = const [],
+    this.onRenamed,
   });
 
   @override
@@ -31254,6 +32036,7 @@ class _FullScreenVideoScreenState extends State<FullScreenVideoScreen> {
         initialPositionMs: widget.initialPositionMs,
         isFullscreen: true,
         playlist: widget.playlist,
+        onRenamed: widget.onRenamed,
         onCloseFullscreen: (posMs) {
           Navigator.of(context).pop(posMs);
         },
@@ -31266,64 +32049,18 @@ class _FullScreenVideoScreenState extends State<FullScreenVideoScreen> {
    11.5. ВСТРОЕННЫЙ ЧИТАТЕЛЬ PDF-ДОКУМЕНТОВ (НАТИВНЫЙ ANDROID PDFRENDERER)
    ========================================================================= */
 
-Future<({String path, String name})?> _showInViewerRenameDialog(
+Future<({String path, String name})?> _performInViewerRename(
   BuildContext context, {
   required String currentPath,
   required String currentName,
+  required String requestedName,
   Future<void> Function()? beforeRename,
 }) async {
   final dotIdx = currentName.lastIndexOf('.');
   final origExt = (dotIdx > 0 && dotIdx < currentName.length - 1)
       ? currentName.substring(dotIdx)
       : '';
-  final ctrl = TextEditingController(text: currentName);
-  if (dotIdx > 0) {
-    ctrl.selection = TextSelection(baseOffset: 0, extentOffset: dotIdx);
-  }
-  final resultName = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-      title: Row(
-        children: [
-          Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFF0EA5E9)),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              tr('Переименовать файл'),
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
-            ),
-          ),
-        ],
-      ),
-      content: TextField(
-        controller: ctrl,
-        autofocus: true,
-        decoration: InputDecoration(
-          hintText: tr('Новое имя файла'),
-          filled: true,
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-        onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(ctx),
-          child: Text(tr('Отмена')),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-          child: Text(tr('Сохранить')),
-        ),
-      ],
-    ),
-  );
-  ctrl.dispose();
-
-  if (resultName == null || resultName.isEmpty) return null;
-  String sanitized = resultName.replaceAll(RegExp(r'[/\\:*?"<>|]'), '').trim();
+  String sanitized = requestedName.replaceAll(RegExp(r'[/\\:*?"<>|]'), '').trim();
   if (sanitized.isEmpty) return null;
   if (origExt.isNotEmpty && !sanitized.contains('.')) {
     sanitized = '$sanitized$origExt';
@@ -31339,7 +32076,7 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(tr('Файл с таким именем уже существует в этой папке')),
-          backgroundColor: Color(0xFFE11D48),
+          backgroundColor: const Color(0xFFE11D48),
         ),
       );
     }
@@ -31373,16 +32110,255 @@ Future<({String path, String name})?> _showInViewerRenameDialog(
   }
 }
 
+class _InlineRenameTitle extends StatefulWidget {
+  final String fileName;
+  final TextStyle style;
+  final bool darkSurface;
+  final Color accentColor;
+  final int maxLines;
+  final VoidCallback? onTap;
+  final VoidCallback? onEditStart;
+  final VoidCallback? onEditEnd;
+  final Future<bool> Function(String newName) onSubmitRename;
+
+  const _InlineRenameTitle({
+    required this.fileName,
+    required this.style,
+    required this.onSubmitRename,
+    this.darkSurface = false,
+    this.accentColor = const Color(0xFF6366F1),
+    this.maxLines = 1,
+    this.onTap,
+    this.onEditStart,
+    this.onEditEnd,
+  });
+
+  @override
+  State<_InlineRenameTitle> createState() => _InlineRenameTitleState();
+}
+
+class _InlineRenameTitleState extends State<_InlineRenameTitle> {
+  bool _editing = false;
+  bool _busy = false;
+  late TextEditingController _ctrl;
+  final FocusNode _focusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.fileName);
+  }
+
+  @override
+  void didUpdateWidget(covariant _InlineRenameTitle oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.fileName != widget.fileName) {
+      _ctrl.text = widget.fileName;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  void _startEdit() {
+    HapticFeedback.mediumImpact();
+    _ctrl.text = widget.fileName;
+    final dotIdx = widget.fileName.lastIndexOf('.');
+    if (dotIdx > 0 && dotIdx < widget.fileName.length - 1) {
+      _ctrl.selection = TextSelection(baseOffset: 0, extentOffset: dotIdx);
+    } else {
+      _ctrl.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: widget.fileName.length,
+      );
+    }
+    setState(() => _editing = true);
+    widget.onEditStart?.call();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
+  }
+
+  void _cancelEdit() {
+    _focusNode.unfocus();
+    setState(() => _editing = false);
+    widget.onEditEnd?.call();
+  }
+
+  Future<void> _submitEdit() async {
+    if (_busy) return;
+    final next = _ctrl.text.trim();
+    if (next.isEmpty || next == widget.fileName) {
+      _cancelEdit();
+      return;
+    }
+    setState(() => _busy = true);
+    await widget.onSubmitRename(next);
+    if (!mounted) return;
+    _focusNode.unfocus();
+    setState(() {
+      _busy = false;
+      _editing = false;
+    });
+    widget.onEditEnd?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_editing) {
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: _startEdit,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Text(
+            widget.fileName,
+            maxLines: widget.maxLines,
+            overflow: TextOverflow.ellipsis,
+            style: widget.style,
+          ),
+        ),
+      );
+    }
+
+    final fg = widget.darkSurface ? Colors.white : const Color(0xFF0F172A);
+    final fill = widget.darkSurface
+        ? Colors.white.withAlpha(24)
+        : widget.accentColor.withAlpha(18);
+    return Row(
+      children: [
+        Expanded(
+          child: TextField(
+            controller: _ctrl,
+            focusNode: _focusNode,
+            autofocus: true,
+            enabled: !_busy,
+            textInputAction: TextInputAction.done,
+            cursorColor: widget.accentColor,
+            style: widget.style.copyWith(color: fg),
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: fill,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(9),
+                borderSide: BorderSide(color: widget.accentColor, width: 1.4),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(9),
+                borderSide: BorderSide(color: widget.accentColor, width: 1.6),
+              ),
+            ),
+            onSubmitted: (_) => _submitEdit(),
+          ),
+        ),
+        const SizedBox(width: 4),
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _busy ? null : _submitEdit,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Icon(Icons.check_rounded, size: 20, color: const Color(0xFF10B981)),
+          ),
+        ),
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: _busy ? null : _cancelEdit,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Icon(
+              Icons.close_rounded,
+              size: 19,
+              color: widget.darkSurface ? Colors.white70 : Colors.grey.shade600,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+Future<({String path, String name})?> _showInViewerRenameDialog(
+  BuildContext context, {
+  required String currentPath,
+  required String currentName,
+  Future<void> Function()? beforeRename,
+}) async {
+  final dotIdx = currentName.lastIndexOf('.');
+  final ctrl = TextEditingController(text: currentName);
+  if (dotIdx > 0) {
+    ctrl.selection = TextSelection(baseOffset: 0, extentOffset: dotIdx);
+  }
+  final resultName = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+      title: Row(
+        children: [
+          const Icon(Icons.drive_file_rename_outline_rounded, color: Color(0xFF0EA5E9)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              tr('Переименовать файл'),
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+            ),
+          ),
+        ],
+      ),
+      content: TextField(
+        controller: ctrl,
+        autofocus: true,
+        decoration: InputDecoration(
+          hintText: tr('Новое имя файла'),
+          filled: true,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+        ),
+        onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx),
+          child: Text(tr('Отмена')),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+          child: Text(tr('Сохранить')),
+        ),
+      ],
+    ),
+  );
+  ctrl.dispose();
+
+  if (resultName == null || resultName.isEmpty) return null;
+  if (!context.mounted) return null;
+  return _performInViewerRename(
+    context,
+    currentPath: currentPath,
+    currentName: currentName,
+    requestedName: resultName,
+    beforeRename: beforeRename,
+  );
+}
+
 PreferredSizeWidget _buildViewerTitleBanner({
   required String fileName,
   required bool isDark,
   required Color accent,
   required VoidCallback onRename,
+  Future<bool> Function(String newName)? onInlineRename,
 }) {
   return PreferredSize(
-    preferredSize: const Size.fromHeight(42),
+    preferredSize: const Size.fromHeight(44),
     child: Container(
-      height: 42,
+      height: 44,
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
@@ -31399,23 +32375,37 @@ PreferredSizeWidget _buildViewerTitleBanner({
           Icon(Icons.description_rounded, size: 17, color: accent),
           const SizedBox(width: 8),
           Expanded(
-            child: InkWell(
-              onTap: onRename,
-              borderRadius: BorderRadius.circular(8),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  fileName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w800,
-                    color: isDark ? Colors.white : const Color(0xFF0F172A),
+            child: onInlineRename != null
+                ? _InlineRenameTitle(
+                    fileName: fileName,
+                    darkSurface: isDark,
+                    accentColor: accent,
+                    onTap: onRename,
+                    onSubmitRename: onInlineRename,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                    ),
+                  )
+                : InkWell(
+                    onTap: onRename,
+                    onLongPress: onRename,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Text(
+                        fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: isDark ? Colors.white : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ),
           ),
           const SizedBox(width: 8),
           InkWell(
@@ -31450,6 +32440,248 @@ PreferredSizeWidget _buildViewerTitleBanner({
   );
 }
 
+class _PdfAnnotation {
+  final String type; // ink | highlight | text | rect | line | arrow | redact | stamp
+  final int color;
+  final double strokeWidth;
+  final List<Offset> points;
+  final double x;
+  final double y;
+  final double x2;
+  final double y2;
+  final String text;
+  final double fontSize;
+  final bool bold;
+
+  const _PdfAnnotation({
+    required this.type,
+    required this.color,
+    this.strokeWidth = 0.0055,
+    this.points = const [],
+    this.x = 0.0,
+    this.y = 0.0,
+    this.x2 = 0.0,
+    this.y2 = 0.0,
+    this.text = '',
+    this.fontSize = 0.032,
+    this.bold = false,
+  });
+
+  _PdfAnnotation copyWith({
+    List<Offset>? points,
+    double? x2,
+    double? y2,
+  }) {
+    return _PdfAnnotation(
+      type: type,
+      color: color,
+      strokeWidth: strokeWidth,
+      points: points ?? List<Offset>.from(this.points),
+      x: x,
+      y: y,
+      x2: x2 ?? this.x2,
+      y2: y2 ?? this.y2,
+      text: text,
+      fontSize: fontSize,
+      bold: bold,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return <String, dynamic>{
+      'type': type,
+      'color': color,
+      'strokeWidth': strokeWidth,
+      if (points.isNotEmpty)
+        'points': points.map((p) => <double>[p.dx, p.dy]).toList(),
+      'x': x,
+      'y': y,
+      'x2': x2,
+      'y2': y2,
+      if (text.isNotEmpty) 'text': text,
+      'fontSize': fontSize,
+      'bold': bold,
+    };
+  }
+}
+
+class _PdfEditPage {
+  final int sourceIndex; // -1 = blank page
+  final int rotation; // 0, 90, 180, 270
+  final double baseRatio; // h / w of unrotated page
+  final List<_PdfAnnotation> annotations;
+
+  _PdfEditPage({
+    required this.sourceIndex,
+    this.rotation = 0,
+    this.baseRatio = 1.414,
+    List<_PdfAnnotation>? annotations,
+  }) : annotations = annotations ?? <_PdfAnnotation>[];
+
+  double get effectiveRatio {
+    final norm = ((rotation % 360) + 360) % 360;
+    final swap = norm == 90 || norm == 270;
+    final r = swap ? (1.0 / baseRatio) : baseRatio;
+    return r.clamp(0.45, 2.6);
+  }
+
+  _PdfEditPage deepCopy() => _PdfEditPage(
+        sourceIndex: sourceIndex,
+        rotation: rotation,
+        baseRatio: baseRatio,
+        annotations: annotations.map((a) => a.copyWith()).toList(),
+      );
+}
+
+class _PdfAnnotationsPainter extends CustomPainter {
+  final List<_PdfAnnotation> annotations;
+  final _PdfAnnotation? liveAnnotation;
+
+  const _PdfAnnotationsPainter({
+    required this.annotations,
+    this.liveAnnotation,
+  });
+
+  void _paintOne(Canvas canvas, Size size, _PdfAnnotation a) {
+    final w = size.width;
+    final h = size.height;
+    final strokePx = (a.strokeWidth * w).clamp(1.2, 48.0);
+    final col = Color(a.color);
+    switch (a.type) {
+      case 'ink':
+      case 'highlight':
+        if (a.points.isEmpty) return;
+        final paint = Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth =
+              a.type == 'highlight' ? (strokePx * 3.2).clamp(6.0, 64.0) : strokePx
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..isAntiAlias = true;
+        if (a.points.length == 1) {
+          paint.style = PaintingStyle.fill;
+          canvas.drawCircle(
+            Offset(a.points.first.dx * w, a.points.first.dy * h),
+            strokePx * 0.6,
+            paint,
+          );
+          return;
+        }
+        final path = Path()..moveTo(a.points.first.dx * w, a.points.first.dy * h);
+        for (int i = 1; i < a.points.length; i++) {
+          path.lineTo(a.points[i].dx * w, a.points[i].dy * h);
+        }
+        canvas.drawPath(path, paint);
+        break;
+      case 'rect':
+      case 'redact':
+        final r = Rect.fromPoints(
+          Offset(a.x * w, a.y * h),
+          Offset(a.x2 * w, a.y2 * h),
+        );
+        final paint = Paint()
+          ..color = col
+          ..style = a.type == 'redact' ? PaintingStyle.fill : PaintingStyle.stroke
+          ..strokeWidth = strokePx
+          ..isAntiAlias = true;
+        if (a.type == 'redact') {
+          canvas.drawRect(r, paint);
+        } else {
+          canvas.drawRRect(RRect.fromRectAndRadius(r, const Radius.circular(4)), paint);
+        }
+        break;
+      case 'line':
+      case 'arrow':
+        final p1 = Offset(a.x * w, a.y * h);
+        final p2 = Offset(a.x2 * w, a.y2 * h);
+        final paint = Paint()
+          ..color = col
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokePx
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..isAntiAlias = true;
+        canvas.drawLine(p1, p2, paint);
+        if (a.type == 'arrow') {
+          final angle = math.atan2(p2.dy - p1.dy, p2.dx - p1.dx);
+          final headLen = (strokePx * 4.2).clamp(10.0, 32.0);
+          const spread = 0.52;
+          canvas.drawLine(
+            p2,
+            Offset(
+              p2.dx - headLen * math.cos(angle - spread),
+              p2.dy - headLen * math.sin(angle - spread),
+            ),
+            paint,
+          );
+          canvas.drawLine(
+            p2,
+            Offset(
+              p2.dx - headLen * math.cos(angle + spread),
+              p2.dy - headLen * math.sin(angle + spread),
+            ),
+            paint,
+          );
+        }
+        break;
+      case 'text':
+      case 'stamp':
+        if (a.text.trim().isEmpty) return;
+        final fs = (a.fontSize * w).clamp(9.0, 72.0);
+        final tp = TextPainter(
+          text: TextSpan(
+            text: a.text,
+            style: TextStyle(
+              color: col,
+              fontSize: fs,
+              fontWeight: (a.bold || a.type == 'stamp')
+                  ? FontWeight.w800
+                  : FontWeight.w500,
+              height: 1.22,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout(maxWidth: (w * (1.0 - a.x) - 8).clamp(40.0, w));
+        final pos = Offset(a.x * w, (a.y * h) - fs);
+        if (a.type == 'stamp') {
+          final padX = fs * 0.55;
+          final padY = fs * 0.30;
+          final box = Rect.fromLTWH(
+            pos.dx - padX,
+            pos.dy - padY,
+            tp.width + padX * 2,
+            tp.height + padY * 2,
+          );
+          final rr = RRect.fromRectAndRadius(box, const Radius.circular(6));
+          canvas.drawRRect(rr, Paint()..color = col.withAlpha(28));
+          canvas.drawRRect(
+            rr,
+            Paint()
+              ..color = col
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = (fs * 0.12).clamp(1.5, 3.8),
+          );
+        }
+        tp.paint(canvas, pos);
+        break;
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    for (final a in annotations) {
+      _paintOne(canvas, size, a);
+    }
+    if (liveAnnotation != null) {
+      _paintOne(canvas, size, liveAnnotation!);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PdfAnnotationsPainter oldDelegate) => true;
+}
+
 class PdfViewerScreen extends StatefulWidget {
   final ExplorerItem item;
   final VoidCallback onShare;
@@ -31482,8 +32714,37 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   double _zoomScale = 1.0;
   double _pinchBaseScale = 1.0;
+  bool _isPinching = false;
+  Offset? _lastDoubleTapLocal;
   final Set<int> _pagedPointers = <int>{};
   List<double> _pageRatios = const [];
+
+  // Редактор PDF (аннотации + операции со страницами + Undo/Redo)
+  bool _isEditMode = false;
+  bool _savingPdf = false;
+  bool _hasUnsavedEdits = false;
+  List<_PdfEditPage> _editPages = <_PdfEditPage>[];
+  final List<List<_PdfEditPage>> _undoStack = <List<_PdfEditPage>>[];
+  final List<List<_PdfEditPage>> _redoStack = <List<_PdfEditPage>>[];
+  String _activeEditGroup = 'draw'; // hand | draw | text | shapes | pages
+  String _editTool = 'ink'; // hand | ink | highlight | eraser | text | stamp | rect | arrow | line | redact
+  Color _editColor = const Color(0xFFE11D48);
+  double _editStroke = 0.0055;
+  double _editFontSize = 0.030;
+  bool _editTextBold = false;
+  String _selectedStampText = 'ОДОБРЕНО';
+  int? _drawingPageIdx;
+  _PdfAnnotation? _liveAnnotation;
+
+  static const List<Color> _kEditPalette = <Color>[
+    Color(0xFFE11D48),
+    Color(0xFF2563EB),
+    Color(0xFF0F172A),
+    Color(0xFF10B981),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+    Color(0xFFFFFFFF),
+  ];
 
   // Дисковый кеш путей к отрендеренным страницам + резервный кеш байтов в памяти
   final Map<int, String> _pageFiles = {};
@@ -31495,8 +32756,10 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
 
   final PageController _pageController = PageController();
   final ScrollController _scrollController = ScrollController();
+  final ScrollController _hScrollController = ScrollController();
   final TransformationController _txController = TransformationController();
   double _lastViewportWidth = 380.0;
+  double _lastViewportHeight = 600.0;
 
   @override
   void initState() {
@@ -31527,6 +32790,27 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     unawaited(_initPdf());
   }
 
+  Future<bool> _renamePdfInline(String nextName) async {
+    final res = await _performInViewerRename(
+      context,
+      currentPath: _currentPath,
+      currentName: _currentName,
+      newName: nextName,
+      beforeRename: () async {
+        _sessionGen++;
+        await NativeBridge.closePdfDocument();
+      },
+    );
+    if (res == null || !mounted) return false;
+    setState(() {
+      _currentPath = res.path;
+      _currentName = res.name;
+    });
+    widget.onRenamed?.call(res.path, res.name);
+    unawaited(_initPdf());
+    return true;
+  }
+
   @override
   void dispose() {
     _sessionGen++;
@@ -31534,34 +32818,119 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     _txController.removeListener(_onTransformChanged);
     _pageController.dispose();
     _scrollController.dispose();
+    _hScrollController.dispose();
     _txController.dispose();
     NativeBridge.closePdfDocument();
     super.dispose();
   }
 
   void _onTransformChanged() {
-    final s = _txController.value.getMaxScaleOnAxis().clamp(1.0, 4.0);
-    if ((s - _zoomScale).abs() > 0.04 && mounted) {
+    if (_continuousMode) return;
+    final s = _txController.value.getMaxScaleOnAxis().clamp(1.0, 4.5);
+    if ((s - _zoomScale).abs() > 0.03 && mounted) {
       setState(() => _zoomScale = s);
     }
   }
 
-  double _estimatedPageBlockHeight(int index) {
-    final ratio = (index >= 0 && index < _pageRatios.length)
-        ? _pageRatios[index]
-        : 1.414;
-    final cardW = (_lastViewportWidth - 20).clamp(240.0, 960.0) *
-        (_continuousMode ? _zoomScale : 1.0);
-    // Высота самой страницы + вертикальные отступы и подпись номера
-    return (cardW * ratio) + 36.0;
+  double _pageDisplayRatio(int pageIndex) {
+    if (pageIndex >= 0 && pageIndex < _editPages.length) {
+      return _editPages[pageIndex].effectiveRatio;
+    }
+    if (pageIndex >= 0 && pageIndex < _pageRatios.length) {
+      return _pageRatios[pageIndex];
+    }
+    return 1.414;
+  }
+
+  double _baseCardWidth(double viewportWidth) =>
+      (viewportWidth - 20.0).clamp(240.0, 960.0);
+
+  double _pageCardHeight(int pageIndex, double scale) {
+    return _baseCardWidth(_lastViewportWidth) * scale * _pageDisplayRatio(pageIndex);
+  }
+
+  // Точная высота блока страницы в непрерывной ленте: карточка + вертикальный margin (12) + подпись номера (22)
+  double _estimatedPageBlockHeight(int index, {double? scale}) {
+    final s = scale ?? (_continuousMode ? _zoomScale : 1.0);
+    return _pageCardHeight(index, s) + 34.0;
+  }
+
+  void _applyFocalZoomContinuous(
+    double nextScale, {
+    required Offset localFocal,
+    Offset panDelta = Offset.zero,
+  }) {
+    final clamped = nextScale.clamp(1.0, 4.0);
+    final oldScale = _zoomScale;
+    final vpW = _lastViewportWidth;
+    final baseW = _baseCardWidth(vpW);
+    final fx = localFocal.dx.clamp(0.0, vpW);
+    final fy = localFocal.dy.clamp(0.0, _lastViewportHeight);
+
+    double? targetScrollY;
+    double? targetScrollX;
+
+    if (_scrollController.hasClients && _editPages.isNotEmpty) {
+      final oldScrollY = _scrollController.offset;
+      final contentY = oldScrollY + fy;
+      double accOld = 8.0;
+      int targetIdx = _editPages.length - 1;
+      double localNormY = 0.0;
+      for (int i = 0; i < _editPages.length; i++) {
+        final blkH = _estimatedPageBlockHeight(i, scale: oldScale);
+        if (contentY < accOld + blkH || i == _editPages.length - 1) {
+          targetIdx = i;
+          final cardHOld = _pageCardHeight(i, oldScale).clamp(1.0, 1e9);
+          localNormY = (contentY - (accOld + 6.0)) / cardHOld;
+          break;
+        }
+        accOld += blkH;
+      }
+      double accNew = 8.0;
+      for (int i = 0; i < targetIdx; i++) {
+        accNew += _estimatedPageBlockHeight(i, scale: clamped);
+      }
+      final cardHNew = _pageCardHeight(targetIdx, clamped);
+      final newContentY = accNew + 6.0 + localNormY * cardHNew;
+      targetScrollY = (newContentY - fy - panDelta.dy).clamp(0.0, double.infinity);
+    }
+
+    if (_hScrollController.hasClients) {
+      final oldScrollX = _hScrollController.offset;
+      final oldCardW = baseW * oldScale;
+      final oldTotalW = math.max(vpW, oldCardW + 20.0);
+      final oldCardLeft = (oldTotalW - oldCardW) * 0.5;
+      final normX = (oldScrollX + fx - oldCardLeft) / oldCardW;
+
+      final newCardW = baseW * clamped;
+      final newTotalW = math.max(vpW, newCardW + 20.0);
+      final newCardLeft = (newTotalW - newCardW) * 0.5;
+      final newContentX = newCardLeft + normX * newCardW;
+      final maxNewX = math.max(0.0, newTotalW - vpW);
+      targetScrollX = (newContentX - fx - panDelta.dx).clamp(0.0, maxNewX);
+    }
+
+    setState(() => _zoomScale = clamped);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (targetScrollY != null && _scrollController.hasClients) {
+        final maxY = _scrollController.position.maxScrollExtent;
+        _scrollController.jumpTo(targetScrollY.clamp(0.0, maxY));
+      }
+      if (targetScrollX != null && _hScrollController.hasClients) {
+        final maxX = _hScrollController.position.maxScrollExtent;
+        _hScrollController.jumpTo(targetScrollX.clamp(0.0, maxX));
+      }
+    });
   }
 
   void _onContinuousScroll() {
-    if (!_continuousMode || !_scrollController.hasClients || _pageCount <= 0) return;
+    if (!_continuousMode || !_scrollController.hasClients || _editPages.isEmpty) return;
     final offset = _scrollController.offset + 120.0;
     double acc = 8.0;
     int found = 0;
-    for (int i = 0; i < _pageCount; i++) {
+    for (int i = 0; i < _editPages.length; i++) {
       final h = _estimatedPageBlockHeight(i);
       if (offset < acc + h) {
         found = i;
@@ -31573,14 +32942,20 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     if (found != _currentPage && mounted) {
       setState(() => _currentPage = found);
     }
-    // Подгружаем текущую и ближайшие страницы вперёд/назад
-    _schedulePageRender(found);
-    if (found + 1 < _pageCount) _schedulePageRender(found + 1);
-    if (found + 2 < _pageCount) _schedulePageRender(found + 2);
-    if (found - 1 >= 0) _schedulePageRender(found - 1);
+    _schedulePageRenderForDisplay(found);
+    if (found + 1 < _editPages.length) _schedulePageRenderForDisplay(found + 1);
+    if (found + 2 < _editPages.length) _schedulePageRenderForDisplay(found + 2);
+    if (found - 1 >= 0) _schedulePageRenderForDisplay(found - 1);
   }
 
-  Future<void> _initPdf() async {
+  void _schedulePageRenderForDisplay(int displayIdx, {bool forceRetry = false}) {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final srcIdx = _editPages[displayIdx].sourceIndex;
+    if (srcIdx < 0) return;
+    _schedulePageRender(srcIdx, forceRetry: forceRetry);
+  }
+
+  Future<void> _initPdf({int keepPage = 0}) async {
     _sessionGen++;
     final gen = _sessionGen;
     setState(() {
@@ -31627,28 +33002,40 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       ratios = filled;
     }
 
+    final initialPages = List<_PdfEditPage>.generate(
+      count,
+      (i) => _PdfEditPage(sourceIndex: i, baseRatio: ratios[i]),
+    );
+
     setState(() {
       _pageCount = count;
       _pageRatios = ratios;
+      _editPages = initialPages;
+      _undoStack.clear();
+      _redoStack.clear();
+      _hasUnsavedEdits = false;
+      _currentPage = keepPage.clamp(0, count - 1);
       _loading = false;
     });
 
-    _schedulePageRender(0);
-    if (count > 1) _schedulePageRender(1);
-    if (count > 2) _schedulePageRender(2);
+    _schedulePageRender(_currentPage);
+    if (_currentPage + 1 < count) _schedulePageRender(_currentPage + 1);
+    if (_currentPage + 2 < count) _schedulePageRender(_currentPage + 2);
   }
 
-  void _schedulePageRender(int index, {bool forceRetry = false}) {
-    if (index < 0 || index >= _pageCount) return;
+  void _schedulePageRender(int sourceIdx, {bool forceRetry = false}) {
+    if (sourceIdx < 0 || sourceIdx >= _pageCount) return;
     if (forceRetry) {
-      _failedPages.remove(index);
-      _pageFiles.remove(index);
-      _pageBytes.remove(index);
+      _failedPages.remove(sourceIdx);
+      _pageFiles.remove(sourceIdx);
+      _pageBytes.remove(sourceIdx);
     }
-    if (_pageFiles.containsKey(index) || _pageBytes.containsKey(index) || _failedPages.contains(index)) {
+    if (_pageFiles.containsKey(sourceIdx) ||
+        _pageBytes.containsKey(sourceIdx) ||
+        _failedPages.contains(sourceIdx)) {
       return;
     }
-    if (!_queuedPages.add(index)) return;
+    if (!_queuedPages.add(sourceIdx)) return;
     if (!_pumping) {
       _pumpRenderQueue(_sessionGen);
     }
@@ -31659,11 +33046,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     _pumping = true;
     try {
       while (_queuedPages.isNotEmpty && mounted && gen == _sessionGen) {
-        // Всегда сначала рендерим страницу, ближайшую к текущей позиции чтения
+        final curSource = (_currentPage >= 0 && _currentPage < _editPages.length)
+            ? _editPages[_currentPage].sourceIndex
+            : _currentPage;
         int nextIdx = _queuedPages.first;
-        int bestDist = (nextIdx - _currentPage).abs();
+        int bestDist = (nextIdx - curSource).abs();
         for (final idx in _queuedPages) {
-          final d = (idx - _currentPage).abs();
+          final d = (idx - curSource).abs();
           if (d < bestDist) {
             bestDist = d;
             nextIdx = idx;
@@ -31679,13 +33068,14 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         );
         if (!mounted || gen != _sessionGen) return;
 
-        if (renderedPath != null && renderedPath.isNotEmpty && File(renderedPath).existsSync()) {
+        if (renderedPath != null &&
+            renderedPath.isNotEmpty &&
+            File(renderedPath).existsSync()) {
           setState(() {
             _pageFiles[nextIdx] = renderedPath;
             _failedPages.remove(nextIdx);
           });
         } else {
-          // Резервный рендер напрямую в память, если файловый кеш недоступен
           final bytes = await NativeBridge.renderPdfPage(
             _currentPath,
             nextIdx,
@@ -31710,27 +33100,47 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     }
   }
 
-  void _setZoom(double targetScale) {
+  void _setZoom(double targetScale, {Offset? focal}) {
     final clamped = targetScale.clamp(1.0, 4.0);
-    _txController.value = Matrix4.diagonal3Values(clamped, clamped, 1.0);
+    final anchor = focal ?? Offset(_lastViewportWidth * 0.5, _lastViewportHeight * 0.5);
+    if (_continuousMode) {
+      _applyFocalZoomContinuous(clamped, localFocal: anchor);
+      return;
+    }
+    if (clamped <= 1.01) {
+      _txController.value = Matrix4.identity();
+    } else {
+      final m = Matrix4.identity()
+        ..translateByDouble(
+          anchor.dx * (1.0 - clamped),
+          anchor.dy * (1.0 - clamped),
+          0.0,
+          1.0,
+        )
+        ..scaleByDouble(clamped, clamped, 1.0, 1.0);
+      _txController.value = m;
+    }
     setState(() => _zoomScale = clamped);
   }
 
-  void _toggleDoubleTapZoom() {
+  void _toggleDoubleTapZoom({Offset? localPosition}) {
+    final anchor = localPosition ??
+        _lastDoubleTapLocal ??
+        Offset(_lastViewportWidth * 0.5, _lastViewportHeight * 0.5);
     if (_zoomScale > 1.15) {
-      _setZoom(1.0);
+      _setZoom(1.0, focal: anchor);
     } else {
-      _setZoom(2.1);
+      _setZoom(2.2, focal: anchor);
     }
   }
 
   void _goToPage(int page) {
-    if (_pageCount <= 0) return;
-    final target = page.clamp(0, _pageCount - 1);
+    if (_editPages.isEmpty) return;
+    final target = page.clamp(0, _editPages.length - 1);
     setState(() => _currentPage = target);
-    _schedulePageRender(target);
-    if (target + 1 < _pageCount) _schedulePageRender(target + 1);
-    if (target - 1 >= 0) _schedulePageRender(target - 1);
+    _schedulePageRenderForDisplay(target);
+    if (target + 1 < _editPages.length) _schedulePageRenderForDisplay(target + 1);
+    if (target - 1 >= 0) _schedulePageRenderForDisplay(target - 1);
 
     if (_continuousMode) {
       if (_scrollController.hasClients) {
@@ -31754,9 +33164,456 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     }
   }
 
+  // ---- История правок PDF (Undo / Redo) ----
+  void _pushUndoSnapshot() {
+    _undoStack.add(_editPages.map((e) => e.deepCopy()).toList());
+    if (_undoStack.length > 35) _undoStack.removeAt(0);
+    _redoStack.clear();
+    _hasUnsavedEdits = true;
+  }
+
+  void _undoEdit() {
+    if (_undoStack.isEmpty) return;
+    _redoStack.add(_editPages.map((e) => e.deepCopy()).toList());
+    setState(() {
+      _editPages = _undoStack.removeLast();
+      _currentPage = _currentPage.clamp(0, math.max(0, _editPages.length - 1));
+      _hasUnsavedEdits = _undoStack.isNotEmpty;
+    });
+  }
+
+  void _redoEdit() {
+    if (_redoStack.isEmpty) return;
+    _undoStack.add(_editPages.map((e) => e.deepCopy()).toList());
+    setState(() {
+      _editPages = _redoStack.removeLast();
+      _currentPage = _currentPage.clamp(0, math.max(0, _editPages.length - 1));
+      _hasUnsavedEdits = true;
+    });
+  }
+
+  // ---- Операции со страницами PDF ----
+  void _rotateCurrentPage() {
+    if (_editPages.isEmpty) return;
+    _pushUndoSnapshot();
+    final idx = _currentPage.clamp(0, _editPages.length - 1);
+    final old = _editPages[idx];
+    setState(() {
+      _editPages[idx] = _PdfEditPage(
+        sourceIndex: old.sourceIndex,
+        rotation: (old.rotation + 90) % 360,
+        baseRatio: old.baseRatio,
+        annotations: old.annotations.map((a) => a.copyWith()).toList(),
+      );
+    });
+  }
+
+  void _insertBlankPageAfterCurrent() {
+    _pushUndoSnapshot();
+    final insertAt = (_currentPage + 1).clamp(0, _editPages.length);
+    setState(() {
+      _editPages.insert(
+        insertAt,
+        _PdfEditPage(sourceIndex: -1, baseRatio: 1.414),
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(insertAt));
+  }
+
+  void _duplicateCurrentPage() {
+    if (_editPages.isEmpty) return;
+    _pushUndoSnapshot();
+    final idx = _currentPage.clamp(0, _editPages.length - 1);
+    final copy = _editPages[idx].deepCopy();
+    setState(() {
+      _editPages.insert(idx + 1, copy);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(idx + 1));
+  }
+
+  void _moveCurrentPage(int delta) {
+    if (_editPages.length < 2) return;
+    final idx = _currentPage.clamp(0, _editPages.length - 1);
+    final nextIdx = idx + delta;
+    if (nextIdx < 0 || nextIdx >= _editPages.length) return;
+    _pushUndoSnapshot();
+    setState(() {
+      final item = _editPages.removeAt(idx);
+      _editPages.insert(nextIdx, item);
+      _currentPage = nextIdx;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _goToPage(nextIdx));
+  }
+
+  void _deleteCurrentPage() {
+    if (_editPages.length <= 1) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('Нельзя удалить единственную страницу документа'))),
+      );
+      return;
+    }
+    _pushUndoSnapshot();
+    final idx = _currentPage.clamp(0, _editPages.length - 1);
+    setState(() {
+      _editPages.removeAt(idx);
+      _currentPage = idx.clamp(0, _editPages.length - 1);
+    });
+  }
+
+  // ---- Добавление текста / штампа / ластика по касанию страницы ----
+  Future<void> _promptAddTextAnnotation(int displayIdx, Offset normPos) async {
+    final ctrl = TextEditingController();
+    bool bold = _editTextBold;
+    Color textColor = _editColor;
+    double fs = _editFontSize;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
+            tr('Добавить текст в PDF'),
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                maxLines: 3,
+                minLines: 1,
+                decoration: InputDecoration(
+                  hintText: tr('Введите текст или комментарий...'),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(tr('Размер'), style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  Expanded(
+                    child: Slider(
+                      value: fs,
+                      min: 0.018,
+                      max: 0.065,
+                      onChanged: (v) => setDialogState(() => fs = v),
+                    ),
+                  ),
+                  FilterChip(
+                    selected: bold,
+                    label: const Text('B', style: TextStyle(fontWeight: FontWeight.w900)),
+                    onSelected: (v) => setDialogState(() => bold = v),
+                  ),
+                ],
+              ),
+              Wrap(
+                spacing: 8,
+                children: _kEditPalette.where((c) => c != Colors.white).map((c) {
+                  final sel = c.toARGB32() == textColor.toARGB32();
+                  return GestureDetector(
+                    onTap: () => setDialogState(() => textColor = c),
+                    child: Container(
+                      width: 26,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: sel ? const Color(0xFF6366F1) : Colors.black26,
+                          width: sel ? 3 : 1,
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: Text(tr('Отмена')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: Text(tr('Добавить')),
+            ),
+          ],
+        ),
+      ),
+    );
+    final entered = ctrl.text.trim();
+    ctrl.dispose();
+    if (confirmed != true || entered.isEmpty || !mounted) return;
+    _pushUndoSnapshot();
+    setState(() {
+      _editTextBold = bold;
+      _editColor = textColor;
+      _editFontSize = fs;
+      _editPages[displayIdx].annotations.add(
+        _PdfAnnotation(
+          type: 'text',
+          color: textColor.toARGB32(),
+          x: normPos.dx.clamp(0.03, 0.90),
+          y: normPos.dy.clamp(0.05, 0.96),
+          text: entered,
+          fontSize: fs,
+          bold: bold,
+        ),
+      );
+    });
+  }
+
+  void _placeStampAt(int displayIdx, Offset normPos) {
+    final now = DateTime.now();
+    final dateStr =
+        '${now.day.toString().padLeft(2, '0')}.${now.month.toString().padLeft(2, '0')}.${now.year}';
+    final stampLabel = _selectedStampText == '__DATE__' ? dateStr : tr(_selectedStampText);
+    _pushUndoSnapshot();
+    setState(() {
+      _editPages[displayIdx].annotations.add(
+        _PdfAnnotation(
+          type: 'stamp',
+          color: _editColor.toARGB32(),
+          x: normPos.dx.clamp(0.05, 0.78),
+          y: normPos.dy.clamp(0.06, 0.94),
+          text: stampLabel,
+          fontSize: (_editFontSize * 0.95).clamp(0.022, 0.052),
+          bold: true,
+        ),
+      );
+    });
+  }
+
+  void _eraseNear(int displayIdx, Offset normPos) {
+    final list = _editPages[displayIdx].annotations;
+    if (list.isEmpty) return;
+    int hit = -1;
+    const double tol = 0.055;
+    for (int i = list.length - 1; i >= 0; i--) {
+      final a = list[i];
+      if (a.points.isNotEmpty) {
+        if (a.points.any((pt) => (pt - normPos).distance <= tol)) {
+          hit = i;
+          break;
+        }
+      } else if (a.type == 'text' || a.type == 'stamp') {
+        if ((normPos.dx - a.x).abs() <= 0.25 && (normPos.dy - a.y).abs() <= 0.07) {
+          hit = i;
+          break;
+        }
+      } else {
+        final minX = math.min(a.x, a.x2) - tol;
+        final maxX = math.max(a.x, a.x2) + tol;
+        final minY = math.min(a.y, a.y2) - tol;
+        final maxY = math.max(a.y, a.y2) + tol;
+        if (normPos.dx >= minX &&
+            normPos.dx <= maxX &&
+            normPos.dy >= minY &&
+            normPos.dy <= maxY) {
+          hit = i;
+          break;
+        }
+      }
+    }
+    if (hit >= 0) {
+      _pushUndoSnapshot();
+      setState(() => list.removeAt(hit));
+    }
+  }
+
+  Future<void> _showSavePdfSheet() async {
+    if (_savingPdf || _editPages.isEmpty) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(
+                  color: Colors.grey.withAlpha(90),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              Text(
+                tr('Сохранить PDF-документ'),
+                style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withAlpha(28),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.save_rounded, color: Color(0xFF10B981)),
+                ),
+                title: Text(
+                  tr('Сохранить изменения'),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(
+                  tr('Обновить текущий файл $_currentName'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(ctx, 'overwrite'),
+              ),
+              const SizedBox(height: 6),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                leading: Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1).withAlpha(28),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.file_copy_rounded, color: Color(0xFF6366F1)),
+                ),
+                title: Text(
+                  tr('Сохранить как копию'),
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                subtitle: Text(tr('Оригинал останется нетронутым')),
+                onTap: () => Navigator.pop(ctx, 'copy'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    await _saveEditedPdf(asCopy: choice == 'copy');
+  }
+
+  Future<void> _saveEditedPdf({required bool asCopy}) async {
+    if (_savingPdf || _editPages.isEmpty) return;
+    setState(() => _savingPdf = true);
+    String outPath = _currentPath;
+    if (asCopy) {
+      final slashIdx = _currentPath.lastIndexOf('/');
+      final dir = slashIdx > 0 ? _currentPath.substring(0, slashIdx) : '';
+      final fileName = slashIdx >= 0 ? _currentPath.substring(slashIdx + 1) : _currentPath;
+      final dotIdx = fileName.lastIndexOf('.');
+      final base = dotIdx > 0 ? fileName.substring(0, dotIdx) : fileName;
+      final sep = dir.isEmpty ? '' : '/';
+      var candidate = '$dir$sep${base}_edited.pdf';
+      int n = 2;
+      while (File(candidate).existsSync()) {
+        candidate = '$dir$sep${base}_edited_$n.pdf';
+        n++;
+      }
+      outPath = candidate;
+    }
+
+    final payload = _editPages.map((pg) {
+      return <String, dynamic>{
+        'sourceIndex': pg.sourceIndex,
+        'rotation': pg.rotation,
+        'widthPt': 595,
+        'heightPt': (595 * pg.baseRatio).round().clamp(300, 1800),
+        'annotations': pg.annotations.map((a) => a.toMap()).toList(),
+      };
+    }).toList();
+
+    final res = await NativeBridge.saveEditedPdf(
+      sourcePath: _currentPath,
+      outputPath: outPath,
+      pages: payload,
+    );
+    if (!mounted) return;
+    setState(() => _savingPdf = false);
+
+    if (res != null && res['ok'] == true) {
+      final savedPath = (res['path'] as String?) ?? outPath;
+      final savedSlash = savedPath.lastIndexOf('/');
+      final savedName = savedSlash >= 0 ? savedPath.substring(savedSlash + 1) : savedPath;
+      final keepIdx = _currentPage;
+      setState(() {
+        _currentPath = savedPath;
+        _currentName = savedName;
+        _isEditMode = false;
+        _hasUnsavedEdits = false;
+      });
+      if (asCopy) {
+        widget.onRenamed?.call(savedPath, savedName);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            asCopy
+                ? '${tr('Сохранена копия')}: $savedName'
+                : tr('PDF-документ успешно сохранён'),
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _initPdf(keepPage: keepIdx);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Не удалось сохранить PDF-файл')),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _exitEditMode() async {
+    if (!_hasUnsavedEdits) {
+      setState(() => _isEditMode = false);
+      return;
+    }
+    final act = await showDialog<String>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(tr('Несохранённые изменения')),
+        content: Text(tr('Сохранить правки в PDF перед выходом из редактора?')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, 'discard'),
+            child: Text(tr('Сбросить')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, 'cancel'),
+            child: Text(tr('Отмена')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dCtx, 'save'),
+            child: Text(tr('Сохранить')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (act == 'save') {
+      await _showSavePdfSheet();
+    } else if (act == 'discard') {
+      setState(() => _isEditMode = false);
+      await _initPdf(keepPage: _currentPage);
+    }
+  }
+
   Future<void> _showJumpPageDialog() async {
-    if (_pageCount <= 1) return;
-    int draft = _currentPage;
+    final total = _editPages.length;
+    if (total <= 1) return;
+    int draft = _currentPage.clamp(0, total - 1);
     await showModalBottomSheet(
       context: context,
       shape: const RoundedRectangleBorder(
@@ -31770,15 +33627,15 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  tr('Перейти на страницу ${draft + 1} из $_pageCount'),
+                  tr('Перейти на страницу ${draft + 1} из $total'),
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 12),
                 Slider(
                   value: draft.toDouble(),
                   min: 0,
-                  max: (_pageCount - 1).toDouble(),
-                  divisions: _pageCount - 1,
+                  max: (total - 1).toDouble(),
+                  divisions: total - 1,
                   activeColor: const Color(0xFF6366F1),
                   onChanged: (v) => setModalState(() => draft = v.round()),
                 ),
@@ -31807,114 +33664,228 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     );
   }
 
-  Widget _buildPageCard(int index, double viewportWidth, {double scale = 1.0}) {
-    final ratio = (index >= 0 && index < _pageRatios.length)
-        ? _pageRatios[index]
-        : 1.414;
-    final baseW = (viewportWidth - 20).clamp(240.0, 960.0);
+  Widget _buildPageCard(int displayIndex, double viewportWidth, {double scale = 1.0}) {
+    final pg = (displayIndex >= 0 && displayIndex < _editPages.length)
+        ? _editPages[displayIndex]
+        : _PdfEditPage(sourceIndex: displayIndex);
+    final ratio = pg.effectiveRatio;
+    final baseW = _baseCardWidth(viewportWidth);
     final cardW = baseW * scale;
     final cardH = cardW * ratio;
 
-    final filePath = _pageFiles[index];
-    final memBytes = _pageBytes[index];
-    final failed = _failedPages.contains(index);
-
-    if (filePath == null && memBytes == null && !failed) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _schedulePageRender(index);
-          if (index + 1 < _pageCount) _schedulePageRender(index + 1);
-        }
-      });
-    }
-
     Widget inner;
-    if (filePath != null || memBytes != null) {
-      final Widget img = filePath != null
-          ? Image.file(
-              File(filePath),
-              fit: BoxFit.contain,
-              width: cardW,
-              gaplessPlayback: true,
-              errorBuilder: (_, _, _) {
-                return Center(
-                  child: TextButton.icon(
-                    onPressed: () => _schedulePageRender(index, forceRetry: true),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: Text(tr('Повторить страницу')),
-                  ),
-                );
-              },
-            )
-          : Image.memory(
-              memBytes!,
-              fit: BoxFit.contain,
-              width: cardW,
-              gaplessPlayback: true,
-            );
-      if (_pdfTheme == 'sepia') {
-        inner = ColorFiltered(
-          colorFilter: const ColorFilter.mode(
-            Color(0x28D4A359),
-            BlendMode.multiply,
+    if (pg.sourceIndex < 0) {
+      inner = Container(color: Colors.white);
+    } else {
+      final srcIdx = pg.sourceIndex;
+      final filePath = _pageFiles[srcIdx];
+      final memBytes = _pageBytes[srcIdx];
+      final failed = _failedPages.contains(srcIdx);
+
+      if (filePath == null && memBytes == null && !failed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            _schedulePageRender(srcIdx);
+            if (displayIndex + 1 < _editPages.length) {
+              _schedulePageRenderForDisplay(displayIndex + 1);
+            }
+          }
+        });
+      }
+
+      if (filePath != null || memBytes != null) {
+        Widget img = filePath != null
+            ? Image.file(
+                File(filePath),
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                errorBuilder: (_, _, _) {
+                  return Center(
+                    child: TextButton.icon(
+                      onPressed: () => _schedulePageRender(srcIdx, forceRetry: true),
+                      icon: const Icon(Icons.refresh_rounded),
+                      label: Text(tr('Повторить страницу')),
+                    ),
+                  );
+                },
+              )
+            : Image.memory(
+                memBytes!,
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              );
+        final quarterTurns = ((pg.rotation % 360) + 360) % 360 ~/ 90;
+        if (quarterTurns != 0) {
+          img = RotatedBox(quarterTurns: quarterTurns, child: img);
+        }
+        img = SizedBox.expand(child: FittedBox(fit: BoxFit.contain, child: img));
+        if (_pdfTheme == 'sepia') {
+          inner = ColorFiltered(
+            colorFilter: const ColorFilter.mode(
+              Color(0x28D4A359),
+              BlendMode.multiply,
+            ),
+            child: img,
+          );
+        } else if (_pdfTheme == 'dark') {
+          inner = ColorFiltered(
+            colorFilter: const ColorFilter.matrix(<double>[
+              -0.86, 0, 0, 0, 232,
+              0, -0.86, 0, 0, 234,
+              0, 0, -0.86, 0, 240,
+              0, 0, 0, 1, 0,
+            ]),
+            child: img,
+          );
+        } else {
+          inner = img;
+        }
+      } else if (failed) {
+        inner = Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.error_outline_rounded, color: Color(0xFFE11D48), size: 32),
+              const SizedBox(height: 8),
+              Text(
+                tr('Не удалось загрузить стр. ${displayIndex + 1}'),
+                style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => _schedulePageRender(srcIdx, forceRetry: true),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(tr('Повторить')),
+              ),
+            ],
           ),
-          child: img,
-        );
-      } else if (_pdfTheme == 'dark') {
-        // Мягкая инверсия цветов для комфортного ночного чтения PDF
-        inner = ColorFiltered(
-          colorFilter: const ColorFilter.matrix(<double>[
-            -0.86, 0, 0, 0, 232,
-            0, -0.86, 0, 0, 234,
-            0, 0, -0.86, 0, 240,
-            0, 0, 0, 1, 0,
-          ]),
-          child: img,
         );
       } else {
-        inner = img;
-      }
-    } else if (failed) {
-      inner = Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline_rounded, color: Color(0xFFE11D48), size: 32),
-            const SizedBox(height: 8),
-            Text(
-              tr('Не удалось загрузить стр. ${index + 1}'),
-              style: const TextStyle(fontSize: 13, color: Color(0xFF475569)),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => _schedulePageRender(index, forceRetry: true),
-              icon: const Icon(Icons.refresh_rounded, size: 17),
-              label: Text(tr('Повторить')),
-            ),
-          ],
-        ),
-      );
-    } else {
-      inner = Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(
-              width: 26,
-              height: 26,
-              child: CircularProgressIndicator(strokeWidth: 2.5),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr('Страница ${index + 1}...'),
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: Color(0xFF64748B),
-                fontWeight: FontWeight.w600,
+        inner = Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(
+                width: 26,
+                height: 26,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
               ),
-            ),
-          ],
-        ),
+              const SizedBox(height: 10),
+              Text(
+                tr('Страница ${displayIndex + 1}...'),
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  color: Color(0xFF64748B),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+    }
+
+    final bool canInteract = _isEditMode && _editTool != 'hand' && !_isPinching;
+    final Widget annotationsLayer = CustomPaint(
+      size: Size(cardW, cardH),
+      painter: _PdfAnnotationsPainter(
+        annotations: pg.annotations,
+        liveAnnotation: _drawingPageIdx == displayIndex ? _liveAnnotation : null,
+      ),
+    );
+
+    Widget interactiveOverlay = annotationsLayer;
+    if (canInteract) {
+      interactiveOverlay = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapUp: (details) {
+          final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+          final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+          final pt = Offset(nx, ny);
+          setState(() => _currentPage = displayIndex);
+          if (_editTool == 'text') {
+            _promptAddTextAnnotation(displayIndex, pt);
+          } else if (_editTool == 'stamp') {
+            _placeStampAt(displayIndex, pt);
+          } else if (_editTool == 'eraser') {
+            _eraseNear(displayIndex, pt);
+          }
+        },
+        onPanStart: (details) {
+          if (_editTool == 'text' || _editTool == 'stamp') return;
+          final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+          final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+          final pt = Offset(nx, ny);
+          setState(() => _currentPage = displayIndex);
+          if (_editTool == 'eraser') {
+            _eraseNear(displayIndex, pt);
+            return;
+          }
+          final colorInt = _editTool == 'highlight'
+              ? _editColor.withAlpha(96).toARGB32()
+              : _editColor.toARGB32();
+          setState(() {
+            _drawingPageIdx = displayIndex;
+            if (_editTool == 'ink' || _editTool == 'highlight') {
+              _liveAnnotation = _PdfAnnotation(
+                type: _editTool,
+                color: colorInt,
+                strokeWidth: _editStroke,
+                points: <Offset>[pt],
+              );
+            } else {
+              _liveAnnotation = _PdfAnnotation(
+                type: _editTool,
+                color: colorInt,
+                strokeWidth: _editStroke,
+                x: nx,
+                y: ny,
+                x2: nx,
+                y2: ny,
+              );
+            }
+          });
+        },
+        onPanUpdate: (details) {
+          final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+          final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+          final pt = Offset(nx, ny);
+          if (_editTool == 'eraser') {
+            _eraseNear(displayIndex, pt);
+            return;
+          }
+          final live = _liveAnnotation;
+          if (live == null || _drawingPageIdx != displayIndex) return;
+          setState(() {
+            if (live.type == 'ink' || live.type == 'highlight') {
+              final nextPts = List<Offset>.from(live.points);
+              if (nextPts.isEmpty || (nextPts.last - pt).distance > 0.004) {
+                nextPts.add(pt);
+              }
+              _liveAnnotation = live.copyWith(points: nextPts);
+            } else {
+              _liveAnnotation = live.copyWith(x2: nx, y2: ny);
+            }
+          });
+        },
+        onPanEnd: (_) {
+          final live = _liveAnnotation;
+          final pIdx = _drawingPageIdx;
+          if (live != null && pIdx != null && pIdx >= 0 && pIdx < _editPages.length) {
+            _pushUndoSnapshot();
+            setState(() {
+              _editPages[pIdx].annotations.add(live);
+              _liveAnnotation = null;
+              _drawingPageIdx = null;
+            });
+          } else {
+            setState(() {
+              _liveAnnotation = null;
+              _drawingPageIdx = null;
+            });
+          }
+        },
+        child: annotationsLayer,
       );
     }
 
@@ -31929,6 +33900,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 ? const Color(0xFF181C24)
                 : Colors.white,
         borderRadius: BorderRadius.circular(10),
+        border: _isEditMode && displayIndex == _currentPage
+            ? Border.all(color: const Color(0xFF6366F1), width: 1.6)
+            : null,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withAlpha(32),
@@ -31938,7 +33912,396 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: inner,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          inner,
+          interactiveOverlay,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPdfEditorPanel(bool isDark) {
+    final surface = isDark ? const Color(0xFF161B26) : Colors.white;
+    final subBg = isDark ? const Color(0xFF1E2636) : const Color(0xFFF1F5F9);
+    const accent = Color(0xFF6366F1);
+
+    Widget groupTab({
+      required String id,
+      required IconData icon,
+      required String label,
+      required VoidCallback onTap,
+    }) {
+      final active = _activeEditGroup == id;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 4),
+            decoration: BoxDecoration(
+              color: active ? accent.withAlpha(isDark ? 55 : 26) : Colors.transparent,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 19, color: active ? accent : Colors.grey.shade500),
+                const SizedBox(height: 2),
+                Text(
+                  tr(label),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                    color: active ? accent : Colors.grey.shade500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget toolChip({
+      required String toolId,
+      required IconData icon,
+      required String label,
+      VoidCallback? onTap,
+      bool? isSelected,
+    }) {
+      final sel = isSelected ?? (_editTool == toolId);
+      return Padding(
+        padding: const EdgeInsets.only(right: 6),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap ?? () => setState(() => _editTool = toolId),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: sel ? accent : subBg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon, size: 16, color: sel ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF334155))),
+                const SizedBox(width: 5),
+                Text(
+                  tr(label),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: sel ? Colors.white : (isDark ? Colors.white70 : const Color(0xFF334155)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget colorRow() {
+      return SizedBox(
+        height: 30,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            ..._kEditPalette.map((c) {
+              final sel = c.toARGB32() == _editColor.toARGB32();
+              return GestureDetector(
+                onTap: () => setState(() => _editColor = c),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  margin: const EdgeInsets.only(right: 8, top: 3, bottom: 3),
+                  decoration: BoxDecoration(
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: sel ? accent : Colors.grey.withAlpha(120),
+                      width: sel ? 2.6 : 1.0,
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(width: 6),
+            for (final preset in <(double, String)>[
+              (0.0032, 'S'),
+              (0.0055, 'M'),
+              (0.0105, 'L'),
+            ])
+              GestureDetector(
+                onTap: () => setState(() => _editStroke = preset.$1),
+                child: Container(
+                  width: 28,
+                  height: 26,
+                  margin: const EdgeInsets.only(right: 6, top: 2, bottom: 2),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: (_editStroke - preset.$1).abs() < 0.001
+                        ? accent
+                        : subBg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    preset.$2,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: (_editStroke - preset.$1).abs() < 0.001
+                          ? Colors.white
+                          : (isDark ? Colors.white70 : const Color(0xFF334155)),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    Widget subControls;
+    if (_activeEditGroup == 'hand') {
+      subControls = Row(
+        children: [
+          Icon(Icons.pan_tool_rounded, size: 16, color: Colors.grey.shade500),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              tr('Прокрутка и масштабирование пальцами активны'),
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
+            ),
+          ),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: _zoomScale > 1.05 ? () => _setZoom(_zoomScale - 0.35) : null,
+            icon: const Icon(Icons.zoom_out_rounded, size: 19),
+          ),
+          Text('${(_zoomScale * 100).round()}%', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            onPressed: _zoomScale < 3.9 ? () => _setZoom(_zoomScale + 0.35) : null,
+            icon: const Icon(Icons.zoom_in_rounded, size: 19),
+          ),
+        ],
+      );
+    } else if (_activeEditGroup == 'draw') {
+      subControls = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                toolChip(toolId: 'ink', icon: Icons.draw_rounded, label: 'Перо'),
+                toolChip(toolId: 'highlight', icon: Icons.border_color_rounded, label: 'Маркер'),
+                toolChip(toolId: 'eraser', icon: Icons.auto_fix_off_rounded, label: 'Ластик'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          colorRow(),
+        ],
+      );
+    } else if (_activeEditGroup == 'text') {
+      subControls = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                toolChip(toolId: 'text', icon: Icons.text_fields_rounded, label: 'Текст'),
+                toolChip(toolId: 'stamp', icon: Icons.approval_rounded, label: 'Штамп'),
+                if (_editTool == 'stamp') ...[
+                  for (final st in <(String, String)>[
+                    ('ОДОБРЕНО', 'ОДОБРЕНО'),
+                    ('ПОДПИСАНО', 'ПОДПИСАНО'),
+                    ('КОПИЯ', 'КОПИЯ'),
+                    ('__DATE__', 'Дата'),
+                  ])
+                    toolChip(
+                      toolId: 'stamp_${st.$1}',
+                      icon: Icons.verified_rounded,
+                      label: st.$2,
+                      isSelected: _selectedStampText == st.$1,
+                      onTap: () => setState(() {
+                        _editTool = 'stamp';
+                        _selectedStampText = st.$1;
+                      }),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            _editTool == 'stamp'
+                ? tr('Нажмите в нужное место страницы, чтобы поставить штамп')
+                : tr('Нажмите в нужное место страницы, чтобы добавить текст'),
+            style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
+          ),
+        ],
+      );
+    } else if (_activeEditGroup == 'shapes') {
+      subControls = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                toolChip(toolId: 'rect', icon: Icons.crop_square_rounded, label: 'Рамка'),
+                toolChip(toolId: 'arrow', icon: Icons.arrow_outward_rounded, label: 'Стрелка'),
+                toolChip(toolId: 'line', icon: Icons.horizontal_rule_rounded, label: 'Линия'),
+                toolChip(toolId: 'redact', icon: Icons.rectangle_rounded, label: 'Скрыть'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          colorRow(),
+        ],
+      );
+    } else {
+      subControls = SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            toolChip(
+              toolId: 'pg_rot',
+              icon: Icons.rotate_right_rounded,
+              label: 'Повернуть 90°',
+              isSelected: false,
+              onTap: _rotateCurrentPage,
+            ),
+            toolChip(
+              toolId: 'pg_add',
+              icon: Icons.note_add_rounded,
+              label: 'Пустой лист',
+              isSelected: false,
+              onTap: _insertBlankPageAfterCurrent,
+            ),
+            toolChip(
+              toolId: 'pg_dup',
+              icon: Icons.control_point_duplicate_rounded,
+              label: 'Дублировать',
+              isSelected: false,
+              onTap: _duplicateCurrentPage,
+            ),
+            toolChip(
+              toolId: 'pg_up',
+              icon: Icons.arrow_upward_rounded,
+              label: 'Выше',
+              isSelected: false,
+              onTap: () => _moveCurrentPage(-1),
+            ),
+            toolChip(
+              toolId: 'pg_dn',
+              icon: Icons.arrow_downward_rounded,
+              label: 'Ниже',
+              isSelected: false,
+              onTap: () => _moveCurrentPage(1),
+            ),
+            toolChip(
+              toolId: 'pg_del',
+              icon: Icons.delete_outline_rounded,
+              label: 'Удалить стр.',
+              isSelected: false,
+              onTap: _deleteCurrentPage,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(10, 4, 10, 8),
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+        decoration: BoxDecoration(
+          color: surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: accent.withAlpha(65)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withAlpha(32),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            subControls,
+            const SizedBox(height: 6),
+            Divider(height: 1, color: Colors.grey.withAlpha(45)),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                groupTab(
+                  id: 'hand',
+                  icon: Icons.pan_tool_alt_rounded,
+                  label: 'Обзор',
+                  onTap: () => setState(() {
+                    _activeEditGroup = 'hand';
+                    _editTool = 'hand';
+                  }),
+                ),
+                groupTab(
+                  id: 'draw',
+                  icon: Icons.brush_rounded,
+                  label: 'Рисовать',
+                  onTap: () => setState(() {
+                    _activeEditGroup = 'draw';
+                    if (!['ink', 'highlight', 'eraser'].contains(_editTool)) {
+                      _editTool = 'ink';
+                    }
+                  }),
+                ),
+                groupTab(
+                  id: 'text',
+                  icon: Icons.text_fields_rounded,
+                  label: 'Текст',
+                  onTap: () => setState(() {
+                    _activeEditGroup = 'text';
+                    if (!['text', 'stamp'].contains(_editTool)) {
+                      _editTool = 'text';
+                    }
+                  }),
+                ),
+                groupTab(
+                  id: 'shapes',
+                  icon: Icons.category_rounded,
+                  label: 'Фигуры',
+                  onTap: () => setState(() {
+                    _activeEditGroup = 'shapes';
+                    if (!['rect', 'arrow', 'line', 'redact'].contains(_editTool)) {
+                      _editTool = 'rect';
+                    }
+                  }),
+                ),
+                groupTab(
+                  id: 'pages',
+                  icon: Icons.layers_rounded,
+                  label: 'Страницы',
+                  onTap: () => setState(() {
+                    _activeEditGroup = 'pages';
+                    _editTool = 'hand';
+                  }),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -31950,6 +34313,8 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         : _pdfTheme == 'sepia'
             ? const Color(0xFFE9DFCA)
             : (isDark ? const Color(0xFF0E131D) : const Color(0xFFE6EBF3));
+    final totalPages = _editPages.length;
+    final bool drawingLockScroll = _isEditMode && _editTool != 'hand';
 
     return Scaffold(
       backgroundColor: bgColor,
@@ -31957,13 +34322,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'PDF',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+            Text(
+              _isEditMode ? tr('Редактор PDF') : 'PDF',
+              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
             ),
-            if (_pageCount > 0)
+            if (totalPages > 0)
               Text(
-                tr('Стр. ${_currentPage + 1}/$_pageCount • ${(_zoomScale * 100).round()}%'),
+                tr('Стр. ${_currentPage + 1}/$totalPages • ${(_zoomScale * 100).round()}%'),
                 style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
               ),
           ],
@@ -31973,77 +34338,123 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           isDark: isDark,
           accent: const Color(0xFFE11D48),
           onRename: _renamePdf,
+          onInlineRename: _renamePdfInline,
         ),
-        actions: [
-          IconButton(
-            onPressed: () => setState(() {
-              _pdfTheme = _pdfTheme == 'dark' ? 'light' : 'dark';
-            }),
-            tooltip: _pdfTheme == 'dark'
-                ? tr('Светлая тема PDF')
-                : tr('Тёмная тема чтения PDF'),
-            icon: Icon(
-              _pdfTheme == 'dark'
-                  ? Icons.light_mode_rounded
-                  : Icons.dark_mode_rounded,
-              color: _pdfTheme == 'dark' ? const Color(0xFFF59E0B) : null,
-            ),
-          ),
-          IconButton(
-            onPressed: () => setState(() {
-              _pdfTheme = _pdfTheme == 'sepia' ? 'light' : 'sepia';
-            }),
-            tooltip: _pdfTheme == 'sepia'
-                ? tr('Обычный белый лист')
-                : tr('Тёплый режим чтения (Сепия)'),
-            icon: Icon(
-              _pdfTheme == 'sepia'
-                  ? Icons.wb_sunny_rounded
-                  : Icons.menu_book_rounded,
-              color: _pdfTheme == 'sepia' ? const Color(0xFFD97706) : null,
-            ),
-          ),
-          if (_pageCount > 1)
-            IconButton(
-              onPressed: () {
-                _setZoom(1.0);
-                setState(() => _continuousMode = !_continuousMode);
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  _goToPage(_currentPage);
-                });
-              },
-              tooltip: _continuousMode ? tr('Постраничный режим') : tr('Непрерывная лента'),
-              icon: Icon(
-                _continuousMode
-                    ? Icons.auto_stories_rounded
-                    : Icons.view_day_rounded,
-              ),
-            ),
-          if (widget.onOpenExternal != null)
-            IconButton(
-              onPressed: widget.onOpenExternal,
-              tooltip: tr('Открыть в другом приложении'),
-              icon: const Icon(Icons.open_in_new_rounded),
-            ),
-          IconButton(
-            onPressed: widget.onSendWifi,
-            tooltip: tr('Отправить по Wi-Fi'),
-            icon: const Icon(Icons.wifi_tethering_rounded),
-          ),
-          IconButton(
-            onPressed: widget.onShare,
-            tooltip: tr('Поделиться'),
-            icon: const Icon(Icons.share_rounded),
-          ),
-        ],
+        actions: _isEditMode
+            ? [
+                IconButton(
+                  onPressed: _undoStack.isNotEmpty ? _undoEdit : null,
+                  tooltip: tr('Отменить'),
+                  icon: const Icon(Icons.undo_rounded),
+                ),
+                IconButton(
+                  onPressed: _redoStack.isNotEmpty ? _redoEdit : null,
+                  tooltip: tr('Повторить'),
+                  icon: const Icon(Icons.redo_rounded),
+                ),
+                if (_savingPdf)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    ),
+                  )
+                else
+                  IconButton(
+                    onPressed: _showSavePdfSheet,
+                    tooltip: tr('Сохранить PDF'),
+                    icon: const Icon(Icons.save_rounded, color: Color(0xFF10B981)),
+                  ),
+                IconButton(
+                  onPressed: _exitEditMode,
+                  tooltip: tr('Закрыть редактор'),
+                  icon: const Icon(Icons.check_rounded),
+                ),
+              ]
+            : [
+                if (!_loading && _error == null && totalPages > 0)
+                  IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _isEditMode = true;
+                        _activeEditGroup = 'draw';
+                        _editTool = 'ink';
+                      });
+                    },
+                    tooltip: tr('Редактировать PDF'),
+                    icon: const Icon(Icons.edit_rounded, color: Color(0xFF6366F1)),
+                  ),
+                IconButton(
+                  onPressed: () => setState(() {
+                    _pdfTheme = _pdfTheme == 'dark' ? 'light' : 'dark';
+                  }),
+                  tooltip: _pdfTheme == 'dark'
+                      ? tr('Светлая тема PDF')
+                      : tr('Тёмная тема чтения PDF'),
+                  icon: Icon(
+                    _pdfTheme == 'dark'
+                        ? Icons.light_mode_rounded
+                        : Icons.dark_mode_rounded,
+                    color: _pdfTheme == 'dark' ? const Color(0xFFF59E0B) : null,
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => setState(() {
+                    _pdfTheme = _pdfTheme == 'sepia' ? 'light' : 'sepia';
+                  }),
+                  tooltip: _pdfTheme == 'sepia'
+                      ? tr('Обычный белый лист')
+                      : tr('Тёплый режим чтения (Сепия)'),
+                  icon: Icon(
+                    _pdfTheme == 'sepia'
+                        ? Icons.wb_sunny_rounded
+                        : Icons.menu_book_rounded,
+                    color: _pdfTheme == 'sepia' ? const Color(0xFFD97706) : null,
+                  ),
+                ),
+                if (totalPages > 1)
+                  IconButton(
+                    onPressed: () {
+                      _setZoom(1.0);
+                      setState(() => _continuousMode = !_continuousMode);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _goToPage(_currentPage);
+                      });
+                    },
+                    tooltip: _continuousMode ? tr('Постраничный режим') : tr('Непрерывная лента'),
+                    icon: Icon(
+                      _continuousMode
+                          ? Icons.auto_stories_rounded
+                          : Icons.view_day_rounded,
+                    ),
+                  ),
+                if (widget.onOpenExternal != null)
+                  IconButton(
+                    onPressed: widget.onOpenExternal,
+                    tooltip: tr('Открыть в другом приложении'),
+                    icon: const Icon(Icons.open_in_new_rounded),
+                  ),
+                IconButton(
+                  onPressed: widget.onSendWifi,
+                  tooltip: tr('Отправить по Wi-Fi'),
+                  icon: const Icon(Icons.wifi_tethering_rounded),
+                ),
+                IconButton(
+                  onPressed: widget.onShare,
+                  tooltip: tr('Поделиться'),
+                  icon: const Icon(Icons.share_rounded),
+                ),
+              ],
       ),
       body: _loading
           ? Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  CircularProgressIndicator(),
-                  SizedBox(height: 12),
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
                   Text(tr('Открываем PDF-документ...')),
                 ],
               ),
@@ -32098,50 +34509,86 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                       child: LayoutBuilder(
                         builder: (ctx, constraints) {
                           _lastViewportWidth = constraints.maxWidth;
+                          _lastViewportHeight = constraints.maxHeight;
                           if (_continuousMode) {
+                            final scaledCardW =
+                                _baseCardWidth(constraints.maxWidth) * _zoomScale;
+                            final contentW = math.max(
+                              constraints.maxWidth,
+                              scaledCardW + 20.0,
+                            );
+                            final scrollPhysics = (_isPinching || drawingLockScroll)
+                                ? const NeverScrollableScrollPhysics()
+                                : const ClampingScrollPhysics();
                             return _PinchZoomListener(
-                              onPinchStart: () => _pinchBaseScale = _zoomScale,
-                              onPinchUpdate: (scale) {
-                                final next = (_pinchBaseScale * scale).clamp(1.0, 3.5);
-                                if ((next - _zoomScale).abs() > 0.025) {
-                                  setState(() => _zoomScale = next);
+                              onPinchStart: () {
+                                _pinchBaseScale = _zoomScale;
+                                setState(() => _isPinching = true);
+                              },
+                              onPinchUpdate: (_) {},
+                              onPinchFocalUpdate: (scale, localFocal, focalDelta) {
+                                final next = (_pinchBaseScale * scale).clamp(1.0, 4.0);
+                                if ((next - _zoomScale).abs() > 0.012 ||
+                                    focalDelta.distance > 0.5) {
+                                  _applyFocalZoomContinuous(
+                                    next,
+                                    localFocal: localFocal,
+                                    panDelta: focalDelta,
+                                  );
                                 }
                               },
+                              onPinchEnd: () {
+                                if (mounted) setState(() => _isPinching = false);
+                              },
                               child: GestureDetector(
-                                onDoubleTap: _toggleDoubleTapZoom,
-                                child: ListView.builder(
-                                  controller: _scrollController,
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  itemCount: _pageCount,
-                                  itemBuilder: (_, i) {
-                                    final card = _buildPageCard(
-                                      i,
-                                      constraints.maxWidth,
-                                      scale: _zoomScale,
-                                    );
-                                    return Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _zoomScale > 1.02
-                                            ? SingleChildScrollView(
-                                                scrollDirection: Axis.horizontal,
-                                                child: card,
-                                              )
-                                            : Center(child: card),
-                                        Padding(
-                                          padding: const EdgeInsets.only(bottom: 6),
-                                          child: Text(
-                                            '${i + 1} / $_pageCount',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: Colors.grey.shade500,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
+                                onDoubleTapDown: drawingLockScroll
+                                    ? null
+                                    : (d) => _lastDoubleTapLocal = d.localPosition,
+                                onDoubleTap: drawingLockScroll
+                                    ? null
+                                    : () => _toggleDoubleTapZoom(
+                                          localPosition: _lastDoubleTapLocal,
                                         ),
-                                      ],
-                                    );
-                                  },
+                                child: SingleChildScrollView(
+                                  controller: _hScrollController,
+                                  scrollDirection: Axis.horizontal,
+                                  physics: scrollPhysics,
+                                  child: SizedBox(
+                                    width: contentW,
+                                    height: constraints.maxHeight,
+                                    child: ListView.builder(
+                                      controller: _scrollController,
+                                      physics: scrollPhysics,
+                                      padding: const EdgeInsets.symmetric(vertical: 8),
+                                      itemCount: totalPages,
+                                      itemBuilder: (_, i) {
+                                        final card = _buildPageCard(
+                                          i,
+                                          constraints.maxWidth,
+                                          scale: _zoomScale,
+                                        );
+                                        return Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Center(child: card),
+                                            SizedBox(
+                                              height: 22,
+                                              child: Center(
+                                                child: Text(
+                                                  '${i + 1} / $totalPages',
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: Colors.grey.shade500,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
+                                    ),
+                                  ),
                                 ),
                               ),
                             );
@@ -32172,28 +34619,37 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                             },
                             child: PageView.builder(
                               controller: _pageController,
-                              physics: (isPagedZoomed || isPagedMultiTouch)
+                              physics: (isPagedZoomed || isPagedMultiTouch || drawingLockScroll)
                                   ? const NeverScrollableScrollPhysics()
                                   : const PageScrollPhysics(),
-                              itemCount: _pageCount,
+                              itemCount: totalPages,
                               onPageChanged: (p) {
                                 _setZoom(1.0);
                                 setState(() => _currentPage = p);
-                                _schedulePageRender(p);
-                                if (p + 1 < _pageCount) _schedulePageRender(p + 1);
-                                if (p - 1 >= 0) _schedulePageRender(p - 1);
+                                _schedulePageRenderForDisplay(p);
+                                if (p + 1 < totalPages) _schedulePageRenderForDisplay(p + 1);
+                                if (p - 1 >= 0) _schedulePageRenderForDisplay(p - 1);
                               },
                               itemBuilder: (_, i) => GestureDetector(
-                                onDoubleTap: _toggleDoubleTapZoom,
+                                onDoubleTapDown: drawingLockScroll
+                                    ? null
+                                    : (d) => _lastDoubleTapLocal = d.localPosition,
+                                onDoubleTap: drawingLockScroll
+                                    ? null
+                                    : () => _toggleDoubleTapZoom(
+                                          localPosition: _lastDoubleTapLocal,
+                                        ),
                                 child: InteractiveViewer(
                                   transformationController:
                                       i == _currentPage ? _txController : null,
                                   minScale: 1.0,
                                   maxScale: 4.5,
-                                  scaleEnabled: true,
-                                  panEnabled: isPagedZoomed || isPagedMultiTouch,
+                                  scaleEnabled: !drawingLockScroll,
+                                  panEnabled: !drawingLockScroll &&
+                                      (isPagedZoomed || isPagedMultiTouch),
                                   child: Center(
-                                    child: SingleChildScrollView(
+                                    child: FittedBox(
+                                      fit: BoxFit.contain,
                                       child: _buildPageCard(i, constraints.maxWidth),
                                     ),
                                   ),
@@ -32204,91 +34660,93 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                         },
                       ),
                     ),
-                    // Классическая нижняя панель читалки: страницы + зум
-                    SafeArea(
-                      top: false,
-                      child: Container(
-                        margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: isDark ? const Color(0xFF161B26) : Colors.white,
-                          borderRadius: BorderRadius.circular(18),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withAlpha(24),
-                              blurRadius: 12,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Row(
-                          children: [
-                            IconButton(
-                              onPressed: _currentPage > 0
-                                  ? () => _goToPage(_currentPage - 1)
-                                  : null,
-                              visualDensity: VisualDensity.compact,
-                              tooltip: tr('Предыдущая страница'),
-                              icon: const Icon(Icons.chevron_left_rounded),
-                            ),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: _pageCount > 1 ? _showJumpPageDialog : null,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                child: Text(
-                                  '${_currentPage + 1} / $_pageCount',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 13,
+                    if (_isEditMode)
+                      _buildPdfEditorPanel(isDark)
+                    else
+                      SafeArea(
+                        top: false,
+                        child: Container(
+                          margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: isDark ? const Color(0xFF161B26) : Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withAlpha(24),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              IconButton(
+                                onPressed: _currentPage > 0
+                                    ? () => _goToPage(_currentPage - 1)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                tooltip: tr('Предыдущая страница'),
+                                icon: const Icon(Icons.chevron_left_rounded),
+                              ),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: totalPages > 1 ? _showJumpPageDialog : null,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  child: Text(
+                                    '${_currentPage + 1} / $totalPages',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 13,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              onPressed: _currentPage < _pageCount - 1
-                                  ? () => _goToPage(_currentPage + 1)
-                                  : null,
-                              visualDensity: VisualDensity.compact,
-                              tooltip: tr('Следующая страница'),
-                              icon: const Icon(Icons.chevron_right_rounded),
-                            ),
-                            const Spacer(),
-                            IconButton(
-                              onPressed: _zoomScale > 1.05
-                                  ? () => _setZoom(_zoomScale - 0.35)
-                                  : null,
-                              visualDensity: VisualDensity.compact,
-                              tooltip: tr('Уменьшить масштаб'),
-                              icon: const Icon(Icons.zoom_out_rounded, size: 21),
-                            ),
-                            InkWell(
-                              borderRadius: BorderRadius.circular(10),
-                              onTap: () => _setZoom(1.0),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                                child: Text(
-                                  '${(_zoomScale * 100).round()}%',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 12.5,
-                                    color: Color(0xFF6366F1),
+                              IconButton(
+                                onPressed: _currentPage < totalPages - 1
+                                    ? () => _goToPage(_currentPage + 1)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                tooltip: tr('Следующая страница'),
+                                icon: const Icon(Icons.chevron_right_rounded),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                onPressed: _zoomScale > 1.05
+                                    ? () => _setZoom(_zoomScale - 0.35)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                tooltip: tr('Уменьшить масштаб'),
+                                icon: const Icon(Icons.zoom_out_rounded, size: 21),
+                              ),
+                              InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => _setZoom(1.0),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                                  child: Text(
+                                    '${(_zoomScale * 100).round()}%',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 12.5,
+                                      color: Color(0xFF6366F1),
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              onPressed: _zoomScale < 3.9
-                                  ? () => _setZoom(_zoomScale + 0.35)
-                                  : null,
-                              visualDensity: VisualDensity.compact,
-                              tooltip: tr('Увеличить масштаб'),
-                              icon: const Icon(Icons.zoom_in_rounded, size: 21),
-                            ),
-                          ],
+                              IconButton(
+                                onPressed: _zoomScale < 3.9
+                                    ? () => _setZoom(_zoomScale + 0.35)
+                                    : null,
+                                visualDensity: VisualDensity.compact,
+                                tooltip: tr('Увеличить масштаб'),
+                                icon: const Icon(Icons.zoom_in_rounded, size: 21),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
     );
@@ -34220,6 +36678,21 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             isDark: effectiveTheme == 'dark',
             accent: const Color(0xFF3B82F6),
             onRename: _renameDocument,
+            onInlineRename: (nextName) async {
+              final res = await _performInViewerRename(
+                context,
+                currentPath: _currentPath,
+                currentName: _currentName,
+                requestedName: nextName,
+              );
+              if (res == null || !mounted) return false;
+              setState(() {
+                _currentPath = res.path;
+                _currentName = res.name;
+              });
+              widget.onRenamed?.call(res.path, res.name);
+              return true;
+            },
           ),
           actions: [
             if (_editMode)
@@ -39289,6 +41762,21 @@ class _OfficeSpreadsheetEditorScreenState
             isDark: isDark,
             accent: const Color(0xFF16A34A),
             onRename: _renameSpreadsheet,
+            onInlineRename: (nextName) async {
+              final res = await _performInViewerRename(
+                context,
+                currentPath: _currentPath,
+                currentName: _currentName,
+                requestedName: nextName,
+              );
+              if (res == null || !mounted) return false;
+              setState(() {
+                _currentPath = res.path;
+                _currentName = res.name;
+              });
+              widget.onRenamed?.call(res.path, res.name);
+              return true;
+            },
           ),
           actions: [
             IconButton(
@@ -40684,6 +43172,21 @@ class _OfficePresentationEditorScreenState
           isDark: isDark,
           accent: const Color(0xFFF59E0B),
           onRename: _renamePresentation,
+          onInlineRename: (nextName) async {
+            final res = await _performInViewerRename(
+              context,
+              currentPath: _currentPath,
+              currentName: _currentName,
+              requestedName: nextName,
+            );
+            if (res == null || !mounted) return false;
+            setState(() {
+              _currentPath = res.path;
+              _currentName = res.name;
+            });
+            widget.onRenamed?.call(res.path, res.name);
+            return true;
+          },
         ),
         actions: [
           IconButton(
