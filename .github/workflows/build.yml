@@ -432,9 +432,11 @@ jobs:
           import android.graphics.Color
           import android.graphics.Matrix
           import android.graphics.Paint
+          import android.graphics.Path
           import android.graphics.RectF
           import android.graphics.SurfaceTexture
           import android.graphics.Typeface
+          import android.graphics.pdf.PdfDocument
           import android.graphics.pdf.PdfRenderer
           import android.hardware.biometrics.BiometricManager
           import android.hardware.biometrics.BiometricPrompt
@@ -1257,6 +1259,31 @@ jobs:
                pdfExecutor.execute {
                 closeCachedPdfOnExecutor()
                 runOnUiThread { result.success(true) }
+               }
+              }
+              "saveEditedPdf" -> {
+               val sourcePath = call.argument<String>("sourcePath") ?: ""
+               val outputPath = call.argument<String>("outputPath") ?: ""
+               @Suppress("UNCHECKED_CAST")
+               val pagesSpec = call.argument<List<Map<String, Any?>>>("pages") ?: emptyList()
+               if (outputPath.isEmpty() || pagesSpec.isEmpty()) {
+                result.success(mapOf("ok" to false, "error" to "invalid_args"))
+                return@setMethodCallHandler
+               }
+               pdfExecutor.execute {
+                val res = saveEditedPdfInternal(sourcePath, outputPath, pagesSpec)
+                runOnUiThread { result.success(res) }
+               }
+              }
+              "getFileMetadata" -> {
+               val path = call.argument<String>("path")
+               if (path.isNullOrEmpty()) {
+                result.success(emptyMap<String, Any>())
+                return@setMethodCallHandler
+               }
+               ioExecutor.execute {
+                val meta = getFileMetadataInternal(path)
+                runOnUiThread { result.success(meta) }
                }
               }
               "extractDocumentText" -> {
@@ -6645,6 +6672,441 @@ jobs:
             } catch (_: Throwable) {
              null
             }
+           }
+           private fun saveEditedPdfInternal(
+            sourcePath: String,
+            outputPath: String,
+            pagesSpec: List<Map<String, Any?>>
+           ): Map<String, Any> {
+            closeCachedPdfOnExecutor()
+            val outFile = File(outputPath)
+            val parentDir = outFile.parentFile ?: return mapOf("ok" to false, "error" to "no_parent")
+            if (!parentDir.exists()) parentDir.mkdirs()
+            val tmpFile = File(parentDir, ".provodnik_pdf_edit_${System.currentTimeMillis()}.tmp")
+            var srcPfd: ParcelFileDescriptor? = null
+            var srcRenderer: PdfRenderer? = null
+            val pdfDoc = PdfDocument()
+            try {
+             val srcFile = File(sourcePath)
+             if (sourcePath.isNotEmpty() && srcFile.exists() && srcFile.isFile) {
+              srcPfd = ParcelFileDescriptor.open(srcFile, ParcelFileDescriptor.MODE_READ_ONLY)
+              srcRenderer = PdfRenderer(srcPfd)
+             }
+             var outPageNum = 1
+             for (spec in pagesSpec) {
+              val sourceIndex = (spec["sourceIndex"] as? Number)?.toInt() ?: -1
+              val rotRaw = (spec["rotation"] as? Number)?.toInt() ?: 0
+              val rotation = ((rotRaw % 360) + 360) % 360
+              val swap = rotation == 90 || rotation == 270
+              val defaultW = (spec["widthPt"] as? Number)?.toInt()?.coerceIn(180, 2400) ?: 595
+              val defaultH = (spec["heightPt"] as? Number)?.toInt()?.coerceIn(180, 3200) ?: 842
+              var outW = if (swap) defaultH else defaultW
+              var outH = if (swap) defaultW else defaultH
+              var renderedBmp: Bitmap? = null
+              if (sourceIndex >= 0 && srcRenderer != null && sourceIndex < srcRenderer.pageCount) {
+               val srcPage = srcRenderer.openPage(sourceIndex)
+               try {
+                val origW = srcPage.width.coerceAtLeast(1)
+                val origH = srcPage.height.coerceAtLeast(1)
+                outW = if (swap) origH else origW
+                outH = if (swap) origW else origH
+                val scale = (1440f / maxOf(origW, origH).toFloat()).coerceIn(1.0f, 2.2f)
+                val bw = (origW * scale).toInt().coerceIn(1, 1800)
+                val bh = (origH * scale).toInt().coerceIn(1, 2400)
+                val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.WHITE)
+                srcPage.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                renderedBmp = bmp
+               } finally {
+                srcPage.close()
+               }
+              }
+              val pageInfo = PdfDocument.PageInfo.Builder(outW, outH, outPageNum++).create()
+              val pdfPage = pdfDoc.startPage(pageInfo)
+              val canvas = pdfPage.canvas
+              canvas.drawColor(Color.WHITE)
+              if (renderedBmp != null) {
+               try {
+                val m = Matrix()
+                val bw = renderedBmp.width.toFloat()
+                val bh = renderedBmp.height.toFloat()
+                m.postTranslate(-bw / 2f, -bh / 2f)
+                if (rotation != 0) m.postRotate(rotation.toFloat())
+                val rotW = if (swap) bh else bw
+                val rotH = if (swap) bw else bh
+                m.postScale(outW.toFloat() / rotW, outH.toFloat() / rotH)
+                m.postTranslate(outW / 2f, outH / 2f)
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(renderedBmp, m, bmpPaint)
+               } finally {
+                renderedBmp.recycle()
+               }
+              }
+              val annotations = spec["annotations"] as? List<*>
+              if (annotations != null) {
+               val wF = outW.toFloat()
+               val hF = outH.toFloat()
+               for (rawAnn in annotations) {
+                val ann = rawAnn as? Map<*, *> ?: continue
+                val type = (ann["type"] as? String) ?: continue
+                val color = (ann["color"] as? Number)?.toInt() ?: Color.BLACK
+                val swNorm = (ann["strokeWidth"] as? Number)?.toFloat() ?: 0.005f
+                val strokePx = (swNorm * wF).coerceIn(1.0f, 60f)
+                when (type) {
+                 "ink", "highlight" -> {
+                  val pts = ann["points"] as? List<*> ?: continue
+                  if (pts.isEmpty()) continue
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                   this.color = color
+                   style = Paint.Style.STROKE
+                   strokeWidth = if (type == "highlight") (strokePx * 3.2f).coerceIn(6f, 72f) else strokePx
+                   strokeCap = Paint.Cap.ROUND
+                   strokeJoin = Paint.Join.ROUND
+                  }
+                  val path = Path()
+                  var started = false
+                  var lastX = 0f
+                  var lastY = 0f
+                  for (ptAny in pts) {
+                   val pt = ptAny as? List<*> ?: continue
+                   if (pt.size < 2) continue
+                   val px = ((pt[0] as? Number)?.toFloat() ?: 0f) * wF
+                   val py = ((pt[1] as? Number)?.toFloat() ?: 0f) * hF
+                   if (!started) {
+                    path.moveTo(px, py)
+                    started = true
+                   } else {
+                    path.lineTo(px, py)
+                   }
+                   lastX = px
+                   lastY = py
+                  }
+                  if (pts.size == 1) {
+                   p.style = Paint.Style.FILL
+                   canvas.drawCircle(lastX, lastY, strokePx * 0.6f, p)
+                  } else if (started) {
+                   canvas.drawPath(path, p)
+                  }
+                 }
+                 "rect", "redact" -> {
+                  val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * wF
+                  val y1 = ((ann["y"] as? Number)?.toFloat() ?: 0f) * hF
+                  val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * wF
+                  val y2 = ((ann["y2"] as? Number)?.toFloat() ?: 0f) * hF
+                  val rect = RectF(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                   this.color = color
+                   style = if (type == "redact") Paint.Style.FILL else Paint.Style.STROKE
+                   strokeWidth = strokePx
+                  }
+                  if (type == "redact") {
+                   canvas.drawRect(rect, p)
+                  } else {
+                   canvas.drawRoundRect(rect, 4f, 4f, p)
+                  }
+                 }
+                 "line", "arrow" -> {
+                  val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * wF
+                  val y1 = ((ann["y"] as? Number)?.toFloat() ?: 0f) * hF
+                  val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * wF
+                  val y2 = ((ann["y2"] as? Number)?.toFloat() ?: 0f) * hF
+                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                   this.color = color
+                   style = Paint.Style.STROKE
+                   strokeWidth = strokePx
+                   strokeCap = Paint.Cap.ROUND
+                   strokeJoin = Paint.Join.ROUND
+                  }
+                  canvas.drawLine(x1, y1, x2, y2, p)
+                  if (type == "arrow") {
+                   val angle = Math.atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+                   val headLen = (strokePx * 4.2f).coerceIn(10f, 34f)
+                   val spread = 0.52
+                   val ax1 = (x2 - headLen * Math.cos(angle - spread)).toFloat()
+                   val ay1 = (y2 - headLen * Math.sin(angle - spread)).toFloat()
+                   val ax2 = (x2 - headLen * Math.cos(angle + spread)).toFloat()
+                   val ay2 = (y2 - headLen * Math.sin(angle + spread)).toFloat()
+                   canvas.drawLine(x2, y2, ax1, ay1, p)
+                   canvas.drawLine(x2, y2, ax2, ay2, p)
+                  }
+                 }
+                 "text", "stamp" -> {
+                  val txt = (ann["text"] as? String)?.trimEnd() ?: continue
+                  if (txt.isEmpty()) continue
+                  val x = ((ann["x"] as? Number)?.toFloat() ?: 0.1f) * wF
+                  val y = ((ann["y"] as? Number)?.toFloat() ?: 0.1f) * hF
+                  val fsNorm = (ann["fontSize"] as? Number)?.toFloat() ?: 0.028f
+                  val textPx = (fsNorm * wF).coerceIn(8f, 96f)
+                  val isBold = (ann["bold"] as? Boolean) == true || type == "stamp"
+                  val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                   this.color = color
+                   textSize = textPx
+                   typeface = Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
+                  }
+                  val lines = txt.split("\n")
+                  val lineHeight = textPx * 1.25f
+                  if (type == "stamp") {
+                   var maxW = 0f
+                   for (ln in lines) maxW = maxOf(maxW, tp.measureText(ln))
+                   val padX = textPx * 0.55f
+                   val padY = textPx * 0.35f
+                   val box = RectF(x - padX, y - textPx - padY, x + maxW + padX, y + (lines.size - 1) * lineHeight + padY * 1.4f)
+                   val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = Color.argb(26, Color.red(color), Color.green(color), Color.blue(color))
+                    style = Paint.Style.FILL
+                   }
+                   val bdP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    this.color = color
+                    style = Paint.Style.STROKE
+                    strokeWidth = (textPx * 0.12f).coerceIn(1.5f, 4f)
+                   }
+                   canvas.drawRoundRect(box, 6f, 6f, bgP)
+                   canvas.drawRoundRect(box, 6f, 6f, bdP)
+                  }
+                  var curY = y
+                  for (ln in lines) {
+                   canvas.drawText(ln, x, curY, tp)
+                   curY += lineHeight
+                  }
+                 }
+                }
+               }
+              }
+              pdfDoc.finishPage(pdfPage)
+             }
+             FileOutputStream(tmpFile).use { fos ->
+              pdfDoc.writeTo(fos)
+              fos.flush()
+             }
+            } catch (e: Throwable) {
+             try { tmpFile.delete() } catch (_: Throwable) {}
+             return mapOf("ok" to false, "error" to (e.message ?: "save_failed"))
+            } finally {
+             try { pdfDoc.close() } catch (_: Throwable) {}
+             try { srcRenderer?.close() } catch (_: Throwable) {}
+             try { srcPfd?.close() } catch (_: Throwable) {}
+            }
+            if (!tmpFile.exists() || tmpFile.length() <= 0L) {
+             return mapOf("ok" to false, "error" to "empty_output")
+            }
+            try {
+             if (outFile.exists()) outFile.delete()
+             if (!tmpFile.renameTo(outFile)) {
+              tmpFile.copyTo(outFile, overwrite = true)
+              tmpFile.delete()
+             }
+             MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), arrayOf("application/pdf"), null)
+             return mapOf(
+              "ok" to true,
+              "path" to outFile.absolutePath,
+              "sizeBytes" to outFile.length(),
+              "pageCount" to pagesSpec.size
+             )
+            } catch (e: Throwable) {
+             try { tmpFile.delete() } catch (_: Throwable) {}
+             return mapOf("ok" to false, "error" to (e.message ?: "replace_failed"))
+            }
+           }
+           private fun getFileMetadataInternal(path: String): Map<String, Any> {
+            val res = HashMap<String, Any>()
+            val file = File(path)
+            if (!file.exists()) {
+             res["exists"] = false
+             return res
+            }
+            res["exists"] = true
+            res["isDirectory"] = file.isDirectory
+            res["sizeBytes"] = if (file.isDirectory) 0L else file.length()
+            res["modifiedMs"] = file.lastModified()
+            res["readable"] = file.canRead()
+            res["writable"] = file.canWrite()
+            res["hidden"] = file.isHidden
+            try {
+             val st = Os.stat(path)
+             res["changedMs"] = st.st_ctime * 1000L
+             res["accessedMs"] = st.st_atime * 1000L
+            } catch (_: Throwable) {}
+            if (file.isDirectory) {
+             try {
+              val children = file.listFiles()
+              var filesCount = 0
+              var dirsCount = 0
+              var directSize = 0L
+              if (children != null) {
+               for (c in children) {
+                if (c.isDirectory) dirsCount++ else {
+                 filesCount++
+                 directSize += c.length()
+                }
+               }
+              }
+              res["filesCount"] = filesCount
+              res["dirsCount"] = dirsCount
+              res["directSizeBytes"] = directSize
+             } catch (_: Throwable) {}
+             return res
+            }
+            val ext = file.extension.lowercase(Locale.ROOT)
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
+            res["mimeType"] = mime
+            res["extension"] = ext
+            when (ext) {
+             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif" -> {
+              try {
+               val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+               BitmapFactory.decodeFile(path, opts)
+               if (opts.outWidth > 0 && opts.outHeight > 0) {
+                res["width"] = opts.outWidth
+                res["height"] = opts.outHeight
+               }
+              } catch (_: Throwable) {}
+              try {
+               val exif = ExifInterface(path)
+               exif.getAttribute(ExifInterface.TAG_MAKE)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["cameraMake"] = it }
+               exif.getAttribute(ExifInterface.TAG_MODEL)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["cameraModel"] = it }
+               val dtTaken = exif.getAttribute("DateTimeOriginal")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: exif.getAttribute(ExifInterface.TAG_DATETIME)?.trim()?.takeIf { it.isNotEmpty() }
+               if (!dtTaken.isNullOrEmpty()) res["dateTaken"] = dtTaken
+               exif.getAttribute("FNumber")?.trim()?.takeIf { it.isNotEmpty() }?.let { res["aperture"] = "f/$it" }
+               exif.getAttribute("ExposureTime")?.trim()?.takeIf { it.isNotEmpty() }?.let { exp ->
+                val d = exp.toDoubleOrNull()
+                res["exposure"] = if (d != null && d > 0.0 && d < 1.0) "1/${Math.round(1.0 / d)} s" else "${exp} s"
+               }
+               exif.getAttribute("ISOSpeedRatings")?.trim()?.takeIf { it.isNotEmpty() }?.let { res["iso"] = "ISO $it" }
+               exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)?.trim()?.takeIf { it.isNotEmpty() }?.let { fl ->
+                val parts = fl.split("/")
+                val mm = if (parts.size == 2) {
+                 val n = parts[0].toDoubleOrNull()
+                 val d = parts[1].toDoubleOrNull()
+                 if (n != null && d != null && d > 0) String.format(Locale.ROOT, "%.1f mm", n / d) else fl
+                } else "$fl mm"
+                res["focalLength"] = mm
+               }
+               val orient = exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_UNDEFINED)
+               if (orient != ExifInterface.ORIENTATION_UNDEFINED) res["orientation"] = orient
+               val latLong = FloatArray(2)
+               if (exif.getLatLong(latLong)) {
+                res["gpsLat"] = latLong[0].toDouble()
+                res["gpsLon"] = latLong[1].toDouble()
+               }
+              } catch (_: Throwable) {}
+             }
+             "mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "ts" -> {
+              val mmr = MediaMetadataRetriever()
+              try {
+               mmr.setDataSource(path)
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?.let { res["width"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?.let { res["height"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { res["durationMs"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.let { res["bitrate"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?.let { res["rotation"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)?.let { res["hasAudio"] = (it == "yes") }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)?.takeIf { it.isNotEmpty() }?.let { res["videoMime"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)?.toDoubleOrNull()?.let { res["fps"] = it }
+               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)?.toLongOrNull()?.let { fc ->
+                 res["frameCount"] = fc
+                 val dur = (res["durationMs"] as? Long) ?: 0L
+                 if (res["fps"] == null && dur > 0L && fc > 0L) {
+                  res["fps"] = (fc.toDouble() * 1000.0) / dur.toDouble()
+                 }
+                }
+               }
+              } catch (_: Throwable) {} finally {
+               try { mmr.release() } catch (_: Throwable) {}
+              }
+             }
+             "mp3", "m4a", "aac", "wav", "ogg", "flac", "opus", "wma" -> {
+              val mmr = MediaMetadataRetriever()
+              try {
+               mmr.setDataSource(path)
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { res["durationMs"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toLongOrNull()?.let { res["bitrate"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["title"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["artist"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["album"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_YEAR)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["year"] = it }
+               mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)?.trim()?.takeIf { it.isNotEmpty() }?.let { res["genre"] = it }
+              } catch (_: Throwable) {} finally {
+               try { mmr.release() } catch (_: Throwable) {}
+              }
+             }
+             "pdf" -> {
+              var pfd: ParcelFileDescriptor? = null
+              var renderer: PdfRenderer? = null
+              try {
+               pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+               renderer = PdfRenderer(pfd)
+               res["pageCount"] = renderer.pageCount
+               if (renderer.pageCount > 0) {
+                val p0 = renderer.openPage(0)
+                try {
+                 res["pageWidthPt"] = p0.width
+                 res["pageHeightPt"] = p0.height
+                } finally {
+                 p0.close()
+                }
+               }
+              } catch (_: Throwable) {} finally {
+               try { renderer?.close() } catch (_: Throwable) {}
+               try { pfd?.close() } catch (_: Throwable) {}
+              }
+             }
+             "apk" -> {
+              try {
+               @Suppress("DEPRECATION")
+               val pkgInfo = packageManager.getPackageArchiveInfo(path, 0)
+               if (pkgInfo != null) {
+                res["packageName"] = pkgInfo.packageName ?: ""
+                res["versionName"] = pkgInfo.versionName ?: ""
+                val vc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pkgInfo.longVersionCode else {
+                 @Suppress("DEPRECATION")
+                 pkgInfo.versionCode.toLong()
+                }
+                res["versionCode"] = vc
+                val appInfo = pkgInfo.applicationInfo
+                if (appInfo != null) {
+                 appInfo.sourceDir = path
+                 appInfo.publicSourceDir = path
+                 res["appName"] = packageManager.getApplicationLabel(appInfo).toString()
+                 res["targetSdk"] = appInfo.targetSdkVersion
+                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                  res["minSdk"] = appInfo.minSdkVersion
+                 }
+                }
+               }
+              } catch (_: Throwable) {}
+             }
+             "zip", "cbz", "jar" -> {
+              try {
+               openZipFileSafe(file).use { zf ->
+                var entries = 0
+                var uncompressed = 0L
+                val en = zf.entries()
+                while (en.hasMoreElements()) {
+                 val e = en.nextElement()
+                 if (!e.isDirectory) {
+                  entries++
+                  if (e.size > 0L) uncompressed += e.size
+                 }
+                }
+                res["entryCount"] = entries
+                res["uncompressedBytes"] = uncompressed
+               }
+              } catch (_: Throwable) {}
+             }
+             "txt", "md", "json", "xml", "csv", "log", "html", "htm", "css", "js", "ts", "dart", "kt", "java", "py", "yaml", "yml", "ini", "cfg", "sql" -> {
+              if (file.length() <= 2L * 1024L * 1024L) {
+               try {
+                val content = file.readText(Charsets.UTF_8)
+                res["charCount"] = content.length
+                res["lineCount"] = if (content.isEmpty()) 0 else content.count { it == '\n' } + 1
+                res["wordCount"] = content.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
+               } catch (_: Throwable) {}
+              }
+             }
+            }
+            return res
            }
            private fun shortHash(input: String): String {
             return try {
