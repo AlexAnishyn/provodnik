@@ -275,7 +275,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }',
+                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += setOf(\n                "META-INF/DEPENDENCIES",\n                "META-INF/LICENSE",\n                "META-INF/LICENSE.txt",\n                "META-INF/NOTICE",\n                "META-INF/NOTICE.txt",\n                "META-INF/ASL2.0"\n            )\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -293,6 +293,7 @@ jobs:
                       '    implementation("org.apache.commons:commons-compress:1.21")\n'
                       '    implementation("org.tukaani:xz:1.9")\n'
                       '    implementation("com.github.junrar:junrar:7.5.5")\n'
+                      '    implementation("com.tom-roush:pdfbox-android:2.0.27.0")\n'
                       '}\n'
                   )
               gradle_kts.write_text(g, encoding="utf-8")
@@ -360,7 +361,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n    }',
+                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        exclude "META-INF/DEPENDENCIES"\n        exclude "META-INF/LICENSE"\n        exclude "META-INF/LICENSE.txt"\n        exclude "META-INF/NOTICE"\n        exclude "META-INF/NOTICE.txt"\n        exclude "META-INF/ASL2.0"\n    }',
                       g,
                       count=1,
                   )
@@ -378,6 +379,7 @@ jobs:
                       "    implementation 'org.apache.commons:commons-compress:1.21'\n"
                       "    implementation 'org.tukaani:xz:1.9'\n"
                       "    implementation 'com.github.junrar:junrar:7.5.5'\n"
+                      "    implementation 'com.tom-roush:pdfbox-android:2.0.27.0'\n"
                       "}\n"
                   )
               gradle_groovy.write_text(g, encoding="utf-8")
@@ -514,6 +516,19 @@ jobs:
           import io.flutter.plugin.platform.PlatformView
           import io.flutter.plugin.platform.PlatformViewFactory
           import com.github.junrar.Archive
+          import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+          import com.tom_roush.pdfbox.cos.COSDictionary
+          import com.tom_roush.pdfbox.pdmodel.PDDocument
+          import com.tom_roush.pdfbox.pdmodel.PDPage
+          import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
+          import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
+          import com.tom_roush.pdfbox.pdmodel.font.PDFont
+          import com.tom_roush.pdfbox.pdmodel.font.PDType0Font
+          import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+          import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+          import com.tom_roush.pdfbox.text.PDFTextStripper
+          import com.tom_roush.pdfbox.text.TextPosition
+          import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
           import java.io.BufferedInputStream
           import java.io.BufferedOutputStream
           import java.io.ByteArrayOutputStream
@@ -571,6 +586,7 @@ jobs:
            private val treemapExecutor = Executors.newFixedThreadPool(4)
            private val audioExecutor = Executors.newSingleThreadExecutor()
            private val pdfExecutor = Executors.newSingleThreadExecutor()
+           @Volatile private var pdfBoxInitialized = false
            private val visionExecutor = Executors.newFixedThreadPool(2)
            private val visionWorkerPool = Executors.newFixedThreadPool(4)
            private val visionGeneration = AtomicInteger(0)
@@ -1259,6 +1275,18 @@ jobs:
                pdfExecutor.execute {
                 closeCachedPdfOnExecutor()
                 runOnUiThread { result.success(true) }
+               }
+              }
+              "extractPdfPageContent" -> {
+               val path = call.argument<String>("path") ?: ""
+               val pageIndex = call.argument<Int>("pageIndex") ?: 0
+               if (path.isEmpty()) {
+                result.success(mapOf("ok" to false, "textBlocks" to emptyList<Any>(), "tables" to emptyList<Any>()))
+                return@setMethodCallHandler
+               }
+               pdfExecutor.execute {
+                val res = extractPdfPageContentInternal(path, pageIndex)
+                runOnUiThread { result.success(res) }
                }
               }
               "saveEditedPdf" -> {
@@ -6673,6 +6701,688 @@ jobs:
              null
             }
            }
+           private fun ensurePdfBoxInit() {
+            if (!pdfBoxInitialized) {
+             synchronized(this) {
+              if (!pdfBoxInitialized) {
+               PDFBoxResourceLoader.init(applicationContext)
+               pdfBoxInitialized = true
+              }
+             }
+            }
+           }
+
+           private fun loadPdfUnicodeFont(doc: PDDocument, bold: Boolean, italic: Boolean): PDFont {
+            val candidates = when {
+             bold && italic -> listOf(
+              "/system/fonts/Roboto-BoldItalic.ttf",
+              "/system/fonts/NotoSans-BoldItalic.ttf",
+              "/system/fonts/Roboto-Bold.ttf",
+              "/system/fonts/Roboto-Regular.ttf"
+             )
+             bold -> listOf(
+              "/system/fonts/Roboto-Bold.ttf",
+              "/system/fonts/NotoSans-Bold.ttf",
+              "/system/fonts/DroidSans-Bold.ttf",
+              "/system/fonts/Roboto-Regular.ttf"
+             )
+             italic -> listOf(
+              "/system/fonts/Roboto-Italic.ttf",
+              "/system/fonts/NotoSans-Italic.ttf",
+              "/system/fonts/Roboto-Regular.ttf"
+             )
+             else -> listOf(
+              "/system/fonts/Roboto-Regular.ttf",
+              "/system/fonts/NotoSans-Regular.ttf",
+              "/system/fonts/DroidSans.ttf"
+             )
+            }
+            for (fp in candidates) {
+             try {
+              val f = File(fp)
+              if (f.exists() && f.canRead() && f.length() > 4096L) {
+               return PDType0Font.load(doc, f)
+              }
+             } catch (_: Throwable) {}
+            }
+            return if (bold) PDType1Font.HELVETICA_BOLD else PDType1Font.HELVETICA
+           }
+
+           private fun sanitizePdfDrawableText(font: PDFont, raw: String): String {
+            val cleaned = raw.replace("\r", "").replace("\t", "    ")
+            val sb = StringBuilder(cleaned.length)
+            for (ch in cleaned) {
+             if (ch.code < 32) continue
+             val s = ch.toString()
+             try {
+              font.encode(s)
+              sb.append(ch)
+             } catch (_: Throwable) {
+              sb.append(' ')
+             }
+            }
+            return sb.toString()
+           }
+
+           private fun wrapPdfLines(font: PDFont, fontSize: Float, text: String, maxWidthPt: Float): List<String> {
+            val safeMax = maxWidthPt.coerceAtLeast(fontSize * 1.5f)
+            val result = ArrayList<String>()
+            for (rawPara in text.split("\n")) {
+             val para = sanitizePdfDrawableText(font, rawPara)
+             if (para.isEmpty()) {
+              result.add("")
+              continue
+             }
+             val words = para.split(" ")
+             var cur = ""
+             for (word in words) {
+              val candidate = if (cur.isEmpty()) word else "$cur $word"
+              val wPt = try { font.getStringWidth(candidate) / 1000f * fontSize } catch (_: Throwable) { candidate.length * fontSize * 0.52f }
+              if (wPt <= safeMax || cur.isEmpty()) {
+               if (cur.isEmpty() && wPt > safeMax && word.length > 1) {
+                var part = ""
+                for (c in word) {
+                 val nextPart = part + c
+                 val pw = try { font.getStringWidth(nextPart) / 1000f * fontSize } catch (_: Throwable) { nextPart.length * fontSize * 0.52f }
+                 if (pw > safeMax && part.isNotEmpty()) {
+                  result.add(part)
+                  part = c.toString()
+                 } else {
+                  part = nextPart
+                 }
+                }
+                cur = part
+               } else {
+                cur = candidate
+               }
+              } else {
+               result.add(cur)
+               cur = word
+              }
+             }
+             result.add(cur)
+            }
+            return result
+           }
+
+           private fun sampleBoxColorsFromBitmap(
+            bmp: Bitmap?,
+            nx: Float,
+            ny: Float,
+            nw: Float,
+            nh: Float
+           ): Pair<Int, Int> {
+            if (bmp == null || bmp.width < 8 || bmp.height < 8) {
+             return Pair(Color.WHITE, Color.rgb(18, 22, 28))
+            }
+            val bw = bmp.width
+            val bh = bmp.height
+            val x0 = (nx * bw).toInt().coerceIn(0, bw - 1)
+            val y0 = (ny * bh).toInt().coerceIn(0, bh - 1)
+            val x1 = ((nx + nw) * bw).toInt().coerceIn(x0, bw - 1)
+            val y1 = ((ny + nh) * bh).toInt().coerceIn(y0, bh - 1)
+            val bgSamples = ArrayList<Int>(8)
+            val ox0 = (x0 - 2).coerceIn(0, bw - 1)
+            val oy0 = (y0 - 2).coerceIn(0, bh - 1)
+            val ox1 = (x1 + 2).coerceIn(0, bw - 1)
+            val oy1 = (y1 + 2).coerceIn(0, bh - 1)
+            val midX = (x0 + x1) / 2
+            val midY = (y0 + y1) / 2
+            bgSamples.add(bmp.getPixel(ox0, oy0))
+            bgSamples.add(bmp.getPixel(ox1, oy0))
+            bgSamples.add(bmp.getPixel(ox0, oy1))
+            bgSamples.add(bmp.getPixel(ox1, oy1))
+            bgSamples.add(bmp.getPixel(midX, oy0))
+            bgSamples.add(bmp.getPixel(midX, oy1))
+            bgSamples.add(bmp.getPixel(ox0, midY))
+            bgSamples.add(bmp.getPixel(ox1, midY))
+            bgSamples.sortBy { c -> Color.red(c) * 299 + Color.green(c) * 587 + Color.blue(c) * 114 }
+            val bgColor = bgSamples[bgSamples.size / 2] or (0xFF shl 24)
+            val bgLum = (Color.red(bgColor) * 299 + Color.green(bgColor) * 587 + Color.blue(bgColor) * 114) / 1000
+            var bestText = if (bgLum > 128) Color.rgb(18, 22, 28) else Color.WHITE
+            var bestDist = 48
+            val stepX = maxOf(1, (x1 - x0) / 14)
+            val stepY = maxOf(1, (y1 - y0) / 8)
+            var py = y0
+            while (py <= y1) {
+             var px = x0
+             while (px <= x1) {
+              val c = bmp.getPixel(px, py) or (0xFF shl 24)
+              val dist = kotlin.math.abs(Color.red(c) - Color.red(bgColor)) +
+               kotlin.math.abs(Color.green(c) - Color.green(bgColor)) +
+               kotlin.math.abs(Color.blue(c) - Color.blue(bgColor))
+              if (dist > bestDist) {
+               bestDist = dist
+               bestText = c
+              }
+              px += stepX
+             }
+             py += stepY
+            }
+            return Pair(bgColor, bestText)
+           }
+
+           private fun extractPdfPageContentInternal(path: String, pageIndex: Int): Map<String, Any> {
+            val file = File(path)
+            if (!file.exists() || !file.isFile) {
+             return mapOf("ok" to false, "textBlocks" to emptyList<Any>(), "tables" to emptyList<Any>())
+            }
+            ensurePdfBoxInit()
+            var doc: PDDocument? = null
+            var sampleBmp: Bitmap? = null
+            try {
+             doc = PDDocument.load(file)
+             if (pageIndex < 0 || pageIndex >= doc.numberOfPages) {
+              return mapOf("ok" to false, "textBlocks" to emptyList<Any>(), "tables" to emptyList<Any>())
+             }
+             val pdPage = doc.getPage(pageIndex)
+             val crop = pdPage.cropBox ?: pdPage.mediaBox
+             val rot = ((pdPage.rotation % 360) + 360) % 360
+             val visW = if (rot == 90 || rot == 270) crop.height else crop.width
+             val visH = if (rot == 90 || rot == 270) crop.width else crop.height
+             val safeW = visW.coerceAtLeast(1f)
+             val safeH = visH.coerceAtLeast(1f)
+
+             data class GlyphItem(
+              val ch: String,
+              val x: Float,
+              val y: Float,
+              val w: Float,
+              val h: Float,
+              val fontPt: Float,
+              val spaceW: Float,
+              val bold: Boolean,
+              val italic: Boolean
+             )
+             val glyphs = ArrayList<GlyphItem>(1024)
+             val stripper = object : PDFTextStripper() {
+              override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+               if (textPositions == null) return
+               for (tp in textPositions) {
+                val u = tp.unicode ?: continue
+                if (u.isEmpty()) continue
+                val fn = (tp.font?.name ?: "").lowercase(Locale.ROOT)
+                val isBold = fn.contains("bold") || fn.contains("black") || fn.contains("heavy") || fn.contains("semibold") || fn.contains("demi")
+                val isItalic = fn.contains("italic") || fn.contains("oblique")
+                val fPt = if (tp.fontSizeInPt > 1f) tp.fontSizeInPt else tp.heightDir.coerceIn(6f, 72f)
+                val gh = tp.heightDir.coerceAtLeast(fPt * 0.65f)
+                val spW = if (tp.widthOfSpace > 0.5f) tp.widthOfSpace else fPt * 0.28f
+                glyphs.add(
+                 GlyphItem(
+                  ch = u,
+                  x = tp.xDirAdj,
+                  y = tp.yDirAdj,
+                  w = tp.widthDirAdj.coerceAtLeast(0.5f),
+                  h = gh,
+                  fontPt = fPt,
+                  spaceW = spW,
+                  bold = isBold,
+                  italic = isItalic
+                 )
+                )
+               }
+              }
+             }
+             stripper.sortByPosition = true
+             stripper.startPage = pageIndex + 1
+             stripper.endPage = pageIndex + 1
+             stripper.getText(doc)
+
+             // Render a compact preview bitmap for accurate background & text color sampling
+             try {
+              val renderer = openCachedPdfOnExecutor(path)
+              if (renderer != null && pageIndex < renderer.pageCount) {
+               val rPage = renderer.openPage(pageIndex)
+               try {
+                val rw = 360
+                val rh = ((rPage.height.toFloat() / rPage.width.coerceAtLeast(1).toFloat()) * rw).toInt().coerceIn(80, 900)
+                val b = Bitmap.createBitmap(rw, rh, Bitmap.Config.ARGB_8888)
+                b.eraseColor(Color.WHITE)
+                rPage.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                sampleBmp = b
+               } finally {
+                rPage.close()
+               }
+              }
+             } catch (_: Throwable) {}
+
+             if (glyphs.isEmpty()) {
+              return mapOf(
+               "ok" to true,
+               "pageWidthPt" to safeW.toDouble(),
+               "pageHeightPt" to safeH.toDouble(),
+               "textBlocks" to emptyList<Any>(),
+               "tables" to emptyList<Any>()
+              )
+             }
+
+             // 1. Group glyphs into visual horizontal rows by baseline Y
+             data class VisualSegment(
+              var text: String,
+              var x0: Float,
+              var x1: Float,
+              var top: Float,
+              var bottom: Float,
+              var baseline: Float,
+              var fontPt: Float,
+              var bold: Boolean,
+              var italic: Boolean
+             )
+             data class VisualRow(
+              var baseline: Float,
+              var top: Float,
+              var bottom: Float,
+              var avgFontPt: Float,
+              val segments: ArrayList<VisualSegment>
+             )
+
+             val sortedGlyphs = glyphs.sortedWith(compareBy<GlyphItem>({ kotlin.math.round(it.y / 3f) }, { it.x }))
+             val rowGlyphBuckets = ArrayList<ArrayList<GlyphItem>>()
+             for (g in sortedGlyphs) {
+              if (g.ch.isBlank() && g.w <= g.spaceW * 1.5f) {
+               // attach normal spaces to nearest baseline bucket
+              }
+              var placed = false
+              for (i in rowGlyphBuckets.size - 1 downTo maxOf(0, rowGlyphBuckets.size - 5)) {
+               val bucket = rowGlyphBuckets[i]
+               val ref = bucket[0]
+               val tol = maxOf(ref.fontPt * 0.45f, 3.8f)
+               if (kotlin.math.abs(g.y - ref.y) <= tol) {
+                bucket.add(g)
+                placed = true
+                break
+               }
+              }
+              if (!placed) {
+               val nb = ArrayList<GlyphItem>()
+               nb.add(g)
+               rowGlyphBuckets.add(nb)
+              }
+             }
+
+             val rows = ArrayList<VisualRow>()
+             for (bucket in rowGlyphBuckets) {
+              bucket.sortBy { it.x }
+              val segs = ArrayList<VisualSegment>()
+              var curText = StringBuilder()
+              var sx0 = 0f
+              var sx1 = 0f
+              var sTop = Float.MAX_VALUE
+              var sBot = 0f
+              var sBase = 0f
+              var sFontSum = 0f
+              var sCount = 0
+              var boldCount = 0
+              var italicCount = 0
+              var lastEnd = -9999f
+              var lastSpaceW = 4f
+              var lastFont = 11f
+
+              fun flushSeg() {
+               val t = curText.toString().trim()
+               if (t.isNotEmpty() && sCount > 0) {
+                segs.add(
+                 VisualSegment(
+                  text = t,
+                  x0 = sx0,
+                  x1 = sx1,
+                  top = sTop,
+                  bottom = sBot,
+                  baseline = sBase / sCount,
+                  fontPt = sFontSum / sCount,
+                  bold = boldCount * 2 >= sCount,
+                  italic = italicCount * 2 >= sCount
+                 )
+                )
+               }
+               curText = StringBuilder()
+               sCount = 0
+               boldCount = 0
+               italicCount = 0
+               sTop = Float.MAX_VALUE
+               sBot = 0f
+               sBase = 0f
+               sFontSum = 0f
+              }
+
+              for (g in bucket) {
+               val isWs = g.ch.isBlank()
+               if (sCount == 0) {
+                if (isWs) continue
+                sx0 = g.x
+                sx1 = g.x + g.w
+                sTop = g.y - g.h * 1.08f
+                sBot = g.y + g.h * 0.24f
+                sBase = g.y
+                sFontSum = g.fontPt
+                sCount = 1
+                if (g.bold) boldCount++
+                if (g.italic) italicCount++
+                curText.append(g.ch)
+                lastEnd = g.x + g.w
+                lastSpaceW = g.spaceW
+                lastFont = g.fontPt
+                continue
+               }
+               val gap = g.x - lastEnd
+               val colBreakThreshold = maxOf(lastSpaceW * 2.5f, lastFont * 1.25f, 11f)
+               if (gap > colBreakThreshold) {
+                flushSeg()
+                if (isWs) continue
+                sx0 = g.x
+                sx1 = g.x + g.w
+                sTop = g.y - g.h * 1.08f
+                sBot = g.y + g.h * 0.24f
+                sBase = g.y
+                sFontSum = g.fontPt
+                sCount = 1
+                if (g.bold) boldCount++
+                if (g.italic) italicCount++
+                curText.append(g.ch)
+               } else {
+                if (!isWs) {
+                 if (gap > maxOf(lastSpaceW * 0.42f, lastFont * 0.16f) && curText.isNotEmpty() && curText.last() != ' ') {
+                  curText.append(' ')
+                 }
+                 curText.append(g.ch)
+                 sx1 = maxOf(sx1, g.x + g.w)
+                 sTop = minOf(sTop, g.y - g.h * 1.08f)
+                 sBot = maxOf(sBot, g.y + g.h * 0.24f)
+                 sBase += g.y
+                 sFontSum += g.fontPt
+                 sCount++
+                 if (g.bold) boldCount++
+                 if (g.italic) italicCount++
+                } else if (curText.isNotEmpty() && curText.last() != ' ') {
+                 curText.append(' ')
+                }
+               }
+               lastEnd = maxOf(lastEnd, g.x + g.w)
+               lastSpaceW = g.spaceW
+               lastFont = g.fontPt
+              }
+              flushSeg()
+              if (segs.isNotEmpty()) {
+               val rTop = segs.minOf { it.top }
+               val rBot = segs.maxOf { it.bottom }
+               val rBase = segs.map { it.baseline }.average().toFloat()
+               val rFont = segs.map { it.fontPt }.average().toFloat()
+               rows.add(VisualRow(rBase, rTop, rBot, rFont, segs))
+              }
+             }
+             rows.sortBy { it.baseline }
+
+             // 2. Detect multi-column TABLES from consecutive aligned rows
+             val usedRowIndices = HashSet<Int>()
+             val detectedTables = ArrayList<Map<String, Any>>()
+             var rIdx = 0
+             var tableSeq = 0
+             while (rIdx < rows.size) {
+              if (rows[rIdx].segments.size < 2) {
+               rIdx++
+               continue
+              }
+              val group = ArrayList<Int>()
+              group.add(rIdx)
+              var j = rIdx + 1
+              while (j < rows.size) {
+               val prev = rows[group.last()]
+               val cur = rows[j]
+               val vGap = cur.top - prev.bottom
+               val maxGap = maxOf(prev.avgFontPt * 2.6f, 28f)
+               if (vGap > maxGap || vGap < -prev.avgFontPt) break
+               if (cur.segments.size >= 2) {
+                group.add(j)
+                j++
+               } else {
+                // Allow a 1-segment continuation row if the next row also has >=2 segments
+                if (j + 1 < rows.size && rows[j + 1].segments.size >= 2 && (rows[j + 1].top - cur.bottom) <= maxGap) {
+                 group.add(j)
+                 j++
+                } else {
+                 break
+                }
+               }
+              }
+              val multiColRows = group.count { rows[it].segments.size >= 2 }
+              if (group.size >= 2 && multiColRows >= 2) {
+               // Cluster column X-bands across group rows
+               data class ColBand(var x0: Float, var x1: Float)
+               val bands = ArrayList<ColBand>()
+               for (gi in group) {
+                for (seg in rows[gi].segments) {
+                 var matched: ColBand? = null
+                 for (b in bands) {
+                  val overlap = minOf(b.x1, seg.x1) - maxOf(b.x0, seg.x0)
+                  if (overlap > -6f || kotlin.math.abs(seg.x0 - b.x0) <= 16f) {
+                   matched = b
+                   break
+                  }
+                 }
+                 if (matched != null) {
+                  matched.x0 = minOf(matched.x0, seg.x0)
+                  matched.x1 = maxOf(matched.x1, seg.x1)
+                 } else {
+                  bands.add(ColBand(seg.x0, seg.x1))
+                 }
+                }
+               }
+               bands.sortBy { it.x0 }
+               // Merge overlapping bands
+               val mergedBands = ArrayList<ColBand>()
+               for (b in bands) {
+                if (mergedBands.isEmpty() || b.x0 > mergedBands.last().x1 + 3f) {
+                 mergedBands.add(ColBand(b.x0, b.x1))
+                } else {
+                 mergedBands.last().x1 = maxOf(mergedBands.last().x1, b.x1)
+                }
+               }
+               if (mergedBands.size in 2..10) {
+                val tX0 = (mergedBands.first().x0 - 4f).coerceAtLeast(0f)
+                val tX1 = (mergedBands.last().x1 + 6f).coerceAtMost(safeW)
+                val tTop = (rows[group.first()].top - 4f).coerceAtLeast(0f)
+                val tBot = (rows[group.last()].bottom + 5f).coerceAtMost(safeH)
+                val tW = (tX1 - tX0).coerceAtLeast(24f)
+                val tH = (tBot - tTop).coerceAtLeast(18f)
+                val cellRows = ArrayList<List<String>>()
+                for (gi in group) {
+                 val cells = Array(mergedBands.size) { "" }
+                 for (seg in rows[gi].segments) {
+                  val cx = (seg.x0 + seg.x1) * 0.5f
+                  var bestCol = 0
+                  var bestDist = Float.MAX_VALUE
+                  for (ci in mergedBands.indices) {
+                   val b = mergedBands[ci]
+                   val dist = when {
+                    cx < b.x0 -> b.x0 - cx
+                    cx > b.x1 -> cx - b.x1
+                    else -> 0f
+                   }
+                   if (dist < bestDist) {
+                    bestDist = dist
+                    bestCol = ci
+                   }
+                  }
+                  cells[bestCol] = if (cells[bestCol].isEmpty()) seg.text else "${cells[bestCol]} ${seg.text}"
+                 }
+                 cellRows.add(cells.toList())
+                 usedRowIndices.add(gi)
+                }
+                val colEdges = ArrayList<Float>()
+                colEdges.add(tX0)
+                for (ci in 0 until mergedBands.size - 1) {
+                 colEdges.add((mergedBands[ci].x1 + mergedBands[ci + 1].x0) * 0.5f)
+                }
+                colEdges.add(tX1)
+                val colWidths = ArrayList<Double>()
+                for (ci in 0 until mergedBands.size) {
+                 colWidths.add(((colEdges[ci + 1] - colEdges[ci]) / tW).toDouble().coerceIn(0.06, 0.9))
+                }
+                val cwSum = colWidths.sum().coerceAtLeast(0.01)
+                val normColWidths = colWidths.map { it / cwSum }
+                val avgFontPt = group.map { rows[it].avgFontPt }.average().toFloat().coerceIn(7f, 22f)
+                val firstRowBold = rows[group.first()].segments.count { it.bold } * 2 >= rows[group.first()].segments.size
+                val nx = (tX0 / safeW).coerceIn(0f, 0.98f)
+                val ny = (tTop / safeH).coerceIn(0f, 0.98f)
+                val nw = (tW / safeW).coerceIn(0.05f, 1f - nx)
+                val nh = (tH / safeH).coerceIn(0.03f, 1f - ny)
+                val (bgCol, txtCol) = sampleBoxColorsFromBitmap(sampleBmp, nx, ny, nw, nh)
+                val headerBg = if (firstRowBold) Color.rgb(232, 238, 250) else Color.rgb(241, 245, 249)
+                tableSeq++
+                detectedTables.add(
+                 mapOf(
+                  "id" to "tbl_p${pageIndex}_$tableSeq",
+                  "isOriginal" to true,
+                  "x" to nx.toDouble(),
+                  "y" to ny.toDouble(),
+                  "w" to nw.toDouble(),
+                  "h" to nh.toDouble(),
+                  "origX" to nx.toDouble(),
+                  "origY" to ny.toDouble(),
+                  "origW" to nw.toDouble(),
+                  "origH" to nh.toDouble(),
+                  "rows" to cellRows,
+                  "colWidths" to normColWidths,
+                  "fontSize" to (avgFontPt / safeW).toDouble().coerceIn(0.011, 0.04),
+                  "headerRow" to firstRowBold,
+                  "headerBg" to headerBg,
+                  "bgColor" to bgCol,
+                  "textColor" to txtCol,
+                  "borderColor" to Color.rgb(148, 163, 184)
+                 )
+                )
+                rIdx = group.last() + 1
+                continue
+               }
+              }
+              rIdx++
+             }
+
+             // 3. Merge remaining non-table rows into editable text blocks (paragraphs & headings)
+             data class BlockAccum(
+              val lines: ArrayList<String>,
+              var x0: Float,
+              var x1: Float,
+              var top: Float,
+              var bottom: Float,
+              var fontPt: Float,
+              var bold: Boolean,
+              var italic: Boolean
+             )
+             val blocks = ArrayList<BlockAccum>()
+             for (i in rows.indices) {
+              if (usedRowIndices.contains(i)) continue
+              val row = rows[i]
+              if (row.segments.size == 1) {
+               val seg = row.segments[0]
+               val prev = blocks.lastOrNull()
+               val canMerge = prev != null &&
+                (seg.top - prev.bottom) in (-seg.fontPt * 0.35f)..(seg.fontPt * 0.92f) &&
+                kotlin.math.abs(seg.x0 - prev.x0) <= maxOf(seg.fontPt * 2.0f, 22f) &&
+                (seg.fontPt / prev.fontPt.coerceAtLeast(1f)) in 0.85f..1.18f &&
+                seg.bold == prev.bold &&
+                prev.lines.size < 14
+               if (canMerge && prev != null) {
+                prev.lines.add(seg.text)
+                prev.x0 = minOf(prev.x0, seg.x0)
+                prev.x1 = maxOf(prev.x1, seg.x1)
+                prev.bottom = maxOf(prev.bottom, seg.bottom)
+               } else {
+                blocks.add(
+                 BlockAccum(
+                  lines = arrayListOf(seg.text),
+                  x0 = seg.x0,
+                  x1 = seg.x1,
+                  top = seg.top,
+                  bottom = seg.bottom,
+                  fontPt = seg.fontPt,
+                  bold = seg.bold,
+                  italic = seg.italic
+                 )
+                )
+               }
+              } else {
+               // Multi-segment non-table row (e.g., header with left title + right date): keep each segment editable independently
+               for (seg in row.segments) {
+                blocks.add(
+                 BlockAccum(
+                  lines = arrayListOf(seg.text),
+                  x0 = seg.x0,
+                  x1 = seg.x1,
+                  top = seg.top,
+                  bottom = seg.bottom,
+                  fontPt = seg.fontPt,
+                  bold = seg.bold,
+                  italic = seg.italic
+                 )
+                )
+               }
+              }
+             }
+
+             val textBlockMaps = ArrayList<Map<String, Any>>(blocks.size)
+             for ((idx, b) in blocks.withIndex()) {
+              val fullText = b.lines.joinToString("\n").trim()
+              if (fullText.isEmpty()) continue
+              val bx0 = (b.x0 - 2f).coerceAtLeast(0f)
+              val bx1 = (b.x1 + 3f).coerceAtMost(safeW)
+              val bTop = (b.top - 1.5f).coerceAtLeast(0f)
+              val bBot = (b.bottom + 2f).coerceAtMost(safeH)
+              val nx = (bx0 / safeW).coerceIn(0f, 0.98f)
+              val ny = (bTop / safeH).coerceIn(0f, 0.98f)
+              val nw = ((bx1 - bx0) / safeW).coerceIn(0.03f, 1f - nx)
+              val nh = ((bBot - bTop) / safeH).coerceIn(0.015f, 1f - ny)
+              val (bgCol, txtCol) = sampleBoxColorsFromBitmap(sampleBmp, nx, ny, nw, nh)
+              val centerNorm = nx + nw * 0.5f
+              val align = when {
+               b.lines.size == 1 && kotlin.math.abs(centerNorm - 0.5f) < 0.06f && nx > 0.14f -> "center"
+               nx > 0.62f && (nx + nw) > 0.85f -> "right"
+               else -> "left"
+              }
+              textBlockMaps.add(
+               mapOf(
+                "id" to "txt_p${pageIndex}_${idx + 1}",
+                "isOriginal" to true,
+                "text" to fullText,
+                "origText" to fullText,
+                "x" to nx.toDouble(),
+                "y" to ny.toDouble(),
+                "w" to nw.toDouble(),
+                "h" to nh.toDouble(),
+                "origX" to nx.toDouble(),
+                "origY" to ny.toDouble(),
+                "origW" to nw.toDouble(),
+                "origH" to nh.toDouble(),
+                "fontSize" to (b.fontPt / safeW).toDouble().coerceIn(0.012, 0.09),
+                "bold" to b.bold,
+                "italic" to b.italic,
+                "color" to txtCol,
+                "bgColor" to bgCol,
+                "align" to align
+               )
+              )
+             }
+
+             return mapOf(
+              "ok" to true,
+              "pageWidthPt" to safeW.toDouble(),
+              "pageHeightPt" to safeH.toDouble(),
+              "textBlocks" to textBlockMaps,
+              "tables" to detectedTables
+             )
+            } catch (e: Throwable) {
+             return mapOf(
+              "ok" to false,
+              "error" to (e.message ?: "extract_failed"),
+              "textBlocks" to emptyList<Any>(),
+              "tables" to emptyList<Any>()
+             )
+            } finally {
+             try { sampleBmp?.recycle() } catch (_: Throwable) {}
+             try { doc?.close() } catch (_: Throwable) {}
+            }
+           }
+
            private fun saveEditedPdfInternal(
             sourcePath: String,
             outputPath: String,
@@ -6683,6 +7393,458 @@ jobs:
             val parentDir = outFile.parentFile ?: return mapOf("ok" to false, "error" to "no_parent")
             if (!parentDir.exists()) parentDir.mkdirs()
             val tmpFile = File(parentDir, ".provodnik_pdf_edit_${System.currentTimeMillis()}.tmp")
+
+            // Primary path: True Vector PDF Editing via Apache PDFBox-Android (preserves sharp vector text/images)
+            val vectorResult = try {
+             saveEditedPdfVectorPdfBox(sourcePath, tmpFile, outFile, pagesSpec)
+            } catch (_: Throwable) {
+             null
+            }
+            if (vectorResult != null && vectorResult["ok"] == true) {
+             return vectorResult
+            }
+            try { tmpFile.delete() } catch (_: Throwable) {}
+
+            // Fallback path for exotic/corrupted PDFs: Android PdfRenderer + PdfDocument
+            return saveEditedPdfFallbackRaster(sourcePath, tmpFile, outFile, pagesSpec)
+           }
+
+           private fun saveEditedPdfVectorPdfBox(
+            sourcePath: String,
+            tmpFile: File,
+            outFile: File,
+            pagesSpec: List<Map<String, Any?>>
+           ): Map<String, Any> {
+            ensurePdfBoxInit()
+            var srcDoc: PDDocument? = null
+            val outDoc = PDDocument()
+            try {
+             val srcFile = File(sourcePath)
+             if (sourcePath.isNotEmpty() && srcFile.exists() && srcFile.isFile) {
+              srcDoc = PDDocument.load(srcFile)
+             }
+             val regularFont = loadPdfUnicodeFont(outDoc, bold = false, italic = false)
+             val boldFont = loadPdfUnicodeFont(outDoc, bold = true, italic = false)
+             val italicFont = loadPdfUnicodeFont(outDoc, bold = false, italic = true)
+             val boldItalicFont = loadPdfUnicodeFont(outDoc, bold = true, italic = true)
+             fun pickFont(bold: Boolean, italic: Boolean): PDFont = when {
+              bold && italic -> boldItalicFont
+              bold -> boldFont
+              italic -> italicFont
+              else -> regularFont
+             }
+
+             val usedSourceIndices = HashSet<Int>()
+             for (spec in pagesSpec) {
+              val sourceIndex = (spec["sourceIndex"] as? Number)?.toInt() ?: -1
+              val extraRot = (((spec["rotation"] as? Number)?.toInt() ?: 0) % 360 + 360) % 360
+              val defaultW = (spec["widthPt"] as? Number)?.toFloat()?.coerceIn(180f, 2400f) ?: 595f
+              val defaultH = (spec["heightPt"] as? Number)?.toFloat()?.coerceIn(180f, 3200f) ?: 842f
+
+              val targetPage: PDPage = if (sourceIndex >= 0 && srcDoc != null && sourceIndex < srcDoc.numberOfPages) {
+               val origPage = srcDoc.getPage(sourceIndex)
+               val imported = if (usedSourceIndices.add(sourceIndex)) {
+                outDoc.importPage(origPage)
+               } else {
+                val cloneDict = COSDictionary(origPage.cosObject)
+                val clonedPage = PDPage(cloneDict)
+                outDoc.importPage(clonedPage)
+               }
+               val origRot = ((imported.rotation % 360) + 360) % 360
+               imported.rotation = (origRot + extraRot) % 360
+               imported
+              } else {
+               val swapBlank = extraRot == 90 || extraRot == 270
+               val blank = PDPage(PDRectangle(if (swapBlank) defaultH else defaultW, if (swapBlank) defaultW else defaultH))
+               outDoc.addPage(blank)
+               blank
+              }
+
+              val textEdits = spec["textEdits"] as? List<*>
+              val tableEdits = spec["tableEdits"] as? List<*>
+              val annotations = spec["annotations"] as? List<*>
+              val hasDrawableWork = (textEdits != null && textEdits.isNotEmpty()) ||
+               (tableEdits != null && tableEdits.isNotEmpty()) ||
+               (annotations != null && annotations.isNotEmpty())
+              if (!hasDrawableWork) continue
+
+              val crop = targetPage.cropBox ?: targetPage.mediaBox
+              val cx = crop.lowerLeftX
+              val cy = crop.lowerLeftY
+              val cw = crop.width.coerceAtLeast(1f)
+              val ch = crop.height.coerceAtLeast(1f)
+              val finalRot = ((targetPage.rotation % 360) + 360) % 360
+              val visW = if (finalRot == 90 || finalRot == 270) ch else cw
+              val visH = if (finalRot == 90 || finalRot == 270) cw else ch
+
+              val cs = PDPageContentStream(outDoc, targetPage, PDPageContentStream.AppendMode.APPEND, true, true)
+              try {
+               cs.saveGraphicsState()
+               val rotMat = when (finalRot) {
+                90 -> PdfMatrix(0f, 1f, -1f, 0f, cx + cw, cy)
+                180 -> PdfMatrix(-1f, 0f, 0f, -1f, cx + cw, cy + ch)
+                270 -> PdfMatrix(0f, -1f, 1f, 0f, cx, cy + ch)
+                else -> PdfMatrix(1f, 0f, 0f, 1f, cx, cy)
+               }
+               cs.transform(rotMat)
+
+               fun setFillArgb(argb: Int) {
+                val a = ((argb ushr 24) and 0xFF) / 255f
+                if (a < 0.99f) {
+                 val gs = PDExtendedGraphicsState()
+                 gs.setNonStrokingAlphaConstant(a)
+                 cs.setGraphicsStateParameters(gs)
+                }
+                cs.setNonStrokingColor(Color.red(argb), Color.green(argb), Color.blue(argb))
+               }
+               fun setStrokeArgb(argb: Int) {
+                val a = ((argb ushr 24) and 0xFF) / 255f
+                if (a < 0.99f) {
+                 val gs = PDExtendedGraphicsState()
+                 gs.setStrokingAlphaConstant(a)
+                 cs.setGraphicsStateParameters(gs)
+                }
+                cs.setStrokingColor(Color.red(argb), Color.green(argb), Color.blue(argb))
+               }
+               fun resetAlpha() {
+                val gs = PDExtendedGraphicsState()
+                gs.setNonStrokingAlphaConstant(1f)
+                gs.setStrokingAlphaConstant(1f)
+                cs.setGraphicsStateParameters(gs)
+               }
+
+               // A. Edited / Deleted / New Real Vector Text Blocks
+               if (textEdits != null) {
+                for (rawTe in textEdits) {
+                 val te = rawTe as? Map<*, *> ?: continue
+                 val isOriginal = (te["isOriginal"] as? Boolean) == true
+                 val deleted = (te["deleted"] as? Boolean) == true
+                 val bgColor = (te["bgColor"] as? Number)?.toInt() ?: Color.WHITE
+                 val txtColor = (te["color"] as? Number)?.toInt() ?: Color.rgb(18, 22, 28)
+                 if (isOriginal) {
+                  val ox = ((te["origX"] as? Number)?.toFloat() ?: (te["x"] as? Number)?.toFloat() ?: 0f) * visW
+                  val oy = ((te["origY"] as? Number)?.toFloat() ?: (te["y"] as? Number)?.toFloat() ?: 0f) * visH
+                  val ow = ((te["origW"] as? Number)?.toFloat() ?: (te["w"] as? Number)?.toFloat() ?: 0.1f) * visW
+                  val oh = ((te["origH"] as? Number)?.toFloat() ?: (te["h"] as? Number)?.toFloat() ?: 0.03f) * visH
+                  val pad = 1.6f
+                  resetAlpha()
+                  setFillArgb(bgColor or (0xFF shl 24))
+                  cs.addRect(ox - pad, visH - (oy + oh) - pad, ow + pad * 2f, oh + pad * 2f)
+                  cs.fill()
+                 }
+                 if (deleted) continue
+                 val txt = (te["text"] as? String) ?: ""
+                 if (txt.isEmpty()) continue
+                 val x = ((te["x"] as? Number)?.toFloat() ?: 0.08f) * visW
+                 val y = ((te["y"] as? Number)?.toFloat() ?: 0.08f) * visH
+                 val w = (((te["w"] as? Number)?.toFloat() ?: 0.6f) * visW).coerceAtLeast(24f)
+                 val fsNorm = (te["fontSize"] as? Number)?.toFloat() ?: 0.022f
+                 val fontPt = (fsNorm * visW).coerceIn(6f, 72f)
+                 val isBold = (te["bold"] as? Boolean) == true
+                 val isItalic = (te["italic"] as? Boolean) == true
+                 val align = (te["align"] as? String) ?: "left"
+                 val font = pickFont(isBold, isItalic)
+                 val lines = wrapPdfLines(font, fontPt, txt, w)
+                 val lineH = fontPt * 1.24f
+                 resetAlpha()
+                 setFillArgb(txtColor)
+                 var curTop = y
+                 for (ln in lines) {
+                  if (ln.isNotEmpty()) {
+                   val lineW = try { font.getStringWidth(ln) / 1000f * fontPt } catch (_: Throwable) { ln.length * fontPt * 0.5f }
+                   val drawX = when (align) {
+                    "center" -> x + maxOf(0f, (w - lineW) * 0.5f)
+                    "right" -> x + maxOf(0f, w - lineW)
+                    else -> x
+                   }
+                   val baselineY = visH - (curTop + fontPt * 0.88f)
+                   if (baselineY > 4f) {
+                    cs.beginText()
+                    cs.setFont(font, fontPt)
+                    cs.newLineAtOffset(drawX, baselineY)
+                    cs.showText(ln)
+                    cs.endText()
+                   }
+                  }
+                  curTop += lineH
+                 }
+                }
+               }
+
+               // B. Edited / Deleted / New Real Vector Tables
+               if (tableEdits != null) {
+                for (rawTb in tableEdits) {
+                 val tb = rawTb as? Map<*, *> ?: continue
+                 val isOriginal = (tb["isOriginal"] as? Boolean) == true
+                 val deleted = (tb["deleted"] as? Boolean) == true
+                 val bgColor = (tb["bgColor"] as? Number)?.toInt() ?: Color.WHITE
+                 if (isOriginal) {
+                  val ox = ((tb["origX"] as? Number)?.toFloat() ?: (tb["x"] as? Number)?.toFloat() ?: 0f) * visW
+                  val oy = ((tb["origY"] as? Number)?.toFloat() ?: (tb["y"] as? Number)?.toFloat() ?: 0f) * visH
+                  val ow = ((tb["origW"] as? Number)?.toFloat() ?: (tb["w"] as? Number)?.toFloat() ?: 0.5f) * visW
+                  val oh = ((tb["origH"] as? Number)?.toFloat() ?: (tb["h"] as? Number)?.toFloat() ?: 0.2f) * visH
+                  val pad = 2.2f
+                  resetAlpha()
+                  setFillArgb(bgColor or (0xFF shl 24))
+                  cs.addRect(ox - pad, visH - (oy + oh) - pad, ow + pad * 2f, oh + pad * 2f)
+                  cs.fill()
+                 }
+                 if (deleted) continue
+                 val rowsRaw = tb["rows"] as? List<*> ?: continue
+                 val grid = rowsRaw.mapNotNull { r ->
+                  (r as? List<*>)?.map { c -> (c as? String) ?: "" }
+                 }
+                 if (grid.isEmpty()) continue
+                 val colCount = grid.maxOf { it.size }.coerceAtLeast(1)
+                 val tx = ((tb["x"] as? Number)?.toFloat() ?: 0.06f) * visW
+                 val ty = ((tb["y"] as? Number)?.toFloat() ?: 0.12f) * visH
+                 val tw = (((tb["w"] as? Number)?.toFloat() ?: 0.88f) * visW).coerceAtLeast(60f)
+                 val minTh = (((tb["h"] as? Number)?.toFloat() ?: 0.16f) * visH).coerceAtLeast(24f)
+                 val fsNorm = (tb["fontSize"] as? Number)?.toFloat() ?: 0.018f
+                 val fontPt = (fsNorm * visW).coerceIn(6.5f, 24f)
+                 val headerRow = (tb["headerRow"] as? Boolean) == true
+                 val headerBg = (tb["headerBg"] as? Number)?.toInt() ?: Color.rgb(226, 234, 248)
+                 val textColor = (tb["textColor"] as? Number)?.toInt() ?: Color.rgb(18, 22, 28)
+                 val borderColor = (tb["borderColor"] as? Number)?.toInt() ?: Color.rgb(148, 163, 184)
+                 val cwRaw = (tb["colWidths"] as? List<*>)?.mapNotNull { (it as? Number)?.toFloat() }
+                 val colWPts = FloatArray(colCount) { ci ->
+                  if (cwRaw != null && cwRaw.size == colCount) {
+                   val sum = cwRaw.sum().coerceAtLeast(0.01f)
+                   (cwRaw[ci] / sum) * tw
+                  } else {
+                   tw / colCount.toFloat()
+                  }
+                 }
+                 val cellPadX = 4.5f
+                 val cellPadY = 4.0f
+                 val lineH = fontPt * 1.24f
+                 val wrappedCells = Array(grid.size) { r ->
+                  Array(colCount) { c ->
+                   val cellTxt = if (c < grid[r].size) grid[r][c] else ""
+                   val f = if (headerRow && r == 0) boldFont else regularFont
+                   wrapPdfLines(f, fontPt, cellTxt, (colWPts[c] - cellPadX * 2f).coerceAtLeast(12f))
+                  }
+                 }
+                 val baseRowH = minTh / grid.size.toFloat()
+                 val rowHeights = FloatArray(grid.size) { r ->
+                  val maxLines = wrappedCells[r].maxOf { it.size.coerceAtLeast(1) }
+                  maxOf(baseRowH, maxLines * lineH + cellPadY * 2f)
+                 }
+                 val totalTableH = rowHeights.sum()
+                 resetAlpha()
+                 setFillArgb(bgColor or (0xFF shl 24))
+                 cs.addRect(tx, visH - (ty + totalTableH), tw, totalTableH)
+                 cs.fill()
+                 if (headerRow) {
+                  setFillArgb(headerBg or (0xFF shl 24))
+                  cs.addRect(tx, visH - (ty + rowHeights[0]), tw, rowHeights[0])
+                  cs.fill()
+                 }
+                 // Draw crisp vector grid borders
+                 setStrokeArgb(borderColor or (0xFF shl 24))
+                 cs.setLineWidth(0.75f)
+                 var ry = ty
+                 for (r in 0..grid.size) {
+                  val pdfY = visH - ry
+                  cs.moveTo(tx, pdfY)
+                  cs.lineTo(tx + tw, pdfY)
+                  cs.stroke()
+                  if (r < grid.size) ry += rowHeights[r]
+                 }
+                 var rx = tx
+                 for (c in 0..colCount) {
+                  cs.moveTo(rx, visH - ty)
+                  cs.lineTo(rx, visH - (ty + totalTableH))
+                  cs.stroke()
+                  if (c < colCount) rx += colWPts[c]
+                 }
+                 // Draw vector Unicode text in every cell
+                 setFillArgb(textColor or (0xFF shl 24))
+                 var curRowTop = ty
+                 for (r in grid.indices) {
+                  val f = if (headerRow && r == 0) boldFont else regularFont
+                  var curColLeft = tx
+                  for (c in 0 until colCount) {
+                   val lines = wrappedCells[r][c]
+                   var lineTop = curRowTop + cellPadY
+                   for (ln in lines) {
+                    if (ln.isNotEmpty()) {
+                     val baseY = visH - (lineTop + fontPt * 0.86f)
+                     if (baseY > 2f) {
+                      cs.beginText()
+                      cs.setFont(f, fontPt)
+                      cs.newLineAtOffset(curColLeft + cellPadX, baseY)
+                      cs.showText(ln)
+                      cs.endText()
+                     }
+                    }
+                    lineTop += lineH
+                   }
+                   curColLeft += colWPts[c]
+                  }
+                  curRowTop += rowHeights[r]
+                 }
+                }
+               }
+
+               // C. Vector Annotations (Pen, Highlighter, Box, Redact, Line, Arrow, Free Text, Stamps)
+               if (annotations != null) {
+                for (rawAnn in annotations) {
+                 val ann = rawAnn as? Map<*, *> ?: continue
+                 val type = (ann["type"] as? String) ?: continue
+                 val color = (ann["color"] as? Number)?.toInt() ?: Color.BLACK
+                 val swNorm = (ann["strokeWidth"] as? Number)?.toFloat() ?: 0.005f
+                 val strokePt = (swNorm * visW).coerceIn(1.0f, 56f)
+                 resetAlpha()
+                 when (type) {
+                  "ink", "highlight" -> {
+                   val pts = ann["points"] as? List<*> ?: continue
+                   if (pts.isEmpty()) continue
+                   val drawColor = if (type == "highlight") Color.argb(96, Color.red(color), Color.green(color), Color.blue(color)) else color
+                   setStrokeArgb(drawColor)
+                   cs.setLineWidth(if (type == "highlight") (strokePt * 3.2f).coerceIn(6f, 64f) else strokePt)
+                   cs.setLineCapStyle(1)
+                   cs.setLineJoinStyle(1)
+                   var started = false
+                   for (ptAny in pts) {
+                    val pt = ptAny as? List<*> ?: continue
+                    if (pt.size < 2) continue
+                    val px = ((pt[0] as? Number)?.toFloat() ?: 0f) * visW
+                    val py = visH - ((pt[1] as? Number)?.toFloat() ?: 0f) * visH
+                    if (!started) {
+                     cs.moveTo(px, py)
+                     started = true
+                    } else {
+                     cs.lineTo(px, py)
+                    }
+                   }
+                   if (started) cs.stroke()
+                  }
+                  "rect", "redact" -> {
+                   val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * visW
+                   val y1 = ((ann["y"] as? Number)?.toFloat() ?: 0f) * visH
+                   val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * visW
+                   val y2 = ((ann["y2"] as? Number)?.toFloat() ?: 0f) * visH
+                   val rx = minOf(x1, x2)
+                   val rw = kotlin.math.abs(x2 - x1)
+                   val rTop = minOf(y1, y2)
+                   val rh = kotlin.math.abs(y2 - y1)
+                   if (type == "redact") {
+                    setFillArgb(color)
+                    cs.addRect(rx, visH - (rTop + rh), rw, rh)
+                    cs.fill()
+                   } else {
+                    setStrokeArgb(color)
+                    cs.setLineWidth(strokePt)
+                    cs.addRect(rx, visH - (rTop + rh), rw, rh)
+                    cs.stroke()
+                   }
+                  }
+                  "line", "arrow" -> {
+                   val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * visW
+                   val y1 = visH - ((ann["y"] as? Number)?.toFloat() ?: 0f) * visH
+                   val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * visW
+                   val y2 = visH - ((ann["y2"] as? Number)?.toFloat() ?: 0f) * visH
+                   setStrokeArgb(color)
+                   cs.setLineWidth(strokePt)
+                   cs.setLineCapStyle(1)
+                   cs.moveTo(x1, y1)
+                   cs.lineTo(x2, y2)
+                   cs.stroke()
+                   if (type == "arrow") {
+                    val angle = kotlin.math.atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
+                    val headLen = (strokePt * 4.2f).coerceIn(10f, 34f)
+                    val spread = 0.52
+                    val ax1 = (x2 - headLen * kotlin.math.cos(angle - spread)).toFloat()
+                    val ay1 = (y2 - headLen * kotlin.math.sin(angle - spread)).toFloat()
+                    val ax2 = (x2 - headLen * kotlin.math.cos(angle + spread)).toFloat()
+                    val ay2 = (y2 - headLen * kotlin.math.sin(angle + spread)).toFloat()
+                    cs.moveTo(x2, y2); cs.lineTo(ax1, ay1); cs.stroke()
+                    cs.moveTo(x2, y2); cs.lineTo(ax2, ay2); cs.stroke()
+                   }
+                  }
+                  "text", "stamp" -> {
+                   val txt = (ann["text"] as? String)?.trimEnd() ?: continue
+                   if (txt.isEmpty()) continue
+                   val x = ((ann["x"] as? Number)?.toFloat() ?: 0.1f) * visW
+                   val yTop = ((ann["y"] as? Number)?.toFloat() ?: 0.1f) * visH
+                   val fsNorm = (ann["fontSize"] as? Number)?.toFloat() ?: 0.028f
+                   val fontPt = (fsNorm * visW).coerceIn(8f, 96f)
+                   val isBold = (ann["bold"] as? Boolean) == true || type == "stamp"
+                   val f = pickFont(isBold, false)
+                   val lines = txt.split("\n").map { sanitizePdfDrawableText(f, it) }
+                   val lineH = fontPt * 1.25f
+                   if (type == "stamp") {
+                    var maxW = 0f
+                    for (ln in lines) {
+                     val lw = try { f.getStringWidth(ln) / 1000f * fontPt } catch (_: Throwable) { ln.length * fontPt * 0.55f }
+                     if (lw > maxW) maxW = lw
+                    }
+                    val padX = fontPt * 0.55f
+                    val padY = fontPt * 0.35f
+                    val boxH = lines.size * lineH + padY * 1.6f
+                    val boxBottom = visH - (yTop + (lines.size - 1) * lineH + padY * 1.1f)
+                    setFillArgb(Color.argb(30, Color.red(color), Color.green(color), Color.blue(color)))
+                    cs.addRect(x - padX, boxBottom, maxW + padX * 2f, boxH)
+                    cs.fill()
+                    resetAlpha()
+                    setStrokeArgb(color)
+                    cs.setLineWidth((fontPt * 0.12f).coerceIn(1.5f, 4f))
+                    cs.addRect(x - padX, boxBottom, maxW + padX * 2f, boxH)
+                    cs.stroke()
+                   }
+                   resetAlpha()
+                   setFillArgb(color)
+                   var curY = yTop
+                   for (ln in lines) {
+                    if (ln.isNotEmpty()) {
+                     cs.beginText()
+                     cs.setFont(f, fontPt)
+                     cs.newLineAtOffset(x, visH - curY)
+                     cs.showText(ln)
+                     cs.endText()
+                    }
+                    curY += lineH
+                   }
+                  }
+                 }
+                }
+               }
+               cs.restoreGraphicsState()
+              } finally {
+               try { cs.close() } catch (_: Throwable) {}
+              }
+             }
+
+             outDoc.save(tmpFile)
+            } finally {
+             try { outDoc.close() } catch (_: Throwable) {}
+             try { srcDoc?.close() } catch (_: Throwable) {}
+            }
+            if (!tmpFile.exists() || tmpFile.length() <= 0L) {
+             return mapOf("ok" to false, "error" to "empty_output")
+            }
+            if (outFile.exists()) outFile.delete()
+            if (!tmpFile.renameTo(outFile)) {
+             tmpFile.copyTo(outFile, overwrite = true)
+             tmpFile.delete()
+            }
+            MediaScannerConnection.scanFile(this, arrayOf(outFile.absolutePath), arrayOf("application/pdf"), null)
+            return mapOf(
+             "ok" to true,
+             "path" to outFile.absolutePath,
+             "sizeBytes" to outFile.length(),
+             "pageCount" to pagesSpec.size,
+             "vectorSaved" to true
+            )
+           }
+
+           private fun saveEditedPdfFallbackRaster(
+            sourcePath: String,
+            tmpFile: File,
+            outFile: File,
+            pagesSpec: List<Map<String, Any?>>
+           ): Map<String, Any> {
             var srcPfd: ParcelFileDescriptor? = null
             var srcRenderer: PdfRenderer? = null
             val pdfDoc = PdfDocument()
@@ -6740,136 +7902,6 @@ jobs:
                 canvas.drawBitmap(renderedBmp, m, bmpPaint)
                } finally {
                 renderedBmp.recycle()
-               }
-              }
-              val annotations = spec["annotations"] as? List<*>
-              if (annotations != null) {
-               val wF = outW.toFloat()
-               val hF = outH.toFloat()
-               for (rawAnn in annotations) {
-                val ann = rawAnn as? Map<*, *> ?: continue
-                val type = (ann["type"] as? String) ?: continue
-                val color = (ann["color"] as? Number)?.toInt() ?: Color.BLACK
-                val swNorm = (ann["strokeWidth"] as? Number)?.toFloat() ?: 0.005f
-                val strokePx = (swNorm * wF).coerceIn(1.0f, 60f)
-                when (type) {
-                 "ink", "highlight" -> {
-                  val pts = ann["points"] as? List<*> ?: continue
-                  if (pts.isEmpty()) continue
-                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                   this.color = color
-                   style = Paint.Style.STROKE
-                   strokeWidth = if (type == "highlight") (strokePx * 3.2f).coerceIn(6f, 72f) else strokePx
-                   strokeCap = Paint.Cap.ROUND
-                   strokeJoin = Paint.Join.ROUND
-                  }
-                  val path = Path()
-                  var started = false
-                  var lastX = 0f
-                  var lastY = 0f
-                  for (ptAny in pts) {
-                   val pt = ptAny as? List<*> ?: continue
-                   if (pt.size < 2) continue
-                   val px = ((pt[0] as? Number)?.toFloat() ?: 0f) * wF
-                   val py = ((pt[1] as? Number)?.toFloat() ?: 0f) * hF
-                   if (!started) {
-                    path.moveTo(px, py)
-                    started = true
-                   } else {
-                    path.lineTo(px, py)
-                   }
-                   lastX = px
-                   lastY = py
-                  }
-                  if (pts.size == 1) {
-                   p.style = Paint.Style.FILL
-                   canvas.drawCircle(lastX, lastY, strokePx * 0.6f, p)
-                  } else if (started) {
-                   canvas.drawPath(path, p)
-                  }
-                 }
-                 "rect", "redact" -> {
-                  val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * wF
-                  val y1 = ((ann["y"] as? Number)?.toFloat() ?: 0f) * hF
-                  val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * wF
-                  val y2 = ((ann["y2"] as? Number)?.toFloat() ?: 0f) * hF
-                  val rect = RectF(minOf(x1, x2), minOf(y1, y2), maxOf(x1, x2), maxOf(y1, y2))
-                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                   this.color = color
-                   style = if (type == "redact") Paint.Style.FILL else Paint.Style.STROKE
-                   strokeWidth = strokePx
-                  }
-                  if (type == "redact") {
-                   canvas.drawRect(rect, p)
-                  } else {
-                   canvas.drawRoundRect(rect, 4f, 4f, p)
-                  }
-                 }
-                 "line", "arrow" -> {
-                  val x1 = ((ann["x"] as? Number)?.toFloat() ?: 0f) * wF
-                  val y1 = ((ann["y"] as? Number)?.toFloat() ?: 0f) * hF
-                  val x2 = ((ann["x2"] as? Number)?.toFloat() ?: 0f) * wF
-                  val y2 = ((ann["y2"] as? Number)?.toFloat() ?: 0f) * hF
-                  val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                   this.color = color
-                   style = Paint.Style.STROKE
-                   strokeWidth = strokePx
-                   strokeCap = Paint.Cap.ROUND
-                   strokeJoin = Paint.Join.ROUND
-                  }
-                  canvas.drawLine(x1, y1, x2, y2, p)
-                  if (type == "arrow") {
-                   val angle = Math.atan2((y2 - y1).toDouble(), (x2 - x1).toDouble())
-                   val headLen = (strokePx * 4.2f).coerceIn(10f, 34f)
-                   val spread = 0.52
-                   val ax1 = (x2 - headLen * Math.cos(angle - spread)).toFloat()
-                   val ay1 = (y2 - headLen * Math.sin(angle - spread)).toFloat()
-                   val ax2 = (x2 - headLen * Math.cos(angle + spread)).toFloat()
-                   val ay2 = (y2 - headLen * Math.sin(angle + spread)).toFloat()
-                   canvas.drawLine(x2, y2, ax1, ay1, p)
-                   canvas.drawLine(x2, y2, ax2, ay2, p)
-                  }
-                 }
-                 "text", "stamp" -> {
-                  val txt = (ann["text"] as? String)?.trimEnd() ?: continue
-                  if (txt.isEmpty()) continue
-                  val x = ((ann["x"] as? Number)?.toFloat() ?: 0.1f) * wF
-                  val y = ((ann["y"] as? Number)?.toFloat() ?: 0.1f) * hF
-                  val fsNorm = (ann["fontSize"] as? Number)?.toFloat() ?: 0.028f
-                  val textPx = (fsNorm * wF).coerceIn(8f, 96f)
-                  val isBold = (ann["bold"] as? Boolean) == true || type == "stamp"
-                  val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                   this.color = color
-                   textSize = textPx
-                   typeface = Typeface.create(Typeface.SANS_SERIF, if (isBold) Typeface.BOLD else Typeface.NORMAL)
-                  }
-                  val lines = txt.split("\n")
-                  val lineHeight = textPx * 1.25f
-                  if (type == "stamp") {
-                   var maxW = 0f
-                   for (ln in lines) maxW = maxOf(maxW, tp.measureText(ln))
-                   val padX = textPx * 0.55f
-                   val padY = textPx * 0.35f
-                   val box = RectF(x - padX, y - textPx - padY, x + maxW + padX, y + (lines.size - 1) * lineHeight + padY * 1.4f)
-                   val bgP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = Color.argb(26, Color.red(color), Color.green(color), Color.blue(color))
-                    style = Paint.Style.FILL
-                   }
-                   val bdP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    this.color = color
-                    style = Paint.Style.STROKE
-                    strokeWidth = (textPx * 0.12f).coerceIn(1.5f, 4f)
-                   }
-                   canvas.drawRoundRect(box, 6f, 6f, bgP)
-                   canvas.drawRoundRect(box, 6f, 6f, bdP)
-                  }
-                  var curY = y
-                  for (ln in lines) {
-                   canvas.drawText(ln, x, curY, tp)
-                   curY += lineHeight
-                  }
-                 }
-                }
                }
               }
               pdfDoc.finishPage(pdfPage)
