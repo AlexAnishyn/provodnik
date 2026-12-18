@@ -10452,21 +10452,26 @@ jobs:
         run: |
           mkdir -p "$HOME/.gradle/init.d"
           cat << 'GRADLE_MIRROR_EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
-          def gcsMavenCentral = "https://maven-central.storage-download.googleapis.com/maven2/"
-          gradle.beforeSettings { settings ->
-            settings.pluginManagement.repositories {
-              maven { url = gcsMavenCentral }
-            }
-          }
-          allprojects {
-            buildscript {
-              repositories {
-                maven { url = gcsMavenCentral }
+          def gcsMirror = "https://maven-central.storage-download.googleapis.com/maven2/"
+          def redirectCentral = { repos ->
+            repos.all { repo ->
+              if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                def u = repo.url?.toString() ?: ""
+                if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                  repo.setUrl(gcsMirror)
+                }
               }
             }
-            repositories {
-              maven { url = gcsMavenCentral }
-            }
+          }
+          gradle.beforeSettings { settings ->
+            redirectCentral(settings.pluginManagement.repositories)
+            redirectCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          gradle.beforeProject { proj ->
+            redirectCentral(proj.buildscript.repositories)
+            try {
+              redirectCentral(proj.repositories)
+            } catch (ignored) {}
           }
           GRADLE_MIRROR_EOF
           flutter pub get
@@ -10476,6 +10481,9 @@ jobs:
           BUILD_OK=0
           for ATTEMPT in 1 2 3; do
             echo "Попытка сборки APK $ATTEMPT/3..."
+            if [ "$ATTEMPT" -eq 3 ]; then
+              rm -f "$HOME/.gradle/init.d/maven-mirror.gradle"
+            fi
             if flutter build apk --release --split-per-abi --build-name=1.8.${{ github.run_number }} --build-number="$BUILD_NUM"; then
               BUILD_OK=1
               break
