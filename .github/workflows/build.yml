@@ -455,6 +455,10 @@ jobs:
           import android.media.MediaScannerConnection
           import android.media.PlaybackParams
           import android.media.ThumbnailUtils
+          import android.media.audiofx.BassBoost
+          import android.media.audiofx.Equalizer
+          import android.media.audiofx.LoudnessEnhancer
+          import android.media.audiofx.Virtualizer
           import android.net.Uri
           import android.net.wifi.WifiManager
           import android.net.wifi.p2p.WifiP2pConfig
@@ -654,6 +658,17 @@ jobs:
            @Volatile private var audioGeneration: Long = 0L
            @Volatile private var audioSpeed: Float = 1.0f
            @Volatile private var audioLooping: Boolean = false
+           private val externalIntentExecutor = Executors.newSingleThreadExecutor()
+           @Volatile private var externalIntentInFlight: Boolean = false
+           private var audioEqualizer: Equalizer? = null
+           private var audioBassBoost: BassBoost? = null
+           private var audioVirtualizer: Virtualizer? = null
+           private var audioLoudness: LoudnessEnhancer? = null
+           @Volatile private var eqEnabled: Boolean = false
+           @Volatile private var eqBandLevelsMb: IntArray = intArrayOf(0, 0, 0, 0, 0)
+           @Volatile private var eqBassStrength: Int = 0
+           @Volatile private var eqVirtualizerStrength: Int = 0
+           @Volatile private var eqLoudnessGainMb: Int = 0
            @Volatile private var cachedConfigDirPath: String? = null
            private val configDirLock = Any()
            private val ACTION_SELF_UPDATE_STATUS = "com.provodnik.app.provodnik_app.SELF_UPDATE_STATUS"
@@ -697,10 +712,23 @@ jobs:
                 result.success(true)
                }
               }
+              "hasPendingExternalIntent" -> {
+               result.success(pendingExternalPayload != null || externalIntentInFlight)
+              }
               "getPendingExternalIntent" -> {
-               val payload = pendingExternalPayload
-               pendingExternalPayload = null
-               result.success(payload)
+               val immediate = pendingExternalPayload
+               if (immediate != null) {
+                pendingExternalPayload = null
+                result.success(immediate)
+               } else if (externalIntentInFlight) {
+                externalIntentExecutor.execute {
+                 val payload = pendingExternalPayload
+                 pendingExternalPayload = null
+                 runOnUiThread { result.success(payload) }
+                }
+               } else {
+                result.success(null)
+               }
               }
               "getExtractProgress" -> {
                result.success(
@@ -1133,6 +1161,32 @@ jobs:
                   mp.isLooping = loop
                  }
                 } catch (_: Exception) {}
+                runOnUiThread { result.success(true) }
+               }
+              }
+              "getAudioEqualizerInfo" -> {
+               audioExecutor.execute {
+                val info = getAudioEqualizerInfoOnExecutor()
+                runOnUiThread { result.success(info) }
+               }
+              }
+              "setAudioEqualizer" -> {
+               val enabled = call.argument<Boolean>("enabled") ?: eqEnabled
+               val rawBands = call.argument<List<*>>("bandLevelsMb")
+               val bass = (call.argument<Number>("bassStrength")?.toInt() ?: eqBassStrength).coerceIn(0, 1000)
+               val virt = (call.argument<Number>("virtualizerStrength")?.toInt() ?: eqVirtualizerStrength).coerceIn(0, 1000)
+               val loud = (call.argument<Number>("loudnessMb")?.toInt() ?: eqLoudnessGainMb).coerceIn(0, 1000)
+               audioExecutor.execute {
+                eqEnabled = enabled
+                if (rawBands != null && rawBands.isNotEmpty()) {
+                 eqBandLevelsMb = IntArray(rawBands.size) { i ->
+                  ((rawBands[i] as? Number)?.toInt() ?: 0).coerceIn(-1500, 1500)
+                 }
+                }
+                eqBassStrength = bass
+                eqVirtualizerStrength = virt
+                eqLoudnessGainMb = loud
+                applyAudioEffectsOnExecutor()
                 runOnUiThread { result.success(true) }
                }
               }
@@ -5090,27 +5144,32 @@ jobs:
             }
             if (uris.isEmpty()) return
             val mode = if (action == Intent.ACTION_VIEW) "view" else "send"
-            ioExecutor.execute {
-             val resolved = ArrayList<String>()
-             for (u in uris) {
-              val p = resolveOrStageUri(u)
-              if (p != null) resolved.add(p)
-             }
-             if (resolved.isEmpty()) return@execute
-             val payload = mapOf<String, Any>(
-              "action" to mode,
-              "paths" to resolved
-             )
-             if (notifyFlutter && nativeChannel != null) {
-              runOnUiThread {
-               try {
-                nativeChannel?.invokeMethod("onExternalIntent", payload)
-               } catch (_: Exception) {
-                pendingExternalPayload = payload
-               }
+            externalIntentInFlight = true
+            externalIntentExecutor.execute {
+             try {
+              val resolved = ArrayList<String>()
+              for (u in uris) {
+               val p = resolveOrStageUri(u)
+               if (p != null) resolved.add(p)
               }
-             } else {
-              pendingExternalPayload = payload
+              if (resolved.isEmpty()) return@execute
+              val payload = mapOf<String, Any>(
+               "action" to mode,
+               "paths" to resolved
+              )
+              if (notifyFlutter && nativeChannel != null) {
+               runOnUiThread {
+                try {
+                 nativeChannel?.invokeMethod("onExternalIntent", payload)
+                } catch (_: Exception) {
+                 pendingExternalPayload = payload
+                }
+               }
+              } else {
+               pendingExternalPayload = payload
+              }
+             } finally {
+              externalIntentInFlight = false
              }
             }
            }
@@ -5135,6 +5194,21 @@ jobs:
                 val direct = File("$root/${parts[1]}")
                 if (direct.exists() && direct.canRead()) {
                  return direct.absolutePath
+                }
+               }
+              }
+             } catch (_: Exception) {}
+             // Пробуем прямой _data путь (MediaStore / DownloadManager), чтобы не копировать большой архив
+             try {
+              contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { cursor ->
+               if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex("_data")
+                if (idx >= 0) {
+                 val directPath = cursor.getString(idx)
+                 if (!directPath.isNullOrBlank()) {
+                  val f = File(directPath)
+                  if (f.exists() && f.isFile && f.canRead()) return f.absolutePath
+                 }
                 }
                }
               }
@@ -6163,63 +6237,169 @@ jobs:
                    player.playbackParams = params
                   } catch (_: Exception) {}
                  }
-                 player.start()
-                 replyOnce(
-                  mapOf(
-                   "ok" to true,
-                   "durationMs" to audioDurationMs,
-                   "path" to path
+                  attachAudioEffectsOnExecutor(player)
+                  player.start()
+                  replyOnce(
+                   mapOf(
+                    "ok" to true,
+                    "durationMs" to audioDurationMs,
+                    "path" to path
+                   )
                   )
-                 )
-                } catch (_: Exception) {
-                 releaseAudioOnExecutor()
+                 } catch (_: Exception) {
+                  releaseAudioOnExecutor()
+                  replyOnce(mapOf("ok" to false))
+                 }
+                }
+               }
+               mp.setOnCompletionListener {
+                if (gen == audioGeneration && !audioLooping) {
+                 audioCompleted = true
+                }
+               }
+               mp.setOnErrorListener { player, _, _ ->
+                audioExecutor.execute {
+                 if (mediaPlayer === player) {
+                  releaseAudioOnExecutor()
+                 } else {
+                  try { player.release() } catch (_: Exception) {}
+                 }
                  replyOnce(mapOf("ok" to false))
                 }
+                true
                }
+               mediaPlayer = mp
+               currentAudioPath = path
+               audioPrepared = false
+               audioCompleted = false
+               audioDurationMs = 0
+               mp.prepareAsync()
+              } catch (_: Exception) {
+               releaseAudioOnExecutor()
+               replyOnce(mapOf("ok" to false))
               }
-              mp.setOnCompletionListener {
-               if (gen == audioGeneration && !audioLooping) {
-                audioCompleted = true
-               }
-              }
-              mp.setOnErrorListener { player, _, _ ->
-               audioExecutor.execute {
-                if (mediaPlayer === player) {
-                 releaseAudioOnExecutor()
-                } else {
-                 try { player.release() } catch (_: Exception) {}
-                }
-                replyOnce(mapOf("ok" to false))
-               }
-               true
-              }
-              mediaPlayer = mp
-              currentAudioPath = path
-              audioPrepared = false
-              audioCompleted = false
-              audioDurationMs = 0
-              mp.prepareAsync()
-             } catch (_: Exception) {
-              releaseAudioOnExecutor()
-              replyOnce(mapOf("ok" to false))
              }
             }
-           }
-           private fun releaseAudioOnExecutor() {
-            val mp = mediaPlayer
-            mediaPlayer = null
-            currentAudioPath = null
-            audioPrepared = false
-            audioCompleted = false
-            audioDurationMs = 0
-            if (mp != null) {
-             try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
-             try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
-             try { mp.setOnErrorListener(null) } catch (_: Exception) {}
-             try { mp.stop() } catch (_: Exception) {}
-             try { mp.release() } catch (_: Exception) {}
+            private fun releaseAudioEffectsOnExecutor() {
+             try { audioEqualizer?.release() } catch (_: Throwable) {}
+             audioEqualizer = null
+             try { audioBassBoost?.release() } catch (_: Throwable) {}
+             audioBassBoost = null
+             try { audioVirtualizer?.release() } catch (_: Throwable) {}
+             audioVirtualizer = null
+             try { audioLoudness?.release() } catch (_: Throwable) {}
+             audioLoudness = null
             }
-           }
+            private fun attachAudioEffectsOnExecutor(mp: MediaPlayer) {
+             releaseAudioEffectsOnExecutor()
+             val sid = try { mp.audioSessionId } catch (_: Throwable) { 0 }
+             if (sid <= 0) return
+             try { audioEqualizer = Equalizer(0, sid) } catch (_: Throwable) {}
+             try { audioBassBoost = BassBoost(0, sid) } catch (_: Throwable) {}
+             try { audioVirtualizer = Virtualizer(0, sid) } catch (_: Throwable) {}
+             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+              try { audioLoudness = LoudnessEnhancer(sid) } catch (_: Throwable) {}
+             }
+             applyAudioEffectsOnExecutor()
+            }
+            private fun applyAudioEffectsOnExecutor() {
+             val eq = audioEqualizer
+             if (eq != null) {
+              try {
+               eq.enabled = eqEnabled
+               val bands = eq.numberOfBands.toInt().coerceAtLeast(0)
+               val range = eq.bandLevelRange
+               val minMb = if (range != null && range.size >= 2) range[0].toInt() else -1500
+               val maxMb = if (range != null && range.size >= 2) range[1].toInt() else 1500
+               for (b in 0 until bands) {
+                val lv = if (b < eqBandLevelsMb.size) eqBandLevelsMb[b] else 0
+                eq.setBandLevel(b.toShort(), lv.coerceIn(minMb, maxMb).toShort())
+               }
+              } catch (_: Throwable) {}
+             }
+             val bass = audioBassBoost
+             if (bass != null) {
+              try {
+               val active = eqEnabled && eqBassStrength > 0
+               bass.enabled = active
+               if (bass.strengthSupported) bass.setStrength(eqBassStrength.coerceIn(0, 1000).toShort())
+              } catch (_: Throwable) {}
+             }
+             val virt = audioVirtualizer
+             if (virt != null) {
+              try {
+               val active = eqEnabled && eqVirtualizerStrength > 0
+               virt.enabled = active
+               if (virt.strengthSupported) virt.setStrength(eqVirtualizerStrength.coerceIn(0, 1000).toShort())
+              } catch (_: Throwable) {}
+             }
+             val loud = audioLoudness
+             if (loud != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+              try {
+               val active = eqEnabled && eqLoudnessGainMb > 0
+               loud.enabled = active
+               loud.setTargetGain(eqLoudnessGainMb.coerceIn(0, 1000))
+              } catch (_: Throwable) {}
+             }
+            }
+            private fun getAudioEqualizerInfoOnExecutor(): Map<String, Any> {
+             val eq = audioEqualizer
+             if (eq != null) {
+              try {
+               val bands = eq.numberOfBands.toInt().coerceIn(1, 10)
+               val range = eq.bandLevelRange
+               val minMb = if (range != null && range.size >= 2) range[0].toInt() else -1500
+               val maxMb = if (range != null && range.size >= 2) range[1].toInt() else 1500
+               val freqs = ArrayList<Int>(bands)
+               val levels = ArrayList<Int>(bands)
+               for (b in 0 until bands) {
+                freqs.add((eq.getCenterFreq(b.toShort()) / 1000).coerceAtLeast(20))
+                levels.add(if (b < eqBandLevelsMb.size) eqBandLevelsMb[b] else eq.getBandLevel(b.toShort()).toInt())
+               }
+               return mapOf(
+                "supported" to true,
+                "enabled" to eqEnabled,
+                "bandCount" to bands,
+                "minLevelMb" to minMb,
+                "maxLevelMb" to maxMb,
+                "centerFreqsHz" to freqs,
+                "bandLevelsMb" to levels,
+                "bassStrength" to eqBassStrength,
+                "virtualizerStrength" to eqVirtualizerStrength,
+                "loudnessMb" to eqLoudnessGainMb
+               )
+              } catch (_: Throwable) {}
+             }
+             val defLevels = List(5) { i -> if (i < eqBandLevelsMb.size) eqBandLevelsMb[i] else 0 }
+             return mapOf(
+              "supported" to true,
+              "enabled" to eqEnabled,
+              "bandCount" to 5,
+              "minLevelMb" to -1500,
+              "maxLevelMb" to 1500,
+              "centerFreqsHz" to listOf(60, 230, 910, 3600, 14000),
+              "bandLevelsMb" to defLevels,
+              "bassStrength" to eqBassStrength,
+              "virtualizerStrength" to eqVirtualizerStrength,
+              "loudnessMb" to eqLoudnessGainMb
+             )
+            }
+            private fun releaseAudioOnExecutor() {
+             releaseAudioEffectsOnExecutor()
+             val mp = mediaPlayer
+             mediaPlayer = null
+             currentAudioPath = null
+             audioPrepared = false
+             audioCompleted = false
+             audioDurationMs = 0
+             if (mp != null) {
+              try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+              try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+              try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+              try { mp.stop() } catch (_: Exception) {}
+              try { mp.release() } catch (_: Exception) {}
+             }
+            }
            private fun computeSha256Hex(path: String): String? {
             return try {
              val file = File(path)
@@ -10109,6 +10289,7 @@ jobs:
            @Volatile private var prepared: Boolean = false
            @Volatile private var completed: Boolean = false
            @Volatile private var muted: Boolean = false
+           @Volatile private var volumeLevel: Float = 1.0f
            @Volatile private var hasError: Boolean = false
            @Volatile private var disposed: Boolean = false
            @Volatile private var durationMs: Int = 0
@@ -10172,8 +10353,19 @@ jobs:
                muted = mute
                videoExecutor.execute {
                 try {
-                 val vol = if (mute) 0f else 1f
+                 val vol = if (mute) 0f else volumeLevel
                  player?.setVolume(vol, vol)
+                } catch (_: Exception) {}
+                container.post { result.success(true) }
+               }
+              }
+              "setVolume" -> {
+               val v = ((call.argument<Number>("volume")?.toFloat()) ?: 1.0f).coerceIn(0f, 1f)
+               volumeLevel = v
+               muted = v <= 0.001f
+               videoExecutor.execute {
+                try {
+                 player?.setVolume(v, v)
                 } catch (_: Exception) {}
                 container.post { result.success(true) }
                }
@@ -10341,7 +10533,7 @@ jobs:
                 durationMs = try { readyPlayer.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
                 videoW = try { readyPlayer.videoWidth } catch (_: Exception) { videoW }
                 videoH = try { readyPlayer.videoHeight } catch (_: Exception) { videoH }
-                val vol = if (muted) 0f else 1f
+                val vol = if (muted) 0f else volumeLevel
                 readyPlayer.setVolume(vol, vol)
                 try { readyPlayer.isLooping = looping } catch (_: Exception) {}
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && speed != 1.0f) {
