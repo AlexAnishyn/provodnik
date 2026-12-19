@@ -8229,6 +8229,9 @@ class AppL10n {
     'Подпись': 'Caption',
     'Подпись на Полароиде': 'Polaroid caption',
     'Например: Лето 2026': 'e.g. Summer 2026',
+    'Свернуть плеер': 'Minimize player',
+    'Развернуть плеер': 'Expand player',
+    'Редактировать фото (Фотошоп)': 'Edit photo (Photo Studio)',
   };
 }
 
@@ -8396,11 +8399,53 @@ class ProvodnikApp extends StatefulWidget {
   State<ProvodnikApp> createState() => _ProvodnikAppState();
 }
 
+final GlobalKey<NavigatorState> kRootNavigatorKey = GlobalKey<NavigatorState>();
 final ValueNotifier<int> kFsMutationRevision = ValueNotifier<int>(0);
 final ValueNotifier<int> kAudioPlayerTick = ValueNotifier<int>(0);
+final ValueNotifier<int> kAudioSubRouteDepth = ValueNotifier<int>(0);
+final ValueNotifier<bool> kAudioOverlaySuppressed = ValueNotifier<bool>(false);
+Widget? Function(BuildContext overlayContext, bool isDark)? kGlobalAudioOverlayBuilder;
+
+class _AudioOverlayRouteObserver extends NavigatorObserver {
+  int _depth = 0;
+
+  void _sync() {
+    final next = _depth < 0 ? 0 : _depth;
+    if (kAudioSubRouteDepth.value != next) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        kAudioSubRouteDepth.value = next;
+      });
+    }
+  }
+
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null && route is PageRoute) {
+      _depth++;
+      _sync();
+    }
+  }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (previousRoute != null && route is PageRoute) {
+      _depth = (_depth - 1).clamp(0, 999);
+      _sync();
+    }
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (route is PageRoute) {
+      _depth = (_depth - 1).clamp(0, 999);
+      _sync();
+    }
+  }
+}
 
 class _ProvodnikAppState extends State<ProvodnikApp>
     with WidgetsBindingObserver {
+  final _AudioOverlayRouteObserver _audioRouteObserver = _AudioOverlayRouteObserver();
   ThemeMode _themeMode = ThemeMode.system;
   String _localeMode = 'system';
   bool _showSplash = true;
@@ -8494,6 +8539,8 @@ class _ProvodnikAppState extends State<ProvodnikApp>
   Widget build(BuildContext context) {
     final effectiveLang = AppL10n.lang;
     return MaterialApp(
+      navigatorKey: kRootNavigatorKey,
+      navigatorObservers: [_audioRouteObserver],
       title: effectiveLang == 'en' ? 'Provodnik' : tr('Проводник'),
       debugShowCheckedModeBanner: false,
       locale: effectiveLang == 'en'
@@ -8523,6 +8570,49 @@ class _ProvodnikAppState extends State<ProvodnikApp>
         ),
         scaffoldBackgroundColor: const Color(0xFF0D1117),
       ),
+      builder: (appCtx, child) {
+        final base = child ?? const SizedBox.shrink();
+        return Stack(
+          children: [
+            base,
+            ValueListenableBuilder<int>(
+              valueListenable: kAudioSubRouteDepth,
+              builder: (_, depth, _) {
+                if (depth <= 0) return const SizedBox.shrink();
+                return ValueListenableBuilder<bool>(
+                  valueListenable: kAudioOverlaySuppressed,
+                  builder: (_, suppressed, _) {
+                    if (suppressed) return const SizedBox.shrink();
+                    return ValueListenableBuilder<int>(
+                      valueListenable: kAudioPlayerTick,
+                      builder: (ctx, _, _) {
+                        final builderFn = kGlobalAudioOverlayBuilder;
+                        if (builderFn == null) return const SizedBox.shrink();
+                        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+                        final bar = builderFn(ctx, isDark);
+                        if (bar == null) return const SizedBox.shrink();
+                        final kb = MediaQuery.viewInsetsOf(ctx).bottom;
+                        return Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: kb > 0 ? kb + 4 : 0,
+                          child: SafeArea(
+                            top: false,
+                            child: Material(
+                              type: MaterialType.transparency,
+                              child: bar,
+                            ),
+                          ),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ],
+        );
+      },
       home: AnimatedSwitcher(
         duration: const Duration(milliseconds: 450),
         child: _showSplash
@@ -9051,6 +9141,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _audioHandlingComplete = false;
   Timer? _audioTimer;
   bool _audioPolling = false;
+  bool _audioMiniCollapsed = false;
+  bool _isAudioLibraryOpen = false;
 
   // Встроенный аппаратный эквалайзер и звуковые эффекты
   bool _eqEnabled = false;
@@ -9120,6 +9212,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _loadVisualIndexCache();
     _loadRecentOpenedFiles();
     _startAutoRefresh();
+    kGlobalAudioOverlayBuilder = (overlayCtx, isDark) {
+      if (_audioItem == null) return null;
+      return _buildAudioMiniBar(
+        isDark,
+        hostContext: kRootNavigatorKey.currentContext ?? overlayCtx,
+      );
+    };
   }
 
   Future<void> _loadCompressedMediaPairs() async {
@@ -9635,6 +9734,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       NativeBridge.stopVoiceInput();
     }
     NativeBridge.setVoiceHandlers(onResult: null, onState: null);
+    kGlobalAudioOverlayBuilder = null;
     NativeBridge.audioStop();
     WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
@@ -14952,7 +15052,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _audioPlaying = true;
       _audioPositionMs = 0;
       _audioDurationMs = dur;
+      _audioMiniCollapsed = false;
     });
+    kAudioPlayerTick.value++;
+  }
+
+  void _toggleAudioMiniCollapsed() {
+    if (!mounted) return;
+    setState(() => _audioMiniCollapsed = !_audioMiniCollapsed);
     kAudioPlayerTick.value++;
   }
 
@@ -15011,10 +15118,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _audioPlaying = false;
         _audioPositionMs = 0;
         _audioDurationMs = 0;
+        _audioMiniCollapsed = false;
       });
     } else {
       _audioItem = null;
       _audioPlaying = false;
+      _audioMiniCollapsed = false;
     }
     kAudioPlayerTick.value++;
   }
@@ -15099,6 +15208,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openPhotoEditor(ExplorerItem item) async {
+    final nav = kRootNavigatorKey.currentState ?? Navigator.of(context);
+    final savedPath = await nav.push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => PhotoEditorScreen(
+          photoPath: item.path,
+          photoName: item.name,
+        ),
+      ),
+    );
+    if (savedPath != null && mounted) {
+      unawaited(_loadDirectory(_currentPath));
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    }
   }
 
   Future<void> _openTextEditor(
@@ -18258,6 +18383,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _showCompressVideoSheet(item);
                       },
                     ),
+                  if (!item.isDirectory && item.category == FileCategory.image && !isSystem)
+                    actionTile(
+                      icon: Icons.auto_fix_high_rounded,
+                      color: const Color(0xFF0EA5E9),
+                      title: tr('Редактировать фото (Фотошоп)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openPhotoEditor(item);
+                      },
+                    ),
                   if (!item.isDirectory && item.category == FileCategory.image)
                     actionTile(
                       icon: Icons.photo_size_select_large_rounded,
@@ -19044,17 +19179,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 child: FilledButton.icon(
                                   onPressed: () async {
                                     Navigator.pop(ctx);
-                                    final savedPath = await Navigator.of(context).push<String>(
-                                      MaterialPageRoute<String>(
-                                        builder: (_) => PhotoEditorScreen(
-                                          photoPath: item.path,
-                                          photoName: item.name,
-                                        ),
-                                      ),
-                                    );
-                                    if (savedPath != null && mounted) {
-                                      unawaited(_loadDirectory(_currentPath));
-                                    }
+                                    await _openPhotoEditor(item);
                                   },
                                   style: FilledButton.styleFrom(
                                     backgroundColor: const Color(0xFF0EA5E9),
@@ -23167,8 +23292,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           files: allFiles,
           getLatestFiles: () => _indexedFiles.where((e) => !e.isDirectory).toList(),
           getCurrentAudioPath: () => _audioItem?.path,
-          buildAudioOverlay: (isDark) =>
-              _audioItem == null ? null : _buildAudioMiniBar(isDark, hostContext: timelineCtx),
+          buildAudioOverlay: null,
           colorForItem: _colorForItem,
           formatReadablePath: _formatReadablePath,
           onTapItem: (item, ctxItems) => _handlePrimaryTap(item, ctxItems),
@@ -23350,31 +23474,39 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   Future<void> _openAudioLibrary() async {
+    if (_isAudioLibraryOpen) return;
+    _isAudioLibraryOpen = true;
     final audioFiles = _indexedFiles
         .where((e) => !e.isDirectory && e.category == FileCategory.audio)
         .toList();
-    await Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (libCtx) => AudioLibraryScreen(
-          audioFiles: audioFiles,
-          getLatestAudioFiles: () => _indexedFiles
-              .where((e) => !e.isDirectory && e.category == FileCategory.audio)
-              .toList(),
-          buildAudioOverlay: (isDark) =>
-              _audioItem == null ? null : _buildAudioMiniBar(isDark, hostContext: libCtx),
-          onOpenEqualizer: () => _showAudioEqualizerSheet(hostContext: libCtx),
-          playlists: _audioPlaylists,
-          metaCache: _audioMetaCache,
-          currentPlayingPath: _audioItem?.path,
-          isPlaying: _audioPlaying,
-          onPlayTrack: (track, queue) => _playAudioItem(track, playlist: queue),
-          onPlaylistsChanged: (updated) async {
-            setState(() => _audioPlaylists = updated);
-            await _saveAudioPlaylists();
-          },
+    final nav = kRootNavigatorKey.currentState ?? Navigator.of(context);
+    try {
+      await nav.push(
+        MaterialPageRoute(
+          builder: (libCtx) => AudioLibraryScreen(
+            audioFiles: audioFiles,
+            getLatestAudioFiles: () => _indexedFiles
+                .where((e) => !e.isDirectory && e.category == FileCategory.audio)
+                .toList(),
+            buildAudioOverlay: null,
+            onOpenEqualizer: () => _showAudioEqualizerSheet(
+              hostContext: kRootNavigatorKey.currentContext ?? libCtx,
+            ),
+            playlists: _audioPlaylists,
+            metaCache: _audioMetaCache,
+            currentPlayingPath: _audioItem?.path,
+            isPlaying: _audioPlaying,
+            onPlayTrack: (track, queue) => _playAudioItem(track, playlist: queue),
+            onPlaylistsChanged: (updated) async {
+              setState(() => _audioPlaylists = updated);
+              await _saveAudioPlaylists();
+            },
+          ),
         ),
-      ),
-    );
+      );
+    } finally {
+      _isAudioLibraryOpen = false;
+    }
   }
 
   Widget _buildCleanupTab(bool isDark) {
@@ -27601,9 +27733,114 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      НИЖНЯЯ ПАНЕЛЬ МУЛЬТИВЫБОРА, АУДИО МИНИ-ПЛЕЕР И FAB-МЕНЮ
      ========================================================================= */
 
+  Widget _buildAudioCollapsedPill(bool isDark, {BuildContext? hostContext}) {
+    final item = _audioItem!;
+    final navCtx = kRootNavigatorKey.currentContext ?? hostContext ?? context;
+    final meta = _audioMetaCache[item.path];
+    final trackTitle = (meta?.title.isNotEmpty ?? false) ? meta!.title : item.name;
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+        padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
+        constraints: const BoxConstraints(maxWidth: 320),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF182030) : Colors.white,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: const Color(0xFF14B8A6).withAlpha(170), width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF14B8A6).withAlpha(65),
+              blurRadius: 16,
+              offset: const Offset(0, 4),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              onTap: () => _openFullScreenAudioPlayer(hostContext: navCtx),
+              behavior: HitTestBehavior.opaque,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 30,
+                    height: 30,
+                    decoration: const BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Color(0xFF14B8A6), Color(0xFF0D9488)],
+                      ),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      _audioPlaying ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
+                      color: Colors.white,
+                      size: 17,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 118),
+                    child: Text(
+                      trackTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              onPressed: _toggleAudioPlayPause,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                _audioPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                size: 21,
+                color: const Color(0xFF14B8A6),
+              ),
+            ),
+            IconButton(
+              onPressed: _toggleAudioMiniCollapsed,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              tooltip: tr('Развернуть плеер'),
+              icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 21),
+            ),
+            IconButton(
+              onPressed: () => _openFullScreenAudioPlayer(hostContext: navCtx),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              padding: EdgeInsets.zero,
+              tooltip: tr('На весь экран'),
+              icon: const Icon(Icons.open_in_full_rounded, size: 17, color: Color(0xFF14B8A6)),
+            ),
+            IconButton(
+              onPressed: _stopAudio,
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              padding: EdgeInsets.zero,
+              tooltip: tr('Закрыть'),
+              icon: const Icon(Icons.close_rounded, size: 17),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAudioMiniBar(bool isDark, {BuildContext? hostContext}) {
     final item = _audioItem!;
-    final navCtx = hostContext ?? context;
+    if (_audioMiniCollapsed) {
+      return _buildAudioCollapsedPill(isDark, hostContext: hostContext);
+    }
+    final navCtx = kRootNavigatorKey.currentContext ?? hostContext ?? context;
     final dur = _audioDurationMs > 0 ? _audioDurationMs : 1;
     final pos = _audioPositionMs.clamp(0, dur);
     final meta = _audioMetaCache[item.path];
@@ -27666,14 +27903,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 IconButton(
                   onPressed: () => _playNextPrevAudio(-1),
                   visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                  padding: EdgeInsets.zero,
                   tooltip: tr('Предыдущий'),
-                  icon: const Icon(Icons.skip_previous_rounded, size: 22),
+                  icon: const Icon(Icons.skip_previous_rounded, size: 21),
                 ),
               IconButton.filled(
                 onPressed: _toggleAudioPlayPause,
                 style: IconButton.styleFrom(
                   backgroundColor: const Color(0xFF14B8A6),
                   foregroundColor: Colors.white,
+                  minimumSize: const Size(38, 38),
+                  padding: EdgeInsets.zero,
                 ),
                 icon: Icon(
                   _audioPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -27684,20 +27925,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 IconButton(
                   onPressed: () => _playNextPrevAudio(1),
                   visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                  padding: EdgeInsets.zero,
                   tooltip: tr('Следующий'),
-                  icon: const Icon(Icons.skip_next_rounded, size: 22),
+                  icon: const Icon(Icons.skip_next_rounded, size: 21),
                 ),
+              IconButton(
+                onPressed: _toggleAudioMiniCollapsed,
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                padding: EdgeInsets.zero,
+                tooltip: tr('Свернуть плеер'),
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 21),
+              ),
               IconButton(
                 onPressed: () => _openFullScreenAudioPlayer(hostContext: navCtx),
                 visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+                padding: EdgeInsets.zero,
                 tooltip: tr('На весь экран'),
-                icon: const Icon(Icons.open_in_full_rounded, size: 20, color: Color(0xFF14B8A6)),
+                icon: const Icon(Icons.open_in_full_rounded, size: 18, color: Color(0xFF14B8A6)),
               ),
               IconButton(
                 onPressed: _stopAudio,
                 visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                padding: EdgeInsets.zero,
                 tooltip: tr('Закрыть'),
-                icon: const Icon(Icons.close_rounded, size: 19),
+                icon: const Icon(Icons.close_rounded, size: 18),
               ),
             ],
           ),
@@ -27920,101 +28175,111 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _openFullScreenAudioPlayer({BuildContext? hostContext}) async {
     if (_audioItem == null) return;
-    final navCtx = hostContext ?? context;
-    await Navigator.of(navCtx).push(
-      MaterialPageRoute<void>(
-        builder: (playerCtx) => ValueListenableBuilder<int>(
-          valueListenable: kAudioPlayerTick,
-          builder: (_, _, _) {
-            final item = _audioItem;
-            if (item == null) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (Navigator.of(playerCtx).canPop()) {
-                  Navigator.of(playerCtx).pop();
-                }
-              });
-              return const Scaffold(backgroundColor: Color(0xFF0A0F1A));
-            }
-            final isDark = Theme.of(playerCtx).brightness == Brightness.dark;
-            final meta = _audioMetaCache[item.path];
-            final title = (meta?.title.isNotEmpty ?? false)
-                ? meta!.title
-                : item.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
-            final artist = (meta?.artist.isNotEmpty ?? false)
-                ? meta!.artist
-                : tr('Неизвестный исполнитель');
-            final album = (meta?.album.isNotEmpty ?? false) ? meta!.album : '';
-            final artPath = meta?.artPath ?? '';
-            final dur = _audioDurationMs > 0 ? _audioDurationMs : 1;
-            final pos = _audioPositionMs.clamp(0, dur);
-            final screenW = MediaQuery.sizeOf(playerCtx).width;
-            final coverSize = (screenW * 0.68).clamp(200.0, 310.0);
-            final speedText =
-                '${_audioSpeed == _audioSpeed.roundToDouble() ? _audioSpeed.toStringAsFixed(0) : _audioSpeed.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '')}x';
+    if (kAudioOverlaySuppressed.value) return;
+    final nav = kRootNavigatorKey.currentState ?? Navigator.of(hostContext ?? context);
+    kAudioOverlaySuppressed.value = true;
+    try {
+      await nav.push(
+        MaterialPageRoute<void>(
+          builder: (playerCtx) => ValueListenableBuilder<int>(
+            valueListenable: kAudioPlayerTick,
+            builder: (_, _, _) {
+              final item = _audioItem;
+              if (item == null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (Navigator.of(playerCtx).canPop()) {
+                    Navigator.of(playerCtx).pop();
+                  }
+                });
+                return const Scaffold(backgroundColor: Color(0xFF0A0F1A));
+              }
+              final isDark = Theme.of(playerCtx).brightness == Brightness.dark;
+              final meta = _audioMetaCache[item.path];
+              final title = (meta?.title.isNotEmpty ?? false)
+                  ? meta!.title
+                  : item.name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+              final artist = (meta?.artist.isNotEmpty ?? false)
+                  ? meta!.artist
+                  : tr('Неизвестный исполнитель');
+              final album = (meta?.album.isNotEmpty ?? false) ? meta!.album : '';
+              final artPath = meta?.artPath ?? '';
+              final dur = _audioDurationMs > 0 ? _audioDurationMs : 1;
+              final pos = _audioPositionMs.clamp(0, dur);
+              final screenW = MediaQuery.sizeOf(playerCtx).width;
+              final coverSize = (screenW * 0.68).clamp(200.0, 310.0);
+              final speedText =
+                  '${_audioSpeed == _audioSpeed.roundToDouble() ? _audioSpeed.toStringAsFixed(0) : _audioSpeed.toStringAsFixed(2).replaceAll(RegExp(r'0$'), '')}x';
 
-            return Scaffold(
-              backgroundColor: isDark ? const Color(0xFF0A0F1A) : const Color(0xFFF4F7FB),
-              appBar: AppBar(
-                backgroundColor: Colors.transparent,
-                elevation: 0,
-                leading: IconButton(
-                  tooltip: tr('Свернуть'),
-                  icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
-                  onPressed: () => Navigator.of(playerCtx).pop(),
-                ),
-                centerTitle: true,
-                title: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      tr('Сейчас играет'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.grey.shade500,
+              return Scaffold(
+                backgroundColor: isDark ? const Color(0xFF0A0F1A) : const Color(0xFFF4F7FB),
+                appBar: AppBar(
+                  backgroundColor: Colors.transparent,
+                  elevation: 0,
+                  leading: IconButton(
+                    tooltip: tr('Свернуть'),
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32),
+                    onPressed: () => Navigator.of(playerCtx).pop(),
+                  ),
+                  centerTitle: true,
+                  title: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        tr('Сейчас играет'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.grey.shade500,
+                        ),
+                      ),
+                      Text(
+                        '${item.extension.toUpperCase()} • ${formatBytes(item.sizeBytes)}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    IconButton(
+                      tooltip: tr('Эквалайзер и звук'),
+                      onPressed: () => _showAudioEqualizerSheet(hostContext: playerCtx),
+                      icon: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Icon(
+                            Icons.tune_rounded,
+                            size: 25,
+                            color: _eqEnabled ? const Color(0xFF14B8A6) : null,
+                          ),
+                          if (_eqEnabled)
+                            Positioned(
+                              right: -2,
+                              top: -2,
+                              child: Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF10B981),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
-                    Text(
-                      '${item.extension.toUpperCase()} • ${formatBytes(item.sizeBytes)}',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900),
+                    IconButton(
+                      tooltip: tr('Аудиотека'),
+                      onPressed: () {
+                        Navigator.of(playerCtx).pop();
+                        if (!_isAudioLibraryOpen) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _openAudioLibrary();
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.queue_music_rounded, size: 25),
                     ),
                   ],
                 ),
-                actions: [
-                  IconButton(
-                    tooltip: tr('Эквалайзер и звук'),
-                    onPressed: () => _showAudioEqualizerSheet(hostContext: playerCtx),
-                    icon: Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        Icon(
-                          Icons.tune_rounded,
-                          size: 25,
-                          color: _eqEnabled ? const Color(0xFF14B8A6) : null,
-                        ),
-                        if (_eqEnabled)
-                          Positioned(
-                            right: -2,
-                            top: -2,
-                            child: Container(
-                              width: 8,
-                              height: 8,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF10B981),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: tr('Аудиотека'),
-                    onPressed: _openAudioLibrary,
-                    icon: const Icon(Icons.queue_music_rounded, size: 25),
-                  ),
-                ],
-              ),
               body: SafeArea(
                 child: Column(
                   children: [
@@ -28350,6 +28615,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ),
       ),
     );
+    } finally {
+      kAudioOverlaySuppressed.value = false;
+    }
   }
 
   static const Map<String, ({List<int> bands, int bass, int virt, int loud})>
@@ -32715,7 +32983,34 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                             ],
                           ),
                         ),
-                        if (!widget.isVault)
+                        if (!widget.isVault) ...[
+                          Material(
+                            color: const Color(0xFF0EA5E9),
+                            borderRadius: BorderRadius.circular(20),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(20),
+                              onTap: () => _launchPhotoStudio(current),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.auto_fix_high_rounded, color: Colors.white, size: 16),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      tr('Фотошоп'),
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 2),
                           IconButton(
                             onPressed: () async {
                               await widget.onToggleFavorite(current);
@@ -32727,6 +33022,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                             ),
                             tooltip: tr('В Избранное'),
                           ),
+                        ],
                       ],
                     ),
                   ),
@@ -32758,43 +33054,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                             icon: Icons.auto_fix_high_rounded,
                             label: tr('Фотошоп'),
                             color: const Color(0xFF38BDF8),
-                            onTap: () async {
-                              final savedPath = await Navigator.of(context).push<String>(
-                                MaterialPageRoute<String>(
-                                  builder: (_) => PhotoEditorScreen(
-                                    photoPath: current.path,
-                                    photoName: current.name,
-                                  ),
-                                ),
-                              );
-                              if (savedPath == null || !mounted) return;
-                              PaintingBinding.instance.imageCache.evict(FileImage(File(savedPath)));
-                              widget.onPhotoEdited?.call(savedPath);
-                              final savedFile = File(savedPath);
-                              final stat = savedFile.existsSync() ? savedFile.statSync() : null;
-                              final slash = savedPath.lastIndexOf('/');
-                              final savedName = slash >= 0 ? savedPath.substring(slash + 1) : savedPath;
-                              final savedParent = slash > 0 ? savedPath.substring(0, slash) : current.parentPath;
-                              final updatedItem = ExplorerItem(
-                                path: savedPath,
-                                name: savedName,
-                                parentPath: savedParent,
-                                sizeBytes: stat?.size ?? current.sizeBytes,
-                                isDirectory: false,
-                                modified: stat?.modified ?? DateTime.now(),
-                                category: FileCategory.image,
-                              );
-                              if (savedPath == current.path) {
-                                setState(() => _photos[_index] = updatedItem);
-                              } else {
-                                final insertAt = _index + 1;
-                                setState(() {
-                                  _photos.insert(insertAt, updatedItem);
-                                  _index = insertAt;
-                                });
-                                _pageController.jumpToPage(insertAt);
-                              }
-                            },
+                            onTap: () => _launchPhotoStudio(current),
                           ),
                         _galleryBtn(
                           icon: Icons.share_rounded,
@@ -32856,6 +33116,44 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _launchPhotoStudio(ExplorerItem current) async {
+    final savedPath = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => PhotoEditorScreen(
+          photoPath: current.path,
+          photoName: current.name,
+        ),
+      ),
+    );
+    if (savedPath == null || !mounted) return;
+    PaintingBinding.instance.imageCache.evict(FileImage(File(savedPath)));
+    widget.onPhotoEdited?.call(savedPath);
+    final savedFile = File(savedPath);
+    final stat = savedFile.existsSync() ? savedFile.statSync() : null;
+    final slash = savedPath.lastIndexOf('/');
+    final savedName = slash >= 0 ? savedPath.substring(slash + 1) : savedPath;
+    final savedParent = slash > 0 ? savedPath.substring(0, slash) : current.parentPath;
+    final updatedItem = ExplorerItem(
+      path: savedPath,
+      name: savedName,
+      parentPath: savedParent,
+      sizeBytes: stat?.size ?? current.sizeBytes,
+      isDirectory: false,
+      modified: stat?.modified ?? DateTime.now(),
+      category: FileCategory.image,
+    );
+    if (savedPath == current.path) {
+      setState(() => _photos[_index] = updatedItem);
+    } else {
+      final insertAt = _index + 1;
+      setState(() {
+        _photos.insert(insertAt, updatedItem);
+        _index = insertAt;
+      });
+      _pageController.jumpToPage(insertAt);
+    }
   }
 
   Widget _galleryBtn({
@@ -52654,7 +52952,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                                 ),
                               )
                             : ListView.builder(
-                                padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+                                padding: const EdgeInsets.fromLTRB(14, 6, 14, 150),
                                 itemCount: sorted.length,
                                 itemBuilder: (_, i) => _buildTrackTile(
                                   sorted[i],
@@ -52676,7 +52974,7 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
                           ),
                         )
                       : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 24),
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 150),
                           itemCount: artistKeys.length,
                           itemBuilder: (_, i) {
                             final key = artistKeys[i];
