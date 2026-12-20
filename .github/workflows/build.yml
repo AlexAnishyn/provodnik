@@ -100,6 +100,15 @@ jobs:
 
           # Удаляем шаблонный app/test/widget_test.dart, который ссылается на MyApp вместо ProvodnikApp
           shutil.rmtree("app/test", ignore_errors=True)
+          pubspec_path = Path("app/pubspec.yaml")
+          if pubspec_path.is_file():
+              ps = pubspec_path.read_text(encoding="utf-8")
+              if "sherpa_onnx:" not in ps:
+                  if "cupertino_icons:" in ps:
+                      ps = ps.replace("cupertino_icons:", "sherpa_onnx: ^1.12.27\n  cupertino_icons:", 1)
+                  else:
+                      ps = ps.replace("dependencies:\n", "dependencies:\n  sherpa_onnx: ^1.12.27\n", 1)
+                  pubspec_path.write_text(ps, encoding="utf-8")
 
           # 2. Создаём file_paths.xml для FileProvider (внутренняя память, SD-карта, кэш)
           xml_dir = Path("app/android/app/src/main/res/xml")
@@ -596,7 +605,6 @@ jobs:
            private val visionGeneration = AtomicInteger(0)
            private var nativeChannel: MethodChannel? = null
            @Volatile private var pendingExternalPayload: Map<String, Any>? = null
-           // Локальная точка доступа Wi-Fi (офлайн-передача без интернета и роутера)
            private var localHotspotReservation: WifiManager.LocalOnlyHotspotReservation? = null
            private var p2pManager: WifiP2pManager? = null
            private var p2pChannel: WifiP2pManager.Channel? = null
@@ -607,8 +615,12 @@ jobs:
            private var pendingHotspotPass: String? = null
            private var pendingHotspotResult: MethodChannel.Result? = null
            private val REQ_HOTSPOT_PERM = 1042
-           // Непрерывный голосовой ввод (не выключается сам, пока пользователь не остановит)
            private val REQ_VOICE_PERM = 1043
+           private val REQ_PCM_PERM = 1044
+           private var pcmRecorder: android.media.AudioRecord? = null
+           @Volatile private var pcmActive: Boolean = false
+           private var pcmThread: Thread? = null
+           private var pendingPcmResult: MethodChannel.Result? = null
            private val mainHandler = Handler(Looper.getMainLooper())
            private var speechRecognizer: SpeechRecognizer? = null
            private var voiceKeepListening: Boolean = false
@@ -618,10 +630,8 @@ jobs:
            private var voiceLocale: String = "ru-RU"
            private var pendingVoiceResult: MethodChannel.Result? = null
            private var voiceRestartRunnable: Runnable? = null
-           // Офлайн-анализ изображений на устройстве (ML Kit: лица + категории объектов)
            private var mlFaceDetector: FaceDetector? = null
            private var mlImageLabeler: ImageLabeler? = null
-           // Живой прогресс распаковки ZIP
            @Volatile private var extractActive: Boolean = false
            @Volatile private var extractCurrentFile: String = ""
            @Volatile private var extractDoneCount: Int = 0
@@ -1423,6 +1433,13 @@ jobs:
                voiceBaseText = (call.argument<String>("text") ?: "").trim()
                result.success(true)
               }
+              "startPcmCapture" -> {
+               startPcmCaptureRequest(result)
+              }
+              "stopPcmCapture" -> {
+               stopPcmCaptureInternal()
+               result.success(true)
+              }
               "cancelVisionAnalysis" -> {
                visionGeneration.incrementAndGet()
                result.success(true)
@@ -1756,7 +1773,6 @@ jobs:
              low.contains("/no_backup/") ||
              low.contains("/oat/")
            }
-           // Защита установщиков даже внутри кэш-директорий
            private fun isInstallerFileProtectedNative(path: String): Boolean {
             val low = path.lowercase()
             val name = low.substringAfterLast('/')
@@ -1764,33 +1780,23 @@ jobs:
             if (ext.isEmpty()) return false
             return ext in setOf("apk", "apks", "xapk", "aab", "obb", "ipa", "exe", "msi")
            }
-           // Жёсткий запрет для умной очистки: НИКОГДА не удалять физические файлы пользователя и пакеты APK
            private fun isUserPhysicalFileProtectedNative(path: String): Boolean {
             val low = path.lowercase()
             val name = low.substringAfterLast('/')
             val ext = name.substringAfterLast('.', "")
             if (ext.isEmpty()) return false
             return ext in setOf(
-             // Пакеты и установщики приложений — НИКОГДА не удаляются умной очисткой!
              "apk", "apks", "xapk", "aab", "obb", "ipa", "exe", "msi",
-             // Фото и графика
              "jpg", "jpeg", "png", "webp", "gif", "heic", "heif", "bmp", "raw", "dng", "svg", "tiff", "tif", "ico", "avif",
-             // Видео
              "mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "wmv", "m4v", "ts", "mpg", "mpeg",
-             // Аудио
              "mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma", "amr", "mid", "midi",
-             // Документы и книги
              "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "odt", "ods", "odp", "csv", "tsv", "md",
              "epub", "fb2", "mobi", "azw", "azw3", "djvu", "cbz", "cbr",
-             // Архивы
              "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz", "iso",
-             // Контакты, бэкапы и настройки
              "vcf", "ics", "json", "xml", "yaml", "yml", "html", "htm", "bak", "old", "bkp"
             )
            }
            private fun measureAppProcessMemoryBytes(): Long {
-            // Измеряем ТОЛЬКО Java/JVM кучу (нативная C++/Dart/GPU куча не освобождается через JVM GC
-            // и раньше вызывала ложные 768+ МБ и 72%)
             val rt = Runtime.getRuntime()
             return (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
            }
@@ -1798,7 +1804,6 @@ jobs:
             val lm = try { f.lastModified() } catch (_: Throwable) { 0L }
             return "${f.absolutePath}|$apparentLen|$lm"
            }
-           // Реальный объём файла на диске: защита от раздутых sparse-файлов (.thumbdata4--... на 800+ МБ)
            private fun realDiskBytes(f: File): Long {
             val apparent = try { f.length().coerceAtLeast(0L) } catch (_: Throwable) { 0L }
             if (apparent <= 0L) return 0L
@@ -1810,7 +1815,6 @@ jobs:
              apparent
             }
            }
-           // Реальная проверка права записи/удаления (на Android 11+ canWrite() на Android/data/<чужой_pkg> часто врёт)
            private fun isDirectoryActuallyWritable(dir: File): Boolean {
             if (!dir.exists() || !dir.isDirectory || !dir.canRead() || !dir.canWrite()) {
              return false
@@ -1943,7 +1947,6 @@ jobs:
             } catch (_: Throwable) {}
             return cacheRoots
            }
-           // Бесполезные файлы, логи отладки и дампы — отдельно от кэша приложений (без дублирования!)
            private fun collectWritableUselessRoots(): List<File> {
             val uselessRoots = ArrayList<File>()
             try {
@@ -2102,7 +2105,6 @@ jobs:
             }
             return Pair(totalBytes, totalCount)
            }
-           // Кэш пакетов и установщиков (code_cache / shader / временный кэш без удаления физических APK!)
            private fun collectSafePackageCacheFiles(): Pair<Long, Int> {
             var totalBytes = 0L
             var totalCount = 0
@@ -2165,7 +2167,6 @@ jobs:
                 }
                }
               }
-              // Измеряем ТОЛЬКО реально освобождаемую JVM-память процесса и PDF-буфер (без нативной кучи и фиктивных % ОС)
               val currentJvmMem = measureAppProcessMemoryBytes()
               val recentlyCleaned = lastRamCleanElapsedMs > 0L &&
                (SystemClock.elapsedRealtime() - lastRamCleanElapsedMs) < 60_000L
@@ -2407,8 +2408,6 @@ jobs:
               val afterMi = ActivityManager.MemoryInfo()
               am.getMemoryInfo(afterMi)
               availAfter = afterMi.availMem.coerceAtLeast(0L)
-              // Фиксируем фактическую JVM-базу и окно охлаждения (60с),
-              // чтобы повторный свайп не возвращал фиктивные мегабайты
               ramBaselineProcessMem = procAfter
               lastRamCleanElapsedMs = SystemClock.elapsedRealtime()
               freedRamBytes = procDelta + pdfFreed
@@ -2541,7 +2540,6 @@ jobs:
                 mapOf("text" to voiceBaseText, "isFinal" to true)
                )
               }
-              // Сразу перезапускаем сессию — микрофон НЕ выключается сам!
               if (voiceKeepListening) {
                scheduleVoiceRestart(delayMs = 160L, recreate = false)
               }
@@ -2629,6 +2627,83 @@ jobs:
              } catch (_: Exception) {}
              speechRecognizer = null
             }
+           }
+           private fun startPcmCaptureRequest(result: MethodChannel.Result) {
+            val granted = ContextCompat.checkSelfPermission(
+             this,
+             Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+             pendingPcmResult = result
+             ActivityCompat.requestPermissions(
+              this,
+              arrayOf(Manifest.permission.RECORD_AUDIO),
+              REQ_PCM_PERM
+             )
+             return
+            }
+            startPcmCaptureInternal(result)
+           }
+           private fun startPcmCaptureInternal(result: MethodChannel.Result) {
+            try {
+             stopVoiceInputInternal()
+             stopPcmCaptureInternal()
+             val sr = 16000
+             val ch = android.media.AudioFormat.CHANNEL_IN_MONO
+             val enc = android.media.AudioFormat.ENCODING_PCM_16BIT
+             val minBuf = android.media.AudioRecord.getMinBufferSize(sr, ch, enc).coerceAtLeast(3200)
+             val bufBytes = maxOf(minBuf * 2, 6400)
+             var rec = android.media.AudioRecord(
+              android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+              sr, ch, enc, bufBytes
+             )
+             if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
+              try { rec.release() } catch (_: Throwable) {}
+              rec = android.media.AudioRecord(
+               android.media.MediaRecorder.AudioSource.MIC,
+               sr, ch, enc, bufBytes
+              )
+             }
+             if (rec.state != android.media.AudioRecord.STATE_INITIALIZED) {
+              try { rec.release() } catch (_: Throwable) {}
+              result.success(mapOf("ok" to false, "message" to (if (isEnUi()) "Cannot initialize microphone" else "Не удалось инициализировать микрофон")))
+              return
+             }
+             pcmRecorder = rec
+             pcmActive = true
+             rec.startRecording()
+             val th = Thread {
+              val chunk = ByteArray(3200)
+              while (pcmActive) {
+               val n = try { rec.read(chunk, 0, chunk.size) } catch (_: Throwable) { -1 }
+               if (n > 0 && pcmActive) {
+                val payload = if (n == chunk.size) chunk.copyOf() else chunk.copyOf(n)
+                mainHandler.post {
+                 if (pcmActive) {
+                  try { nativeChannel?.invokeMethod("onVoicePcm", payload) } catch (_: Throwable) {}
+                 }
+                }
+               } else if (n < 0) {
+                break
+               }
+              }
+             }
+             th.isDaemon = true
+             pcmThread = th
+             th.start()
+             result.success(mapOf("ok" to true, "sampleRate" to sr))
+            } catch (e: Throwable) {
+             stopPcmCaptureInternal()
+             result.success(mapOf("ok" to false, "message" to (e.message ?: "mic error")))
+            }
+           }
+           private fun stopPcmCaptureInternal() {
+            pcmActive = false
+            val rec = pcmRecorder
+            pcmRecorder = null
+            try { rec?.stop() } catch (_: Throwable) {}
+            try { rec?.release() } catch (_: Throwable) {}
+            pcmThread = null
            }
            private fun ensureVisionClients() {
             if (mlFaceDetector == null) {
@@ -3339,7 +3414,6 @@ jobs:
               return mapOf("sheets" to sheetsOut)
              }
              ZipFile(file).use { zip ->
-              // 1. Parse xl/theme/theme1.xml for exact Google Sheets / Excel theme colors
               val themeMap = HashMap<String, String>()
               val themeEntry = zip.getEntry("xl/theme/theme1.xml")
               if (themeEntry != null) {
@@ -3396,7 +3470,6 @@ jobs:
                themeMap["hlink"] ?: "0563C1",
                themeMap["folHlink"] ?: "954F72"
               )
-              // 2. Parse xl/styles.xml (numFmts, fonts, fills, borders, cellXfs)
               class XFont(
                var bold: Boolean = false,
                var italic: Boolean = false,
@@ -3604,7 +3677,6 @@ jobs:
                if (fmtKey != "auto") m["numFmt"] = fmtKey
                return if (m.isEmpty()) null else m
               }
-              // 3. Parse xl/sharedStrings.xml
               val sharedStrings = ArrayList<String>()
               val ssEntry = zip.getEntry("xl/sharedStrings.xml")
               if (ssEntry != null) {
@@ -3641,7 +3713,6 @@ jobs:
                 }
                }
               }
-              // 4. Resolve workbook sheets & relationship targets (supports Google Sheets non-sequential rIds)
               val rIdToTarget = HashMap<String, String>()
               val wbRelsEntry = zip.getEntry("xl/_rels/workbook.xml.rels")
               if (wbRelsEntry != null) {
@@ -3701,7 +3772,6 @@ jobs:
                 orderedSheets.add(Pair("Лист ${i + 1}", ze))
                }
               }
-              // 5. Parse each worksheet: values, formulas, cell styles, merges, colWidths, rowHeights, frozen panes
               for ((sIdx, pair) in orderedSheets.take(16).withIndex()) {
                val sName = pair.first
                val entry = pair.second
@@ -3911,7 +3981,6 @@ jobs:
              val safeSheets = if (sheets.isEmpty()) {
               listOf(mapOf("name" to "Лист 1", "rows" to listOf(listOf(""))))
              } else sheets
-             // Dynamic OOXML styles pool (preserves 100% of fills, fonts, colors, borders, alignments, wrap, numFmts)
              val customNumFmtMap = LinkedHashMap<String, Int>()
              var nextCustomNumFmtId = 164
              fun resolveNumFmtId(fmtKey: String): Int {
@@ -3968,7 +4037,6 @@ jobs:
              }
              val fillPool = ArrayList<String>()
              val fillIndex = HashMap<String, Int>()
-             // OOXML requires fills[0]=none and fills[1]=gray125!
              fillPool.add("<fill><patternFill patternType=\"none\"/></fill>")
              fillPool.add("<fill><patternFill patternType=\"gray125\"/></fill>")
              fillIndex[""] = 0
@@ -4075,7 +4143,6 @@ jobs:
                val frozenRows = ((sheet["frozenRows"] as? Number)?.toInt() ?: 0).coerceIn(0, 10)
                val frozenCols = ((sheet["frozenCols"] as? Number)?.toInt() ?: 0).coerceIn(0, 6)
                val tabColorHex = cleanHex6(sheet["tabColor"])
-               // Determine row/col extent including styled empty cells
                var totalRows = rows.size
                var totalCols = 0
                for (rowObj in rows) {
@@ -4593,6 +4660,17 @@ jobs:
                )
               }
              }
+            } else if (requestCode == REQ_PCM_PERM) {
+             val pending = pendingPcmResult
+             pendingPcmResult = null
+             if (pending != null) {
+              val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+              if (granted) {
+               startPcmCaptureInternal(pending)
+              } else {
+               pending.success(mapOf("ok" to false, "code" to "permission_denied", "message" to (if (isEnUi()) "Allow microphone access in phone settings." else "Разрешите доступ к микрофону в настройках телефона.")))
+              }
+             }
             }
            }
            private fun formatP2pNetworkName(raw: String): String {
@@ -4874,7 +4952,6 @@ jobs:
               )
              }
             }
-            // На Android 10+ (API 29+) поддерживаем редактируемую точку доступа с постоянным именем и паролем!
             val wantsCustom = !customSsid.isNullOrBlank() && !customPassword.isNullOrBlank() && customPassword.length >= 8
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && wantsCustom) {
              try {
@@ -5144,7 +5221,6 @@ jobs:
               Toast.makeText(this, "Обновление установлено", Toast.LENGTH_SHORT).show()
              }
              PackageInstaller.STATUS_FAILURE_ABORTED -> {
-              // Пользователь отменил установку
              }
              PackageInstaller.STATUS_FAILURE_CONFLICT -> {
               Toast.makeText(
@@ -5255,7 +5331,6 @@ jobs:
               val p = uri.path
               if (p != null && File(p).exists()) return p
              }
-             // Пробуем получить прямой путь из DocumentsContract для externalstorage
              try {
               if (DocumentsContract.isDocumentUri(this, uri) &&
                uri.authority == "com.android.externalstorage.documents") {
@@ -5274,7 +5349,6 @@ jobs:
                }
               }
              } catch (_: Exception) {}
-             // Пробуем прямой _data путь (MediaStore / DownloadManager), чтобы не копировать большой архив
              try {
               contentResolver.query(uri, arrayOf("_data"), null, null, null)?.use { cursor ->
                if (cursor.moveToFirst()) {
@@ -5289,7 +5363,6 @@ jobs:
                }
               }
              } catch (_: Exception) {}
-             // Копируем поток content:// в кэш с точным оригинальным именем и расширением
              var displayName: String? = null
              try {
               contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
@@ -5306,7 +5379,6 @@ jobs:
               .replace(Regex("[\\x00-\\x1F<>:\"|?*/\\\\]"), "_")
               .trim()
              if (safeName.isEmpty()) safeName = "file_${System.currentTimeMillis()}"
-             // Если у имени нет расширения — восстанавливаем его из MIME-типа
              if (!safeName.contains('.') || safeName.endsWith('.')) {
               val mime = try { contentResolver.getType(uri) } catch (_: Exception) { null }
               val ext = if (mime != null) MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) else null
@@ -5422,7 +5494,6 @@ jobs:
             return try {
              outFile.parentFile?.mkdirs()
              val outCanonical = outFile.canonicalPath
-             // Предварительный подсчёт всех файлов и байт для честного % прогресса
              var plannedFiles = 0
              var plannedBytes = 0L
              fun countTree(f: File) {
@@ -5448,8 +5519,6 @@ jobs:
              var bytesDone = 0L
              val buffer = ByteArray(64 * 1024)
              ZipOutputStream(BufferedOutputStream(FileOutputStream(outFile))).use { zos ->
-              // Максимально сбалансированный DEFLATE уровень 6 (документы/текст/BMP/WAV реально сжимаются,
-              // а медиафайлы MP4/JPG/ZIP уже сжаты на уровне кодека)
               zos.setLevel(Deflater.DEFAULT_COMPRESSION)
               fun addEntry(file: File, baseName: String) {
                if (zipCreateCancelled) throw InterruptedException("ZIP_CANCELLED")
@@ -5549,7 +5618,6 @@ jobs:
             if (lower.endsWith(".bz2")) return "bz2"
             if (lower.endsWith(".xz")) return "xz"
             if (lower.endsWith(".zip") || lower.endsWith(".jar") || lower.endsWith(".cbz")) return "zip"
-            // Запасное определение по сигнатуре файла
             try {
              val head = ByteArray(8)
              val n = FileInputStream(file).use { it.read(head) }
@@ -5810,7 +5878,6 @@ jobs:
              if (outFile.exists() && outFile.length() == 0L) {
               try { outFile.delete() } catch (_: Throwable) {}
              }
-             // Периодически подчищаем устаревший временный кэш предпросмотра архивов (>3 часов)
              try {
               val rootPreview = File(cacheDir, "archive_preview")
               val cutoff = System.currentTimeMillis() - 3L * 60L * 60L * 1000L
@@ -6008,7 +6075,6 @@ jobs:
              val destCanonical = destDir.canonicalPath
              val buffer = ByteArray(64 * 1024)
              val kind = detectArchiveKind(archiveFile)
-             // Подсчитываем общее количество файлов и байт для точного прогресса
              val listed = listZipEntriesInternal(path)
              val totalFiles = listed.count { (it["isDirectory"] as? Boolean) != true }
              val totalBytes = listed.fold(0L) { acc, m ->
@@ -6544,7 +6610,6 @@ jobs:
                   } catch (_: Throwable) { null }
                  }
                 }
-                // Резервные способы для HEVC / повторно сжатых и коротких видео
                 if (frame == null) {
                  frame = try {
                   retriever.getFrameAtTime(-1L)
@@ -6842,7 +6907,6 @@ jobs:
              val count = renderer.pageCount
              if (count <= 0) return null
              val ratios = ArrayList<Double>(count)
-             // Быстро считываем пропорции только первых 8 страниц (открытие PDF мгновенное!)
              val sampleLimit = minOf(count, 8)
              var fallbackRatio = 1.414
              for (i in 0 until sampleLimit) {
@@ -7184,7 +7248,6 @@ jobs:
              stripper.endPage = pageIndex + 1
              stripper.getText(doc)
 
-             // Render a compact preview bitmap for accurate background & text color sampling
              try {
               val renderer = openCachedPdfOnExecutor(path)
               if (renderer != null && pageIndex < renderer.pageCount) {
@@ -7212,7 +7275,6 @@ jobs:
               )
              }
 
-             // 1. Group glyphs into visual horizontal rows by baseline Y
              data class VisualSegment(
               var text: String,
               var x0: Float,
@@ -7236,7 +7298,6 @@ jobs:
              val rowGlyphBuckets = ArrayList<ArrayList<GlyphItem>>()
              for (g in sortedGlyphs) {
               if (g.ch.isBlank() && g.w <= g.spaceW * 1.5f) {
-               // attach normal spaces to nearest baseline bucket
               }
               var placed = false
               for (i in rowGlyphBuckets.size - 1 downTo maxOf(0, rowGlyphBuckets.size - 5)) {
@@ -7368,7 +7429,6 @@ jobs:
              }
              rows.sortBy { it.baseline }
 
-             // 2. Detect multi-column TABLES from consecutive aligned rows
              val usedRowIndices = HashSet<Int>()
              val detectedTables = ArrayList<Map<String, Any>>()
              var rIdx = 0
@@ -7391,7 +7451,6 @@ jobs:
                 group.add(j)
                 j++
                } else {
-                // Allow a 1-segment continuation row if the next row also has >=2 segments
                 if (j + 1 < rows.size && rows[j + 1].segments.size >= 2 && (rows[j + 1].top - cur.bottom) <= maxGap) {
                  group.add(j)
                  j++
@@ -7402,7 +7461,6 @@ jobs:
               }
               val multiColRows = group.count { rows[it].segments.size >= 2 }
               if (group.size >= 2 && multiColRows >= 2) {
-               // Cluster column X-bands across group rows
                data class ColBand(var x0: Float, var x1: Float)
                val bands = ArrayList<ColBand>()
                for (gi in group) {
@@ -7424,7 +7482,6 @@ jobs:
                 }
                }
                bands.sortBy { it.x0 }
-               // Merge overlapping bands
                val mergedBands = ArrayList<ColBand>()
                for (b in bands) {
                 if (mergedBands.isEmpty() || b.x0 > mergedBands.last().x1 + 3f) {
@@ -7514,7 +7571,6 @@ jobs:
               rIdx++
              }
 
-             // 3. Merge remaining non-table rows into editable text blocks (paragraphs & headings)
              data class BlockAccum(
               val lines: ArrayList<String>,
               var x0: Float,
@@ -7558,7 +7614,6 @@ jobs:
                 )
                }
               } else {
-               // Multi-segment non-table row (e.g., header with left title + right date): keep each segment editable independently
                for (seg in row.segments) {
                 blocks.add(
                  BlockAccum(
@@ -7650,7 +7705,6 @@ jobs:
             if (!parentDir.exists()) parentDir.mkdirs()
             val tmpFile = File(parentDir, ".provodnik_pdf_edit_${System.currentTimeMillis()}.tmp")
 
-            // Primary path: True Vector PDF Editing via Apache PDFBox-Android (preserves sharp vector text/images)
             val vectorResult = try {
              saveEditedPdfVectorPdfBox(sourcePath, tmpFile, outFile, pagesSpec)
             } catch (_: Throwable) {
@@ -7661,7 +7715,6 @@ jobs:
             }
             try { tmpFile.delete() } catch (_: Throwable) {}
 
-            // Fallback path for exotic/corrupted PDFs: Android PdfRenderer + PdfDocument
             return saveEditedPdfFallbackRaster(sourcePath, tmpFile, outFile, pagesSpec)
            }
 
@@ -7769,7 +7822,6 @@ jobs:
                 cs.setGraphicsStateParameters(gs)
                }
 
-               // A. Edited / Deleted / New Real Vector Text Blocks
                if (textEdits != null) {
                 for (rawTe in textEdits) {
                  val te = rawTe as? Map<*, *> ?: continue
@@ -7827,7 +7879,6 @@ jobs:
                 }
                }
 
-               // B. Edited / Deleted / New Real Vector Tables
                if (tableEdits != null) {
                 for (rawTb in tableEdits) {
                  val tb = rawTb as? Map<*, *> ?: continue
@@ -7896,7 +7947,6 @@ jobs:
                   cs.addRect(tx, visH - (ty + rowHeights[0]), tw, rowHeights[0])
                   cs.fill()
                  }
-                 // Draw crisp vector grid borders
                  setStrokeArgb(borderColor or (0xFF shl 24))
                  cs.setLineWidth(0.75f)
                  var ry = ty
@@ -7914,7 +7964,6 @@ jobs:
                   cs.stroke()
                   if (c < colCount) rx += colWPts[c]
                  }
-                 // Draw vector Unicode text in every cell
                  setFillArgb(textColor or (0xFF shl 24))
                  var curRowTop = ty
                  for (r in grid.indices) {
@@ -7943,7 +7992,6 @@ jobs:
                 }
                }
 
-               // C. Vector Annotations (Pen, Highlighter, Box, Redact, Line, Arrow, Free Text, Stamps)
                if (annotations != null) {
                 for (rawAnn in annotations) {
                  val ann = rawAnn as? Map<*, *> ?: continue
@@ -8547,7 +8595,6 @@ jobs:
               var hasPageBreak = false
               val paraBuf = StringBuilder()
               val paraRuns = ArrayList<Map<String, Any>>()
-              // Current run formatting
               var rBold = false
               var rItalic = false
               var rUnderline = false
@@ -8945,7 +8992,6 @@ jobs:
               val firstDifatSector = i32(bytes, 68)
               val difatCount = i32(bytes, 72).coerceIn(0, 1024)
               fun sectorOffset(secId: Int): Int = (secId + 1) * sectorSize
-              // 1. Собираем DIFAT -> список FAT-секторов
               val fatSectors = ArrayList<Int>(128)
               for (i in 0 until 109) {
                val sid = i32(bytes, 76 + i * 4)
@@ -8964,7 +9010,6 @@ jobs:
                curDifat = i32(bytes, off + (intsPerSector - 1) * 4)
                dSteps++
               }
-              // 2. Строим FAT-таблицу
               val fat = IntArray(fatSectors.size * intsPerSector) { -2 }
               var fatIdx = 0
               for (sid in fatSectors) {
@@ -8996,7 +9041,6 @@ jobs:
                val raw = baos.toByteArray()
                return if (expectedSize > 0 && raw.size > expectedSize) raw.copyOf(expectedSize) else raw
               }
-              // 3. Читаем MiniFAT и Directory stream
               val dirBytes = readFatChain(firstDirSector, -1)
               val miniFatRaw = if (firstMiniFatSector >= 0) readFatChain(firstMiniFatSector, -1) else ByteArray(0)
               val miniFat = IntArray(miniFatRaw.size / 4) { idx -> i32(miniFatRaw, idx * 4) }
@@ -9048,7 +9092,6 @@ jobs:
                 e.name.equals("0Table", ignoreCase = true) -> table0Stream = readOleStream(e)
                }
               }
-              // 4. Разбираем Word FIB + Piece Table (PlcPcd) для точного извлечения текста .doc
               val wd = wordStream
               if (wd != null && wd.size >= 0x01AA) {
                val flags = u16(wd, 0x000A)
@@ -9062,7 +9105,6 @@ jobs:
                if (!fEncrypted && tbl != null && fcClx >= 0 && lcbClx > 8 && fcClx + lcbClx <= tbl.size) {
                 var pos = fcClx
                 val clxEnd = fcClx + lcbClx
-                // Пропускаем блоки Prc (clxt == 1) до блока Pcdt (clxt == 2)
                 while (pos < clxEnd && (tbl[pos].toInt() and 0xFF) == 1) {
                  pos++
                  if (pos + 2 > clxEnd) break
@@ -9097,7 +9139,6 @@ jobs:
                     if (byteOff >= 0 && byteOff < wd.size) {
                      val avail = minOf(charLen, wd.size - byteOff)
                      val cs = if (useCyrillic8Bit) cp1251 else {
-                      // Автоопределение CP1251 по диапазону 0xC0..0xFF
                       var highCyr = 0
                       for (k in 0 until minOf(avail, 256)) {
                        val b = wd[byteOff + k].toInt() and 0xFF
@@ -9127,10 +9168,8 @@ jobs:
                }
               }
              } catch (_: Throwable) {
-              // Переходим к резервному извлечению из собранного WordDocument-потока
              }
             }
-            // Резерв: извлекаем текст из собранного WordDocument (или всего файла, если OLE2 повреждён)
             val scanBytes = if (wordStream != null && wordStream!!.size >= 64) wordStream!! else bytes
             val exactJunkLines = setOf(
              "root entry", "worddocument", "1table", "0table",
@@ -9261,7 +9300,6 @@ jobs:
                off += r
               }
              }
-             // Убираем UTF-8 BOM (EF BB BF) перед проверкой сигнатур
              val bomOff = if (headBuf.size >= 3 &&
               (headBuf[0].toInt() and 0xFF) == 0xEF &&
               (headBuf[1].toInt() and 0xFF) == 0xBB &&
@@ -9426,6 +9464,7 @@ jobs:
            override fun onDestroy() {
             try { stopLocalHotspotInternal() } catch (_: Throwable) {}
             try { stopVoiceInputInternal() } catch (_: Throwable) {}
+            try { stopPcmCaptureInternal() } catch (_: Throwable) {}
             audioGeneration++
             try {
              audioExecutor.execute { releaseAudioOnExecutor() }
@@ -9595,8 +9634,6 @@ jobs:
               else -> maxOf(srcW, srcH) // lossless_visual сохраняет 100% исходного разрешения!
              }
              var (dstW, dstH) = scaledDims(initialMaxLong)
-             // Предпочитаем аппаратный HEVC (H.265) — он даёт гораздо лучшую картинку
-             // при меньшем размере в 1 проход (намного качественнее 2–3 повторных прогонов!).
              val preferHevc = (preset == "lossless_visual" || preset == "balanced" || preset == "ultra") &&
               hasHardwareEncoderForMime("video/hevc")
              var targetMime = if (preferHevc) "video/hevc" else "video/avc"
@@ -9635,7 +9672,6 @@ jobs:
                throw e
               }
              }
-             // Цепочка резервных профилей кодировщика (H.265 -> H.264 исходное -> H.264 1080p -> H.264 720p)
              val attempts = ArrayList<Triple<String, Int, Int>>()
              if (targetMime == "video/hevc") {
               attempts.add(Triple("video/hevc", dstW, dstH))
@@ -9723,7 +9759,6 @@ jobs:
                throw InterruptedException("VIDEO_CANCELLED")
               }
               var madeProgress = false
-              // 1) Подаём один пакет видео в декодер
               if (!extractorDone) {
                val inIdx = dec.dequeueInputBuffer(timeoutUs)
                if (inIdx >= 0) {
@@ -9742,8 +9777,6 @@ jobs:
                 }
                }
               }
-              // 2) Забираем МАКСИМУМ ОДИН кадр из декодера -> рендерим в Surface кодировщика,
-              //    чтобы сразу освободить буфер кодировщика в шаге 3 (исключает deadlock Surface!)
               var renderedOneFrame = false
               var decoderPollLimit = 4
               while (!decoderDone && !renderedOneFrame && decoderPollLimit-- > 0) {
@@ -9776,7 +9809,6 @@ jobs:
                 else -> break
                }
               }
-              // 3) Забираем все готовые сжатые пакеты из кодировщика -> пишем в MediaMuxer
               var drainedEncoder = true
               while (!encoderDone && drainedEncoder) {
                if (videoCompressCancelled) throw InterruptedException("VIDEO_CANCELLED")
@@ -9830,7 +9862,6 @@ jobs:
                }
               }
              }
-             // 4) Копируем оригинальную аудиодорожку напрямую (без перекодирования и потери качества звука!)
              if (muxerStarted && muxerAudioTrack >= 0 && audioTrackIndex >= 0) {
               videoCompressStage = "Сохранение оригинальной звуковой дорожки..."
               val aExt = MediaExtractor()
@@ -9993,7 +10024,6 @@ jobs:
               "balanced" -> 2048
               else -> 0 // lossless_visual сохраняет 100% исходного разрешения!
              }
-             // Безопасный предел против OOM только для экстремально гигантских снимков (>6500px)
              val decodeCap = if (maxLongTarget > 0) maxLongTarget else 6500
              var inSample = 1
              val rawLong = maxOf(rawW, rawH)
@@ -10006,7 +10036,6 @@ jobs:
              }
              srcBitmap = BitmapFactory.decodeFile(inputPath, decodeOpts)
               ?: return mapOf("ok" to false, "error" to "Ошибка чтения пикселей изображения")
-             // Применяем правильный поворот EXIF, чтобы фото не переворачивалось
              var oriented: Bitmap = srcBitmap!!
              try {
               val exif = ExifInterface(inputPath)
@@ -10075,8 +10104,6 @@ jobs:
               bos.flush()
              }
              var compressedBytes = outFile.length()
-             // Если на lossless_visual файл получился не меньше оригинала (уже сильно сжатый WebP/JPG),
-             // делаем аккуратную повторную попытку с WebP q82 перед вердиктом alreadyOptimal
              if (compressedBytes >= originalBytes && preset == "lossless_visual" && fmt != Bitmap.CompressFormat.JPEG) {
               BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
                finalBmp.compress(fmt, 82, bos)
