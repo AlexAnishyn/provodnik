@@ -35548,10 +35548,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final minCanvas = math.min(_lastCanvasSize.width, _lastCanvasSize.height);
 
       for (final comp in chosen) {
-        final padMinX = (comp.minX - 2).clamp(0, math.max(0, w - 2));
-        final padMinY = (comp.minY - 2).clamp(0, math.max(0, h - 2));
-        final padMaxX = (comp.maxX + 2).clamp(padMinX + 1, w - 1);
-        final padMaxY = (comp.maxY + 2).clamp(padMinY + 1, h - 1);
+        final padMinX = (comp.minX - 2).clamp(0, math.max<int>(0, w - 2)).toInt();
+        final padMinY = (comp.minY - 2).clamp(0, math.max<int>(0, h - 2)).toInt();
+        final padMaxX = (comp.maxX + 2).clamp(padMinX + 1, w - 1).toInt();
+        final padMaxY = (comp.maxY + 2).clamp(padMinY + 1, h - 1).toInt();
 
         final normMinX = padMinX / w;
         final normMinY = padMinY / h;
@@ -38345,7 +38345,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   }
 
   Future<void> _switchToChunk(int nextIdx) async {
-    final target = nextIdx.clamp(0, math.max(0, _chunkCount - 1));
+    final target = nextIdx.clamp(0, math.max<int>(0, _chunkCount - 1)).toInt();
     if (target == _chunkIndex) return;
     if (_dirty) {
       final saved = await _save();
@@ -43245,23 +43245,23 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       if (_dragElemKind == 'table' && _dragElemIdx >= 0 && _dragElemIdx < pg.tables.length) {
         final tb = pg.tables[_dragElemIdx];
         if (_dragElemMode == 'resize') {
-          final nw = (_dragOrigW + delta.dx).clamp(0.16, math.max(0.16, 1.0 - _dragOrigX));
-          final nh = (_dragOrigH + delta.dy).clamp(0.06, math.max(0.06, 1.0 - _dragOrigY));
+          final nw = (_dragOrigW + delta.dx).clamp(0.16, math.max<double>(0.16, 1.0 - _dragOrigX)).toDouble();
+          final nh = (_dragOrigH + delta.dy).clamp(0.06, math.max<double>(0.06, 1.0 - _dragOrigY)).toDouble();
           pg.tables[_dragElemIdx] = tb.copyWith(w: nw, h: nh, modified: true);
         } else {
-          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - tb.w).clamp(0.01, 0.95));
-          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - tb.h).clamp(0.01, 0.95));
+          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - tb.w).clamp(0.01, 0.95).toDouble()).toDouble();
+          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - tb.h).clamp(0.01, 0.95).toDouble()).toDouble();
           pg.tables[_dragElemIdx] = tb.copyWith(x: nx, y: ny, modified: true);
         }
       } else if (_dragElemKind == 'text' && _dragElemIdx >= 0 && _dragElemIdx < pg.textBlocks.length) {
         final b = pg.textBlocks[_dragElemIdx];
         if (_dragElemMode == 'resize') {
-          final nw = (_dragOrigW + delta.dx).clamp(0.12, math.max(0.12, 1.0 - _dragOrigX));
-          final nh = (_dragOrigH + delta.dy).clamp(0.03, math.max(0.03, 1.0 - _dragOrigY));
+          final nw = (_dragOrigW + delta.dx).clamp(0.12, math.max<double>(0.12, 1.0 - _dragOrigX)).toDouble();
+          final nh = (_dragOrigH + delta.dy).clamp(0.03, math.max<double>(0.03, 1.0 - _dragOrigY)).toDouble();
           pg.textBlocks[_dragElemIdx] = b.copyWith(w: nw, h: nh, modified: true);
         } else {
-          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - b.w).clamp(0.01, 0.95));
-          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - b.h).clamp(0.01, 0.95));
+          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - b.w).clamp(0.01, 0.95).toDouble()).toDouble();
+          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - b.h).clamp(0.01, 0.95).toDouble()).toDouble();
           pg.textBlocks[_dragElemIdx] = b.copyWith(x: nx, y: ny, modified: true);
         }
       } else if (_dragElemKind == 'annotation' &&
