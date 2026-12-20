@@ -1531,11 +1531,87 @@ jobs:
                 }
                }
               }
+              "openWebView" -> {
+               val baseUrl = call.argument<String>("baseUrl") ?: ""
+               val html = call.argument<String>("html")
+               val title = call.argument<String>("title") ?: "Collabora Online"
+               runOnUiThread {
+                openWebViewDialogInternal(baseUrl, html, title) {
+                 try { result.success(true) } catch (_: Throwable) {}
+                }
+               }
+              }
               else -> result.notImplemented()
              }
              } catch (_: Throwable) {
               try { result.success(null) } catch (_: Throwable) {}
              }
+            }
+           }
+           private fun openWebViewDialogInternal(baseUrl: String, html: String?, title: String, onClosed: () -> Unit) {
+            try {
+             val d = resources.displayMetrics.density
+             fun dp(v: Int) = (v * d).toInt()
+             val dlg = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+             val root = android.widget.LinearLayout(this).apply {
+              orientation = android.widget.LinearLayout.VERTICAL
+              setBackgroundColor(Color.parseColor("#0F172A"))
+             }
+             val bar = android.widget.LinearLayout(this).apply {
+              orientation = android.widget.LinearLayout.HORIZONTAL
+              gravity = Gravity.CENTER_VERTICAL
+              setBackgroundColor(Color.parseColor("#111827"))
+              setPadding(dp(12), dp(6), dp(8), dp(6))
+             }
+             val tv = android.widget.TextView(this).apply {
+              text = title
+              textSize = 15f
+              setTextColor(Color.WHITE)
+              typeface = Typeface.DEFAULT_BOLD
+              maxLines = 1
+              ellipsize = android.text.TextUtils.TruncateAt.END
+              layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+             }
+             val closeBtn = android.widget.TextView(this).apply {
+              text = "✕"
+              textSize = 18f
+              setTextColor(Color.WHITE)
+              setPadding(dp(14), dp(6), dp(14), dp(6))
+              setOnClickListener { dlg.dismiss() }
+             }
+             bar.addView(tv)
+             bar.addView(closeBtn)
+             val wv = android.webkit.WebView(this).apply {
+              layoutParams = android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+              settings.javaScriptEnabled = true
+              settings.domStorageEnabled = true
+              settings.databaseEnabled = true
+              settings.useWideViewPort = true
+              settings.loadWithOverviewMode = true
+              settings.builtInZoomControls = true
+              settings.displayZoomControls = false
+              settings.allowFileAccess = true
+              settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+              webChromeClient = android.webkit.WebChromeClient()
+              webViewClient = object : android.webkit.WebViewClient() {
+               override fun onReceivedSslError(view: android.webkit.WebView?, handler: android.webkit.SslErrorHandler?, error: android.net.http.SslError?) {
+                val h = try { Uri.parse(error?.url ?: baseUrl).host ?: "" } catch (_: Throwable) { "" }
+                if (h == "localhost" || h.startsWith("127.") || h.startsWith("192.168.") || h.startsWith("10.") || h.startsWith("172.") || h.endsWith(".local")) handler?.proceed() else handler?.cancel()
+               }
+              }
+             }
+             root.addView(bar)
+             root.addView(wv)
+             dlg.setContentView(root)
+             var done = false
+             dlg.setOnDismissListener {
+              try { wv.stopLoading(); wv.destroy() } catch (_: Throwable) {}
+              if (!done) { done = true; onClosed() }
+             }
+             dlg.show()
+             if (!html.isNullOrEmpty()) wv.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null) else wv.loadUrl(baseUrl)
+            } catch (_: Throwable) {
+             onClosed()
             }
            }
            private fun resolveConfigDirSafe(): String {
