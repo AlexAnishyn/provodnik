@@ -5,7 +5,8 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
-import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/foundation.dart'
+    show SynchronousFuture, consolidateHttpClientResponseBytes;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -118,6 +119,23 @@ class NativeBridge {
   static Future<bool> openFile(String path) async {
     try {
       final ok = await _channel.invokeMethod<bool>('openFile', {'path': path});
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openWebView({
+    required String baseUrl,
+    String? html,
+    String title = 'Collabora Online',
+  }) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('openWebView', {
+        'baseUrl': baseUrl,
+        'html': html,
+        'title': title,
+      });
       return ok ?? false;
     } catch (_) {
       return false;
@@ -8256,6 +8274,78 @@ class AppL10n {
     'Переместить блок ниже': 'Move block down',
     'Переместить выше': 'Move up',
     'Переместить ниже': 'Move down',
+    'Collabora Online и Qwen AI': 'Collabora Online & Qwen AI',
+    'Загрузка фото в Qwen-Image-Layered...': 'Uploading photo to Qwen-Image-Layered...',
+    'Подключение к серверу Qwen-Image-Layered...': 'Connecting to Qwen-Image-Layered server...',
+    'Сервер Qwen-Image-Layered недоступен (проверьте интернет или адрес сервера)': 'Qwen-Image-Layered server unavailable (check internet or server URL)',
+    'Запуск Qwen-Image-Layered (VLD-MMDiT)...': 'Starting Qwen-Image-Layered (VLD-MMDiT)...',
+    'Ошибка Qwen-Image-Layered': 'Qwen-Image-Layered error',
+    'Не получен идентификатор задачи от Qwen-Image-Layered': 'Did not receive job ID from Qwen-Image-Layered',
+    'Qwen-Image-Layered разделяет слои (ожидание GPU)...': 'Qwen-Image-Layered decomposing layers (waiting for GPU)...',
+    'Qwen-Image-Layered обрабатывает слои...': 'Qwen-Image-Layered processing layers...',
+    'Qwen-Image-Layered перегружен или вернул ошибку': 'Qwen-Image-Layered is busy or returned an error',
+    'Qwen-Image-Layered не вернул результат вовремя': 'Qwen-Image-Layered timed out',
+    'Скачивание прозрачных RGBA-слоёв...': 'Downloading transparent RGBA layers...',
+    'Qwen-Image-Layered не вернул графических слоёв': 'Qwen-Image-Layered returned no image layers',
+    'Укажите адрес сервера Collabora Online (http:// или https://)': 'Enter Collabora Online server URL (http:// or https://)',
+    'Сервер ответил кодом': 'Server responded with code',
+    'Сервер доступен, используется стандартный редактор Collabora': 'Server reachable, using default Collabora editor',
+    'Подключено! Форматов': 'Connected! Formats',
+    'Нет связи с сервером': 'Cannot reach server',
+    'Полноценный WOPI-клиент для Collabora Online (LibreOffice Online). Все правки сохраняются прямо в локальный файл на телефоне.': 'Full WOPI client for Collabora Online (LibreOffice Online). All edits save directly back to your local file.',
+    'Адрес сервера Collabora Online': 'Collabora Online server URL',
+    'WOPI адрес телефона': 'Phone WOPI address',
+    'Проверка /hosting/discovery...': 'Checking /hosting/discovery...',
+    'Проверить сервер': 'Test server',
+    'Сервер Qwen-Image-Layered (Gradio / Space)': 'Qwen-Image-Layered server (Gradio / Space)',
+    'Сохранить настройки': 'Save settings',
+    'Подключение к Collabora Online...': 'Connecting to Collabora Online...',
+    'Убедитесь, что сервер Collabora Online запущен и доступен из сети телефона, или откройте файл во внешнем офисном приложении.': 'Make sure your Collabora Online server is running and reachable on your network, or open the file in an external office app.',
+    'Внешнее приложение': 'External app',
+    'Настроить сервер': 'Configure server',
+    'Встроенный WebView недоступен, открываю во внешнем приложении': 'Built-in WebView unavailable, opening in external app',
+    'Документ обновлён через Collabora Online': 'Document updated via Collabora Online',
+    'Рекурсивная разбивка слоя (Qwen)': 'Recursive layer split (Qwen)',
+    'Авто-слои — Qwen-Image-Layered': 'Auto-Layers — Qwen-Image-Layered',
+    'Alibaba VLD-MMDiT: честные прозрачные RGBA-слои': 'Alibaba VLD-MMDiT: true transparent RGBA layers',
+    'Qwen AI (Онлайн)': 'Qwen AI (Online)',
+    'Модель Alibaba 20B (RGBA-слои)': 'Alibaba 20B model (RGBA layers)',
+    'Быстро офлайн': 'Fast offline',
+    'На телефоне без интернета': 'On-device without internet',
+    'Количество слоёв': 'Number of layers',
+    'Подсказка сцены (необязательно)': 'Scene prompt (optional)',
+    'Например: человек, текст, логотип, фон...': 'e.g. person, text, logo, background...',
+    'Сервер Qwen-Image-Layered (HF Space / свой GPU)': 'Qwen-Image-Layered server (HF Space / self-hosted GPU)',
+    'Разложить через Qwen-Image-Layered': 'Decompose with Qwen-Image-Layered',
+    'Разбить офлайн (без засветов)': 'Split offline (no blowout)',
+    'Подготовка изображения для Qwen-Image-Layered...': 'Preparing image for Qwen-Image-Layered...',
+    'Не удалось закодировать слой': 'Failed to encode layer',
+    'Не удалось подготовить кадр': 'Failed to prepare frame',
+    'Не удалось закодировать PNG': 'Failed to encode PNG',
+    'Фон': 'Background',
+    'Слой': 'Layer',
+    'Перемещайте, перекрашивайте или удаляйте элементы!': 'Move, recolor, or delete elements!',
+    'Офлайн': 'Offline',
+    'Офлайн-разбивка на слои...': 'Offline layer splitting...',
+    'Фон скрыт! Сохраните как PNG с прозрачностью или добавьте новый фон.': 'Background removed! Save as transparent PNG or add a new background.',
+    'Цвет и наложение': 'Color & Blend',
+    'Режим наложения': 'Blend mode',
+    'Оттенок (перекраска)': 'Hue (recolor)',
+    'Нет графических слоёв для экспорта': 'No image layers to export',
+    'Слои сохранены в папку': 'Layers saved to folder',
+    'Не удалось экспортировать слои': 'Failed to export layers',
+    'Qwen Слои': 'Qwen Layers',
+    'Экспорт PNG': 'Export PNGs',
+    'Исходный фон скрыт': 'Base background hidden',
+    'Исходный фон показан': 'Base background visible',
+    'Замок': 'Lock',
+    'Цвет/Налож.': 'Color/Blend',
+    'Убрать фон': 'Remove BG',
+    'Нажмите «Qwen Слои» для ИИ-разбивки на слои или выберите «Лассо-вырезка» / «Область»': 'Tap "Qwen Layers" for AI layer decomposition or pick Lasso / Region cutout',
+    'Разбить (Qwen)': 'Split (Qwen)',
+    'Разблокир.': 'Unlock',
+    'Разбивка на слои...': 'Splitting into layers...',
+    'Открыть в Collabora Online': 'Open in Collabora Online',
   };
 }
 
@@ -20453,6 +20543,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   ),
                 ),
               IconButton.filledTonal(
+                onPressed: () => CollaboraOnlineService.showServersSettingsDialog(context),
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(38, 38),
+                  fixedSize: const Size(38, 38),
+                  padding: EdgeInsets.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.hub_rounded, size: 19),
+                tooltip: tr('Collabora Online и Qwen AI'),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
                 onPressed: () => _showLanguagePickerSheet(isDark),
                 style: IconButton.styleFrom(
                   minimumSize: const Size(38, 38),
@@ -32589,19 +32691,30 @@ Future<String?> showSaveAsFolderPickerDialog(
       .trim()
       .toLowerCase();
 
-  String buildDefaultName(String dir) {
+  String buildDefaultBaseName(String dir) {
     final extPart = effectiveExt.isNotEmpty ? '.$effectiveExt' : '';
-    var cand = '$origBase$suggestedSuffix$extPart';
+    var base = '$origBase$suggestedSuffix';
     int n = 2;
-    while (File('$dir/$cand').existsSync()) {
-      cand = '$origBase${suggestedSuffix}_$n$extPart';
+    while (File('$dir/$base$extPart').existsSync()) {
+      base = '$origBase${suggestedSuffix}_$n';
       n++;
     }
-    return cand;
+    return base;
   }
 
   String activeDir = Directory(origDir).existsSync() ? origDir : '/storage/emulated/0';
-  final nameCtrl = TextEditingController(text: buildDefaultName(activeDir));
+  final initialName = buildDefaultBaseName(activeDir);
+  final nameCtrl = TextEditingController(text: initialName);
+  final nameFocus = FocusNode();
+  bool didAutoSelect = false;
+  void selectAllFilename() {
+    final txt = nameCtrl.text;
+    if (txt.isEmpty) return;
+    final dIdx = effectiveExt.isEmpty ? txt.lastIndexOf('.') : -1;
+    final endSel = dIdx > 0 ? dIdx : txt.length;
+    nameCtrl.selection = TextSelection(baseOffset: 0, extentOffset: endSel);
+  }
+  selectAllFilename();
   List<StorageVolume> volumes = [];
   try {
     volumes = await NativeBridge.getStorageVolumes();
@@ -32635,6 +32748,7 @@ Future<String?> showSaveAsFolderPickerDialog(
   }
 
   if (!context.mounted) {
+    nameFocus.dispose();
     nameCtrl.dispose();
     return null;
   }
@@ -32654,6 +32768,15 @@ Future<String?> showSaveAsFolderPickerDialog(
 
       return StatefulBuilder(
         builder: (ctx, setModalState) {
+          if (!didAutoSelect) {
+            didAutoSelect = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted) {
+                nameFocus.requestFocus();
+                selectAllFilename();
+              }
+            });
+          }
           final isRoot = volumes.any((v) => v.path == curDir) || curDir == '/' || curDir == '/storage/emulated/0';
           final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
 
@@ -32909,6 +33032,15 @@ Future<String?> showSaveAsFolderPickerDialog(
                       children: [
                         TextField(
                           controller: nameCtrl,
+                          focusNode: nameFocus,
+                          autofocus: true,
+                          textInputAction: TextInputAction.done,
+                          onTap: () {
+                            if (nameCtrl.selection.isCollapsed &&
+                                nameCtrl.selection.baseOffset == nameCtrl.text.length) {
+                              selectAllFilename();
+                            }
+                          },
                           decoration: InputDecoration(
                             isDense: true,
                             labelText: tr('Имя копии'),
@@ -32959,6 +33091,7 @@ Future<String?> showSaveAsFolderPickerDialog(
     },
   );
 
+  nameFocus.dispose();
   nameCtrl.dispose();
   return picked;
 }
@@ -33915,6 +34048,1170 @@ class _PhotoCutoutHole {
       );
 }
 
+const String kPrefQwenLayeredUrl = 'provodnik_qwen_layered_url';
+const String kDefaultQwenLayeredUrl = 'https://qwen-qwen-image-layered.hf.space';
+
+BlendMode _photoBlendModeFromId(String id) {
+  switch (id) {
+    case 'multiply':
+      return BlendMode.multiply;
+    case 'screen':
+      return BlendMode.screen;
+    case 'overlay':
+      return BlendMode.overlay;
+    case 'softLight':
+      return BlendMode.softLight;
+    case 'lighten':
+      return BlendMode.lighten;
+    case 'darken':
+      return BlendMode.darken;
+    case 'difference':
+      return BlendMode.difference;
+    default:
+      return BlendMode.srcOver;
+  }
+}
+
+List<double>? _composeLayerColorMatrix(_PhotoOverlayLayer l) {
+  final hasB = l.brightness.abs() > 0.005;
+  final hasC = l.contrast.abs() > 0.005;
+  final hasS = l.saturation.abs() > 0.005;
+  final hasH = l.hueShift.abs() > 0.5;
+  if (!hasB && !hasC && !hasS && !hasH) return null;
+
+  var m = List<double>.from(_kIdentityColorMatrix);
+  if (hasH) {
+    final rad = l.hueShift * math.pi / 180.0;
+    final cosA = math.cos(rad);
+    final sinA = math.sin(rad);
+    const lumR = 0.213;
+    const lumG = 0.715;
+    const lumB = 0.072;
+    final hueM = <double>[
+      lumR + cosA * (1 - lumR) + sinA * (-lumR),
+      lumG + cosA * (-lumG) + sinA * (-lumG),
+      lumB + cosA * (-lumB) + sinA * (1 - lumB),
+      0,
+      0,
+      lumR + cosA * (-lumR) + sinA * 0.143,
+      lumG + cosA * (1 - lumG) + sinA * 0.140,
+      lumB + cosA * (-lumB) + sinA * (-0.283),
+      0,
+      0,
+      lumR + cosA * (-lumR) + sinA * (-(1 - lumR)),
+      lumG + cosA * (-lumG) + sinA * lumG,
+      lumB + cosA * (1 - lumB) + sinA * lumB,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ];
+    m = _mulColorMatrix(hueM, m);
+  }
+  if (hasS) {
+    final s = (1.0 + l.saturation).clamp(0.0, 2.4).toDouble();
+    final inv = 1.0 - s;
+    final r = 0.2126 * inv;
+    final g = 0.7152 * inv;
+    final b = 0.0722 * inv;
+    final satM = <double>[
+      r + s, g, b, 0, 0,
+      r, g + s, b, 0, 0,
+      r, g, b + s, 0, 0,
+      0, 0, 0, 1, 0,
+    ];
+    m = _mulColorMatrix(satM, m);
+  }
+  if (hasC || hasB) {
+    final c = (1.0 + l.contrast).clamp(0.4, 2.0).toDouble();
+    final t = (0.5 * (1.0 - c) + l.brightness) * 255.0;
+    final bcM = <double>[
+      c, 0, 0, 0, t,
+      0, c, 0, 0, t,
+      0, 0, c, 0, t,
+      0, 0, 0, 1, 0,
+    ];
+    m = _mulColorMatrix(bcM, m);
+  }
+  return m;
+}
+
+/// Клиент официальной модели Alibaba Qwen-Image-Layered (https://github.com/QwenLM/Qwen-Image-Layered).
+/// Поддерживает официальный Gradio API (Hugging Face Space Qwen/Qwen-Image-Layered)
+/// и любой собственный сервер Qwen-Image-Layered (Gradio или REST /decompose).
+class QwenImageLayeredService {
+  static String normalizeBaseUrl(String raw) {
+    var u = raw.trim();
+    if (u.isEmpty) return kDefaultQwenLayeredUrl;
+    if (!u.startsWith('http://') && !u.startsWith('https://')) {
+      u = 'https://$u';
+    }
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    return u;
+  }
+
+  static Future<Map<String, dynamic>> _readConfigMap() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return <String, dynamic>{};
+      final f = File('$dir/ai_office_config.json');
+      if (!f.existsSync()) return <String, dynamic>{};
+      final dec = jsonDecode(await f.readAsString());
+      if (dec is Map) return Map<String, dynamic>.from(dec);
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  static Future<void> _writeConfigMap(Map<String, dynamic> map) async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/ai_office_config.json');
+      await f.writeAsString(jsonEncode(map));
+    } catch (_) {}
+  }
+
+  static Future<String> getSavedServerUrl() async {
+    final map = await _readConfigMap();
+    final saved = map[kPrefQwenLayeredUrl]?.toString();
+    if (saved != null && saved.trim().isNotEmpty) {
+      return normalizeBaseUrl(saved);
+    }
+    return kDefaultQwenLayeredUrl;
+  }
+
+  static Future<void> saveServerUrl(String url) async {
+    final map = await _readConfigMap();
+    final clean = url.trim();
+    if (clean.isEmpty) {
+      map.remove(kPrefQwenLayeredUrl);
+    } else {
+      map[kPrefQwenLayeredUrl] = normalizeBaseUrl(clean);
+    }
+    await _writeConfigMap(map);
+  }
+
+  static Future<List<Uint8List>> decomposeImage({
+    required Uint8List pngBytes,
+    int numLayers = 4,
+    String prompt = '',
+    String? serverUrl,
+    void Function(String status)? onStatus,
+  }) async {
+    final baseUrl = normalizeBaseUrl(serverUrl ?? await getSavedServerUrl());
+    final layersCount = numLayers.clamp(2, 8).toInt();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 20)
+      ..idleTimeout = const Duration(seconds: 120);
+
+    try {
+      // 1. Загружаем изображение в Gradio (/gradio_api/upload или /upload)
+      onStatus?.call(tr('Загрузка фото в Qwen-Image-Layered...'));
+      String? uploadedPath;
+      String apiPrefix = '/gradio_api';
+
+      for (final prefix in const <String>['/gradio_api', '']) {
+        try {
+          final boundary = '----ProvodnikQwen${DateTime.now().millisecondsSinceEpoch}';
+          final req = await client.postUrl(Uri.parse('$baseUrl$prefix/upload'));
+          req.headers.set(
+            HttpHeaders.contentTypeHeader,
+            'multipart/form-data; boundary=$boundary',
+          );
+          final body = BytesBuilder(copy: false)
+            ..add(utf8.encode('--$boundary\r\n'))
+            ..add(utf8.encode('Content-Disposition: form-data; name="files"; filename="input.png"\r\n'))
+            ..add(utf8.encode('Content-Type: image/png\r\n\r\n'))
+            ..add(pngBytes)
+            ..add(utf8.encode('\r\n--$boundary--\r\n'));
+          final payload = body.toBytes();
+          req.contentLength = payload.length;
+          req.add(payload);
+          final resp = await req.close().timeout(const Duration(seconds: 30));
+          final respBody = await resp.transform(utf8.decoder).join();
+          if (resp.statusCode >= 200 && resp.statusCode < 300) {
+            final decoded = jsonDecode(respBody);
+            if (decoded is List && decoded.isNotEmpty) {
+              final first = decoded.first;
+              if (first is String && first.isNotEmpty) {
+                uploadedPath = first;
+                apiPrefix = prefix;
+                break;
+              } else if (first is Map && first['path'] is String) {
+                uploadedPath = first['path'] as String;
+                apiPrefix = prefix;
+                break;
+              }
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (uploadedPath == null) {
+        // Fallback: пробуем прямой JSON-эндпоинт /decompose для собственного FastAPI-сервера
+        onStatus?.call(tr('Подключение к серверу Qwen-Image-Layered...'));
+        final req = await client.postUrl(Uri.parse('$baseUrl/decompose'));
+        req.headers.contentType = ContentType.json;
+        req.write(jsonEncode(<String, dynamic>{
+          'image_base64': base64Encode(pngBytes),
+          'num_layers': layersCount,
+          'prompt': prompt,
+        }));
+        final resp = await req.close().timeout(const Duration(seconds: 120));
+        final text = await resp.transform(utf8.decoder).join();
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final dec = jsonDecode(text);
+          final layers = await _extractLayerImagesFromPayload(dec, baseUrl, apiPrefix, client);
+          if (layers.isNotEmpty) return layers;
+        }
+        throw Exception(tr('Сервер Qwen-Image-Layered недоступен (проверьте интернет или адрес сервера)'));
+      }
+
+      // 2. Узнаём актуальную схему API через /info, чтобы точно собрать параметры
+      onStatus?.call(tr('Запуск Qwen-Image-Layered (VLD-MMDiT)...'));
+      String apiEndpoint = 'infer';
+      List<dynamic>? dynamicData;
+      try {
+        final infoReq = await client.getUrl(Uri.parse('$baseUrl$apiPrefix/info'));
+        final infoResp = await infoReq.close().timeout(const Duration(seconds: 15));
+        if (infoResp.statusCode == 200) {
+          final infoJson = jsonDecode(await infoResp.transform(utf8.decoder).join());
+          if (infoJson is Map && infoJson['named_endpoints'] is Map) {
+            final endpoints = infoJson['named_endpoints'] as Map;
+            String? chosenKey;
+            for (final candidate in const <String>['/infer', '/predict', '/decompose', '/run']) {
+              if (endpoints.containsKey(candidate)) {
+                chosenKey = candidate;
+                break;
+              }
+            }
+            chosenKey ??= endpoints.keys.isNotEmpty ? endpoints.keys.first.toString() : null;
+            if (chosenKey != null) {
+              apiEndpoint = chosenKey.startsWith('/') ? chosenKey.substring(1) : chosenKey;
+              final ep = endpoints[chosenKey];
+              if (ep is Map && ep['parameters'] is List) {
+                final params = ep['parameters'] as List;
+                dynamicData = <dynamic>[];
+                for (final p in params) {
+                  if (p is! Map) {
+                    dynamicData.add(null);
+                    continue;
+                  }
+                  final pName = (p['parameter_name'] ?? p['label'] ?? '').toString().toLowerCase();
+                  final comp = (p['component'] ?? '').toString().toLowerCase();
+                  final hasDefault = p['parameter_has_default'] == true;
+                  final defVal = p['parameter_default'];
+                  if (comp.contains('image') || pName.contains('image') || pName == 'img') {
+                    dynamicData.add(<String, dynamic>{
+                      'path': uploadedPath,
+                      'meta': <String, String>{'_type': 'gradio.FileData'},
+                    });
+                  } else if (pName.contains('layer')) {
+                    dynamicData.add(layersCount);
+                  } else if (pName.contains('neg')) {
+                    dynamicData.add(hasDefault ? defVal : ' ');
+                  } else if (pName.contains('prompt') && !pName.contains('use_en')) {
+                    dynamicData.add(prompt.trim().isNotEmpty ? prompt.trim() : (hasDefault ? defVal : ''));
+                  } else if (pName.contains('step')) {
+                    dynamicData.add(28);
+                  } else if (pName.contains('cfg') && !pName.contains('norm')) {
+                    dynamicData.add(4.0);
+                  } else if (pName.contains('randomize')) {
+                    dynamicData.add(true);
+                  } else if (pName.contains('seed')) {
+                    dynamicData.add(42);
+                  } else if (hasDefault) {
+                    dynamicData.add(defVal);
+                  } else {
+                    dynamicData.add(null);
+                  }
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
+      final fileData = <String, dynamic>{
+        'path': uploadedPath,
+        'meta': <String, String>{'_type': 'gradio.FileData'},
+      };
+      final requestData = dynamicData ??
+          <dynamic>[
+            fileData,
+            42,
+            true,
+            prompt.trim(),
+            ' ',
+            4.0,
+            28,
+            layersCount,
+            true,
+            640,
+            true,
+          ];
+
+      // 3. Отправляем задачу в Gradio Call API (/call/<endpoint>)
+      final callReq = await client.postUrl(Uri.parse('$baseUrl$apiPrefix/call/$apiEndpoint'));
+      callReq.headers.contentType = ContentType.json;
+      callReq.write(jsonEncode(<String, dynamic>{'data': requestData}));
+      final callResp = await callReq.close().timeout(const Duration(seconds: 25));
+      final callText = await callResp.transform(utf8.decoder).join();
+      if (callResp.statusCode < 200 || callResp.statusCode >= 300) {
+        throw Exception('${tr('Ошибка Qwen-Image-Layered')} (HTTP ${callResp.statusCode})');
+      }
+      final callJson = jsonDecode(callText);
+      final eventId = (callJson is Map ? callJson['event_id'] : null)?.toString();
+      if (eventId == null || eventId.isEmpty) {
+        throw Exception(tr('Не получен идентификатор задачи от Qwen-Image-Layered'));
+      }
+
+      // 4. Ждём SSE-поток результата (/call/<endpoint>/<eventId>)
+      onStatus?.call(tr('Qwen-Image-Layered разделяет слои (ожидание GPU)...'));
+      final sseReq = await client.getUrl(Uri.parse('$baseUrl$apiPrefix/call/$apiEndpoint/$eventId'));
+      sseReq.headers.set(HttpHeaders.acceptHeader, 'text/event-stream');
+      final sseResp = await sseReq.close().timeout(const Duration(seconds: 150));
+
+      String currentEvent = '';
+      dynamic completedPayload;
+      String? errorDetail;
+
+      await for (final line in sseResp.transform(utf8.decoder).transform(const LineSplitter())) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.substring(6).trim();
+        } else if (line.startsWith('data:')) {
+          final dataStr = line.substring(5).trim();
+          if (currentEvent == 'complete') {
+            try {
+              completedPayload = jsonDecode(dataStr);
+            } catch (_) {}
+            break;
+          } else if (currentEvent == 'error') {
+            errorDetail = dataStr;
+            break;
+          } else if (currentEvent == 'heartbeat') {
+            onStatus?.call(tr('Qwen-Image-Layered обрабатывает слои...'));
+          }
+        }
+      }
+
+      if (errorDetail != null) {
+        throw Exception('${tr('Qwen-Image-Layered перегружен или вернул ошибку')}: $errorDetail');
+      }
+      if (completedPayload == null) {
+        throw Exception(tr('Qwen-Image-Layered не вернул результат вовремя'));
+      }
+
+      onStatus?.call(tr('Скачивание прозрачных RGBA-слоёв...'));
+      final layers = await _extractLayerImagesFromPayload(completedPayload, baseUrl, apiPrefix, client);
+      if (layers.isEmpty) {
+        throw Exception(tr('Qwen-Image-Layered не вернул графических слоёв'));
+      }
+      return layers;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<List<Uint8List>> _extractLayerImagesFromPayload(
+    dynamic payload,
+    String baseUrl,
+    String apiPrefix,
+    HttpClient client,
+  ) async {
+    final urls = <String>[];
+    final b64s = <String>[];
+
+    void collect(dynamic node) {
+      if (node == null) return;
+      if (node is List) {
+        for (final item in node) {
+          collect(item);
+        }
+      } else if (node is Map) {
+        if (node['image'] is Map || node['image'] is String) {
+          collect(node['image']);
+        }
+        final url = node['url']?.toString();
+        final path = node['path']?.toString();
+        final b64 = node['base64']?.toString() ?? node['png_base64']?.toString();
+        if (b64 != null && b64.isNotEmpty) {
+          b64s.add(b64);
+        } else if (url != null && url.isNotEmpty && _looksLikeImageRef(url)) {
+          urls.add(url);
+        } else if (path != null && path.isNotEmpty && _looksLikeImageRef(path)) {
+          final resolved = path.startsWith('http')
+              ? path
+              : '$baseUrl$apiPrefix/file=${Uri.encodeComponent(path)}';
+          urls.add(resolved);
+        }
+        if (node['layers'] is List) {
+          collect(node['layers']);
+        }
+      } else if (node is String) {
+        if (node.startsWith('data:image/')) {
+          final comma = node.indexOf(',');
+          if (comma > 0) b64s.add(node.substring(comma + 1));
+        } else if (node.startsWith('http') && _looksLikeImageRef(node)) {
+          urls.add(node);
+        }
+      }
+    }
+
+    collect(payload);
+
+    final out = <Uint8List>[];
+    for (final b in b64s) {
+      try {
+        out.add(base64Decode(b));
+      } catch (_) {}
+    }
+    final seenUrls = <String>{};
+    for (final rawUrl in urls) {
+      if (!seenUrls.add(rawUrl)) continue;
+      final fullUrl = rawUrl.startsWith('http')
+          ? rawUrl
+          : '$baseUrl${rawUrl.startsWith('/') ? '' : '/'}$rawUrl';
+      try {
+        final req = await client.getUrl(Uri.parse(fullUrl));
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        if (resp.statusCode >= 200 && resp.statusCode < 300) {
+          final bytes = await consolidateHttpClientResponseBytes(resp);
+          if (bytes.length > 64) {
+            out.add(bytes);
+          }
+        }
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  static bool _looksLikeImageRef(String s) {
+    final lo = s.toLowerCase();
+    return lo.endsWith('.png') ||
+        lo.endsWith('.webp') ||
+        lo.endsWith('.jpg') ||
+        lo.endsWith('.jpeg') ||
+        lo.contains('.png?') ||
+        lo.contains('.webp?') ||
+        lo.contains('/file=');
+  }
+}
+
+/// Полноценная интеграция с Collabora Online (https://github.com/CollaboraOnline/online):
+/// локальный WOPI Host (CheckFileInfo / GetFile / PutFile) + /hosting/discovery + встроенный WebView.
+class CollaboraDiscoveryResult {
+  final bool reachable;
+  final String message;
+  final Map<String, String> actionUrlByExt;
+
+  const CollaboraDiscoveryResult({
+    required this.reachable,
+    required this.message,
+    required this.actionUrlByExt,
+  });
+}
+
+class CollaboraOnlineService {
+  static const String _serverUrlKey = 'collabora_server_url';
+  static const String _wopiHostOverrideKey = 'collabora_wopi_host_url';
+
+  static Future<File?> _configFile() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      return File('$dir/ai_office_config.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> _readConfig() async {
+    try {
+      final f = await _configFile();
+      if (f != null && await f.exists()) {
+        final raw = jsonDecode(await f.readAsString());
+        if (raw is Map<String, dynamic>) return Map<String, dynamic>.from(raw);
+      }
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  static Future<void> _writeConfig(Map<String, dynamic> map) async {
+    try {
+      final f = await _configFile();
+      if (f != null) {
+        await f.parent.create(recursive: true);
+        await f.writeAsString(jsonEncode(map), flush: true);
+      }
+    } catch (_) {}
+  }
+
+  static Future<String> getServerUrl() async {
+    final cfg = await _readConfig();
+    final v = (cfg[_serverUrlKey] ?? '').toString().trim();
+    return v.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  static Future<String> getWopiHostOverride() async {
+    final cfg = await _readConfig();
+    final v = (cfg[_wopiHostOverrideKey] ?? '').toString().trim();
+    return v.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  static Future<void> saveSettings({
+    required String serverUrl,
+    String wopiHostOverride = '',
+  }) async {
+    final cfg = await _readConfig();
+    final cleanServer = serverUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanWopi = wopiHostOverride.trim().replaceAll(RegExp(r'/+$'), '');
+    if (cleanServer.isEmpty) {
+      cfg.remove(_serverUrlKey);
+    } else {
+      cfg[_serverUrlKey] = cleanServer;
+    }
+    if (cleanWopi.isEmpty) {
+      cfg.remove(_wopiHostOverrideKey);
+    } else {
+      cfg[_wopiHostOverrideKey] = cleanWopi;
+    }
+    await _writeConfig(cfg);
+  }
+
+  static bool _isLocalOrLanHost(String host) {
+    final h = host.toLowerCase();
+    return h == 'localhost' ||
+        h.startsWith('127.') ||
+        h.startsWith('192.168.') ||
+        h.startsWith('10.') ||
+        h.startsWith('172.') ||
+        h.endsWith('.local');
+  }
+
+  static HttpClient _createClient() {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    client.badCertificateCallback = (X509Certificate cert, String host, int port) {
+      return _isLocalOrLanHost(host);
+    };
+    return client;
+  }
+
+  static Future<String> detectDeviceLanIp() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLoopback: false,
+      );
+      String? fallbackIp;
+      for (final iface in interfaces) {
+        final lname = iface.name.toLowerCase();
+        for (final addr in iface.addresses) {
+          if (addr.isLoopback) continue;
+          final ip = addr.address;
+          if (ip.startsWith('192.168.') || ip.startsWith('10.') || ip.startsWith('172.')) {
+            if (lname.contains('wlan') || lname.contains('wifi') || lname.contains('en')) {
+              return ip;
+            }
+            fallbackIp ??= ip;
+          } else {
+            fallbackIp ??= ip;
+          }
+        }
+      }
+      if (fallbackIp != null) return fallbackIp;
+    } catch (_) {}
+    return '127.0.0.1';
+  }
+
+  static String _randomToken() {
+    final rng = math.Random.secure();
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    return List<String>.generate(32, (_) => chars[rng.nextInt(chars.length)]).join();
+  }
+
+  static String _escapeHtmlAttr(String s) {
+    return s
+        .replaceAll('&', '&amp;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+  }
+
+  static Future<CollaboraDiscoveryResult> discoverServer(String rawUrl) async {
+    final base = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || (!base.startsWith('http://') && !base.startsWith('https://'))) {
+      return CollaboraDiscoveryResult(
+        reachable: false,
+        message: tr('Укажите адрес сервера Collabora Online (http:// или https://)'),
+        actionUrlByExt: const <String, String>{},
+      );
+    }
+    final client = _createClient();
+    try {
+      final req = await client.getUrl(Uri.parse('$base/hosting/discovery'));
+      final resp = await req.close().timeout(const Duration(seconds: 12));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        return CollaboraDiscoveryResult(
+          reachable: false,
+          message: '${tr('Сервер ответил кодом')} ${resp.statusCode}',
+          actionUrlByExt: const <String, String>{},
+        );
+      }
+      final map = <String, String>{};
+      final actionRe = RegExp(r'<action\b([^>]+)/?>', caseSensitive: false);
+      final extRe = RegExp(r'''ext\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+      final nameRe = RegExp(r'''name\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+      final urlRe = RegExp(r'''urlsrc\s*=\s*["']([^"']+)["']''', caseSensitive: false);
+      for (final m in actionRe.allMatches(body)) {
+        final attrs = m.group(1) ?? '';
+        final ext = extRe.firstMatch(attrs)?.group(1)?.toLowerCase().trim() ?? '';
+        final urlsrc = urlRe.firstMatch(attrs)?.group(1)?.trim() ?? '';
+        final actionName = nameRe.firstMatch(attrs)?.group(1)?.toLowerCase().trim() ?? '';
+        if (ext.isEmpty || urlsrc.isEmpty) continue;
+        // Prefer 'edit' action over 'view'
+        if (!map.containsKey(ext) || actionName == 'edit') {
+          map[ext] = urlsrc.replaceAll('&amp;', '&');
+        }
+      }
+      if (map.isEmpty) {
+        return CollaboraDiscoveryResult(
+          reachable: true,
+          message: tr('Сервер доступен, используется стандартный редактор Collabora'),
+          actionUrlByExt: map,
+        );
+      }
+      return CollaboraDiscoveryResult(
+        reachable: true,
+        message: '${tr('Подключено! Форматов')}: ${map.length}',
+        actionUrlByExt: map,
+      );
+    } catch (e) {
+      return CollaboraDiscoveryResult(
+        reachable: false,
+        message: '${tr('Нет связи с сервером')}: $e',
+        actionUrlByExt: const <String, String>{},
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<bool> showServersSettingsDialog(
+    BuildContext context, {
+    bool focusCollabora = true,
+  }) async {
+    final curCollabora = await getServerUrl();
+    final curWopi = await getWopiHostOverride();
+    final curQwen = await QwenImageLayeredService.getServerUrl();
+    final lanIp = await detectDeviceLanIp();
+    if (!context.mounted) return false;
+
+    final collaboraCtrl = TextEditingController(text: curCollabora);
+    final wopiCtrl = TextEditingController(text: curWopi);
+    final qwenCtrl = TextEditingController(text: curQwen);
+    String testStatus = '';
+    bool testOk = false;
+    bool testing = false;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              14,
+              18,
+              MediaQuery.of(ctx).viewInsets.bottom + 18,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      const Icon(Icons.hub_rounded, color: Color(0xFF38BDF8)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr('Collabora Online и Qwen AI'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E293B),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: focusCollabora
+                            ? const Color(0xFF10B981).withAlpha(140)
+                            : Colors.white12,
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981), size: 19),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Collabora Online (Excel / Word / PowerPoint)',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          tr('Полноценный WOPI-клиент для Collabora Online (LibreOffice Online). Все правки сохраняются прямо в локальный файл на телефоне.'),
+                          style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: collaboraCtrl,
+                          autofocus: focusCollabora && curCollabora.isEmpty,
+                          style: const TextStyle(color: Colors.white, fontSize: 13),
+                          decoration: InputDecoration(
+                            labelText: tr('Адрес сервера Collabora Online'),
+                            labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                            hintText: 'http://192.168.1.100:9980',
+                            hintStyle: const TextStyle(color: Colors.white30, fontSize: 12),
+                            filled: true,
+                            fillColor: Colors.black26,
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: wopiCtrl,
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                          decoration: InputDecoration(
+                            labelText: '${tr('WOPI адрес телефона')} ($lanIp)',
+                            labelStyle: const TextStyle(color: Colors.white54, fontSize: 11.5),
+                            hintText: 'http://$lanIp',
+                            hintStyle: const TextStyle(color: Colors.white30, fontSize: 11.5),
+                            filled: true,
+                            fillColor: Colors.black26,
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: testing
+                                  ? null
+                                  : () async {
+                                      setModalState(() {
+                                        testing = true;
+                                        testStatus = tr('Проверка /hosting/discovery...');
+                                      });
+                                      final res = await discoverServer(collaboraCtrl.text);
+                                      setModalState(() {
+                                        testing = false;
+                                        testOk = res.reachable;
+                                        testStatus = res.message;
+                                      });
+                                    },
+                              icon: testing
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.dns_rounded, size: 16),
+                              label: Text(tr('Проверить сервер'), style: const TextStyle(fontSize: 12)),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF10B981),
+                                side: const BorderSide(color: Color(0xFF10B981)),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            if (testStatus.isNotEmpty)
+                              Expanded(
+                                child: Text(
+                                  testStatus,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: testOk ? const Color(0xFF34D399) : const Color(0xFFFB7185),
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Docker: docker run -t -d -p 9980:9980 -e "extra_params=--o:ssl.enable=false" collabora/code',
+                          style: const TextStyle(color: Colors.white38, fontSize: 10.5, fontFamily: 'monospace'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF1E293B),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.auto_awesome_rounded, color: Color(0xFF38BDF8), size: 19),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text(
+                                'Qwen-Image-Layered (Alibaba)',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: qwenCtrl,
+                          style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                          decoration: InputDecoration(
+                            labelText: tr('Сервер Qwen-Image-Layered (Gradio / Space)'),
+                            labelStyle: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                            hintText: QwenImageLayeredService.defaultSpaceUrl,
+                            hintStyle: const TextStyle(color: Colors.white30, fontSize: 11.5),
+                            filled: true,
+                            fillColor: Colors.black26,
+                            isDense: true,
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await saveSettings(
+                        serverUrl: collaboraCtrl.text,
+                        wopiHostOverride: wopiCtrl.text,
+                      );
+                      await QwenImageLayeredService.setServerUrl(qwenCtrl.text);
+                      if (ctx.mounted) Navigator.pop(ctx, true);
+                    },
+                    icon: const Icon(Icons.check_circle_rounded, size: 18),
+                    label: Text(tr('Сохранить настройки')),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0EA5E9),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    collaboraCtrl.dispose();
+    wopiCtrl.dispose();
+    qwenCtrl.dispose();
+    return saved == true;
+  }
+
+  static Future<void> openDocumentWithCollabora(
+    BuildContext context, {
+    required String filePath,
+    required String fileName,
+    VoidCallback? onFileUpdated,
+  }) async {
+    var serverUrl = await getServerUrl();
+    if (serverUrl.isEmpty) {
+      if (!context.mounted) return;
+      final configured = await showServersSettingsDialog(context, focusCollabora: true);
+      if (!configured) return;
+      serverUrl = await getServerUrl();
+      if (serverUrl.isEmpty) return;
+    }
+
+    final file = File(filePath);
+    if (!await file.exists()) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Файл не найден')),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFFE11D48),
+        ),
+      );
+      return;
+    }
+
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr('Подключение к Collabora Online...')),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+
+    final discovery = await discoverServer(serverUrl);
+    if (!discovery.reachable) {
+      if (!context.mounted) return;
+      final retry = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Collabora Online'),
+          content: Text(
+            '${discovery.message}\n\n${tr('Убедитесь, что сервер Collabora Online запущен и доступен из сети телефона, или откройте файл во внешнем офисном приложении.')}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cancel'),
+              child: Text(tr('Отмена')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'external'),
+              child: Text(tr('Внешнее приложение')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'settings'),
+              child: Text(tr('Настроить сервер')),
+            ),
+          ],
+        ),
+      );
+      if (!context.mounted) return;
+      if (retry == 'settings') {
+        final ok = await showServersSettingsDialog(context, focusCollabora: true);
+        if (ok && context.mounted) {
+          await openDocumentWithCollabora(
+            context,
+            filePath: filePath,
+            fileName: fileName,
+            onFileUpdated: onFileUpdated,
+          );
+        }
+      } else if (retry == 'external') {
+        await NativeBridge.openFile(filePath);
+      }
+      return;
+    }
+
+    final fileId = 'doc_${DateTime.now().millisecondsSinceEpoch}';
+    final accessToken = _randomToken();
+    bool savedByCollabora = false;
+    final beforeStat = await file.stat();
+    HttpServer? wopiServer;
+
+    try {
+      wopiServer = await HttpServer.bind(InternetAddress.anyIPv4, 0, shared: true);
+      wopiServer.listen((HttpRequest req) async {
+        req.response.headers.set('Access-Control-Allow-Origin', '*');
+        req.response.headers.set('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+        req.response.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-WOPI-Override');
+        if (req.method == 'OPTIONS') {
+          req.response.statusCode = HttpStatus.noContent;
+          await req.response.close();
+          return;
+        }
+        final qToken = req.uri.queryParameters['access_token'] ?? '';
+        final authHeader = req.headers.value('authorization') ?? '';
+        final bearer = authHeader.toLowerCase().startsWith('bearer ')
+            ? authHeader.substring(7).trim()
+            : '';
+        if (qToken != accessToken && bearer != accessToken) {
+          req.response.statusCode = HttpStatus.unauthorized;
+          await req.response.close();
+          return;
+        }
+
+        final path = req.uri.path;
+        if (path == '/wopi/files/$fileId' && req.method == 'GET') {
+          final st = await file.stat();
+          final info = <String, dynamic>{
+            'BaseFileName': fileName,
+            'Size': st.size,
+            'OwnerId': 'provodnik_owner',
+            'UserId': 'provodnik_user',
+            'UserFriendlyName': 'Provodnik',
+            'UserCanWrite': true,
+            'UserCanNotWriteRelative': true,
+            'SupportsUpdate': true,
+            'SupportsLocks': false,
+            'DisablePrint': false,
+            'DisableExport': false,
+            'HideSaveOption': false,
+            'LastModifiedTime': st.modified.toUtc().toIso8601String(),
+            'Version': '${st.modified.millisecondsSinceEpoch}',
+          };
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode(info));
+          await req.response.close();
+          return;
+        }
+
+        if (path == '/wopi/files/$fileId/contents' && req.method == 'GET') {
+          final bytes = await file.readAsBytes();
+          req.response.headers.contentType = ContentType.binary;
+          req.response.headers.contentLength = bytes.length;
+          req.response.add(bytes);
+          await req.response.close();
+          return;
+        }
+
+        if (path == '/wopi/files/$fileId/contents' && req.method == 'POST') {
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in req) {
+            builder.add(chunk);
+          }
+          final incoming = builder.takeBytes();
+          if (incoming.isNotEmpty) {
+            final tmp = File('$filePath.wopi.tmp');
+            await tmp.writeAsBytes(incoming, flush: true);
+            try {
+              await tmp.rename(filePath);
+            } catch (_) {
+              await file.writeAsBytes(incoming, flush: true);
+              try {
+                await tmp.delete();
+              } catch (_) {}
+            }
+            savedByCollabora = true;
+            await NativeBridge.notifyMediaScanner([filePath]);
+            kFsMutationRevision.value++;
+          }
+          final st = await file.stat();
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(jsonEncode({
+            'LastModifiedTime': st.modified.toUtc().toIso8601String(),
+            'Name': fileName,
+          }));
+          await req.response.close();
+          return;
+        }
+
+        req.response.statusCode = HttpStatus.notFound;
+        await req.response.close();
+      });
+
+      final wopiOverride = await getWopiHostOverride();
+      final wopiBase = wopiOverride.isNotEmpty
+          ? (wopiOverride.startsWith('http') ? wopiOverride : 'http://$wopiOverride')
+          : 'http://${await detectDeviceLanIp()}:${wopiServer.port}';
+      final wopiHostWithPort = (wopiOverride.isNotEmpty && !RegExp(r':\d+$').hasMatch(wopiBase))
+          ? '$wopiBase:${wopiServer.port}'
+          : wopiBase;
+      final wopiSrc = '$wopiHostWithPort/wopi/files/$fileId';
+
+      final dot = fileName.lastIndexOf('.');
+      final ext = dot > 0 ? fileName.substring(dot + 1).toLowerCase() : '';
+      final rawActionUrl = discovery.actionUrlByExt[ext] ?? '$serverUrl/browser/dist/cool.html?';
+      final sep = rawActionUrl.contains('?')
+          ? (rawActionUrl.endsWith('?') || rawActionUrl.endsWith('&') ? '' : '&')
+          : '?';
+      final langParam = AppL10n.isEn ? 'en' : 'ru';
+      final fullActionUrl =
+          '$rawActionUrl${sep}WOPISrc=${Uri.encodeComponent(wopiSrc)}&lang=$langParam';
+
+      final formHtml = '''<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:#0F172A;color:#E2E8F0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh}</style>
+</head><body>
+<div>Загрузка Collabora Online...</div>
+<form id="f" method="post" action="${_escapeHtmlAttr(fullActionUrl)}">
+<input type="hidden" name="access_token" value="${_escapeHtmlAttr(accessToken)}" />
+<input type="hidden" name="access_token_ttl" value="0" />
+</form>
+<script>document.getElementById('f').submit();</script>
+</body></html>''';
+
+      final opened = await NativeBridge.openWebView(
+        baseUrl: serverUrl,
+        html: formHtml,
+        title: '$fileName — Collabora Online',
+      );
+      if (!opened && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Встроенный WebView недоступен, открываю во внешнем приложении')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        await NativeBridge.openFile(filePath);
+      }
+    } finally {
+      try {
+        await wopiServer?.close(force: true);
+      } catch (_) {}
+    }
+
+    final afterStat = await file.stat();
+    if (savedByCollabora || afterStat.modified.isAfter(beforeStat.modified)) {
+      onFileUpdated?.call();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Документ обновлён через Collabora Online')),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+      }
+    }
+  }
+}
+
 class _PhotoOverlayLayer {
   final String id;
   final String kind; // cutout | image | text | sticker
@@ -33927,6 +35224,13 @@ class _PhotoOverlayLayer {
   double opacity;
   bool flipX;
   bool visible;
+  bool locked;
+  bool isFullCanvas;
+  String blendMode; // normal | multiply | screen | overlay | softLight | lighten | darken | difference
+  double brightness; // -0.6..0.6
+  double contrast; // -0.5..0.8
+  double saturation; // -1.0..1.0
+  double hueShift; // -180..180
 
   // Text / Sticker
   String text;
@@ -33953,6 +35257,13 @@ class _PhotoOverlayLayer {
     this.opacity = 1.0,
     this.flipX = false,
     this.visible = true,
+    this.locked = false,
+    this.isFullCanvas = false,
+    this.blendMode = 'normal',
+    this.brightness = 0.0,
+    this.contrast = 0.0,
+    this.saturation = 0.0,
+    this.hueShift = 0.0,
     this.text = '',
     this.textColor = Colors.white,
     this.bgColor,
@@ -33976,6 +35287,13 @@ class _PhotoOverlayLayer {
         opacity: opacity,
         flipX: flipX,
         visible: visible,
+        locked: locked,
+        isFullCanvas: isFullCanvas,
+        blendMode: blendMode,
+        brightness: brightness,
+        contrast: contrast,
+        saturation: saturation,
+        hueShift: hueShift,
         text: text,
         textColor: textColor,
         bgColor: bgColor,
@@ -34004,6 +35322,7 @@ class _PhotoStudioSnapshot {
   final List<_PhotoStroke> strokes;
   final List<_PhotoCutoutHole> holes;
   final List<_PhotoOverlayLayer> layers;
+  final bool hideBaseImage;
 
   _PhotoStudioSnapshot({
     required this.filterId,
@@ -34021,6 +35340,7 @@ class _PhotoStudioSnapshot {
     required this.strokes,
     required this.holes,
     required this.layers,
+    this.hideBaseImage = false,
   });
 }
 
@@ -34096,6 +35416,7 @@ void _renderPhotoComposition({
   required List<_PhotoStroke> strokes,
   required List<_PhotoCutoutHole> holes,
   required List<_PhotoOverlayLayer> layers,
+  bool hideBaseImage = false,
   bool showOriginalOnly = false,
   String? selectedLayerId,
   bool drawEditorGuides = false,
@@ -34200,7 +35521,34 @@ void _renderPhotoComposition({
     canvas.restore();
   }
 
-  drawTransformedBaseImage(imgPaint);
+  if (hideBaseImage && !showOriginalOnly) {
+    if (drawEditorGuides) {
+      // Шахматная подложка прозрачности в редакторе для послойного режима Qwen / Удаления фона
+      const double cell = 14.0;
+      final darkCell = Paint()..color = const Color(0xFF1E293B);
+      final lightCell = Paint()..color = const Color(0xFF334155);
+      canvas.drawRect(innerRect, darkCell);
+      for (double cy = innerRect.top; cy < innerRect.bottom; cy += cell) {
+        final rowEven = ((cy - innerRect.top) ~/ cell).isEven;
+        for (double cx = innerRect.left; cx < innerRect.right; cx += cell) {
+          final colEven = ((cx - innerRect.left) ~/ cell).isEven;
+          if (rowEven == colEven) {
+            canvas.drawRect(
+              Rect.fromLTWH(
+                cx,
+                cy,
+                math.min(cell, innerRect.right - cx),
+                math.min(cell, innerRect.bottom - cy),
+              ),
+              lightCell,
+            );
+          }
+        }
+      }
+    }
+  } else {
+    drawTransformedBaseImage(imgPaint);
+  }
 
   if (!showOriginalOnly) {
     // 1. Заплатки фона в местах, откуда вырезали/переставили объекты
@@ -34385,13 +35733,23 @@ void _renderPhotoComposition({
       Rect selectionBox = Rect.zero;
 
       if ((layer.kind == 'cutout' || layer.kind == 'image') && layer.image != null) {
-        final baseW = minSide * 0.42 * layer.scale * layer.scaleX.clamp(0.2, 4.5);
-        final baseH = (minSide * 0.42 * layer.scale / layer.aspectRatio.clamp(0.15, 6.0)) * layer.scaleY.clamp(0.2, 4.5);
+        final double baseW;
+        final double baseH;
+        if (layer.isFullCanvas) {
+          baseW = innerRect.width * layer.scale * layer.scaleX.clamp(0.15, 4.5);
+          baseH = innerRect.height * layer.scale * layer.scaleY.clamp(0.15, 4.5);
+        } else {
+          baseW = minSide * 0.42 * layer.scale * layer.scaleX.clamp(0.2, 4.5);
+          baseH = (minSide * 0.42 * layer.scale / layer.aspectRatio.clamp(0.15, 6.0)) * layer.scaleY.clamp(0.2, 4.5);
+        }
         final dst = Rect.fromCenter(center: Offset.zero, width: baseW, height: baseH);
         selectionBox = dst;
+        final layerColorMat = _composeLayerColorMatrix(layer);
         final p = Paint()
           ..filterQuality = FilterQuality.high
-          ..color = Color.fromARGB(layerAlpha, 255, 255, 255);
+          ..blendMode = _photoBlendModeFromId(layer.blendMode)
+          ..color = Color.fromARGB(layerAlpha, 255, 255, 255)
+          ..colorFilter = layerColorMat != null ? ColorFilter.matrix(layerColorMat) : null;
         canvas.save();
         if (layer.cutoutPolygon != null && layer.cutoutPolygon!.length >= 3) {
           final clip = Path();
@@ -34660,6 +36018,7 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
   final List<_PhotoStroke> strokes;
   final List<_PhotoCutoutHole> holes;
   final List<_PhotoOverlayLayer> layers;
+  final bool hideBaseImage;
   final bool showOriginalOnly;
   final String? selectedLayerId;
   final List<Offset> activeLassoNorm;
@@ -34683,6 +36042,7 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
     required this.strokes,
     required this.holes,
     required this.layers,
+    this.hideBaseImage = false,
     required this.showOriginalOnly,
     required this.selectedLayerId,
     required this.activeLassoNorm,
@@ -34711,6 +36071,7 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
       strokes: cropMode ? const [] : strokes,
       holes: cropMode ? const [] : holes,
       layers: cropMode ? const [] : layers,
+      hideBaseImage: cropMode ? false : hideBaseImage,
       showOriginalOnly: showOriginalOnly,
       selectedLayerId: selectedLayerId,
       drawEditorGuides: !cropMode && !showOriginalOnly,
@@ -34887,6 +36248,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   Size _layerGestureStartHalfPx = Size.zero;
   String? _activeLayerHandle; // move | tl | tr | bl | br | t | b | l | r
   bool _autoSegmenting = false;
+  String _autoSegmentStatus = '';
+  bool _hideBaseImage = false;
 
   // Стек Undo/Redo
   final List<_PhotoStudioSnapshot> _undoStack = <_PhotoStudioSnapshot>[];
@@ -34962,6 +36325,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         strokes: _strokes.map((s) => s.clone()).toList(),
         holes: _holes.map((h) => h.clone()).toList(),
         layers: _layers.map((l) => l.clone()).toList(),
+        hideBaseImage: _hideBaseImage,
       );
 
   void _pushUndo() {
@@ -34995,6 +36359,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       _layers
         ..clear()
         ..addAll(snap.layers.map((l) => l.clone()));
+      _hideBaseImage = snap.hideBaseImage;
       if (_selectedLayerId != null && !_layers.any((l) => l.id == _selectedLayerId)) {
         _selectedLayerId = _layers.isNotEmpty ? _layers.last.id : null;
       }
@@ -35069,6 +36434,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       strokes: _strokes,
       holes: _holes,
       layers: _layers,
+      hideBaseImage: _hideBaseImage,
       showOriginalOnly: false,
       drawEditorGuides: false,
     );
@@ -35239,23 +36605,463 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     return img;
   }
 
-  /// Автоматическая разбивка изображения на отдельные редактируемые слои (объекты)
-  /// на основе анализа фона, градиентов границ и связных областей (полностью офлайн).
-  Future<void> _autoSegmentImageIntoLayers() async {
+  /// Открывает меню «Авто-слои (Qwen-Image-Layered AI / Офлайн)» — для всего фото или рекурсивной разбивки выбранного слоя.
+  Future<void> _autoSegmentImageIntoLayers({_PhotoOverlayLayer? targetLayer}) async {
     if (_autoSegmenting || _sourceImage == null) return;
-    setState(() => _autoSegmenting = true);
+    final savedUrl = await QwenImageLayeredService.getSavedServerUrl();
+    if (!mounted) return;
+
+    String engine = 'qwen'; // qwen | offline
+    int layerCount = targetLayer != null ? 3 : 4;
+    final promptCtrl = TextEditingController();
+    final serverCtrl = TextEditingController(text: savedUrl);
+    bool showServerField = false;
+
+    final result = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+          child: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          gradient: const LinearGradient(
+                            colors: [Color(0xFF6366F1), Color(0xFF0EA5E9)],
+                          ),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.auto_awesome_mosaic_rounded, color: Colors.white),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              targetLayer != null
+                                  ? tr('Рекурсивная разбивка слоя (Qwen)')
+                                  : tr('Авто-слои — Qwen-Image-Layered'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              tr('Alibaba VLD-MMDiT: честные прозрачные RGBA-слои'),
+                              style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setSheet(() => engine = 'qwen'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: engine == 'qwen'
+                                  ? const Color(0xFF6366F1).withAlpha(55)
+                                  : const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: engine == 'qwen' ? const Color(0xFF818CF8) : Colors.white12,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.auto_awesome_rounded, color: Color(0xFF818CF8), size: 17),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        tr('Qwen AI (Онлайн)'),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  tr('Модель Alibaba 20B (RGBA-слои)'),
+                                  style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: () => setSheet(() => engine = 'offline'),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                            decoration: BoxDecoration(
+                              color: engine == 'offline'
+                                  ? const Color(0xFF0EA5E9).withAlpha(55)
+                                  : const Color(0xFF1E293B),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: engine == 'offline' ? const Color(0xFF38BDF8) : Colors.white12,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Icon(Icons.bolt_rounded, color: Color(0xFF38BDF8), size: 17),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        tr('Быстро офлайн'),
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 12.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  tr('На телефоне без интернета'),
+                                  style: const TextStyle(color: Colors.white60, fontSize: 10.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Text(
+                        '${tr('Количество слоёв')}: $layerCount',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: layerCount.toDouble(),
+                          min: 2,
+                          max: 8,
+                          divisions: 6,
+                          activeColor: const Color(0xFF818CF8),
+                          onChanged: (v) => setSheet(() => layerCount = v.round()),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (engine == 'qwen') ...[
+                    TextField(
+                      controller: promptCtrl,
+                      style: const TextStyle(color: Colors.white, fontSize: 13),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        filled: true,
+                        fillColor: const Color(0xFF1E293B),
+                        labelText: tr('Подсказка сцены (необязательно)'),
+                        labelStyle: const TextStyle(color: Colors.white60, fontSize: 12),
+                        hintText: tr('Например: человек, текст, логотип, фон...'),
+                        hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => setSheet(() => showServerField = !showServerField),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: Icon(
+                          showServerField ? Icons.expand_less_rounded : Icons.dns_rounded,
+                          size: 16,
+                          color: Colors.white60,
+                        ),
+                        label: Text(
+                          tr('Сервер Qwen-Image-Layered (HF Space / свой GPU)'),
+                          style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+                        ),
+                      ),
+                    ),
+                    if (showServerField) ...[
+                      TextField(
+                        controller: serverCtrl,
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          filled: true,
+                          fillColor: const Color(0xFF1E293B),
+                          hintText: kDefaultQwenLayeredUrl,
+                          hintStyle: const TextStyle(color: Colors.white38, fontSize: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                  ],
+                  const SizedBox(height: 10),
+                  FilledButton.icon(
+                    onPressed: () => Navigator.pop(ctx, <String, dynamic>{
+                      'engine': engine,
+                      'layers': layerCount,
+                      'prompt': promptCtrl.text.trim(),
+                      'serverUrl': serverCtrl.text.trim(),
+                    }),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: engine == 'qwen'
+                          ? const Color(0xFF6366F1)
+                          : const Color(0xFF0EA5E9),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    icon: Icon(
+                      engine == 'qwen' ? Icons.auto_awesome_rounded : Icons.bolt_rounded,
+                      size: 20,
+                    ),
+                    label: Text(
+                      engine == 'qwen'
+                          ? tr('Разложить через Qwen-Image-Layered')
+                          : tr('Разбить офлайн (без засветов)'),
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    promptCtrl.dispose();
+    serverCtrl.dispose();
+    if (result == null || !mounted) return;
+
+    final chosenEngine = result['engine']?.toString() ?? 'qwen';
+    final chosenLayers = (result['layers'] as int?) ?? 4;
+    final chosenPrompt = result['prompt']?.toString() ?? '';
+    final chosenUrl = result['serverUrl']?.toString() ?? '';
+
+    if (chosenEngine == 'qwen') {
+      if (chosenUrl.isNotEmpty) {
+        await QwenImageLayeredService.saveServerUrl(chosenUrl);
+      }
+      await _runQwenLayeredDecomposition(
+        numLayers: chosenLayers,
+        prompt: chosenPrompt,
+        serverUrl: chosenUrl.isNotEmpty ? chosenUrl : null,
+        targetLayer: targetLayer,
+      );
+    } else {
+      await _autoSegmentImageIntoLayersOffline(maxLayers: chosenLayers);
+    }
+  }
+
+  /// Запуск официальной модели Alibaba Qwen-Image-Layered (полное фото или рекурсивная разбивка слоя).
+  Future<void> _runQwenLayeredDecomposition({
+    required int numLayers,
+    String prompt = '',
+    String? serverUrl,
+    _PhotoOverlayLayer? targetLayer,
+  }) async {
+    if (_autoSegmenting || _sourceImage == null) return;
+    setState(() {
+      _autoSegmenting = true;
+      _autoSegmentStatus = tr('Подготовка изображения для Qwen-Image-Layered...');
+    });
+    ui.Image? snapImg;
+    try {
+      Uint8List pngBytes;
+      if (targetLayer != null && targetLayer.image != null) {
+        final bd = await targetLayer.image!.toByteData(format: ui.ImageByteFormat.png);
+        if (bd == null) throw Exception(tr('Не удалось закодировать слой'));
+        pngBytes = bd.buffer.asUint8List();
+      } else {
+        snapImg = await _renderToUiImage(maxDim: 1024);
+        if (snapImg == null) throw Exception(tr('Не удалось подготовить кадр'));
+        final bd = await snapImg.toByteData(format: ui.ImageByteFormat.png);
+        if (bd == null) throw Exception(tr('Не удалось закодировать PNG'));
+        pngBytes = bd.buffer.asUint8List();
+      }
+
+      final layerPngs = await QwenImageLayeredService.decomposeImage(
+        pngBytes: pngBytes,
+        numLayers: numLayers,
+        prompt: prompt,
+        serverUrl: serverUrl,
+        onStatus: (st) {
+          if (mounted) setState(() => _autoSegmentStatus = st);
+        },
+      );
+
+      final decodedLayers = <_PhotoOverlayLayer>[];
+      for (int i = 0; i < layerPngs.length; i++) {
+        final codec = await ui.instantiateImageCodec(layerPngs[i]);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        final img = frame.image;
+        final aspect = (img.width / math.max<int>(1, img.height)).clamp(0.15, 6.0).toDouble();
+        final newId = 'layer_${++_layerSeq}';
+        final label = targetLayer != null
+            ? '${targetLayer.label} • ${i + 1}'
+            : (i == 0 ? '${tr('Фон')} (Qwen #1)' : 'Qwen ${tr('Слой')} #${i + 1}');
+        decodedLayers.add(_PhotoOverlayLayer(
+          id: newId,
+          kind: 'cutout',
+          label: label,
+          pos: targetLayer?.pos ?? const Offset(0.5, 0.5),
+          scale: targetLayer?.scale ?? 1.0,
+          scaleX: targetLayer?.scaleX ?? 1.0,
+          scaleY: targetLayer?.scaleY ?? 1.0,
+          rotation: targetLayer?.rotation ?? 0.0,
+          isFullCanvas: targetLayer?.isFullCanvas ?? true,
+          image: img,
+          aspectRatio: aspect,
+        ));
+      }
+
+      if (!mounted) {
+        for (final l in decodedLayers) {
+          l.image?.dispose();
+        }
+        return;
+      }
+
+      _pushUndo();
+      setState(() {
+        if (targetLayer != null) {
+          final idx = _layers.indexWhere((x) => x.id == targetLayer.id);
+          if (idx >= 0) {
+            _layers.removeAt(idx);
+            _layers.insertAll(idx, decodedLayers);
+          } else {
+            _layers.addAll(decodedLayers);
+          }
+        } else {
+          _holes.clear();
+          _layers
+            ..clear()
+            ..addAll(decodedLayers);
+          _hideBaseImage = true;
+        }
+        _selectedLayerId = decodedLayers.last.id;
+        _objectMode = 'move';
+        _activeTab = 'objects';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Qwen-Image-Layered: ${tr('Найдено слоёв')}: ${decodedLayers.length}. ${tr('Перемещайте, перекрашивайте или удаляйте элементы!')}'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF6366F1),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 5),
+            action: SnackBarAction(
+              label: tr('Офлайн'),
+              textColor: const Color(0xFF38BDF8),
+              onPressed: () => unawaited(_autoSegmentImageIntoLayersOffline(maxLayers: numLayers)),
+            ),
+          ),
+        );
+      }
+    } finally {
+      snapImg?.dispose();
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
+      }
+    }
+  }
+
+  /// Исправленная офлайн-разбивка на слои:
+  /// 1) Заливка фона от периметра (flood-fill по границе вместо захвата бликов/засветов),
+  /// 2) Честная предумноженная альфа (premultiplied RGBA) — 0% белых засветов по краям,
+  /// 3) Точная 1:1 привязка каждого слоя к холсту без сдвига и искажения пропорций.
+  Future<void> _autoSegmentImageIntoLayersOffline({int maxLayers = 5}) async {
+    if (_autoSegmenting || _sourceImage == null) return;
+    setState(() {
+      _autoSegmenting = true;
+      _autoSegmentStatus = tr('Офлайн-разбивка на слои...');
+    });
     ui.Image? workImg;
     ui.Image? hiResImg;
     try {
-      workImg = await _renderBaseSnapshotForCutout(maxS: 260.0);
+      workImg = await _renderBaseSnapshotForCutout(maxS: 240.0);
       hiResImg = await _renderBaseSnapshotForCutout(maxS: 1024.0);
       if (workImg == null || hiResImg == null || !mounted) return;
 
       final w = workImg.width;
       final h = workImg.height;
       final totalPx = w * h;
-      final workData = await workImg.toByteData(format: ui.ImageByteFormat.rawRgba);
-      final hiData = await hiResImg.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final workData = await workImg.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      final hiData = await hiResImg.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
       if (workData == null || hiData == null || !mounted) return;
 
       final rgba = workData.buffer.asUint8List();
@@ -35263,266 +37069,211 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final hiW = hiResImg.width;
       final hiH = hiResImg.height;
 
-      // 1. Собираем образцы цвета по периметру (фон) и кластеризуем до 4 доминирующих фоновых цветов
-      final bgSamples = <List<double>>[];
-      final stepX = math.max(1, w ~/ 24);
-      final stepY = math.max(1, h ~/ 24);
-      void addSample(int x, int y) {
-        final o = (y * w + x) * 4;
-        bgSamples.add(<double>[rgba[o].toDouble(), rgba[o + 1].toDouble(), rgba[o + 2].toDouble()]);
-      }
-      for (int x = 0; x < w; x += stepX) {
-        addSample(x, 1);
-        addSample(x, math.max(0, h - 2));
-      }
-      for (int y = 0; y < h; y += stepY) {
-        addSample(1, y);
-        addSample(math.max(0, w - 2), y);
-      }
+      // 1. Border flood-fill: выделяем связный с краями фон по цветовому сходству и градиенту
+      final isBg = Uint8List(totalPx);
+      final bfsQ = Int32List(totalPx);
+      int head = 0, tail = 0;
+
       final bgClusters = <List<double>>[];
-      for (final s in bgSamples) {
-        bool merged = false;
+      void addBorderSeed(int x, int y) {
+        final idx = y * w + x;
+        if (isBg[idx] == 0) {
+          isBg[idx] = 1;
+          bfsQ[tail++] = idx;
+        }
+        final o = idx * 4;
+        final r = rgba[o].toDouble(), g = rgba[o + 1].toDouble(), b = rgba[o + 2].toDouble();
         for (final c in bgClusters) {
-          final d = (s[0] - c[0]).abs() + (s[1] - c[1]).abs() + (s[2] - c[2]).abs();
-          if (d < 68.0) {
-            c[0] = (c[0] * c[3] + s[0]) / (c[3] + 1);
-            c[1] = (c[1] * c[3] + s[1]) / (c[3] + 1);
-            c[2] = (c[2] * c[3] + s[2]) / (c[3] + 1);
+          if ((r - c[0]).abs() + (g - c[1]).abs() + (b - c[2]).abs() < 54.0) {
+            c[0] = (c[0] * c[3] + r) / (c[3] + 1);
+            c[1] = (c[1] * c[3] + g) / (c[3] + 1);
+            c[2] = (c[2] * c[3] + b) / (c[3] + 1);
             c[3] += 1.0;
-            merged = true;
-            break;
+            return;
           }
         }
-        if (!merged && bgClusters.length < 4) {
-          bgClusters.add(<double>[s[0], s[1], s[2], 1.0]);
-        }
-      }
-      if (bgClusters.isEmpty) {
-        bgClusters.add(<double>[128, 128, 128, 1]);
+        if (bgClusters.length < 6) bgClusters.add(<double>[r, g, b, 1.0]);
       }
 
-      // 2. Оцениваем карту отличия от фона + градиент краёв (Sobel)
-      final score = Float32List(totalPx);
-      double sumScore = 0.0;
-      for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-          final idx = y * w + x;
-          final o = idx * 4;
-          final r = rgba[o].toDouble();
-          final g = rgba[o + 1].toDouble();
-          final b = rgba[o + 2].toDouble();
-          double minBg = 9999.0;
-          for (final c in bgClusters) {
-            final dr = r - c[0];
-            final dg = g - c[1];
-            final db = b - c[2];
-            final d = math.sqrt(dr * dr + dg * dg + db * db);
-            if (d < minBg) minBg = d;
-          }
-          double grad = 0.0;
-          if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
-            final oL = (y * w + (x - 1)) * 4;
-            final oR = (y * w + (x + 1)) * 4;
-            final oU = ((y - 1) * w + x) * 4;
-            final oD = ((y + 1) * w + x) * 4;
-            final gx = (rgba[oR] - rgba[oL]).abs() + (rgba[oR + 1] - rgba[oL + 1]).abs() + (rgba[oR + 2] - rgba[oL + 2]).abs();
-            final gy = (rgba[oD] - rgba[oU]).abs() + (rgba[oD + 1] - rgba[oU + 1]).abs() + (rgba[oD + 2] - rgba[oU + 2]).abs();
-            grad = (gx + gy) * 0.14;
-          }
-          final v = minBg + grad;
-          score[idx] = v;
-          sumScore += v;
-        }
+      for (int x = 0; x < w; x++) {
+        addBorderSeed(x, 0);
+        addBorderSeed(x, h - 1);
       }
-      final meanScore = sumScore / math.max(1, totalPx);
-      final fgThresh = (meanScore * 0.92).clamp(26.0, 95.0);
-
-      final fgMask = Uint8List(totalPx);
-      for (int i = 0; i < totalPx; i++) {
-        if (score[i] >= fgThresh) fgMask[i] = 1;
-      }
-
-      // 3. Морфологическая очистка (3×3 сглаживание шума)
-      final cleanMask = Uint8List(totalPx);
       for (int y = 1; y < h - 1; y++) {
-        for (int x = 1; x < w - 1; x++) {
-          int cnt = 0;
-          for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-              cnt += fgMask[(y + dy) * w + (x + dx)];
-            }
+        addBorderSeed(0, y);
+        addBorderSeed(w - 1, y);
+      }
+
+      while (head < tail) {
+        final cur = bfsQ[head++];
+        final cx = cur % w;
+        final cy = cur ~/ w;
+        final co = cur * 4;
+        final cr = rgba[co], cg = rgba[co + 1], cb = rgba[co + 2];
+        const dx4 = <int>[-1, 1, 0, 0];
+        const dy4 = <int>[0, 0, -1, 1];
+        for (int k = 0; k < 4; k++) {
+          final nx = cx + dx4[k];
+          final ny = cy + dy4[k];
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          final ni = ny * w + nx;
+          if (isBg[ni] != 0) continue;
+          final no = ni * 4;
+          final nr = rgba[no], ng = rgba[no + 1], nb = rgba[no + 2];
+          final stepDiff = (nr - cr).abs() + (ng - cg).abs() + (nb - cb).abs();
+          if (stepDiff > 44) continue;
+          double minBgD = 9999.0;
+          for (final c in bgClusters) {
+            final d = (nr - c[0]).abs() + (ng - c[1]).abs() + (nb - c[2]).abs();
+            if (d < minBgD) minBgD = d;
           }
-          if (cnt >= 4) cleanMask[y * w + x] = 1;
+          if (minBgD < 82.0 || stepDiff < 20) {
+            isBg[ni] = 1;
+            bfsQ[tail++] = ni;
+          }
         }
       }
 
-      // 4. Поиск связных объектов (8-connected BFS)
-      final labels = Int32List(totalPx);
-      int nextLabel = 0;
-      final queue = Int32List(totalPx);
-      final comps = <({int id, int count, int minX, int minY, int maxX, int maxY})>[];
+      // 2. Инвертируем фон -> передний план + морфологическое сглаживание
+      final fgRaw = Uint8List(totalPx);
+      int fgCount = 0;
+      for (int i = 0; i < totalPx; i++) {
+        if (isBg[i] == 0) {
+          fgRaw[i] = 1;
+          fgCount++;
+        }
+      }
 
-      void runBfsOnMask(Uint8List mask, int minArea, int maxArea) {
-        comps.clear();
-        labels.fillRange(0, totalPx, 0);
-        nextLabel = 0;
+      final labels = Int32List(totalPx);
+      final comps = <({int id, int count, int minX, int minY, int maxX, int maxY})>[];
+      final minArea = math.max<int>(40, (totalPx * 0.012).round());
+      final maxArea = (totalPx * 0.88).round();
+      int nextLabel = 0;
+
+      if (fgCount > minArea && fgCount < (totalPx * 0.85).round()) {
+        final clean = Uint8List(totalPx);
+        for (int y = 1; y < h - 1; y++) {
+          for (int x = 1; x < w - 1; x++) {
+            int nCnt = 0;
+            for (int dy = -1; dy <= 1; dy++) {
+              final row = (y + dy) * w;
+              for (int dx = -1; dx <= 1; dx++) {
+                nCnt += fgRaw[row + x + dx];
+              }
+            }
+            if (nCnt >= 5) clean[y * w + x] = 1;
+          }
+        }
+
         for (int y = 0; y < h; y++) {
           for (int x = 0; x < w; x++) {
-            final start = y * w + x;
-            if (mask[start] == 0 || labels[start] != 0) continue;
-            nextLabel++;
-            int head = 0, tail = 0;
-            queue[tail++] = start;
-            labels[start] = nextLabel;
-            int minX = x, maxX = x, minY = y, maxY = y, count = 0;
-            while (head < tail) {
-              final cur = queue[head++];
-              final cx = cur % w;
-              final cy = cur ~/ w;
-              count++;
-              if (cx < minX) minX = cx;
-              if (cx > maxX) maxX = cx;
-              if (cy < minY) minY = cy;
-              if (cy > maxY) maxY = cy;
-              for (int dy = -1; dy <= 1; dy++) {
-                final ny = cy + dy;
-                if (ny < 0 || ny >= h) continue;
-                for (int dx = -1; dx <= 1; dx++) {
-                  if (dx == 0 && dy == 0) continue;
-                  final nx = cx + dx;
-                  if (nx < 0 || nx >= w) continue;
-                  final ni = ny * w + nx;
-                  if (mask[ni] == 1 && labels[ni] == 0) {
-                    labels[ni] = nextLabel;
-                    queue[tail++] = ni;
-                  }
-                }
-              }
-            }
-            if (count >= minArea && count <= maxArea) {
-              comps.add((id: nextLabel, count: count, minX: minX, minY: minY, maxX: maxX, maxY: maxY));
-            }
-          }
-        }
-      }
-
-      final minArea = math.max(28, (totalPx * 0.008).round());
-      final maxArea = (totalPx * 0.80).round();
-      runBfsOnMask(cleanMask, minArea, maxArea);
-
-      // 5. Fallback для сложных сцен без однородного фона: цвето-пространственное разбиение на области (k=5 кластеров)
-      if (comps.length < 2) {
-        final centers = <List<double>>[];
-        final gridCoords = <(double, double)>[
-          (0.22, 0.25), (0.78, 0.25), (0.50, 0.50), (0.25, 0.75), (0.75, 0.75),
-        ];
-        for (final gc in gridCoords) {
-          final sx = (gc.$1 * (w - 1)).round();
-          final sy = (gc.$2 * (h - 1)).round();
-          final o = (sy * w + sx) * 4;
-          centers.add(<double>[rgba[o].toDouble(), rgba[o + 1].toDouble(), rgba[o + 2].toDouble(), gc.$1 * 110.0, gc.$2 * 110.0]);
-        }
-        final assign = Uint8List(totalPx);
-        for (int iter = 0; iter < 4; iter++) {
-          final sums = List<List<double>>.generate(centers.length, (_) => <double>[0, 0, 0, 0, 0, 0]);
-          for (int y = 0; y < h; y++) {
-            final ny = (y / h) * 110.0;
-            for (int x = 0; x < w; x++) {
-              final nx = (x / w) * 110.0;
-              final idx = y * w + x;
-              final o = idx * 4;
-              final r = rgba[o].toDouble(), g = rgba[o + 1].toDouble(), b = rgba[o + 2].toDouble();
-              int best = 0;
-              double bestD = 1e18;
-              for (int k = 0; k < centers.length; k++) {
-                final c = centers[k];
-                final d = (r - c[0]) * (r - c[0]) +
-                    (g - c[1]) * (g - c[1]) +
-                    (b - c[2]) * (b - c[2]) +
-                    (nx - c[3]) * (nx - c[3]) +
-                    (ny - c[4]) * (ny - c[4]);
-                if (d < bestD) {
-                  bestD = d;
-                  best = k;
-                }
-              }
-              assign[idx] = best;
-              sums[best][0] += r;
-              sums[best][1] += g;
-              sums[best][2] += b;
-              sums[best][3] += nx;
-              sums[best][4] += ny;
-              sums[best][5] += 1;
-            }
-          }
-          for (int k = 0; k < centers.length; k++) {
-            if (sums[k][5] > 0) {
-              for (int j = 0; j < 5; j++) {
-                centers[k][j] = sums[k][j] / sums[k][5];
-              }
-            }
-          }
-        }
-        // Находим самый «фоновый» кластер (наибольшее число пограничных пикселей) и выделяем остальные
-        final borderHits = List<int>.filled(centers.length, 0);
-        for (int x = 0; x < w; x++) {
-          borderHits[assign[x]]++;
-          borderHits[assign[(h - 1) * w + x]]++;
-        }
-        for (int y = 0; y < h; y++) {
-          borderHits[assign[y * w]]++;
-          borderHits[assign[y * w + (w - 1)]]++;
-        }
-        int bgClusterIdx = 0;
-        for (int k = 1; k < borderHits.length; k++) {
-          if (borderHits[k] > borderHits[bgClusterIdx]) bgClusterIdx = k;
-        }
-        comps.clear();
-        labels.fillRange(0, totalPx, 0);
-        nextLabel = 0;
-        for (int k = 0; k < centers.length; k++) {
-          if (k == bgClusterIdx) continue;
-          final kMask = Uint8List(totalPx);
-          for (int i = 0; i < totalPx; i++) {
-            if (assign[i] == k) kMask[i] = 1;
-          }
-          for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-              final start = y * w + x;
-              if (kMask[start] == 0 || labels[start] != 0) continue;
+            final idx = y * w + x;
+            if (clean[idx] == 1 && labels[idx] == 0) {
               nextLabel++;
-              int head = 0, tail = 0;
-              queue[tail++] = start;
-              labels[start] = nextLabel;
-              int minX = x, maxX = x, minY = y, maxY = y, count = 0;
-              while (head < tail) {
-                final cur = queue[head++];
+              int qh = 0, qt = 0;
+              bfsQ[qt++] = idx;
+              labels[idx] = nextLabel;
+              int cnt = 0, mnX = x, mxX = x, mnY = y, mxY = y;
+              while (qh < qt) {
+                final cur = bfsQ[qh++];
                 final cx = cur % w;
                 final cy = cur ~/ w;
-                count++;
-                if (cx < minX) minX = cx;
-                if (cx > maxX) maxX = cx;
-                if (cy < minY) minY = cy;
-                if (cy > maxY) maxY = cy;
+                cnt++;
+                if (cx < mnX) mnX = cx;
+                if (cx > mxX) mxX = cx;
+                if (cy < mnY) mnY = cy;
+                if (cy > mxY) mxY = cy;
                 for (int dy = -1; dy <= 1; dy++) {
                   final ny = cy + dy;
                   if (ny < 0 || ny >= h) continue;
                   for (int dx = -1; dx <= 1; dx++) {
-                    if (dx == 0 && dy == 0) continue;
                     final nx = cx + dx;
                     if (nx < 0 || nx >= w) continue;
                     final ni = ny * w + nx;
-                    if (kMask[ni] == 1 && labels[ni] == 0) {
+                    if (clean[ni] == 1 && labels[ni] == 0) {
                       labels[ni] = nextLabel;
-                      queue[tail++] = ni;
+                      bfsQ[qt++] = ni;
                     }
                   }
                 }
               }
-              if (count >= minArea && count <= maxArea) {
-                comps.add((id: nextLabel, count: count, minX: minX, minY: minY, maxX: maxX, maxY: maxY));
+              if (cnt >= minArea && cnt <= maxArea) {
+                comps.add((id: nextLabel, count: cnt, minX: mnX, minY: mnY, maxX: mxX, maxY: mxY));
               }
             }
+          }
+        }
+      }
+
+      if (comps.isEmpty) {
+        final kCount = maxLayers.clamp(2, 5).toInt();
+        final centers = List<List<double>>.generate(kCount, (k) {
+          final sx = ((k + 0.5) / kCount * (w - 1)).round().clamp(0, w - 1);
+          final sy = (((k * 2 + 1) % (kCount * 2)) / (kCount * 2) * (h - 1)).round().clamp(0, h - 1);
+          final o = (sy * w + sx) * 4;
+          return <double>[rgba[o].toDouble(), rgba[o + 1].toDouble(), rgba[o + 2].toDouble(), sx / w * 85.0, sy / h * 85.0];
+        });
+        final assign = Uint8List(totalPx);
+        for (int it = 0; it < 6; it++) {
+          final sums = List<List<double>>.generate(kCount, (_) => <double>[0, 0, 0, 0, 0, 0]);
+          for (int y = 0; y < h; y++) {
+            final ny = y / h * 85.0;
+            for (int x = 0; x < w; x++) {
+              final i = y * w + x;
+              final o = i * 4;
+              final nx = x / w * 85.0;
+              double bestD = 1e18;
+              int bestK = 0;
+              for (int k = 0; k < kCount; k++) {
+                final c = centers[k];
+                final dr = rgba[o] - c[0];
+                final dg = rgba[o + 1] - c[1];
+                final db = rgba[o + 2] - c[2];
+                final dx = nx - c[3];
+                final dy = ny - c[4];
+                final d = dr * dr + dg * dg + db * db + dx * dx + dy * dy;
+                if (d < bestD) {
+                  bestD = d;
+                  bestK = k;
+                }
+              }
+              assign[i] = bestK;
+              final s = sums[bestK];
+              s[0] += rgba[o];
+              s[1] += rgba[o + 1];
+              s[2] += rgba[o + 2];
+              s[3] += nx;
+              s[4] += ny;
+              s[5] += 1;
+            }
+          }
+          for (int k = 0; k < kCount; k++) {
+            final s = sums[k];
+            if (s[5] > 0) {
+              for (int j = 0; j < 5; j++) {
+                centers[k][j] = s[j] / s[5];
+              }
+            }
+          }
+        }
+        labels.fillRange(0, totalPx, 0);
+        for (int k = 0; k < kCount; k++) {
+          int cnt = 0, mnX = w, mxX = 0, mnY = h, mxY = 0;
+          for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+              final i = y * w + x;
+              if (assign[i] == k) {
+                labels[i] = k + 1;
+                cnt++;
+                if (x < mnX) mnX = x;
+                if (x > mxX) mxX = x;
+                if (y < mnY) mnY = y;
+                if (y > mxY) mxY = y;
+              }
+            }
+          }
+          if (cnt >= minArea) {
+            comps.add((id: k + 1, count: cnt, minX: mnX, minY: mnY, maxX: mxX, maxY: mxY));
           }
         }
       }
@@ -35539,14 +37290,62 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         return;
       }
 
-      // Сортируем по размеру и берём до 7 самых заметных элементов
       comps.sort((a, b) => b.count.compareTo(a.count));
-      final chosen = comps.take(7).toList();
-
+      final chosen = comps.take(maxLayers.clamp(2, 7).toInt()).toList();
       final newLayers = <_PhotoOverlayLayer>[];
-      final newHoles = <_PhotoCutoutHole>[];
-      final minCanvas = math.min(_lastCanvasSize.width, _lastCanvasSize.height);
 
+      // 3. Слой фона (чистый слой без вырезанных объектов с плавным краевым заполнением)
+      final bgOutW = hiW.clamp(64, 960);
+      final bgOutH = hiH.clamp(64, 960);
+      final bgPixels = Uint8List(bgOutW * bgOutH * 4);
+      final chosenIds = chosen.map((c) => c.id).toSet();
+      for (int oy = 0; oy < bgOutH; oy++) {
+        final syHi = (oy * hiH ~/ bgOutH).clamp(0, hiH - 1);
+        final wy = (oy * h ~/ bgOutH).clamp(0, h - 1);
+        for (int ox = 0; ox < bgOutW; ox++) {
+          final sxHi = (ox * hiW ~/ bgOutW).clamp(0, hiW - 1);
+          final wx = (ox * w ~/ bgOutW).clamp(0, w - 1);
+          final dstOff = (oy * bgOutW + ox) * 4;
+          int srcOff = (syHi * hiW + sxHi) * 4;
+          if (chosenIds.contains(labels[wy * w + wx])) {
+            int sxLeft = wx, sxRight = wx;
+            while (sxLeft > 0 && chosenIds.contains(labels[wy * w + sxLeft])) {
+              sxLeft--;
+            }
+            while (sxRight < w - 1 && chosenIds.contains(labels[wy * w + sxRight])) {
+              sxRight++;
+            }
+            final pickX = (wx - sxLeft) <= (sxRight - wx) ? sxLeft : sxRight;
+            final hiPickX = (pickX * hiW ~/ w).clamp(0, hiW - 1);
+            srcOff = (syHi * hiW + hiPickX) * 4;
+          }
+          bgPixels[dstOff] = hiRgba[srcOff];
+          bgPixels[dstOff + 1] = hiRgba[srcOff + 1];
+          bgPixels[dstOff + 2] = hiRgba[srcOff + 2];
+          bgPixels[dstOff + 3] = 255;
+        }
+      }
+      final bgComp = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        bgPixels,
+        bgOutW,
+        bgOutH,
+        ui.PixelFormat.rgba8888,
+        (decoded) => bgComp.complete(decoded),
+      );
+      final bgImg = await bgComp.future;
+      newLayers.add(_PhotoOverlayLayer(
+        id: 'layer_${++_layerSeq}',
+        kind: 'cutout',
+        label: '${tr('Фон')} #1',
+        pos: const Offset(0.5, 0.5),
+        scale: 1.0,
+        isFullCanvas: true,
+        image: bgImg,
+        aspectRatio: (bgOutW / math.max<int>(1, bgOutH)).clamp(0.15, 6.0).toDouble(),
+      ));
+
+      // 4. Каждый объект-слой с ЧЕСТНОЙ ПРЕДУМНОЖЕННОЙ АЛЬФОЙ (0% белых засветов!)
       for (final comp in chosen) {
         final padMinX = (comp.minX - 2).clamp(0, math.max<int>(0, w - 2)).toInt();
         final padMinY = (comp.minY - 2).clamp(0, math.max<int>(0, h - 2)).toInt();
@@ -35557,7 +37356,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         final normMinY = padMinY / h;
         final normMaxX = (padMaxX + 1) / w;
         final normMaxY = (padMaxY + 1) / h;
-        final boxNormW = (normMaxX - normMinX).clamp(0.03, 1.0);
 
         final hiMinX = (normMinX * hiW).floor().clamp(0, hiW - 2);
         final hiMinY = (normMinY * hiH).floor().clamp(0, hiH - 2);
@@ -35566,9 +37364,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         final outW = (hiMaxX - hiMinX).clamp(8, 720);
         final outH = (hiMaxY - hiMinY).clamp(8, 720);
 
-        // Генерируем RGBA-изображение объекта с мягкой альфа-маской по границам
         final outPixels = Uint8List(outW * outH * 4);
-        int bgR = 0, bgG = 0, bgB = 0, bgCnt = 0;
         for (int oy = 0; oy < outH; oy++) {
           final syHi = (hiMinY + (oy * (hiMaxY - hiMinY) / outH)).floor().clamp(0, hiH - 1);
           final wy = ((syHi / hiH) * h).clamp(0.0, (h - 1).toDouble());
@@ -35587,20 +37383,20 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             final m01 = labels[wy1 * w + wx0] == comp.id ? 1.0 : 0.0;
             final m11 = labels[wy1 * w + wx1] == comp.id ? 1.0 : 0.0;
             final alphaF = ((m00 * (1 - fx) + m10 * fx) * (1 - fy) + (m01 * (1 - fx) + m11 * fx) * fy);
-            final aByte = alphaF > 0.15 ? (alphaF * 255.0).round().clamp(0, 255) : 0;
+            final aByte = alphaF > 0.22 ? (alphaF * 255.0).round().clamp(0, 255) : 0;
 
-            final srcOff = (syHi * hiW + sxHi) * 4;
             final dstOff = (oy * outW + ox) * 4;
-            outPixels[dstOff] = hiRgba[srcOff];
-            outPixels[dstOff + 1] = hiRgba[srcOff + 1];
-            outPixels[dstOff + 2] = hiRgba[srcOff + 2];
-            outPixels[dstOff + 3] = aByte;
-
-            if (aByte == 0 && (ox % 6 == 0) && (oy % 6 == 0)) {
-              bgR += hiRgba[srcOff];
-              bgG += hiRgba[srcOff + 1];
-              bgB += hiRgba[srcOff + 2];
-              bgCnt++;
+            if (aByte == 0) {
+              outPixels[dstOff] = 0;
+              outPixels[dstOff + 1] = 0;
+              outPixels[dstOff + 2] = 0;
+              outPixels[dstOff + 3] = 0;
+            } else {
+              final srcOff = (syHi * hiW + sxHi) * 4;
+              outPixels[dstOff] = (hiRgba[srcOff] * aByte) ~/ 255;
+              outPixels[dstOff + 1] = (hiRgba[srcOff + 1] * aByte) ~/ 255;
+              outPixels[dstOff + 2] = (hiRgba[srcOff + 2] * aByte) ~/ 255;
+              outPixels[dstOff + 3] = aByte;
             }
           }
         }
@@ -35615,55 +37411,22 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         );
         final layerImg = await imgComp.future;
 
-        // Строим 16-угольный контур заплатки по краю объекта
         final cxNorm = (normMinX + normMaxX) * 0.5;
         final cyNorm = (normMinY + normMaxY) * 0.5;
-        final cxW = cxNorm * w;
-        final cyW = cyNorm * h;
-        final holePoly = <Offset>[];
-        const int rays = 16;
-        final maxRad = math.sqrt((comp.maxX - comp.minX) * (comp.maxX - comp.minX) +
-                (comp.maxY - comp.minY) * (comp.maxY - comp.minY)) *
-            0.65;
-        for (int ri = 0; ri < rays; ri++) {
-          final ang = (ri / rays) * math.pi * 2.0;
-          final cosA = math.cos(ang);
-          final sinA = math.sin(ang);
-          double farthest = 2.0;
-          for (double r = 2.0; r <= maxRad; r += 1.5) {
-            final px = (cxW + cosA * r).round();
-            final py = (cyW + sinA * r).round();
-            if (px < 0 || px >= w || py < 0 || py >= h) break;
-            if (labels[py * w + px] == comp.id) {
-              farthest = r;
-            }
-          }
-          holePoly.add(Offset(
-            ((cxW + cosA * farthest) / w).clamp(0.0, 1.0),
-            ((cyW + sinA * farthest) / h).clamp(0.0, 1.0),
-          ));
-        }
-        final patchColor = bgCnt > 0
-            ? Color.fromARGB(255, bgR ~/ bgCnt, bgG ~/ bgCnt, bgB ~/ bgCnt)
-            : Color.fromARGB(255, bgClusters.first[0].round(), bgClusters.first[1].round(), bgClusters.first[2].round());
-        newHoles.add(_PhotoCutoutHole(
-          normPolygon: holePoly,
-          patchMode: _cutoutPatchMode == 'none' ? 'blur' : _cutoutPatchMode,
-          patchColor: patchColor,
-        ));
-
-        final aspect = (outW / outH).clamp(0.15, 6.0);
-        final targetPxW = boxNormW * _lastCanvasSize.width;
-        final initialScale = (targetPxW / math.max(1.0, minCanvas * 0.42)).clamp(0.22, 3.2);
+        final boxNormW = (normMaxX - normMinX).clamp(0.03, 1.0);
+        final boxNormH = (normMaxY - normMinY).clamp(0.03, 1.0);
         final newId = 'layer_${++_layerSeq}';
         newLayers.add(_PhotoOverlayLayer(
           id: newId,
           kind: 'cutout',
           label: '${tr('Элемент')} #$_layerSeq',
-          pos: Offset(cxNorm.clamp(0.05, 0.95), cyNorm.clamp(0.05, 0.95)),
-          scale: initialScale,
+          pos: Offset(cxNorm.clamp(0.02, 0.98), cyNorm.clamp(0.02, 0.98)),
+          scale: 1.0,
+          scaleX: boxNormW,
+          scaleY: boxNormH,
+          isFullCanvas: true,
           image: layerImg,
-          aspectRatio: aspect,
+          aspectRatio: (outW / math.max<int>(1, outH)).clamp(0.15, 6.0).toDouble(),
         ));
       }
 
@@ -35676,8 +37439,11 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
       _pushUndo();
       setState(() {
-        _holes.addAll(newHoles);
-        _layers.addAll(newLayers);
+        _holes.clear();
+        _layers
+          ..clear()
+          ..addAll(newLayers);
+        _hideBaseImage = true;
         _selectedLayerId = newLayers.last.id;
         _objectMode = 'move';
         _activeTab = 'objects';
@@ -35702,7 +37468,261 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     } finally {
       workImg?.dispose();
       hiResImg?.dispose();
-      if (mounted) setState(() => _autoSegmenting = false);
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
+      }
+    }
+  }
+
+  /// Удаление фона в 1 тап (оставляет только главный объект на прозрачном холсте).
+  Future<void> _removeBackgroundOneTap() async {
+    if (_autoSegmenting || _sourceImage == null) return;
+    await _autoSegmentImageIntoLayersOffline(maxLayers: 2);
+    if (!mounted || _layers.length < 2) return;
+    _pushUndo();
+    setState(() {
+      _layers.first.visible = false;
+      _hideBaseImage = true;
+      _selectedLayerId = _layers.last.id;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(tr('Фон скрыт! Сохраните как PNG с прозрачностью или добавьте новый фон.')),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF10B981),
+      ),
+    );
+  }
+
+  /// Панель перекраски отдельного слоя (оттенок, насыщенность, яркость, контраст) и режимов наложения Photoshop.
+  Future<void> _showLayerColorAndBlendSheet(_PhotoOverlayLayer sel) async {
+    _pushUndo();
+    const blendModes = <(String, String)>[
+      ('normal', 'Обычный'),
+      ('multiply', 'Умножение'),
+      ('screen', 'Экран'),
+      ('overlay', 'Перекрытие'),
+      ('softLight', 'Мягкий свет'),
+      ('lighten', 'Светлее'),
+      ('darken', 'Темнее'),
+      ('difference', 'Разница'),
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModal) => SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    const Icon(Icons.palette_rounded, color: Color(0xFFA855F7)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '${tr('Цвет и наложение')}: ${sel.label}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          sel.blendMode = 'normal';
+                          sel.hueShift = 0.0;
+                          sel.saturation = 0.0;
+                          sel.brightness = 0.0;
+                          sel.contrast = 0.0;
+                        });
+                        setModal(() {});
+                      },
+                      child: Text(tr('Сброс')),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  tr('Режим наложения'),
+                  style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: blendModes.map((bm) {
+                      final active = sel.blendMode == bm.$1;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          selected: active,
+                          selectedColor: const Color(0xFF6366F1),
+                          backgroundColor: const Color(0xFF1E293B),
+                          label: Text(
+                            tr(bm.$2),
+                            style: TextStyle(
+                              color: active ? Colors.white : Colors.white70,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          onSelected: (_) {
+                            setState(() => sel.blendMode = bm.$1);
+                            setModal(() {});
+                          },
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _buildLayerToneSlider(
+                  label: '${tr('Оттенок (перекраска)')} (${sel.hueShift.round()}°)',
+                  value: sel.hueShift,
+                  min: -180.0,
+                  max: 180.0,
+                  color: const Color(0xFFEC4899),
+                  onChanged: (v) {
+                    setState(() => sel.hueShift = v);
+                    setModal(() {});
+                  },
+                ),
+                _buildLayerToneSlider(
+                  label: '${tr('Насыщенность')} (${(sel.saturation * 100).round()}%)',
+                  value: sel.saturation,
+                  min: -1.0,
+                  max: 1.0,
+                  color: const Color(0xFFF59E0B),
+                  onChanged: (v) {
+                    setState(() => sel.saturation = v);
+                    setModal(() {});
+                  },
+                ),
+                _buildLayerToneSlider(
+                  label: '${tr('Яркость')} (${(sel.brightness * 100).round()}%)',
+                  value: sel.brightness,
+                  min: -0.6,
+                  max: 0.6,
+                  color: const Color(0xFF38BDF8),
+                  onChanged: (v) {
+                    setState(() => sel.brightness = v);
+                    setModal(() {});
+                  },
+                ),
+                _buildLayerToneSlider(
+                  label: '${tr('Контраст')} (${(sel.contrast * 100).round()}%)',
+                  value: sel.contrast,
+                  min: -0.5,
+                  max: 0.8,
+                  color: const Color(0xFF22C55E),
+                  onChanged: (v) {
+                    setState(() => sel.contrast = v);
+                    setModal(() {});
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLayerToneSlider({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required Color color,
+    required ValueChanged<double> onChanged,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w700),
+        ),
+        Slider(
+          value: value.clamp(min, max).toDouble(),
+          min: min,
+          max: max,
+          activeColor: color,
+          onChanged: onChanged,
+        ),
+      ],
+    );
+  }
+
+  /// Экспорт каждого видимого графического слоя в отдельный прозрачный PNG-файл в папку рядом с фото.
+  Future<void> _exportLayersAsPngs() async {
+    final imgLayers = _layers.where((l) => l.visible && l.image != null).toList();
+    if (imgLayers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('Нет графических слоёв для экспорта')), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
+    try {
+      final slash = widget.photoPath.lastIndexOf('/');
+      final dir = slash > 0 ? widget.photoPath.substring(0, slash) : '/storage/emulated/0/Pictures';
+      final dot = widget.photoName.lastIndexOf('.');
+      final stem = dot > 0 ? widget.photoName.substring(0, dot) : widget.photoName;
+      final outDir = Directory('$dir/${stem}_layers');
+      await outDir.create(recursive: true);
+      final savedPaths = <String>[];
+      for (int i = 0; i < imgLayers.length; i++) {
+        final l = imgLayers[i];
+        final bd = await l.image!.toByteData(format: ui.ImageByteFormat.png);
+        if (bd == null) continue;
+        final safeName = l.label.replaceAll(RegExp(r'[\\/:*?"<>| ]+'), '_');
+        final outPath = '${outDir.path}/${(i + 1).toString().padLeft(2, '0')}_$safeName.png';
+        await File(outPath).writeAsBytes(bd.buffer.asUint8List(), flush: true);
+        savedPaths.add(outPath);
+      }
+      if (savedPaths.isNotEmpty) {
+        await NativeBridge.notifyMediaScanner(savedPaths);
+        notifyFsMutated();
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${tr('Слои сохранены в папку')} ${stem}_layers (${savedPaths.length} PNG)'),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('Не удалось экспортировать слои')), behavior: SnackBarBehavior.floating),
+        );
+      }
     }
   }
 
@@ -36128,6 +38148,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   Future<void> _showLayersSheet() async {
     await showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF111827),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -36169,19 +38190,75 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                               Navigator.pop(ctx);
                               unawaited(_autoSegmentImageIntoLayers());
                             },
-                      icon: const Icon(Icons.auto_awesome_mosaic_rounded, size: 17, color: Color(0xFF38BDF8)),
-                      label: Text(tr('Авто-слои'), style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.w700)),
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 17, color: Color(0xFF38BDF8)),
+                      label: Text(tr('Qwen Слои'), style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.w700)),
                     ),
-                    if (_holes.isNotEmpty)
+                    if (_layers.isNotEmpty)
+                      IconButton(
+                        tooltip: tr('Экспорт PNG'),
+                        onPressed: () {
+                          Navigator.pop(ctx);
+                          unawaited(_exportLayersAsPngs());
+                        },
+                        icon: const Icon(Icons.download_rounded, color: Color(0xFF10B981), size: 20),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          _pushUndo();
+                          setState(() => _hideBaseImage = !_hideBaseImage);
+                          setModalState(() {});
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                          decoration: BoxDecoration(
+                            color: _hideBaseImage
+                                ? const Color(0xFF38BDF8).withAlpha(28)
+                                : Colors.white.withAlpha(10),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _hideBaseImage ? const Color(0xFF38BDF8) : Colors.white12,
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _hideBaseImage ? Icons.visibility_off_rounded : Icons.image_rounded,
+                                size: 16,
+                                color: _hideBaseImage ? const Color(0xFF38BDF8) : Colors.white70,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _hideBaseImage ? tr('Исходный фон скрыт') : tr('Исходный фон показан'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (_holes.isNotEmpty) ...[
+                      const SizedBox(width: 8),
                       TextButton.icon(
                         onPressed: () {
                           _pushUndo();
                           setState(() => _holes.clear());
                           setModalState(() {});
                         },
-                        icon: const Icon(Icons.restore_rounded, size: 17),
-                        label: Text(tr('Сбросить заплатки')),
+                        icon: const Icon(Icons.restore_rounded, size: 16),
+                        label: Text(tr('Сбросить заплатки'), style: const TextStyle(fontSize: 12)),
                       ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -36196,7 +38273,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                   )
                 else
                   ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 280),
+                    constraints: const BoxConstraints(maxHeight: 320),
                     child: ListView.builder(
                       shrinkWrap: true,
                       itemCount: _layers.length,
@@ -36204,14 +38281,19 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                         final revIdx = _layers.length - 1 - idx;
                         final l = _layers[revIdx];
                         final selected = l.id == _selectedLayerId;
+                        final metaParts = <String>[];
+                        if (l.blendMode != 'normal') metaParts.add(l.blendMode);
+                        if (l.opacity < 0.99) metaParts.add('${(l.opacity * 100).round()}%');
+                        if (l.locked) metaParts.add(tr('Замок'));
                         return ListTile(
                           dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 0),
                           selected: selected,
                           selectedTileColor: const Color(0xFF38BDF8).withAlpha(32),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                           leading: Icon(
                             l.kind == 'cutout'
-                                ? Icons.content_cut_rounded
+                                ? Icons.auto_awesome_mosaic_rounded
                                 : l.kind == 'image'
                                     ? Icons.photo_rounded
                                     : l.kind == 'text'
@@ -36223,13 +38305,54 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                             l.label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                            style: TextStyle(
+                              color: l.visible ? Colors.white : Colors.white38,
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
                           ),
+                          subtitle: metaParts.isEmpty
+                              ? null
+                              : Text(
+                                  metaParts.join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white54, fontSize: 10.5),
+                                ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                tooltip: tr('Цвет/Налож.'),
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  setState(() => _selectedLayerId = l.id);
+                                  unawaited(_showLayerColorAndBlendSheet(l));
+                                },
+                                icon: const Icon(Icons.tune_rounded, color: Color(0xFFA855F7), size: 17),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                                onPressed: () {
+                                  _pushUndo();
+                                  setState(() => l.locked = !l.locked);
+                                  setModalState(() {});
+                                },
+                                icon: Icon(
+                                  l.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                                  color: l.locked ? const Color(0xFFF59E0B) : Colors.white38,
+                                  size: 17,
+                                ),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                                 onPressed: () {
                                   _pushUndo();
                                   setState(() => l.visible = !l.visible);
@@ -36238,11 +38361,13 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                 icon: Icon(
                                   l.visible ? Icons.visibility_rounded : Icons.visibility_off_rounded,
                                   color: l.visible ? Colors.white70 : Colors.white30,
-                                  size: 19,
+                                  size: 17,
                                 ),
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 30),
                                 onPressed: revIdx < _layers.length - 1
                                     ? () {
                                         _pushUndo();
@@ -36253,10 +38378,28 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                         setModalState(() {});
                                       }
                                     : null,
-                                icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white70, size: 18),
+                                icon: const Icon(Icons.arrow_upward_rounded, color: Colors.white70, size: 16),
                               ),
                               IconButton(
                                 visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 28, minHeight: 30),
+                                onPressed: revIdx > 0
+                                    ? () {
+                                        _pushUndo();
+                                        setState(() {
+                                          final item = _layers.removeAt(revIdx);
+                                          _layers.insert(revIdx - 1, item);
+                                        });
+                                        setModalState(() {});
+                                      }
+                                    : null,
+                                icon: const Icon(Icons.arrow_downward_rounded, color: Colors.white70, size: 16),
+                              ),
+                              IconButton(
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
                                 onPressed: () {
                                   _pushUndo();
                                   setState(() {
@@ -36267,7 +38410,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                   });
                                   setModalState(() {});
                                 },
-                                icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFB7185), size: 19),
+                                icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFB7185), size: 18),
                               ),
                             ],
                           ),
@@ -36474,6 +38617,11 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     final h = math.max(1.0, _lastCanvasSize.height);
     final minSide = math.min(w, h);
     if ((l.kind == 'cutout' || l.kind == 'image') && l.image != null) {
+      if (l.isFullCanvas) {
+        final bw = w * l.scale * l.scaleX.clamp(0.15, 5.0);
+        final bh = h * l.scale * l.scaleY.clamp(0.15, 5.0);
+        return Size(bw * 0.5, bh * 0.5);
+      }
       final bw = minSide * 0.42 * l.scale * l.scaleX.clamp(0.2, 4.5);
       final bh = (minSide * 0.42 * l.scale / l.aspectRatio.clamp(0.15, 6.0)) * l.scaleY.clamp(0.2, 4.5);
       return Size(bw * 0.5, bh * 0.5);
@@ -36541,10 +38689,11 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     return best;
   }
 
-  _PhotoOverlayLayer? _hitTestLayer(Offset localPx) {
+  _PhotoOverlayLayer? _hitTestLayer(Offset localPx, {bool skipFullCanvas = false}) {
     for (int i = _layers.length - 1; i >= 0; i--) {
       final l = _layers[i];
-      if (!l.visible) continue;
+      if (!l.visible || l.locked) continue;
+      if (skipFullCanvas && l.isFullCanvas) continue;
       final half = _layerHalfSizePx(l);
       final pt = _toLayerLocalPx(l, localPx);
       if (pt.dx.abs() <= half.width + 14.0 && pt.dy.abs() <= half.height + 14.0) {
@@ -36678,7 +38827,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
     // 4. Сначала проверяем маркеры углов и краёв уже выбранного слоя (чтобы тянуть края без снятия выделения!)
     final curSel = _selectedLayer;
-    if (curSel != null && curSel.visible && d.pointerCount == 1) {
+    if (curSel != null && curSel.visible && !curSel.locked && d.pointerCount == 1) {
       final handle = _hitTestLayerHandle(curSel, localPx);
       if (handle != null) {
         _pushUndo();
@@ -36695,8 +38844,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
     }
 
-    // 5. Перемещение / масштабирование / поворот слоёв (объекты, текст, стикеры)
-    final hit = _hitTestLayer(localPx);
+    // 5. Перемещение / масштабирование / поворот слоёв (для полноформатных Qwen-слоёв удерживаем выбранный слой!)
+    final nonFullHit = _hitTestLayer(localPx, skipFullCanvas: true);
+    final _PhotoOverlayLayer? hit = nonFullHit ??
+        ((curSel != null && curSel.visible && !curSel.locked && curSel.isFullCanvas)
+            ? curSel
+            : _hitTestLayer(localPx));
     if (hit != null) {
       _pushUndo();
       setState(() => _selectedLayerId = hit.id);
@@ -36709,7 +38862,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       _layerGestureStartScaleY = hit.scaleY;
       _layerGestureStartRot = hit.rotation;
       _layerGestureStartHalfPx = _layerHalfSizePx(hit);
-    } else if (curSel != null && d.pointerCount >= 2) {
+    } else if (curSel != null && !curSel.locked && d.pointerCount >= 2) {
       _pushUndo();
       _activeLayerHandle = 'move';
       _layerGestureStartPos = curSel.pos;
@@ -36946,10 +39099,17 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           child: Row(
             children: [
               _studioChip(
-                icon: Icons.auto_awesome_mosaic_rounded,
-                label: _autoSegmenting ? tr('Разбивка...') : tr('Авто-слои'),
+                icon: Icons.auto_awesome_rounded,
+                label: _autoSegmenting ? tr('Разбивка...') : tr('Qwen Слои'),
                 active: _autoSegmenting,
                 onTap: () => unawaited(_autoSegmentImageIntoLayers()),
+              ),
+              const SizedBox(width: 8),
+              _studioChip(
+                icon: Icons.auto_fix_high_rounded,
+                label: tr('Убрать фон'),
+                active: false,
+                onTap: () => unawaited(_removeBackgroundOneTap()),
               ),
               const SizedBox(width: 8),
               _studioChip(
@@ -37032,7 +39192,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Text(
-              tr('Выберите «Лассо-вырезка» или «Область», обведите объект на фото и переставьте его в любое место'),
+              tr('Нажмите «Qwen Слои» для ИИ-разбивки на слои или выберите «Лассо-вырезка» / «Область»'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
@@ -37057,7 +39217,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                   max: 4.0,
                   activeColor: const Color(0xFF38BDF8),
                   onChangeStart: (_) => _pushUndo(),
-                  onChanged: (v) => setState(() => sel.scale = v),
+                  onChanged: sel.locked ? null : (v) => setState(() => sel.scale = v),
                 ),
               ),
               const Icon(Icons.rotate_right_rounded, color: Colors.white70, size: 17),
@@ -37068,7 +39228,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                   max: math.pi,
                   activeColor: const Color(0xFFA855F7),
                   onChangeStart: (_) => _pushUndo(),
-                  onChanged: (v) => setState(() => sel.rotation = v),
+                  onChanged: sel.locked ? null : (v) => setState(() => sel.rotation = v),
                 ),
               ),
             ],
@@ -37077,6 +39237,26 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
+                _miniActionBtn(Icons.tune_rounded, tr('Цвет/Налож.'), () {
+                  unawaited(_showLayerColorAndBlendSheet(sel));
+                }, color: const Color(0xFFA855F7)),
+                if (sel.image != null) ...[
+                  const SizedBox(width: 6),
+                  _miniActionBtn(Icons.auto_awesome_rounded, tr('Разбить (Qwen)'), () {
+                    unawaited(_autoSegmentImageIntoLayers(targetLayer: sel));
+                  }, color: const Color(0xFF38BDF8)),
+                ],
+                const SizedBox(width: 6),
+                _miniActionBtn(
+                  sel.locked ? Icons.lock_rounded : Icons.lock_open_rounded,
+                  sel.locked ? tr('Разблокир.') : tr('Замок'),
+                  () {
+                    _pushUndo();
+                    setState(() => sel.locked = !sel.locked);
+                  },
+                  color: sel.locked ? const Color(0xFFF59E0B) : Colors.white70,
+                ),
+                const SizedBox(width: 6),
                 _miniActionBtn(Icons.flip_rounded, tr('Отразить'), () {
                   _pushUndo();
                   setState(() => sel.flipX = !sel.flipX);
@@ -37995,6 +40175,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                             holes: _holes,
                                             layers: _layers,
                                             showOriginalOnly: _comparingOriginal,
+                                            hideBaseImage: _hideBaseImage,
                                             selectedLayerId: _selectedLayerId,
                                             activeLassoNorm: _activeLassoNorm,
                                             activeCropPreviewNorm: _activeTab == 'crop' ? _draftCropNorm : null,
@@ -38003,6 +40184,42 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                         ),
                                       ),
                                     ),
+                                    if (_autoSegmenting)
+                                      Positioned(
+                                        bottom: 12,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xE60F172A),
+                                            borderRadius: BorderRadius.circular(18),
+                                            border: Border.all(color: const Color(0xFF38BDF8).withAlpha(140)),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const SizedBox(
+                                                width: 14,
+                                                height: 14,
+                                                child: CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                  color: Color(0xFF38BDF8),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Text(
+                                                _autoSegmentStatus.isNotEmpty
+                                                    ? _autoSegmentStatus
+                                                    : tr('Разбивка на слои...'),
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
                                     if (_comparingOriginal)
                                       Positioned(
                                         top: 8,
@@ -47015,11 +49232,37 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 _searchVisible ? Icons.search_off_rounded : Icons.search_rounded,
               ),
             ),
+            IconButton(
+              onPressed: () => unawaited(
+                CollaboraOnlineService.openDocumentWithCollabora(
+                  context,
+                  filePath: _currentPath,
+                  fileName: _currentName,
+                  onFileUpdated: () {
+                    if (mounted) unawaited(_loadDoc());
+                  },
+                ),
+              ),
+              tooltip: 'Collabora Online',
+              icon: const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981)),
+            ),
             PopupMenuButton<String>(
               tooltip: tr('Инструменты Google Документов'),
               icon: const Icon(Icons.more_vert_rounded),
               onSelected: (v) {
                 switch (v) {
+                  case 'collabora':
+                    unawaited(
+                      CollaboraOnlineService.openDocumentWithCollabora(
+                        context,
+                        filePath: _currentPath,
+                        fileName: _currentName,
+                        onFileUpdated: () {
+                          if (mounted) unawaited(_loadDoc());
+                        },
+                      ),
+                    );
+                    break;
                   case 'save_as':
                     _saveDocumentAs();
                     break;
@@ -47050,6 +49293,15 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                 }
               },
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'collabora',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981)),
+                    title: Text(tr('Открыть в Collabora Online')),
+                  ),
+                ),
                 PopupMenuItem(
                   value: 'save_as',
                   child: ListTile(
@@ -52232,11 +54484,37 @@ class _OfficeSpreadsheetEditorScreenState
                     )
                   : const Icon(Icons.save_rounded, size: 24, color: Color(0xFF16A34A)),
             ),
+            IconButton(
+              onPressed: () => unawaited(
+                CollaboraOnlineService.openDocumentWithCollabora(
+                  context,
+                  filePath: _currentPath,
+                  fileName: _currentName,
+                  onFileUpdated: () {
+                    if (mounted) unawaited(_load());
+                  },
+                ),
+              ),
+              tooltip: 'Collabora Online',
+              icon: const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981)),
+            ),
             PopupMenuButton<String>(
               tooltip: tr('Данные и вид таблицы'),
               icon: const Icon(Icons.more_vert_rounded),
               onSelected: (v) {
                 switch (v) {
+                  case 'collabora':
+                    unawaited(
+                      CollaboraOnlineService.openDocumentWithCollabora(
+                        context,
+                        filePath: _currentPath,
+                        fileName: _currentName,
+                        onFileUpdated: () {
+                          if (mounted) unawaited(_load());
+                        },
+                      ),
+                    );
+                    break;
                   case 'save_as':
                     _saveAs();
                     break;
@@ -52273,6 +54551,15 @@ class _OfficeSpreadsheetEditorScreenState
                 }
               },
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'collabora',
+                  child: ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981)),
+                    title: Text(tr('Открыть в Collabora Online')),
+                  ),
+                ),
                 PopupMenuItem(
                   value: 'save_as',
                   child: ListTile(
@@ -53822,6 +56109,20 @@ class _OfficePresentationEditorScreenState
             onPressed: _saving ? null : _saveAs,
             tooltip: tr('Сохранить как...'),
             icon: const Icon(Icons.save_as_rounded, color: Color(0xFF0EA5E9)),
+          ),
+          IconButton(
+            onPressed: () => unawaited(
+              CollaboraOnlineService.openDocumentWithCollabora(
+                context,
+                filePath: _currentPath,
+                fileName: _currentName,
+                onFileUpdated: () {
+                  if (mounted) unawaited(_load());
+                },
+              ),
+            ),
+            tooltip: 'Collabora Online',
+            icon: const Icon(Icons.cloud_done_rounded, color: Color(0xFF10B981)),
           ),
           IconButton(
             onPressed: widget.onSendWifi,
