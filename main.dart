@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart'
     show SynchronousFuture, consolidateHttpClientResponseBytes;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa_onnx;
 
 void main() {
   runZonedGuarded<void>(
@@ -421,6 +422,7 @@ class NativeBridge {
   static VoidCallback? _hotspotStoppedCb;
   static void Function(String text, bool isFinal)? _voiceResultCb;
   static void Function(bool listening, String? error)? _voiceStateCb;
+  static void Function(Uint8List pcmBytes)? _voicePcmCb;
   static bool _channelHandlerBound = false;
 
   static void _ensureMethodCallHandler() {
@@ -445,6 +447,8 @@ class NativeBridge {
         final listening = m['listening'] == true;
         final err = m['error']?.toString();
         _voiceStateCb?.call(listening, err);
+      } else if (call.method == 'onVoicePcm' && call.arguments is Uint8List) {
+        _voicePcmCb?.call(call.arguments as Uint8List);
       }
       return null;
     });
@@ -468,6 +472,11 @@ class NativeBridge {
   }) {
     _voiceResultCb = onResult;
     _voiceStateCb = onState;
+    _ensureMethodCallHandler();
+  }
+
+  static void setVoicePcmHandler(void Function(Uint8List pcmBytes)? onPcm) {
+    _voicePcmCb = onPcm;
     _ensureMethodCallHandler();
   }
 
@@ -504,6 +513,22 @@ class NativeBridge {
   static Future<void> updateVoiceBaseText(String text) async {
     try {
       await _channel.invokeMethod('updateVoiceBaseText', {'text': text});
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> startPcmCapture() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>('startPcmCapture');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'message': tr('Ошибка запуска микрофона: $e')};
+    }
+    return {'ok': false, 'message': tr('Не удалось запустить микрофон')};
+  }
+
+  static Future<void> stopPcmCapture() async {
+    try {
+      await _channel.invokeMethod('stopPcmCapture');
     } catch (_) {}
   }
 
@@ -8346,6 +8371,29 @@ class AppL10n {
     'Разблокир.': 'Unlock',
     'Разбивка на слои...': 'Splitting into layers...',
     'Открыть в Collabora Online': 'Open in Collabora Online',
+    'Не удалось запустить микрофон': 'Failed to start microphone',
+    'Голосовой ввод (долгое нажатие — sherpa-onnx)': 'Voice input (long-press for sherpa-onnx)',
+    'sherpa-onnx (офлайн) — говорите, запись активна': 'sherpa-onnx (offline) — speak, recording active',
+    'Офлайн ИИ': 'Offline AI',
+    'Голосовой поиск — sherpa-onnx (офлайн)': 'Voice Search — sherpa-onnx (offline)',
+    'Скачать и настроить потоковую модель k2-fsa без интернета': 'Download and configure streaming k2-fsa model offline',
+    'Не удалось получить папку конфигурации': 'Failed to access config directory',
+    'Скачивание': 'Downloading',
+    'Ошибка загрузки': 'Download error',
+    'Модель sherpa-onnx готова к офлайн-работе!': 'sherpa-onnx model is ready for offline use!',
+    'Ошибка скачивания': 'Download error',
+    'Модель sherpa-onnx не скачана': 'sherpa-onnx model is not downloaded',
+    'Ошибка запуска sherpa-onnx': 'Failed to start sherpa-onnx',
+    'Голосовой поиск — sherpa-onnx': 'Voice Search — sherpa-onnx',
+    'Открытый офлайн-движок k2-fsa/sherpa-onnx на ONNX Runtime. Потоковое распознавание речи прямо на телефоне без интернета.': 'Open-source k2-fsa/sherpa-onnx engine on ONNX Runtime. Real-time streaming speech recognition on-device without internet.',
+    'sherpa-onnx (Офлайн)': 'sherpa-onnx (Offline)',
+    'Android (Системный)': 'Android (System)',
+    'Офлайн-модели (докачиваются по требованию):': 'Offline models (downloaded on demand):',
+    'Скачивание отменено': 'Download cancelled',
+    'Подключение к Hugging Face...': 'Connecting to Hugging Face...',
+    'Активна': 'Active',
+    'Использовать': 'Use',
+    'Удалить модель': 'Delete model',
   };
 }
 
@@ -9574,6 +9622,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   // Непрерывный голосовой ввод (включается и выключается только пользователем)
   bool _voiceListening = false;
+  bool _voiceUsingSherpa = false;
 
   // Офлайн-индекс визуального содержимого фото и видео (лица + объекты ML Kit) и текста документов
   final Map<String, Map<String, dynamic>> _visualIndex = {};
@@ -10137,9 +10186,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _safeScanAnimTimer?.cancel();
     _safeScanRotationCtrl.dispose();
     if (_voiceListening) {
+      unawaited(SherpaOnnxVoiceService.stop());
       NativeBridge.stopVoiceInput();
     }
     NativeBridge.setVoiceHandlers(onResult: null, onState: null);
+    NativeBridge.setVoicePcmHandler(null);
     kGlobalAudioOverlayBuilder = null;
     NativeBridge.audioStop();
     WidgetsBinding.instance.removeObserver(this);
@@ -10159,7 +10210,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   void _onVoiceSearchState(bool listening, String? error) {
     if (!mounted) return;
-    setState(() => _voiceListening = listening);
+    setState(() {
+      _voiceListening = listening;
+      if (!listening) _voiceUsingSherpa = false;
+    });
     if (error != null && error.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
     }
@@ -10167,17 +10221,46 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _toggleVoiceSearch() async {
     if (_voiceListening) {
-      setState(() => _voiceListening = false);
+      setState(() {
+        _voiceListening = false;
+        _voiceUsingSherpa = false;
+      });
+      await SherpaOnnxVoiceService.stop();
       await NativeBridge.stopVoiceInput();
       return;
     }
+
+    final engine = await SherpaOnnxVoiceService.getPreferredEngine();
+    if (engine == 'sherpa') {
+      final model = await SherpaOnnxVoiceService.getSelectedModel();
+      final installed = await SherpaOnnxVoiceService.isModelInstalled(model);
+      if (installed) {
+        final sherpaRes = await SherpaOnnxVoiceService.start(
+          initialText: _searchController.text,
+          onResult: _onVoiceSearchResult,
+          onState: _onVoiceSearchState,
+        );
+        if (!mounted) return;
+        if (sherpaRes['ok'] == true) {
+          setState(() {
+            _voiceListening = true;
+            _voiceUsingSherpa = true;
+          });
+          return;
+        }
+      }
+    }
+
     final res = await NativeBridge.startVoiceInput(
       initialText: _searchController.text,
       locale: AppL10n.isEn ? 'en-US' : 'ru-RU',
     );
     if (!mounted) return;
     if (res['ok'] == true) {
-      setState(() => _voiceListening = true);
+      setState(() {
+        _voiceListening = true;
+        _voiceUsingSherpa = false;
+      });
     } else {
       final msg = tr((res['message'] ?? tr('Не удалось включить голосовой ввод')).toString());
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -20589,6 +20672,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               onChanged: (v) {
                 if (_voiceListening) {
                   NativeBridge.updateVoiceBaseText(v);
+                  SherpaOnnxVoiceService.updateBaseText(v);
                 }
                 _onSearchQueryUpdated(v);
               },
@@ -20609,6 +20693,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           _searchController.clear();
                           if (_voiceListening) {
                             NativeBridge.updateVoiceBaseText('');
+                            SherpaOnnxVoiceService.updateBaseText('');
                           }
                           _cancelVisualSearch();
                           setState(() {
@@ -20619,25 +20704,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       ),
                     Padding(
                       padding: const EdgeInsets.only(right: 4),
-                      child: Material(
-                        color: _voiceListening
-                            ? const Color(0xFFEF4444)
-                            : Colors.transparent,
-                        borderRadius: BorderRadius.circular(14),
-                        child: IconButton(
-                          onPressed: _toggleVoiceSearch,
-                          visualDensity: VisualDensity.compact,
-                          tooltip: _voiceListening
-                              ? tr('Остановить голосовой ввод')
-                              : tr('Голосовой ввод (нажмите чтобы включить)'),
-                          icon: Icon(
-                            _voiceListening
-                                ? Icons.stop_rounded
-                                : Icons.mic_none_rounded,
-                            color: _voiceListening
-                                ? Colors.white
-                                : (isDark ? Colors.grey.shade300 : Colors.grey.shade700),
-                            size: 20,
+                      child: GestureDetector(
+                        onLongPress: () => unawaited(SherpaOnnxVoiceService.showVoiceSettingsSheet(context)),
+                        child: Material(
+                          color: _voiceListening
+                              ? const Color(0xFFEF4444)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(14),
+                          child: IconButton(
+                            onPressed: _toggleVoiceSearch,
+                            visualDensity: VisualDensity.compact,
+                            tooltip: _voiceListening
+                                ? tr('Остановить голосовой ввод')
+                                : tr('Голосовой ввод (долгое нажатие — sherpa-onnx)'),
+                            icon: Icon(
+                              _voiceListening
+                                  ? Icons.stop_rounded
+                                  : Icons.mic_none_rounded,
+                              color: _voiceListening
+                                  ? Colors.white
+                                  : (isDark ? Colors.grey.shade300 : Colors.grey.shade700),
+                              size: 20,
+                            ),
                           ),
                         ),
                       ),
@@ -20675,24 +20763,54 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEF4444).withAlpha(isDark ? 36 : 24),
+                  color: (_voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444))
+                      .withAlpha(isDark ? 36 : 24),
                   borderRadius: BorderRadius.circular(13),
-                  border: Border.all(color: const Color(0xFFEF4444).withAlpha(110)),
+                  border: Border.all(
+                    color: (_voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444))
+                        .withAlpha(110),
+                  ),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.mic_rounded, color: Color(0xFFEF4444), size: 17),
+                    Icon(
+                      _voiceUsingSherpa ? Icons.offline_bolt_rounded : Icons.mic_rounded,
+                      color: _voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                      size: 17,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        tr('Микрофон включён — говорите, запись не выключится сама'),
+                        _voiceUsingSherpa
+                            ? tr('sherpa-onnx (офлайн) — говорите, запись активна')
+                            : tr('Микрофон включён — говорите, запись не выключится сама'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 11.8,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
+                          color: _voiceUsingSherpa
+                              ? (isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857))
+                              : (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C)),
                         ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await _toggleVoiceSearch();
+                        if (mounted) {
+                          await SherpaOnnxVoiceService.showVoiceSettingsSheet(context);
+                        }
+                      },
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF38BDF8),
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(
+                        _voiceUsingSherpa ? 'sherpa' : tr('Офлайн ИИ'),
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
                       ),
                     ),
                     TextButton(
@@ -34936,6 +35054,48 @@ class CollaboraOnlineService {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () {
+                      Navigator.pop(ctx, false);
+                      unawaited(SherpaOnnxVoiceService.showVoiceSettingsSheet(context));
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1E293B),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: const Color(0xFF8B5CF6).withAlpha(140)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.graphic_eq_rounded, color: Color(0xFFA78BFA), size: 20),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  tr('Голосовой поиск — sherpa-onnx (офлайн)'),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  tr('Скачать и настроить потоковую модель k2-fsa без интернета'),
+                                  style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, color: Colors.white54),
+                        ],
+                      ),
+                    ),
+                  ),
                   const SizedBox(height: 14),
                   FilledButton.icon(
                     onPressed: () async {
@@ -35209,6 +35369,706 @@ class CollaboraOnlineService {
         );
       }
     }
+  }
+}
+
+/// Офлайн потоковое распознавание речи на базе sherpa-onnx (k2-fsa/sherpa-onnx):
+/// модели докачиваются по требованию напрямую с Hugging Face (без раздувания APK)
+/// и работают 100% на устройстве с живым выводом слов по мере диктовки.
+class SherpaVoiceModelSpec {
+  final String id;
+  final String titleRu;
+  final String titleEn;
+  final String subtitleRu;
+  final String subtitleEn;
+  final String sizeLabel;
+  final String baseUrl;
+  final String encoderFile;
+  final String decoderFile;
+  final String joinerFile;
+  final String tokensFile;
+
+  const SherpaVoiceModelSpec({
+    required this.id,
+    required this.titleRu,
+    required this.titleEn,
+    required this.subtitleRu,
+    required this.subtitleEn,
+    required this.sizeLabel,
+    required this.baseUrl,
+    required this.encoderFile,
+    required this.decoderFile,
+    required this.joinerFile,
+    required this.tokensFile,
+  });
+
+  List<String> get requiredFiles => <String>[encoderFile, decoderFile, joinerFile, tokensFile];
+}
+
+class SherpaOnnxVoiceService {
+  static const String _engineKey = 'voice_engine'; // 'sherpa' | 'system'
+  static const String _modelKey = 'voice_sherpa_model';
+
+  static const List<SherpaVoiceModelSpec> models = <SherpaVoiceModelSpec>[
+    SherpaVoiceModelSpec(
+      id: 'ru_zipformer',
+      titleRu: 'Русский потоковый (Zipformer Small RU)',
+      titleEn: 'Russian Streaming (Zipformer Small RU)',
+      subtitleRu: 'Быстрая int8-модель k2-fsa / Vosk, работает полностью без интернета',
+      subtitleEn: 'Fast k2-fsa / Vosk int8 model, works 100% offline',
+      sizeLabel: '~45 МБ',
+      baseUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/main',
+      encoderFile: 'encoder.int8.onnx',
+      decoderFile: 'decoder.onnx',
+      joinerFile: 'joiner.int8.onnx',
+      tokensFile: 'tokens.txt',
+    ),
+    SherpaVoiceModelSpec(
+      id: 'en_zipformer',
+      titleRu: 'Английский потоковый (Zipformer EN)',
+      titleEn: 'English Streaming (Zipformer EN)',
+      subtitleRu: 'Потоковая int8-модель k2-fsa для английских запросов и терминов',
+      subtitleEn: 'Streaming k2-fsa int8 model for English queries and file names',
+      sizeLabel: '~70 МБ',
+      baseUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-2023-06-26/resolve/main',
+      encoderFile: 'encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx',
+      decoderFile: 'decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx',
+      joinerFile: 'joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx',
+      tokensFile: 'tokens.txt',
+    ),
+  ];
+
+  static bool _bindingsInit = false;
+  static sherpa_onnx.OnlineRecognizer? _recognizer;
+  static sherpa_onnx.OnlineStream? _stream;
+  static String? _loadedModelId;
+  static bool _active = false;
+  static String _baseText = '';
+  static String _lastPartial = '';
+  static void Function(String text, bool isFinal)? _onResult;
+  static void Function(bool listening, String? error)? _onState;
+  static bool _downloadCancelled = false;
+
+  static Future<File?> _configFile() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      return File('$dir/ai_office_config.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Map<String, dynamic>> _readConfig() async {
+    try {
+      final f = await _configFile();
+      if (f != null && await f.exists()) {
+        final raw = jsonDecode(await f.readAsString());
+        if (raw is Map<String, dynamic>) return Map<String, dynamic>.from(raw);
+      }
+    } catch (_) {}
+    return <String, dynamic>{};
+  }
+
+  static Future<void> _writeConfig(Map<String, dynamic> map) async {
+    try {
+      final f = await _configFile();
+      if (f != null) {
+        await f.parent.create(recursive: true);
+        await f.writeAsString(jsonEncode(map), flush: true);
+      }
+    } catch (_) {}
+  }
+
+  static Future<String> getPreferredEngine() async {
+    final cfg = await _readConfig();
+    final v = (cfg[_engineKey] ?? 'sherpa').toString();
+    return v == 'system' ? 'system' : 'sherpa';
+  }
+
+  static Future<void> setPreferredEngine(String engine) async {
+    final cfg = await _readConfig();
+    cfg[_engineKey] = engine == 'system' ? 'system' : 'sherpa';
+    await _writeConfig(cfg);
+  }
+
+  static Future<SherpaVoiceModelSpec> getSelectedModel() async {
+    final cfg = await _readConfig();
+    final id = (cfg[_modelKey] ?? (AppL10n.isEn ? 'en_zipformer' : 'ru_zipformer')).toString();
+    return models.firstWhere((m) => m.id == id, orElse: () => models.first);
+  }
+
+  static Future<void> setSelectedModel(String modelId) async {
+    final cfg = await _readConfig();
+    cfg[_modelKey] = modelId;
+    await _writeConfig(cfg);
+  }
+
+  static Future<Directory?> _modelDir(SherpaVoiceModelSpec spec) async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      return Directory('$dir/sherpa_models/${spec.id}');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> isModelInstalled(SherpaVoiceModelSpec spec) async {
+    final d = await _modelDir(spec);
+    if (d == null || !await d.exists()) return false;
+    for (final fn in spec.requiredFiles) {
+      final f = File('${d.path}/$fn');
+      if (!await f.exists()) return false;
+      final len = await f.length();
+      if (len < 128) return false;
+    }
+    return true;
+  }
+
+  static Future<void> deleteModel(SherpaVoiceModelSpec spec) async {
+    if (_loadedModelId == spec.id) {
+      await stop();
+      _disposeRecognizer();
+    }
+    final d = await _modelDir(spec);
+    if (d != null && await d.exists()) {
+      await d.delete(recursive: true);
+    }
+  }
+
+  static Future<bool> downloadModel(
+    SherpaVoiceModelSpec spec, {
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    _downloadCancelled = false;
+    final dir = await _modelDir(spec);
+    if (dir == null) {
+      onProgress(0.0, tr('Не удалось получить папку конфигурации'));
+      return false;
+    }
+    await dir.create(recursive: true);
+    final files = spec.requiredFiles;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 25);
+    try {
+      for (int idx = 0; idx < files.length; idx++) {
+        if (_downloadCancelled) return false;
+        final fn = files[idx];
+        final target = File('${dir.path}/$fn');
+        if (await target.exists() && await target.length() > 128) {
+          onProgress((idx + 1) / files.length, '${tr('Готово')}: $fn');
+          continue;
+        }
+        final url = '${spec.baseUrl}/$fn';
+        onProgress(idx / files.length, '${tr('Скачивание')} $fn (${idx + 1}/${files.length})...');
+        final req = await client.getUrl(Uri.parse(url));
+        req.headers.set('User-Agent', 'Provodnik-Android/1.8');
+        final resp = await req.close().timeout(const Duration(seconds: 30));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          onProgress(idx / files.length, '${tr('Ошибка загрузки')} $fn (HTTP ${resp.statusCode})');
+          return false;
+        }
+        final total = resp.contentLength;
+        final partFile = File('${dir.path}/$fn.part');
+        final sink = partFile.openWrite();
+        int received = 0;
+        try {
+          await for (final chunk in resp) {
+            if (_downloadCancelled) {
+              await sink.close();
+              try {
+                await partFile.delete();
+              } catch (_) {}
+              return false;
+            }
+            sink.add(chunk);
+            received += chunk.length;
+            final fileFrac = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.5;
+            final overall = ((idx + fileFrac) / files.length).clamp(0.0, 1.0);
+            final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+            final totalMb = total > 0 ? '/${(total / (1024 * 1024)).toStringAsFixed(1)} МБ' : ' МБ';
+            onProgress(overall, '$fn · $mb$totalMb (${idx + 1}/${files.length})');
+          }
+          await sink.flush();
+          await sink.close();
+        } catch (e) {
+          try {
+            await sink.close();
+          } catch (_) {}
+          try {
+            await partFile.delete();
+          } catch (_) {}
+          rethrow;
+        }
+        if (await target.exists()) {
+          await target.delete();
+        }
+        await partFile.rename(target.path);
+      }
+      onProgress(1.0, tr('Модель sherpa-onnx готова к офлайн-работе!'));
+      return true;
+    } catch (e) {
+      onProgress(0.0, '${tr('Ошибка скачивания')}: $e');
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static void cancelDownload() {
+    _downloadCancelled = true;
+  }
+
+  static void _disposeRecognizer() {
+    try {
+      _stream?.free();
+    } catch (_) {}
+    _stream = null;
+    try {
+      _recognizer?.free();
+    } catch (_) {}
+    _recognizer = null;
+    _loadedModelId = null;
+  }
+
+  static String _joinVoiceText(String base, String addition) {
+    final b = base.trim();
+    final a = addition.trim();
+    if (b.isEmpty) return a;
+    if (a.isEmpty) return b;
+    return '$b $a';
+  }
+
+  static void updateBaseText(String text) {
+    _baseText = text.trim();
+  }
+
+  static void _handlePcmBytes(Uint8List pcmBytes) {
+    if (!_active) return;
+    final rec = _recognizer;
+    final st = _stream;
+    if (rec == null || st == null) return;
+    final sampleCount = pcmBytes.length ~/ 2;
+    if (sampleCount <= 0) return;
+
+    final bd = ByteData.sublistView(pcmBytes);
+    final floats = Float32List(sampleCount);
+    for (int i = 0; i < sampleCount; i++) {
+      floats[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+    }
+
+    try {
+      st.acceptWaveform(samples: floats, sampleRate: 16000);
+      while (rec.isReady(st)) {
+        rec.decode(st);
+      }
+      final partial = rec.getResult(st).text.trim();
+      final isEp = rec.isEndpoint(st);
+      if (isEp) {
+        if (partial.isNotEmpty) {
+          _baseText = _joinVoiceText(_baseText, partial);
+          _lastPartial = '';
+          _onResult?.call(_baseText, true);
+        }
+        rec.reset(st);
+      } else if (partial.isNotEmpty && partial != _lastPartial) {
+        _lastPartial = partial;
+        _onResult?.call(_joinVoiceText(_baseText, partial), false);
+      }
+    } catch (_) {}
+  }
+
+  static Future<Map<String, dynamic>> start({
+    required String initialText,
+    required void Function(String text, bool isFinal) onResult,
+    required void Function(bool listening, String? error) onState,
+  }) async {
+    await stop();
+    final spec = await getSelectedModel();
+    final dir = await _modelDir(spec);
+    if (dir == null || !await isModelInstalled(spec)) {
+      return {'ok': false, 'message': tr('Модель sherpa-onnx не скачана')};
+    }
+
+    try {
+      if (!_bindingsInit) {
+        sherpa_onnx.initBindings();
+        _bindingsInit = true;
+      }
+      if (_recognizer == null || _loadedModelId != spec.id) {
+        _disposeRecognizer();
+        final cfg = sherpa_onnx.OnlineRecognizerConfig(
+          feat: const sherpa_onnx.FeatureConfig(sampleRate: 16000, featureDim: 80),
+          model: sherpa_onnx.OnlineModelConfig(
+            transducer: sherpa_onnx.OnlineTransducerModelConfig(
+              encoder: '${dir.path}/${spec.encoderFile}',
+              decoder: '${dir.path}/${spec.decoderFile}',
+              joiner: '${dir.path}/${spec.joinerFile}',
+            ),
+            tokens: '${dir.path}/${spec.tokensFile}',
+            numThreads: 2,
+            provider: 'cpu',
+            debug: false,
+          ),
+          decodingMethod: 'greedy_search',
+          maxActivePaths: 4,
+          enableEndpoint: true,
+          rule1MinTrailingSilence: 2.2,
+          rule2MinTrailingSilence: 1.0,
+          rule3MinUtteranceLength: 18.0,
+        );
+        _recognizer = sherpa_onnx.OnlineRecognizer(cfg);
+        _loadedModelId = spec.id;
+      }
+      try {
+        _stream?.free();
+      } catch (_) {}
+      _stream = _recognizer!.createStream();
+    } catch (e) {
+      _disposeRecognizer();
+      return {'ok': false, 'message': '${tr('Ошибка запуска sherpa-onnx')}: $e'};
+    }
+
+    _baseText = initialText.trim();
+    _lastPartial = '';
+    _onResult = onResult;
+    _onState = onState;
+    _active = true;
+    NativeBridge.setVoicePcmHandler(_handlePcmBytes);
+
+    final micRes = await NativeBridge.startPcmCapture();
+    if (micRes['ok'] != true) {
+      _active = false;
+      NativeBridge.setVoicePcmHandler(null);
+      return micRes;
+    }
+    return {'ok': true, 'engine': 'sherpa'};
+  }
+
+  static Future<void> stop() async {
+    final wasActive = _active;
+    _active = false;
+    NativeBridge.setVoicePcmHandler(null);
+    await NativeBridge.stopPcmCapture();
+    if (wasActive && _recognizer != null && _stream != null) {
+      try {
+        final tail = _recognizer!.getResult(_stream!).text.trim();
+        if (tail.isNotEmpty) {
+          _baseText = _joinVoiceText(_baseText, tail);
+          _onResult?.call(_baseText, true);
+        }
+      } catch (_) {}
+    }
+    try {
+      _stream?.free();
+    } catch (_) {}
+    _stream = null;
+    _onResult = null;
+    _onState = null;
+  }
+
+  static Future<void> showVoiceSettingsSheet(BuildContext context) async {
+    String engine = await getPreferredEngine();
+    SherpaVoiceModelSpec selected = await getSelectedModel();
+    final installedMap = <String, bool>{};
+    for (final m in models) {
+      installedMap[m.id] = await isModelInstalled(m);
+    }
+    if (!context.mounted) return;
+
+    String? downloadingId;
+    double dlProgress = 0.0;
+    String dlStatus = '';
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF0F172A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      const Icon(Icons.graphic_eq_rounded, color: Color(0xFFA78BFA)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          tr('Голосовой поиск — sherpa-onnx'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 16.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tr('Открытый офлайн-движок k2-fsa/sherpa-onnx на ONNX Runtime. Потоковое распознавание речи прямо на телефоне без интернета.'),
+                    style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: Text(tr('sherpa-onnx (Офлайн)')),
+                          selected: engine == 'sherpa',
+                          selectedColor: const Color(0xFF10B981).withAlpha(65),
+                          backgroundColor: const Color(0xFF1E293B),
+                          labelStyle: TextStyle(
+                            color: engine == 'sherpa' ? const Color(0xFF6EE7B7) : Colors.white70,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                          ),
+                          onSelected: (_) async {
+                            await setPreferredEngine('sherpa');
+                            setModalState(() => engine = 'sherpa');
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: Text(tr('Android (Системный)')),
+                          selected: engine == 'system',
+                          selectedColor: const Color(0xFF38BDF8).withAlpha(65),
+                          backgroundColor: const Color(0xFF1E293B),
+                          labelStyle: TextStyle(
+                            color: engine == 'system' ? const Color(0xFF7DD3FC) : Colors.white70,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12.5,
+                          ),
+                          onSelected: (_) async {
+                            await setPreferredEngine('system');
+                            setModalState(() => engine = 'system');
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    tr('Офлайн-модели (докачиваются по требованию):'),
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final m in models) ...[
+                    Builder(
+                      builder: (_) {
+                        final isInst = installedMap[m.id] == true;
+                        final isSel = selected.id == m.id;
+                        final isDl = downloadingId == m.id;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1E293B),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSel && isInst
+                                  ? const Color(0xFF10B981)
+                                  : Colors.white12,
+                              width: isSel && isInst ? 1.5 : 1.0,
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    isInst ? Icons.check_circle_rounded : Icons.cloud_download_rounded,
+                                    color: isInst ? const Color(0xFF10B981) : const Color(0xFF38BDF8),
+                                    size: 20,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          AppL10n.isEn ? m.titleEn : m.titleRu,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${AppL10n.isEn ? m.subtitleEn : m.subtitleRu} · ${m.sizeLabel}',
+                                          style: const TextStyle(color: Colors.white54, fontSize: 11),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (isDl) ...[
+                                const SizedBox(height: 10),
+                                LinearProgressIndicator(
+                                  value: dlProgress > 0 ? dlProgress : null,
+                                  backgroundColor: Colors.white12,
+                                  color: const Color(0xFF38BDF8),
+                                  minHeight: 6,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        dlStatus,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(color: Colors.white70, fontSize: 11),
+                                      ),
+                                    ),
+                                    TextButton(
+                                      onPressed: () {
+                                        cancelDownload();
+                                        setModalState(() {
+                                          downloadingId = null;
+                                          dlStatus = tr('Скачивание отменено');
+                                        });
+                                      },
+                                      child: Text(tr('Отмена'), style: const TextStyle(color: Color(0xFFFB7185), fontSize: 12)),
+                                    ),
+                                  ],
+                                ),
+                              ] else ...[
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    if (!isInst)
+                                      Expanded(
+                                        child: FilledButton.icon(
+                                          onPressed: downloadingId != null
+                                              ? null
+                                              : () async {
+                                                  setModalState(() {
+                                                    downloadingId = m.id;
+                                                    dlProgress = 0.0;
+                                                    dlStatus = tr('Подключение к Hugging Face...');
+                                                  });
+                                                  final ok = await downloadModel(
+                                                    m,
+                                                    onProgress: (p, st) {
+                                                      if (!ctx.mounted) return;
+                                                      setModalState(() {
+                                                        dlProgress = p;
+                                                        dlStatus = st;
+                                                      });
+                                                    },
+                                                  );
+                                                  if (!ctx.mounted) return;
+                                                  if (ok) {
+                                                    await setSelectedModel(m.id);
+                                                    await setPreferredEngine('sherpa');
+                                                    setModalState(() {
+                                                      installedMap[m.id] = true;
+                                                      selected = m;
+                                                      engine = 'sherpa';
+                                                      downloadingId = null;
+                                                    });
+                                                  } else {
+                                                    setModalState(() => downloadingId = null);
+                                                  }
+                                                },
+                                          icon: const Icon(Icons.download_rounded, size: 17),
+                                          label: Text('${tr('Скачать')} (${m.sizeLabel})'),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: const Color(0xFF0EA5E9),
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(vertical: 9),
+                                          ),
+                                        ),
+                                      )
+                                    else ...[
+                                      Expanded(
+                                        child: FilledButton.icon(
+                                          onPressed: () async {
+                                            await setSelectedModel(m.id);
+                                            await setPreferredEngine('sherpa');
+                                            setModalState(() {
+                                              selected = m;
+                                              engine = 'sherpa';
+                                            });
+                                          },
+                                          icon: Icon(
+                                            isSel ? Icons.check_rounded : Icons.radio_button_unchecked_rounded,
+                                            size: 17,
+                                          ),
+                                          label: Text(isSel ? tr('Активна') : tr('Использовать')),
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: isSel
+                                                ? const Color(0xFF10B981)
+                                                : const Color(0xFF334155),
+                                            foregroundColor: Colors.white,
+                                            padding: const EdgeInsets.symmetric(vertical: 9),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      IconButton(
+                                        tooltip: tr('Удалить модель'),
+                                        onPressed: () async {
+                                          await deleteModel(m);
+                                          setModalState(() => installedMap[m.id] = false);
+                                        },
+                                        icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFFB7185)),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  if (dlStatus.isNotEmpty && downloadingId == null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        dlStatus,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Color(0xFF34D399), fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -37707,7 +38567,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
       if (savedPaths.isNotEmpty) {
         await NativeBridge.notifyMediaScanner(savedPaths);
-        notifyFsMutated();
+        kFsMutationRevision.value++;
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
