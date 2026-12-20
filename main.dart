@@ -47539,14 +47539,14 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   enabled: curPara.indent < 6,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.min(6, p.indent + 1)),
                                 ),
-                                _ribbonIconBtn(
+                                _wordIconBtn(
                                   icon: Icons.arrow_upward_rounded,
                                   tooltip: tr('Переместить блок выше'),
                                   groupColor: const Color(0xFF0D9488),
                                   enabled: _selectedIdx > 0,
                                   onTap: () => _moveDocBlock(_selectedIdx, -1),
                                 ),
-                                _ribbonIconBtn(
+                                _wordIconBtn(
                                   icon: Icons.arrow_downward_rounded,
                                   tooltip: tr('Переместить блок ниже'),
                                   groupColor: const Color(0xFF0D9488),
