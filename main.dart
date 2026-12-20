@@ -8232,6 +8232,30 @@ class AppL10n {
     'Свернуть плеер': 'Minimize player',
     'Развернуть плеер': 'Expand player',
     'Редактировать фото (Фотошоп)': 'Edit photo (Photo Studio)',
+    'Не удалось выделить отдельные элементы — используйте «Лассо-вырезка»': 'Could not isolate elements — use Lasso Cutout',
+    'Элемент': 'Element',
+    'Найдено слоёв': 'Layers found',
+    'Перемещайте, растягивайте или удаляйте элементы!': 'Move, resize, or delete elements!',
+    'Не удалось разбить изображение на слои': 'Could not split image into layers',
+    'Авто-слои': 'Auto-Layers',
+    'Разбивка...': 'Splitting...',
+    'Перейти к части файла': 'Jump to file part',
+    'Файл больше 8 МБ — редактируйте нужную часть без переформатирования': 'File is larger than 8 MB — edit the selected part without reformatting',
+    'JSON отформатирован по строкам': 'JSON formatted across lines',
+    'JSON сжат в одну строку': 'JSON minified to a single line',
+    'Режим быстрого редактирования по частям': 'Fast chunked editing mode',
+    'Часть': 'Part',
+    'Предыдущая часть': 'Previous part',
+    'Следующая часть': 'Next part',
+    'Предпросмотр текста на странице': 'Live page text preview',
+    'Перетаскивайте любой текст, таблицу или элемент в нужное место, за угол — меняйте размер': 'Drag any text, table, or element anywhere; drag its corner to resize',
+    'Нажмите на текст для правки или потяните, чтобы переместить': 'Tap text to edit or drag to move',
+    'Нажмите на таблицу для правки или перетащите её в любое место между текстом': 'Tap a table to edit or drag it anywhere between text',
+    'Редактировать таблицу': 'Edit table',
+    'Переместить блок выше': 'Move block up',
+    'Переместить блок ниже': 'Move block down',
+    'Переместить выше': 'Move up',
+    'Переместить ниже': 'Move down',
   };
 }
 
@@ -8392,6 +8416,183 @@ Widget buildRussianTextContextMenu(
   );
 }
 
+const Map<String, List<String>> _kSearchFormatAliases = <String, List<String>>{
+  'пдф': ['pdf'],
+  'жпг': ['jpg', 'jpeg'],
+  'джпг': ['jpg', 'jpeg'],
+  'джейпег': ['jpeg', 'jpg'],
+  'жпег': ['jpeg', 'jpg'],
+  'пнг': ['png'],
+  'вебп': ['webp'],
+  'гиф': ['gif'],
+  'свг': ['svg'],
+  'джейсон': ['json'],
+  'жсон': ['json'],
+  'джсон': ['json'],
+  'тхт': ['txt'],
+  'докс': ['docx', 'doc'],
+  'док': ['doc', 'docx'],
+  'ворд': ['docx', 'doc'],
+  'эксель': ['xlsx', 'xls', 'csv'],
+  'ексель': ['xlsx', 'xls', 'csv'],
+  'хлсх': ['xlsx'],
+  'хлс': ['xls', 'xlsx'],
+  'пптх': ['pptx'],
+  'ппт': ['ppt', 'pptx'],
+  'мп3': ['mp3'],
+  'мп4': ['mp4'],
+  'мкв': ['mkv'],
+  'ави': ['avi'],
+  'мов': ['mov'],
+  'вав': ['wav'],
+  'флак': ['flac'],
+  'огг': ['ogg'],
+  'зип': ['zip'],
+  'рар': ['rar'],
+  '7з': ['7z'],
+  '7зип': ['7z'],
+  'апк': ['apk'],
+  'хтмл': ['html', 'htm'],
+  'хмл': ['xml'],
+  'ямл': ['yaml', 'yml'],
+  'ксв': ['csv'],
+  'ртф': ['rtf'],
+  'фб2': ['fb2'],
+  'епаб': ['epub'],
+  'скрин': ['screenshot', 'screen'],
+  'скриншот': ['screenshot', 'screen'],
+  'ватсап': ['whatsapp'],
+  'воцап': ['whatsapp'],
+  'телеграм': ['telegram'],
+  'загрузки': ['download'],
+};
+
+const String _kEnLayoutKeys = r"`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
+const String _kRuLayoutKeys = "ёйцукенгшщзхъфывапролджэячсмитьбю.";
+
+String _convertKeyboardLayout(String src, String fromKeys, String toKeys) {
+  final sb = StringBuffer();
+  for (int i = 0; i < src.length; i++) {
+    final ch = src[i];
+    final idx = fromKeys.indexOf(ch);
+    sb.write(idx >= 0 ? toKeys[idx] : ch);
+  }
+  return sb.toString().replaceAll('ё', 'е');
+}
+
+String _translitCyrToLat(String src, {bool alt = false}) {
+  const map = <String, String>{
+    'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e',
+    'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+    'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+    'ф': 'f', 'х': 'h', 'ц': 'c', 'ч': 'ch', 'ш': 'sh', 'щ': 'sch',
+    'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya',
+  };
+  final sb = StringBuffer();
+  for (int i = 0; i < src.length; i++) {
+    final ch = src[i];
+    if (alt) {
+      if (ch == 'х') {
+        sb.write('x');
+        continue;
+      }
+      if (ch == 'к') {
+        sb.write('c');
+        continue;
+      }
+      if (ch == 'в') {
+        sb.write('w');
+        continue;
+      }
+      if (ch == 'ж') {
+        sb.write('j');
+        continue;
+      }
+      if (ch == 'ц') {
+        sb.write('ts');
+        continue;
+      }
+    }
+    sb.write(map[ch] ?? ch);
+  }
+  return sb.toString();
+}
+
+String _translitLatToCyr(String src) {
+  final s = src
+      .replaceAll('shch', 'щ')
+      .replaceAll('sch', 'щ')
+      .replaceAll('sh', 'ш')
+      .replaceAll('ch', 'ч')
+      .replaceAll('zh', 'ж')
+      .replaceAll('kh', 'х')
+      .replaceAll('ts', 'ц')
+      .replaceAll('yu', 'ю')
+      .replaceAll('ju', 'ю')
+      .replaceAll('ya', 'я')
+      .replaceAll('ja', 'я')
+      .replaceAll('yo', 'е')
+      .replaceAll('jo', 'е');
+  const map = <String, String>{
+    'a': 'а', 'b': 'б', 'c': 'к', 'd': 'д', 'e': 'е', 'f': 'ф', 'g': 'г',
+    'h': 'х', 'i': 'и', 'j': 'й', 'k': 'к', 'l': 'л', 'm': 'м', 'n': 'н',
+    'o': 'о', 'p': 'п', 'q': 'к', 'r': 'р', 's': 'с', 't': 'т', 'u': 'у',
+    'v': 'в', 'w': 'в', 'x': 'х', 'y': 'й', 'z': 'з',
+  };
+  final sb = StringBuffer();
+  for (int i = 0; i < s.length; i++) {
+    final ch = s[i];
+    sb.write(map[ch] ?? ch);
+  }
+  return sb.toString();
+}
+
+/// Строит набор вариантов поискового запроса (прямой, фонетический транслит RU↔EN,
+/// раскладка ЙЦУКЕН↔QWERTY и алиасы расширений вроде «пдф» → «pdf»).
+List<String> expandUniversalSearchVariants(String rawQuery) {
+  final norm = rawQuery.trim().toLowerCase().replaceAll('ё', 'е');
+  if (norm.isEmpty) return const [];
+  final out = <String>{norm};
+  final strippedDot = norm.startsWith('.') ? norm.substring(1) : norm;
+  if (strippedDot.isNotEmpty) out.add(strippedDot);
+
+  final directAlias = _kSearchFormatAliases[strippedDot];
+  if (directAlias != null) {
+    out.addAll(directAlias);
+  }
+
+  final hasCyr = RegExp(r'[а-я]').hasMatch(norm);
+  final hasLat = RegExp(r'[a-z]').hasMatch(norm);
+
+  if (hasCyr) {
+    final lat1 = _translitCyrToLat(norm);
+    final lat2 = _translitCyrToLat(norm, alt: true);
+    final qwerty = _convertKeyboardLayout(norm, _kRuLayoutKeys, _kEnLayoutKeys);
+    if (lat1.isNotEmpty) out.add(lat1);
+    if (lat2.isNotEmpty) out.add(lat2);
+    if (qwerty.isNotEmpty && qwerty != norm) out.add(qwerty);
+  }
+  if (hasLat) {
+    final cyr = _translitLatToCyr(norm);
+    final jcuken = _convertKeyboardLayout(norm, _kEnLayoutKeys, _kRuLayoutKeys);
+    if (cyr.isNotEmpty) out.add(cyr);
+    if (jcuken.isNotEmpty && jcuken != norm) {
+      out.add(jcuken);
+      final aliasFromLayout = _kSearchFormatAliases[jcuken];
+      if (aliasFromLayout != null) out.addAll(aliasFromLayout);
+    }
+  }
+  return out.where((v) => v.isNotEmpty).toList(growable: false);
+}
+
+bool matchesAnySearchVariant(String normalizedHaystack, List<String> variants) {
+  if (variants.isEmpty || normalizedHaystack.isEmpty) return false;
+  for (final v in variants) {
+    if (normalizedHaystack.contains(v)) return true;
+  }
+  return false;
+}
+
 class ProvodnikApp extends StatefulWidget {
   const ProvodnikApp({super.key});
 
@@ -8404,6 +8605,8 @@ final ValueNotifier<int> kFsMutationRevision = ValueNotifier<int>(0);
 final ValueNotifier<int> kAudioPlayerTick = ValueNotifier<int>(0);
 final ValueNotifier<int> kAudioSubRouteDepth = ValueNotifier<int>(0);
 final ValueNotifier<bool> kAudioOverlaySuppressed = ValueNotifier<bool>(false);
+final ValueNotifier<bool> kAudioMiniCollapsed = ValueNotifier<bool>(false);
+final ValueNotifier<Offset?> kAudioPillOffset = ValueNotifier<Offset?>(null);
 Widget? Function(BuildContext overlayContext, bool isDark)? kGlobalAudioOverlayBuilder;
 
 class _AudioOverlayRouteObserver extends NavigatorObserver {
@@ -8440,6 +8643,111 @@ class _AudioOverlayRouteObserver extends NavigatorObserver {
       _depth = (_depth - 1).clamp(0, 999);
       _sync();
     }
+  }
+}
+
+class _DraggableAudioOverlaySlot extends StatefulWidget {
+  final Widget child;
+  const _DraggableAudioOverlaySlot({required this.child});
+
+  @override
+  State<_DraggableAudioOverlaySlot> createState() => _DraggableAudioOverlaySlotState();
+}
+
+class _DraggableAudioOverlaySlotState extends State<_DraggableAudioOverlaySlot> {
+  final GlobalKey _pillKey = GlobalKey();
+  bool _dragging = false;
+  Offset? _dragStartOrigin;
+  Offset? _dragStartGlobal;
+
+  Size _pillSize() {
+    final rb = _pillKey.currentContext?.findRenderObject();
+    if (rb is RenderBox && rb.hasSize) return rb.size;
+    return const Size(292, 52);
+  }
+
+  Offset _clampOffset(Offset raw, BuildContext ctx) {
+    final mq = MediaQuery.of(ctx);
+    final sz = mq.size;
+    final pad = mq.padding;
+    final kb = mq.viewInsets.bottom;
+    final pill = _pillSize();
+    final minX = pad.left + 8.0;
+    final maxX = math.max(minX, sz.width - pad.right - pill.width - 8.0);
+    final minY = pad.top + 8.0;
+    final maxY = math.max(minY, sz.height - pad.bottom - kb - pill.height - 12.0);
+    return Offset(raw.dx.clamp(minX, maxX), raw.dy.clamp(minY, maxY));
+  }
+
+  Offset _currentPos(BuildContext ctx) {
+    final saved = kAudioPillOffset.value;
+    if (saved != null) return _clampOffset(saved, ctx);
+    final mq = MediaQuery.of(ctx);
+    final pill = _pillSize();
+    return _clampOffset(
+      Offset(
+        mq.size.width - pill.width - 12.0,
+        mq.size.height - mq.padding.bottom - pill.height - 82.0,
+      ),
+      ctx,
+    );
+  }
+
+  void _beginDrag(Offset globalPos) {
+    HapticFeedback.mediumImpact();
+    _dragStartOrigin = _currentPos(context);
+    _dragStartGlobal = globalPos;
+    setState(() => _dragging = true);
+  }
+
+  void _updateDrag(Offset globalPos) {
+    if (_dragStartOrigin == null || _dragStartGlobal == null) return;
+    final next = _clampOffset(_dragStartOrigin! + (globalPos - _dragStartGlobal!), context);
+    kAudioPillOffset.value = next;
+  }
+
+  void _endDrag() {
+    _dragStartOrigin = null;
+    _dragStartGlobal = null;
+    if (_dragging && mounted) {
+      setState(() => _dragging = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Offset?>(
+      valueListenable: kAudioPillOffset,
+      builder: (ctx, _, _) {
+        final pos = _currentPos(ctx);
+        return Positioned(
+          left: pos.dx,
+          top: pos.dy,
+          child: Material(
+            type: MaterialType.transparency,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onLongPressStart: (d) => _beginDrag(d.globalPosition),
+              onLongPressMoveUpdate: (d) => _updateDrag(d.globalPosition),
+              onLongPressEnd: (_) => _endDrag(),
+              onLongPressCancel: _endDrag,
+              onPanStart: (d) => _beginDrag(d.globalPosition),
+              onPanUpdate: (d) => _updateDrag(d.globalPosition),
+              onPanEnd: (_) => _endDrag(),
+              onPanCancel: _endDrag,
+              child: AnimatedScale(
+                scale: _dragging ? 1.05 : 1.0,
+                duration: const Duration(milliseconds: 120),
+                child: KeyedSubtree(
+                  key: _pillKey,
+                  child: widget.child,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
@@ -8575,34 +8883,42 @@ class _ProvodnikAppState extends State<ProvodnikApp>
         return Stack(
           children: [
             base,
-            ValueListenableBuilder<int>(
-              valueListenable: kAudioSubRouteDepth,
-              builder: (_, depth, _) {
-                if (depth <= 0) return const SizedBox.shrink();
+            ValueListenableBuilder<bool>(
+              valueListenable: kAudioOverlaySuppressed,
+              builder: (_, suppressed, _) {
+                if (suppressed) return const SizedBox.shrink();
                 return ValueListenableBuilder<bool>(
-                  valueListenable: kAudioOverlaySuppressed,
-                  builder: (_, suppressed, _) {
-                    if (suppressed) return const SizedBox.shrink();
+                  valueListenable: kAudioMiniCollapsed,
+                  builder: (_, collapsed, _) {
                     return ValueListenableBuilder<int>(
-                      valueListenable: kAudioPlayerTick,
-                      builder: (ctx, _, _) {
-                        final builderFn = kGlobalAudioOverlayBuilder;
-                        if (builderFn == null) return const SizedBox.shrink();
-                        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-                        final bar = builderFn(ctx, isDark);
-                        if (bar == null) return const SizedBox.shrink();
-                        final kb = MediaQuery.viewInsetsOf(ctx).bottom;
-                        return Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: kb > 0 ? kb + 4 : 0,
-                          child: SafeArea(
-                            top: false,
-                            child: Material(
-                              type: MaterialType.transparency,
-                              child: bar,
-                            ),
-                          ),
+                      valueListenable: kAudioSubRouteDepth,
+                      builder: (_, depth, _) {
+                        if (!collapsed && depth <= 0) return const SizedBox.shrink();
+                        return ValueListenableBuilder<int>(
+                          valueListenable: kAudioPlayerTick,
+                          builder: (ctx, _, _) {
+                            final builderFn = kGlobalAudioOverlayBuilder;
+                            if (builderFn == null) return const SizedBox.shrink();
+                            final isDark = Theme.of(ctx).brightness == Brightness.dark;
+                            final bar = builderFn(ctx, isDark);
+                            if (bar == null) return const SizedBox.shrink();
+                            if (collapsed) {
+                              return _DraggableAudioOverlaySlot(child: bar);
+                            }
+                            final kb = MediaQuery.viewInsetsOf(ctx).bottom;
+                            return Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: kb > 0 ? kb + 4 : 0,
+                              child: SafeArea(
+                                top: false,
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: bar,
+                                ),
+                              ),
+                            );
+                          },
                         );
                       },
                     );
@@ -15054,12 +15370,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _audioDurationMs = dur;
       _audioMiniCollapsed = false;
     });
+    kAudioMiniCollapsed.value = false;
     kAudioPlayerTick.value++;
   }
 
   void _toggleAudioMiniCollapsed() {
     if (!mounted) return;
     setState(() => _audioMiniCollapsed = !_audioMiniCollapsed);
+    kAudioMiniCollapsed.value = _audioMiniCollapsed;
     kAudioPlayerTick.value++;
   }
 
@@ -15125,6 +15443,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _audioPlaying = false;
       _audioMiniCollapsed = false;
     }
+    kAudioMiniCollapsed.value = false;
     kAudioPlayerTick.value++;
   }
 
@@ -27173,12 +27492,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Widget _buildSearchView(bool isDark) {
     final q = _searchQuery.toLowerCase();
+    final qVariants = expandUniversalSearchVariants(q);
 
     // Особый контекстный поиск в Корзине
     if (_tabIndex == 4) {
       final matchedTrash = _trashItems.where((t) {
-        return t.name.toLowerCase().contains(q) ||
-            t.originalPath.toLowerCase().contains(q);
+        final tn = t.name.toLowerCase().replaceAll('ё', 'е');
+        final tp = t.originalPath.toLowerCase().replaceAll('ё', 'е');
+        return matchesAnySearchVariant(tn, qVariants) ||
+            matchesAnySearchVariant(tp, qVariants);
       }).toList();
       final cardColor = isDark ? const Color(0xFF161B26) : Colors.white;
       return Column(
@@ -27362,19 +27684,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
 
       bool keywordMatchesAnySource(String kw) {
-        if (lowerName.contains(kw) || lowerPath.contains(kw)) return true;
-        if (userTagNames.any((t) => t.contains(kw))) return true;
-        if (audioHaystack.isNotEmpty && audioHaystack.contains(kw)) return true;
-        if (docSnippet.isNotEmpty && docSnippet.contains(kw)) return true;
-        if (labels.any((l) => l.contains(kw))) return true;
-        if (ruLabels.any((r) => r.contains(kw))) return true;
+        final kVars = expandUniversalSearchVariants(kw);
+        if (matchesAnySearchVariant(lowerName, kVars) ||
+            matchesAnySearchVariant(lowerPath, kVars)) {
+          return true;
+        }
+        if (userTagNames.any((t) => matchesAnySearchVariant(t, kVars))) return true;
+        if (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, kVars)) return true;
+        if (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, kVars)) return true;
+        if (labels.any((l) => matchesAnySearchVariant(l, kVars))) return true;
+        if (ruLabels.any((r) => matchesAnySearchVariant(r, kVars))) return true;
         // Частичный корень (>= 4 символов) для русских окончаний
         if (kw.length >= 4) {
           final stem = kw.substring(0, kw.length - 1);
-          if (lowerName.contains(stem) ||
-              ruLabels.any((r) => r.contains(stem)) ||
-              (docSnippet.isNotEmpty && docSnippet.contains(stem)) ||
-              (audioHaystack.isNotEmpty && audioHaystack.contains(stem))) {
+          final stemVars = expandUniversalSearchVariants(stem);
+          if (matchesAnySearchVariant(lowerName, stemVars) ||
+              ruLabels.any((r) => matchesAnySearchVariant(r, stemVars)) ||
+              (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, stemVars)) ||
+              (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, stemVars))) {
             return true;
           }
         }
@@ -27382,22 +27709,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
 
       int score = 0;
-      final normQ = q.replaceAll('ё', 'е');
 
-      // 1. Прямое совпадение по имени, тегам, аудио-тегам, содержимому документа или ML-меткам
-      if (lowerName.contains(normQ)) {
-        score += lowerName.startsWith(normQ) ? 140 : 110;
-      } else if (userTagNames.any((t) => t.contains(normQ))) {
+      // 1. Прямое или транслит/раскладочное совпадение (включая «пдф» → .pdf, ЙЦУКЕН↔QWERTY)
+      if (matchesAnySearchVariant(lowerName, qVariants)) {
+        score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
+      } else if (userTagNames.any((t) => matchesAnySearchVariant(t, qVariants))) {
         score += 95;
-      } else if (audioHaystack.isNotEmpty && audioHaystack.contains(normQ)) {
+      } else if (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, qVariants)) {
         score += 90;
-      } else if (docSnippet.isNotEmpty && docSnippet.contains(normQ)) {
+      } else if (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, qVariants)) {
         score += 85;
-      } else if (labels.any((l) => l.contains(normQ)) ||
-          ruLabels.any((r) => r.contains(normQ))) {
+      } else if (labels.any((l) => matchesAnySearchVariant(l, qVariants)) ||
+          ruLabels.any((r) => matchesAnySearchVariant(r, qVariants))) {
         score += 80;
       } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
         score += 75;
+      } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
+        score += 70;
       }
 
       // 2. Умный семантический анализ фото, видео и данных (ML Kit + даты/размеры/лица)
@@ -27738,99 +28066,109 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final navCtx = kRootNavigatorKey.currentContext ?? hostContext ?? context;
     final meta = _audioMetaCache[item.path];
     final trackTitle = (meta?.title.isNotEmpty ?? false) ? meta!.title : item.name;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Container(
-        margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-        padding: const EdgeInsets.fromLTRB(10, 5, 6, 5),
-        constraints: const BoxConstraints(maxWidth: 320),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF182030) : Colors.white,
-          borderRadius: BorderRadius.circular(28),
-          border: Border.all(color: const Color(0xFF14B8A6).withAlpha(170), width: 1.5),
-          boxShadow: [
-            BoxShadow(
-              color: const Color(0xFF14B8A6).withAlpha(65),
-              blurRadius: 16,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            GestureDetector(
-              onTap: () => _openFullScreenAudioPlayer(hostContext: navCtx),
-              behavior: HitTestBehavior.opaque,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: 30,
-                    height: 30,
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [Color(0xFF14B8A6), Color(0xFF0D9488)],
+    return Container(
+      padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+      constraints: const BoxConstraints(maxWidth: 312),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF182030) : Colors.white,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(color: const Color(0xFF14B8A6).withAlpha(185), width: 1.6),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF14B8A6).withAlpha(70),
+            blurRadius: 18,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: () => _openFullScreenAudioPlayer(hostContext: navCtx),
+            behavior: HitTestBehavior.opaque,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    FileThumbnailWidget(
+                      item: item,
+                      palette: kPalette['emerald'] ?? kPalette['cyan']!,
+                      size: 36,
+                      borderRadius: 18,
+                    ),
+                    if (_audioPlaying)
+                      Positioned(
+                        right: -2,
+                        bottom: -2,
+                        child: Container(
+                          width: 15,
+                          height: 15,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF14B8A6),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: isDark ? const Color(0xFF182030) : Colors.white,
+                              width: 1.5,
+                            ),
+                          ),
+                          child: const Icon(Icons.graphic_eq_rounded, size: 9, color: Colors.white),
+                        ),
                       ),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      _audioPlaying ? Icons.graphic_eq_rounded : Icons.music_note_rounded,
-                      color: Colors.white,
-                      size: 17,
-                    ),
+                  ],
+                ),
+                const SizedBox(width: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 110),
+                  child: Text(
+                    trackTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.2),
                   ),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 118),
-                    child: Text(
-                      trackTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            const SizedBox(width: 4),
-            IconButton(
-              onPressed: _toggleAudioPlayPause,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-              padding: EdgeInsets.zero,
-              icon: Icon(
-                _audioPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                size: 21,
-                color: const Color(0xFF14B8A6),
-              ),
+          ),
+          const SizedBox(width: 2),
+          IconButton(
+            onPressed: _toggleAudioPlayPause,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              _audioPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: 21,
+              color: const Color(0xFF14B8A6),
             ),
-            IconButton(
-              onPressed: _toggleAudioMiniCollapsed,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              padding: EdgeInsets.zero,
-              tooltip: tr('Развернуть плеер'),
-              icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 21),
-            ),
-            IconButton(
-              onPressed: () => _openFullScreenAudioPlayer(hostContext: navCtx),
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              padding: EdgeInsets.zero,
-              tooltip: tr('На весь экран'),
-              icon: const Icon(Icons.open_in_full_rounded, size: 17, color: Color(0xFF14B8A6)),
-            ),
-            IconButton(
-              onPressed: _stopAudio,
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-              padding: EdgeInsets.zero,
-              tooltip: tr('Закрыть'),
-              icon: const Icon(Icons.close_rounded, size: 17),
-            ),
-          ],
-        ),
+          ),
+          IconButton(
+            onPressed: _toggleAudioMiniCollapsed,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+            padding: EdgeInsets.zero,
+            tooltip: tr('Развернуть плеер'),
+            icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
+          ),
+          IconButton(
+            onPressed: () => _openFullScreenAudioPlayer(hostContext: navCtx),
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+            padding: EdgeInsets.zero,
+            tooltip: tr('На весь экран'),
+            icon: const Icon(Icons.open_in_full_rounded, size: 16, color: Color(0xFF14B8A6)),
+          ),
+          IconButton(
+            onPressed: _stopAudio,
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            padding: EdgeInsets.zero,
+            tooltip: tr('Закрыть'),
+            icon: const Icon(Icons.close_rounded, size: 16),
+          ),
+        ],
       ),
     );
   }
@@ -30723,7 +31061,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ],
                         ),
                       ),
-                      if (_hasPermission && _audioItem != null)
+                      if (_hasPermission && _audioItem != null && !_audioMiniCollapsed)
                         KeyedSubtree(
                           key: const ValueKey('audio_mini_bar'),
                           child: _buildAudioMiniBar(isDark),
@@ -32983,34 +33321,7 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                             ],
                           ),
                         ),
-                        if (!widget.isVault) ...[
-                          Material(
-                            color: const Color(0xFF0EA5E9),
-                            borderRadius: BorderRadius.circular(20),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(20),
-                              onTap: () => _launchPhotoStudio(current),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(Icons.auto_fix_high_rounded, color: Colors.white, size: 16),
-                                    const SizedBox(width: 5),
-                                    Text(
-                                      tr('Фотошоп'),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
+                        if (!widget.isVault)
                           IconButton(
                             onPressed: () async {
                               await widget.onToggleFavorite(current);
@@ -33022,7 +33333,6 @@ class _PhotoGalleryScreenState extends State<PhotoGalleryScreen> {
                             ),
                             tooltip: tr('В Избранное'),
                           ),
-                        ],
                       ],
                     ),
                   ),
@@ -33611,6 +33921,8 @@ class _PhotoOverlayLayer {
   String label;
   Offset pos; // normalized 0..1 center
   double scale;
+  double scaleX;
+  double scaleY;
   double rotation; // radians
   double opacity;
   bool flipX;
@@ -33635,6 +33947,8 @@ class _PhotoOverlayLayer {
     required this.label,
     required this.pos,
     this.scale = 1.0,
+    this.scaleX = 1.0,
+    this.scaleY = 1.0,
     this.rotation = 0.0,
     this.opacity = 1.0,
     this.flipX = false,
@@ -33656,6 +33970,8 @@ class _PhotoOverlayLayer {
         label: label,
         pos: pos,
         scale: scale,
+        scaleX: scaleX,
+        scaleY: scaleY,
         rotation: rotation,
         opacity: opacity,
         flipX: flipX,
@@ -34069,8 +34385,8 @@ void _renderPhotoComposition({
       Rect selectionBox = Rect.zero;
 
       if ((layer.kind == 'cutout' || layer.kind == 'image') && layer.image != null) {
-        final baseW = minSide * 0.42 * layer.scale;
-        final baseH = baseW / layer.aspectRatio.clamp(0.15, 6.0);
+        final baseW = minSide * 0.42 * layer.scale * layer.scaleX.clamp(0.2, 4.5);
+        final baseH = (minSide * 0.42 * layer.scale / layer.aspectRatio.clamp(0.15, 6.0)) * layer.scaleY.clamp(0.2, 4.5);
         final dst = Rect.fromCenter(center: Offset.zero, width: baseW, height: baseH);
         selectionBox = dst;
         final p = Paint()
@@ -34110,9 +34426,17 @@ void _renderPhotoComposition({
           ),
           textDirection: TextDirection.ltr,
         )..layout();
-        final topLeft = Offset(-tp.width * 0.5, -tp.height * 0.5);
-        tp.paint(canvas, topLeft);
-        selectionBox = Rect.fromCenter(center: Offset.zero, width: tp.width + 12, height: tp.height + 12);
+        final sx = layer.scaleX.clamp(0.25, 4.0);
+        final sy = layer.scaleY.clamp(0.25, 4.0);
+        canvas.save();
+        canvas.scale(sx, sy);
+        tp.paint(canvas, Offset(-tp.width * 0.5, -tp.height * 0.5));
+        canvas.restore();
+        selectionBox = Rect.fromCenter(
+          center: Offset.zero,
+          width: (tp.width + 12) * sx,
+          height: (tp.height + 12) * sy,
+        );
       } else if (layer.kind == 'text' && layer.text.trim().isNotEmpty) {
         final fs = (minSide * 0.068 * layer.scale).clamp(11.0, minSide * 0.34);
         final tp = TextPainter(
@@ -34145,6 +34469,10 @@ void _renderPhotoComposition({
           width: tp.width + padH * 2,
           height: tp.height + padV * 2,
         );
+        final sx = layer.scaleX.clamp(0.25, 4.0);
+        final sy = layer.scaleY.clamp(0.25, 4.0);
+        canvas.save();
+        canvas.scale(sx, sy);
         if (layer.bgColor != null) {
           canvas.drawRRect(
             RRect.fromRectAndRadius(bgRect, Radius.circular(fs * 0.28)),
@@ -34152,7 +34480,12 @@ void _renderPhotoComposition({
           );
         }
         tp.paint(canvas, Offset(-tp.width * 0.5, -tp.height * 0.5));
-        selectionBox = bgRect;
+        canvas.restore();
+        selectionBox = Rect.fromCenter(
+          center: Offset.zero,
+          width: bgRect.width * sx,
+          height: bgRect.height * sy,
+        );
       }
 
       if (drawEditorGuides && selectedLayerId == layer.id && !selectionBox.isEmpty) {
@@ -34164,16 +34497,36 @@ void _renderPhotoComposition({
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2.0,
         );
+        final fillP = Paint()..color = Colors.white;
+        final strokeP = Paint()
+          ..color = const Color(0xFF0EA5E9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0;
+        // 4 угловых маркера масштабирования
         for (final corner in [box.topLeft, box.topRight, box.bottomLeft, box.bottomRight]) {
-          canvas.drawCircle(corner, 5.0, Paint()..color = Colors.white);
-          canvas.drawCircle(
-            corner,
-            5.0,
-            Paint()
-              ..color = const Color(0xFF0EA5E9)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.8,
-          );
+          canvas.drawCircle(corner, 6.5, fillP);
+          canvas.drawCircle(corner, 6.5, strokeP);
+        }
+        // 4 боковых маркера растяжения по краям (верх, низ, лево, право)
+        final hBarTop = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: box.topCenter, width: 18, height: 6),
+          const Radius.circular(3),
+        );
+        final hBarBot = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: box.bottomCenter, width: 18, height: 6),
+          const Radius.circular(3),
+        );
+        final vBarLeft = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: box.centerLeft, width: 6, height: 18),
+          const Radius.circular(3),
+        );
+        final vBarRight = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: box.centerRight, width: 6, height: 18),
+          const Radius.circular(3),
+        );
+        for (final bar in [hBarTop, hBarBot, vBarLeft, vBarRight]) {
+          canvas.drawRRect(bar, fillP);
+          canvas.drawRRect(bar, strokeP);
         }
       }
       canvas.restore();
@@ -34442,6 +34795,12 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
       // Bottom-right
       canvas.drawLine(r.bottomRight, r.bottomRight + const Offset(-hl, 0), handlePaint);
       canvas.drawLine(r.bottomRight, r.bottomRight + const Offset(0, -hl), handlePaint);
+      // 4 боковых маркера кадрирования (верх, низ, лево, право)
+      const double edgeHalf = 11.0;
+      canvas.drawLine(r.topCenter + const Offset(-edgeHalf, 0), r.topCenter + const Offset(edgeHalf, 0), handlePaint);
+      canvas.drawLine(r.bottomCenter + const Offset(-edgeHalf, 0), r.bottomCenter + const Offset(edgeHalf, 0), handlePaint);
+      canvas.drawLine(r.centerLeft + const Offset(0, -edgeHalf), r.centerLeft + const Offset(0, edgeHalf), handlePaint);
+      canvas.drawLine(r.centerRight + const Offset(0, -edgeHalf), r.centerRight + const Offset(0, edgeHalf), handlePaint);
     }
   }
 
@@ -34517,11 +34876,17 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   Offset? _rectCutStartNorm;
   int _layerSeq = 0;
 
-  // Жест перемещения/масштаба/поворота выбранного слоя
+  // Жест перемещения/масштаба/растяжения/поворота выбранного слоя
   Offset? _layerGestureStartPos;
   Offset? _layerGestureFocalStart;
+  Offset? _layerGestureStartLocalPx;
   double _layerGestureStartScale = 1.0;
+  double _layerGestureStartScaleX = 1.0;
+  double _layerGestureStartScaleY = 1.0;
   double _layerGestureStartRot = 0.0;
+  Size _layerGestureStartHalfPx = Size.zero;
+  String? _activeLayerHandle; // move | tl | tr | bl | br | t | b | l | r
+  bool _autoSegmenting = false;
 
   // Стек Undo/Redo
   final List<_PhotoStudioSnapshot> _undoStack = <_PhotoStudioSnapshot>[];
@@ -34836,15 +35201,14 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     );
   }
 
-  Future<ui.Image?> _renderBaseSnapshotForCutout() async {
+  Future<ui.Image?> _renderBaseSnapshotForCutout({double maxS = 1024.0}) async {
     final src = _sourceImage;
     if (src == null) return null;
     final aspect = _effectiveAspectRatio();
-    const double maxS = 1024.0;
     final double w = aspect >= 1.0 ? maxS : maxS * aspect;
     final double h = aspect >= 1.0 ? maxS / aspect : maxS;
-    final iw = w.round().clamp(64, 1024);
-    final ih = h.round().clamp(64, 1024);
+    final iw = w.round().clamp(64, maxS.round());
+    final ih = h.round().clamp(64, maxS.round());
     final rec = ui.PictureRecorder();
     final canvas = Canvas(rec, Rect.fromLTWH(0, 0, iw.toDouble(), ih.toDouble()));
     _renderPhotoComposition(
@@ -34873,6 +35237,473 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     final img = await pic.toImage(iw, ih);
     pic.dispose();
     return img;
+  }
+
+  /// Автоматическая разбивка изображения на отдельные редактируемые слои (объекты)
+  /// на основе анализа фона, градиентов границ и связных областей (полностью офлайн).
+  Future<void> _autoSegmentImageIntoLayers() async {
+    if (_autoSegmenting || _sourceImage == null) return;
+    setState(() => _autoSegmenting = true);
+    ui.Image? workImg;
+    ui.Image? hiResImg;
+    try {
+      workImg = await _renderBaseSnapshotForCutout(maxS: 260.0);
+      hiResImg = await _renderBaseSnapshotForCutout(maxS: 1024.0);
+      if (workImg == null || hiResImg == null || !mounted) return;
+
+      final w = workImg.width;
+      final h = workImg.height;
+      final totalPx = w * h;
+      final workData = await workImg.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final hiData = await hiResImg.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (workData == null || hiData == null || !mounted) return;
+
+      final rgba = workData.buffer.asUint8List();
+      final hiRgba = hiData.buffer.asUint8List();
+      final hiW = hiResImg.width;
+      final hiH = hiResImg.height;
+
+      // 1. Собираем образцы цвета по периметру (фон) и кластеризуем до 4 доминирующих фоновых цветов
+      final bgSamples = <List<double>>[];
+      final stepX = math.max(1, w ~/ 24);
+      final stepY = math.max(1, h ~/ 24);
+      void addSample(int x, int y) {
+        final o = (y * w + x) * 4;
+        bgSamples.add(<double>[rgba[o].toDouble(), rgba[o + 1].toDouble(), rgba[o + 2].toDouble()]);
+      }
+      for (int x = 0; x < w; x += stepX) {
+        addSample(x, 1);
+        addSample(x, math.max(0, h - 2));
+      }
+      for (int y = 0; y < h; y += stepY) {
+        addSample(1, y);
+        addSample(math.max(0, w - 2), y);
+      }
+      final bgClusters = <List<double>>[];
+      for (final s in bgSamples) {
+        bool merged = false;
+        for (final c in bgClusters) {
+          final d = (s[0] - c[0]).abs() + (s[1] - c[1]).abs() + (s[2] - c[2]).abs();
+          if (d < 68.0) {
+            c[0] = (c[0] * c[3] + s[0]) / (c[3] + 1);
+            c[1] = (c[1] * c[3] + s[1]) / (c[3] + 1);
+            c[2] = (c[2] * c[3] + s[2]) / (c[3] + 1);
+            c[3] += 1.0;
+            merged = true;
+            break;
+          }
+        }
+        if (!merged && bgClusters.length < 4) {
+          bgClusters.add(<double>[s[0], s[1], s[2], 1.0]);
+        }
+      }
+      if (bgClusters.isEmpty) {
+        bgClusters.add(<double>[128, 128, 128, 1]);
+      }
+
+      // 2. Оцениваем карту отличия от фона + градиент краёв (Sobel)
+      final score = Float32List(totalPx);
+      double sumScore = 0.0;
+      for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+          final idx = y * w + x;
+          final o = idx * 4;
+          final r = rgba[o].toDouble();
+          final g = rgba[o + 1].toDouble();
+          final b = rgba[o + 2].toDouble();
+          double minBg = 9999.0;
+          for (final c in bgClusters) {
+            final dr = r - c[0];
+            final dg = g - c[1];
+            final db = b - c[2];
+            final d = math.sqrt(dr * dr + dg * dg + db * db);
+            if (d < minBg) minBg = d;
+          }
+          double grad = 0.0;
+          if (x > 0 && x < w - 1 && y > 0 && y < h - 1) {
+            final oL = (y * w + (x - 1)) * 4;
+            final oR = (y * w + (x + 1)) * 4;
+            final oU = ((y - 1) * w + x) * 4;
+            final oD = ((y + 1) * w + x) * 4;
+            final gx = (rgba[oR] - rgba[oL]).abs() + (rgba[oR + 1] - rgba[oL + 1]).abs() + (rgba[oR + 2] - rgba[oL + 2]).abs();
+            final gy = (rgba[oD] - rgba[oU]).abs() + (rgba[oD + 1] - rgba[oU + 1]).abs() + (rgba[oD + 2] - rgba[oU + 2]).abs();
+            grad = (gx + gy) * 0.14;
+          }
+          final v = minBg + grad;
+          score[idx] = v;
+          sumScore += v;
+        }
+      }
+      final meanScore = sumScore / math.max(1, totalPx);
+      final fgThresh = (meanScore * 0.92).clamp(26.0, 95.0);
+
+      final fgMask = Uint8List(totalPx);
+      for (int i = 0; i < totalPx; i++) {
+        if (score[i] >= fgThresh) fgMask[i] = 1;
+      }
+
+      // 3. Морфологическая очистка (3×3 сглаживание шума)
+      final cleanMask = Uint8List(totalPx);
+      for (int y = 1; y < h - 1; y++) {
+        for (int x = 1; x < w - 1; x++) {
+          int cnt = 0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              cnt += fgMask[(y + dy) * w + (x + dx)];
+            }
+          }
+          if (cnt >= 4) cleanMask[y * w + x] = 1;
+        }
+      }
+
+      // 4. Поиск связных объектов (8-connected BFS)
+      final labels = Int32List(totalPx);
+      int nextLabel = 0;
+      final queue = Int32List(totalPx);
+      final comps = <({int id, int count, int minX, int minY, int maxX, int maxY})>[];
+
+      void runBfsOnMask(Uint8List mask, int minArea, int maxArea) {
+        comps.clear();
+        labels.fillRange(0, totalPx, 0);
+        nextLabel = 0;
+        for (int y = 0; y < h; y++) {
+          for (int x = 0; x < w; x++) {
+            final start = y * w + x;
+            if (mask[start] == 0 || labels[start] != 0) continue;
+            nextLabel++;
+            int head = 0, tail = 0;
+            queue[tail++] = start;
+            labels[start] = nextLabel;
+            int minX = x, maxX = x, minY = y, maxY = y, count = 0;
+            while (head < tail) {
+              final cur = queue[head++];
+              final cx = cur % w;
+              final cy = cur ~/ w;
+              count++;
+              if (cx < minX) minX = cx;
+              if (cx > maxX) maxX = cx;
+              if (cy < minY) minY = cy;
+              if (cy > maxY) maxY = cy;
+              for (int dy = -1; dy <= 1; dy++) {
+                final ny = cy + dy;
+                if (ny < 0 || ny >= h) continue;
+                for (int dx = -1; dx <= 1; dx++) {
+                  if (dx == 0 && dy == 0) continue;
+                  final nx = cx + dx;
+                  if (nx < 0 || nx >= w) continue;
+                  final ni = ny * w + nx;
+                  if (mask[ni] == 1 && labels[ni] == 0) {
+                    labels[ni] = nextLabel;
+                    queue[tail++] = ni;
+                  }
+                }
+              }
+            }
+            if (count >= minArea && count <= maxArea) {
+              comps.add((id: nextLabel, count: count, minX: minX, minY: minY, maxX: maxX, maxY: maxY));
+            }
+          }
+        }
+      }
+
+      final minArea = math.max(28, (totalPx * 0.008).round());
+      final maxArea = (totalPx * 0.80).round();
+      runBfsOnMask(cleanMask, minArea, maxArea);
+
+      // 5. Fallback для сложных сцен без однородного фона: цвето-пространственное разбиение на области (k=5 кластеров)
+      if (comps.length < 2) {
+        final centers = <List<double>>[];
+        final gridCoords = <(double, double)>[
+          (0.22, 0.25), (0.78, 0.25), (0.50, 0.50), (0.25, 0.75), (0.75, 0.75),
+        ];
+        for (final gc in gridCoords) {
+          final sx = (gc.$1 * (w - 1)).round();
+          final sy = (gc.$2 * (h - 1)).round();
+          final o = (sy * w + sx) * 4;
+          centers.add(<double>[rgba[o].toDouble(), rgba[o + 1].toDouble(), rgba[o + 2].toDouble(), gc.$1 * 110.0, gc.$2 * 110.0]);
+        }
+        final assign = Uint8List(totalPx);
+        for (int iter = 0; iter < 4; iter++) {
+          final sums = List<List<double>>.generate(centers.length, (_) => <double>[0, 0, 0, 0, 0, 0]);
+          for (int y = 0; y < h; y++) {
+            final ny = (y / h) * 110.0;
+            for (int x = 0; x < w; x++) {
+              final nx = (x / w) * 110.0;
+              final idx = y * w + x;
+              final o = idx * 4;
+              final r = rgba[o].toDouble(), g = rgba[o + 1].toDouble(), b = rgba[o + 2].toDouble();
+              int best = 0;
+              double bestD = 1e18;
+              for (int k = 0; k < centers.length; k++) {
+                final c = centers[k];
+                final d = (r - c[0]) * (r - c[0]) +
+                    (g - c[1]) * (g - c[1]) +
+                    (b - c[2]) * (b - c[2]) +
+                    (nx - c[3]) * (nx - c[3]) +
+                    (ny - c[4]) * (ny - c[4]);
+                if (d < bestD) {
+                  bestD = d;
+                  best = k;
+                }
+              }
+              assign[idx] = best;
+              sums[best][0] += r;
+              sums[best][1] += g;
+              sums[best][2] += b;
+              sums[best][3] += nx;
+              sums[best][4] += ny;
+              sums[best][5] += 1;
+            }
+          }
+          for (int k = 0; k < centers.length; k++) {
+            if (sums[k][5] > 0) {
+              for (int j = 0; j < 5; j++) {
+                centers[k][j] = sums[k][j] / sums[k][5];
+              }
+            }
+          }
+        }
+        // Находим самый «фоновый» кластер (наибольшее число пограничных пикселей) и выделяем остальные
+        final borderHits = List<int>.filled(centers.length, 0);
+        for (int x = 0; x < w; x++) {
+          borderHits[assign[x]]++;
+          borderHits[assign[(h - 1) * w + x]]++;
+        }
+        for (int y = 0; y < h; y++) {
+          borderHits[assign[y * w]]++;
+          borderHits[assign[y * w + (w - 1)]]++;
+        }
+        int bgClusterIdx = 0;
+        for (int k = 1; k < borderHits.length; k++) {
+          if (borderHits[k] > borderHits[bgClusterIdx]) bgClusterIdx = k;
+        }
+        comps.clear();
+        labels.fillRange(0, totalPx, 0);
+        nextLabel = 0;
+        for (int k = 0; k < centers.length; k++) {
+          if (k == bgClusterIdx) continue;
+          final kMask = Uint8List(totalPx);
+          for (int i = 0; i < totalPx; i++) {
+            if (assign[i] == k) kMask[i] = 1;
+          }
+          for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++) {
+              final start = y * w + x;
+              if (kMask[start] == 0 || labels[start] != 0) continue;
+              nextLabel++;
+              int head = 0, tail = 0;
+              queue[tail++] = start;
+              labels[start] = nextLabel;
+              int minX = x, maxX = x, minY = y, maxY = y, count = 0;
+              while (head < tail) {
+                final cur = queue[head++];
+                final cx = cur % w;
+                final cy = cur ~/ w;
+                count++;
+                if (cx < minX) minX = cx;
+                if (cx > maxX) maxX = cx;
+                if (cy < minY) minY = cy;
+                if (cy > maxY) maxY = cy;
+                for (int dy = -1; dy <= 1; dy++) {
+                  final ny = cy + dy;
+                  if (ny < 0 || ny >= h) continue;
+                  for (int dx = -1; dx <= 1; dx++) {
+                    if (dx == 0 && dy == 0) continue;
+                    final nx = cx + dx;
+                    if (nx < 0 || nx >= w) continue;
+                    final ni = ny * w + nx;
+                    if (kMask[ni] == 1 && labels[ni] == 0) {
+                      labels[ni] = nextLabel;
+                      queue[tail++] = ni;
+                    }
+                  }
+                }
+              }
+              if (count >= minArea && count <= maxArea) {
+                comps.add((id: nextLabel, count: count, minX: minX, minY: minY, maxX: maxX, maxY: maxY));
+              }
+            }
+          }
+        }
+      }
+
+      if (comps.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(tr('Не удалось выделить отдельные элементы — используйте «Лассо-вырезка»')),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        }
+        return;
+      }
+
+      // Сортируем по размеру и берём до 7 самых заметных элементов
+      comps.sort((a, b) => b.count.compareTo(a.count));
+      final chosen = comps.take(7).toList();
+
+      final newLayers = <_PhotoOverlayLayer>[];
+      final newHoles = <_PhotoCutoutHole>[];
+      final minCanvas = math.min(_lastCanvasSize.width, _lastCanvasSize.height);
+
+      for (final comp in chosen) {
+        final padMinX = (comp.minX - 2).clamp(0, math.max(0, w - 2));
+        final padMinY = (comp.minY - 2).clamp(0, math.max(0, h - 2));
+        final padMaxX = (comp.maxX + 2).clamp(padMinX + 1, w - 1);
+        final padMaxY = (comp.maxY + 2).clamp(padMinY + 1, h - 1);
+
+        final normMinX = padMinX / w;
+        final normMinY = padMinY / h;
+        final normMaxX = (padMaxX + 1) / w;
+        final normMaxY = (padMaxY + 1) / h;
+        final boxNormW = (normMaxX - normMinX).clamp(0.03, 1.0);
+
+        final hiMinX = (normMinX * hiW).floor().clamp(0, hiW - 2);
+        final hiMinY = (normMinY * hiH).floor().clamp(0, hiH - 2);
+        final hiMaxX = (normMaxX * hiW).ceil().clamp(hiMinX + 2, hiW);
+        final hiMaxY = (normMaxY * hiH).ceil().clamp(hiMinY + 2, hiH);
+        final outW = (hiMaxX - hiMinX).clamp(8, 720);
+        final outH = (hiMaxY - hiMinY).clamp(8, 720);
+
+        // Генерируем RGBA-изображение объекта с мягкой альфа-маской по границам
+        final outPixels = Uint8List(outW * outH * 4);
+        int bgR = 0, bgG = 0, bgB = 0, bgCnt = 0;
+        for (int oy = 0; oy < outH; oy++) {
+          final syHi = (hiMinY + (oy * (hiMaxY - hiMinY) / outH)).floor().clamp(0, hiH - 1);
+          final wy = ((syHi / hiH) * h).clamp(0.0, (h - 1).toDouble());
+          final wy0 = wy.floor();
+          final wy1 = (wy0 + 1).clamp(0, h - 1);
+          final fy = wy - wy0;
+          for (int ox = 0; ox < outW; ox++) {
+            final sxHi = (hiMinX + (ox * (hiMaxX - hiMinX) / outW)).floor().clamp(0, hiW - 1);
+            final wx = ((sxHi / hiW) * w).clamp(0.0, (w - 1).toDouble());
+            final wx0 = wx.floor();
+            final wx1 = (wx0 + 1).clamp(0, w - 1);
+            final fx = wx - wx0;
+
+            final m00 = labels[wy0 * w + wx0] == comp.id ? 1.0 : 0.0;
+            final m10 = labels[wy0 * w + wx1] == comp.id ? 1.0 : 0.0;
+            final m01 = labels[wy1 * w + wx0] == comp.id ? 1.0 : 0.0;
+            final m11 = labels[wy1 * w + wx1] == comp.id ? 1.0 : 0.0;
+            final alphaF = ((m00 * (1 - fx) + m10 * fx) * (1 - fy) + (m01 * (1 - fx) + m11 * fx) * fy);
+            final aByte = alphaF > 0.15 ? (alphaF * 255.0).round().clamp(0, 255) : 0;
+
+            final srcOff = (syHi * hiW + sxHi) * 4;
+            final dstOff = (oy * outW + ox) * 4;
+            outPixels[dstOff] = hiRgba[srcOff];
+            outPixels[dstOff + 1] = hiRgba[srcOff + 1];
+            outPixels[dstOff + 2] = hiRgba[srcOff + 2];
+            outPixels[dstOff + 3] = aByte;
+
+            if (aByte == 0 && (ox % 6 == 0) && (oy % 6 == 0)) {
+              bgR += hiRgba[srcOff];
+              bgG += hiRgba[srcOff + 1];
+              bgB += hiRgba[srcOff + 2];
+              bgCnt++;
+            }
+          }
+        }
+
+        final imgComp = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          outPixels,
+          outW,
+          outH,
+          ui.PixelFormat.rgba8888,
+          (decoded) => imgComp.complete(decoded),
+        );
+        final layerImg = await imgComp.future;
+
+        // Строим 16-угольный контур заплатки по краю объекта
+        final cxNorm = (normMinX + normMaxX) * 0.5;
+        final cyNorm = (normMinY + normMaxY) * 0.5;
+        final cxW = cxNorm * w;
+        final cyW = cyNorm * h;
+        final holePoly = <Offset>[];
+        const int rays = 16;
+        final maxRad = math.sqrt((comp.maxX - comp.minX) * (comp.maxX - comp.minX) +
+                (comp.maxY - comp.minY) * (comp.maxY - comp.minY)) *
+            0.65;
+        for (int ri = 0; ri < rays; ri++) {
+          final ang = (ri / rays) * math.pi * 2.0;
+          final cosA = math.cos(ang);
+          final sinA = math.sin(ang);
+          double farthest = 2.0;
+          for (double r = 2.0; r <= maxRad; r += 1.5) {
+            final px = (cxW + cosA * r).round();
+            final py = (cyW + sinA * r).round();
+            if (px < 0 || px >= w || py < 0 || py >= h) break;
+            if (labels[py * w + px] == comp.id) {
+              farthest = r;
+            }
+          }
+          holePoly.add(Offset(
+            ((cxW + cosA * farthest) / w).clamp(0.0, 1.0),
+            ((cyW + sinA * farthest) / h).clamp(0.0, 1.0),
+          ));
+        }
+        final patchColor = bgCnt > 0
+            ? Color.fromARGB(255, bgR ~/ bgCnt, bgG ~/ bgCnt, bgB ~/ bgCnt)
+            : Color.fromARGB(255, bgClusters.first[0].round(), bgClusters.first[1].round(), bgClusters.first[2].round());
+        newHoles.add(_PhotoCutoutHole(
+          normPolygon: holePoly,
+          patchMode: _cutoutPatchMode == 'none' ? 'blur' : _cutoutPatchMode,
+          patchColor: patchColor,
+        ));
+
+        final aspect = (outW / outH).clamp(0.15, 6.0);
+        final targetPxW = boxNormW * _lastCanvasSize.width;
+        final initialScale = (targetPxW / math.max(1.0, minCanvas * 0.42)).clamp(0.22, 3.2);
+        final newId = 'layer_${++_layerSeq}';
+        newLayers.add(_PhotoOverlayLayer(
+          id: newId,
+          kind: 'cutout',
+          label: '${tr('Элемент')} #$_layerSeq',
+          pos: Offset(cxNorm.clamp(0.05, 0.95), cyNorm.clamp(0.05, 0.95)),
+          scale: initialScale,
+          image: layerImg,
+          aspectRatio: aspect,
+        ));
+      }
+
+      if (!mounted) {
+        for (final l in newLayers) {
+          l.image?.dispose();
+        }
+        return;
+      }
+
+      _pushUndo();
+      setState(() {
+        _holes.addAll(newHoles);
+        _layers.addAll(newLayers);
+        _selectedLayerId = newLayers.last.id;
+        _objectMode = 'move';
+        _activeTab = 'objects';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${tr('Найдено слоёв')}: ${newLayers.length}. ${tr('Перемещайте, растягивайте или удаляйте элементы!')}'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+          backgroundColor: const Color(0xFF0EA5E9),
+        ),
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Не удалось разбить изображение на слои')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      workImg?.dispose();
+      hiResImg?.dispose();
+      if (mounted) setState(() => _autoSegmenting = false);
+    }
   }
 
   Future<void> _importOverlayPhoto() async {
@@ -35263,6 +36094,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       label: '${copy.label} #$_layerSeq',
       pos: Offset((copy.pos.dx + 0.06).clamp(0.08, 0.92), (copy.pos.dy + 0.06).clamp(0.08, 0.92)),
       scale: copy.scale,
+      scaleX: copy.scaleX,
+      scaleY: copy.scaleY,
       rotation: copy.rotation,
       opacity: copy.opacity,
       flipX: copy.flipX,
@@ -35328,6 +36161,16 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                           fontWeight: FontWeight.w800,
                         ),
                       ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _autoSegmenting
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              unawaited(_autoSegmentImageIntoLayers());
+                            },
+                      icon: const Icon(Icons.auto_awesome_mosaic_rounded, size: 17, color: Color(0xFF38BDF8)),
+                      label: Text(tr('Авто-слои'), style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.w700)),
                     ),
                     if (_holes.isNotEmpty)
                       TextButton.icon(
@@ -35626,12 +36469,85 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     return Offset((local.dx / w).clamp(0.0, 1.0), (local.dy / h).clamp(0.0, 1.0));
   }
 
-  _PhotoOverlayLayer? _hitTestLayer(Offset norm) {
+  Size _layerHalfSizePx(_PhotoOverlayLayer l) {
+    final w = math.max(1.0, _lastCanvasSize.width);
+    final h = math.max(1.0, _lastCanvasSize.height);
+    final minSide = math.min(w, h);
+    if ((l.kind == 'cutout' || l.kind == 'image') && l.image != null) {
+      final bw = minSide * 0.42 * l.scale * l.scaleX.clamp(0.2, 4.5);
+      final bh = (minSide * 0.42 * l.scale / l.aspectRatio.clamp(0.15, 6.0)) * l.scaleY.clamp(0.2, 4.5);
+      return Size(bw * 0.5, bh * 0.5);
+    }
+    if (l.kind == 'sticker') {
+      final fs = (minSide * 0.16 * l.scale).clamp(16.0, minSide * 0.85);
+      return Size((fs * 0.62 + 8) * l.scaleX.clamp(0.25, 4.0), (fs * 0.62 + 8) * l.scaleY.clamp(0.25, 4.0));
+    }
+    final fs = (minSide * 0.068 * l.scale).clamp(11.0, minSide * 0.34);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: l.text.isEmpty ? 'A' : l.text,
+        style: TextStyle(
+          fontSize: fs,
+          fontWeight: l.bold ? FontWeight.w800 : FontWeight.w500,
+          fontStyle: l.italic ? FontStyle.italic : FontStyle.normal,
+          height: 1.2,
+        ),
+      ),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: w * 0.92);
+    final padH = fs * 0.45;
+    final padV = fs * 0.25;
+    return Size(
+      (tp.width * 0.5 + padH) * l.scaleX.clamp(0.25, 4.0),
+      (tp.height * 0.5 + padV) * l.scaleY.clamp(0.25, 4.0),
+    );
+  }
+
+  Offset _toLayerLocalPx(_PhotoOverlayLayer l, Offset localPx) {
+    final centerPx = Offset(l.pos.dx * _lastCanvasSize.width, l.pos.dy * _lastCanvasSize.height);
+    final d = localPx - centerPx;
+    if (l.rotation.abs() <= 0.001) return d;
+    final cosR = math.cos(-l.rotation);
+    final sinR = math.sin(-l.rotation);
+    return Offset(d.dx * cosR - d.dy * sinR, d.dx * sinR + d.dy * cosR);
+  }
+
+  String? _hitTestLayerHandle(_PhotoOverlayLayer l, Offset localPx) {
+    final half = _layerHalfSizePx(l);
+    final hw = half.width + 4.0;
+    final hh = half.height + 4.0;
+    final pt = _toLayerLocalPx(l, localPx);
+    const double tol = 26.0;
+    final handles = <(String, Offset)>[
+      ('tl', Offset(-hw, -hh)),
+      ('tr', Offset(hw, -hh)),
+      ('bl', Offset(-hw, hh)),
+      ('br', Offset(hw, hh)),
+      ('t', Offset(0, -hh)),
+      ('b', Offset(0, hh)),
+      ('l', Offset(-hw, 0)),
+      ('r', Offset(hw, 0)),
+    ];
+    String? best;
+    double bestDist = tol;
+    for (final h in handles) {
+      final dist = (pt - h.$2).distance;
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = h.$1;
+      }
+    }
+    return best;
+  }
+
+  _PhotoOverlayLayer? _hitTestLayer(Offset localPx) {
     for (int i = _layers.length - 1; i >= 0; i--) {
       final l = _layers[i];
       if (!l.visible) continue;
-      final hitRadius = (0.14 * l.scale).clamp(0.08, 0.32);
-      if ((norm - l.pos).distance <= hitRadius) {
+      final half = _layerHalfSizePx(l);
+      final pt = _toLayerLocalPx(l, localPx);
+      if (pt.dx.abs() <= half.width + 14.0 && pt.dy.abs() <= half.height + 14.0) {
         return l;
       }
     }
@@ -35694,9 +36610,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   void _handleCanvasScaleStart(ScaleStartDetails d) {
-    final norm = _toNorm(d.localFocalPoint);
+    final localPx = d.localFocalPoint;
+    final norm = _toNorm(localPx);
 
-    // 1. Режим кадрирования
+    // 1. Режим кадрирования (4 угла + 4 края + перетаскивание области)
     if (_activeTab == 'crop') {
       final c = _draftCropNorm;
       const double tol = 0.085;
@@ -35708,6 +36625,14 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         _activeCropHandle = 'bl';
       } else if ((norm - c.bottomRight).distance < tol) {
         _activeCropHandle = 'br';
+      } else if ((norm - c.topCenter).distance < tol) {
+        _activeCropHandle = 't';
+      } else if ((norm - c.bottomCenter).distance < tol) {
+        _activeCropHandle = 'b';
+      } else if ((norm - c.centerLeft).distance < tol) {
+        _activeCropHandle = 'l';
+      } else if ((norm - c.centerRight).distance < tol) {
+        _activeCropHandle = 'r';
       } else if (c.contains(norm)) {
         _activeCropHandle = 'move';
       } else {
@@ -35751,22 +36676,52 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       return;
     }
 
-    // 4. Перемещение / масштабирование / поворот слоёв (объекты, текст, стикеры)
-    final hit = _hitTestLayer(norm);
+    // 4. Сначала проверяем маркеры углов и краёв уже выбранного слоя (чтобы тянуть края без снятия выделения!)
+    final curSel = _selectedLayer;
+    if (curSel != null && curSel.visible && d.pointerCount == 1) {
+      final handle = _hitTestLayerHandle(curSel, localPx);
+      if (handle != null) {
+        _pushUndo();
+        _activeLayerHandle = handle;
+        _layerGestureStartPos = curSel.pos;
+        _layerGestureFocalStart = norm;
+        _layerGestureStartLocalPx = localPx;
+        _layerGestureStartScale = curSel.scale;
+        _layerGestureStartScaleX = curSel.scaleX;
+        _layerGestureStartScaleY = curSel.scaleY;
+        _layerGestureStartRot = curSel.rotation;
+        _layerGestureStartHalfPx = _layerHalfSizePx(curSel);
+        return;
+      }
+    }
+
+    // 5. Перемещение / масштабирование / поворот слоёв (объекты, текст, стикеры)
+    final hit = _hitTestLayer(localPx);
     if (hit != null) {
       _pushUndo();
       setState(() => _selectedLayerId = hit.id);
+      _activeLayerHandle = 'move';
       _layerGestureStartPos = hit.pos;
       _layerGestureFocalStart = norm;
+      _layerGestureStartLocalPx = localPx;
       _layerGestureStartScale = hit.scale;
+      _layerGestureStartScaleX = hit.scaleX;
+      _layerGestureStartScaleY = hit.scaleY;
       _layerGestureStartRot = hit.rotation;
-    } else if (_selectedLayer != null && d.pointerCount >= 2) {
+      _layerGestureStartHalfPx = _layerHalfSizePx(hit);
+    } else if (curSel != null && d.pointerCount >= 2) {
       _pushUndo();
-      _layerGestureStartPos = _selectedLayer!.pos;
+      _activeLayerHandle = 'move';
+      _layerGestureStartPos = curSel.pos;
       _layerGestureFocalStart = norm;
-      _layerGestureStartScale = _selectedLayer!.scale;
-      _layerGestureStartRot = _selectedLayer!.rotation;
+      _layerGestureStartLocalPx = localPx;
+      _layerGestureStartScale = curSel.scale;
+      _layerGestureStartScaleX = curSel.scaleX;
+      _layerGestureStartScaleY = curSel.scaleY;
+      _layerGestureStartRot = curSel.rotation;
+      _layerGestureStartHalfPx = _layerHalfSizePx(curSel);
     } else {
+      _activeLayerHandle = null;
       _layerGestureStartPos = null;
       if (_selectedLayerId != null) {
         setState(() => _selectedLayerId = null);
@@ -35775,7 +36730,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   void _handleCanvasScaleUpdate(ScaleUpdateDetails d) {
-    final norm = _toNorm(d.localFocalPoint);
+    final localPx = d.localFocalPoint;
+    final norm = _toNorm(localPx);
 
     if (_activeTab == 'crop' && _activeCropHandle != null && _cropDragLastNorm != null) {
       final delta = norm - _cropDragLastNorm!;
@@ -35801,6 +36757,18 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         case 'br':
           r = (r + delta.dx).clamp(l + minSpan, 1.0);
           b = (b + delta.dy).clamp(t + minSpan, 1.0);
+          break;
+        case 't':
+          t = (t + delta.dy).clamp(0.0, b - minSpan);
+          break;
+        case 'b':
+          b = (b + delta.dy).clamp(t + minSpan, 1.0);
+          break;
+        case 'l':
+          l = (l + delta.dx).clamp(0.0, r - minSpan);
+          break;
+        case 'r':
+          r = (r + delta.dx).clamp(l + minSpan, 1.0);
           break;
         case 'move':
           final w = r - l;
@@ -35861,6 +36829,58 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
     final sel = _selectedLayer;
     if (sel != null && _layerGestureStartPos != null && _layerGestureFocalStart != null) {
+      final handle = _activeLayerHandle;
+      if (handle != null && handle != 'move' && _layerGestureStartLocalPx != null) {
+        // Растяжение за край или угол с сохранением противоположной стороны на месте
+        final deltaPx = localPx - _layerGestureStartLocalPx!;
+        final cosNeg = math.cos(-_layerGestureStartRot);
+        final sinNeg = math.sin(-_layerGestureStartRot);
+        final ldx = deltaPx.dx * cosNeg - deltaPx.dy * sinNeg;
+        final ldy = deltaPx.dx * sinNeg + deltaPx.dy * cosNeg;
+        final startHw = math.max(12.0, _layerGestureStartHalfPx.width);
+        final startHh = math.max(12.0, _layerGestureStartHalfPx.height);
+
+        double signX = 0.0;
+        double signY = 0.0;
+        if (handle == 'r' || handle == 'tr' || handle == 'br') signX = 1.0;
+        if (handle == 'l' || handle == 'tl' || handle == 'bl') signX = -1.0;
+        if (handle == 'b' || handle == 'bl' || handle == 'br') signY = 1.0;
+        if (handle == 't' || handle == 'tl' || handle == 'tr') signY = -1.0;
+
+        double nextScaleX = _layerGestureStartScaleX;
+        double nextScaleY = _layerGestureStartScaleY;
+        double shiftLocalX = 0.0;
+        double shiftLocalY = 0.0;
+
+        if (signX != 0.0) {
+          final newHw = (startHw + signX * ldx * 0.5).clamp(12.0, _lastCanvasSize.width * 1.4);
+          final ratioX = newHw / startHw;
+          nextScaleX = (_layerGestureStartScaleX * ratioX).clamp(0.25, 4.0);
+          shiftLocalX = signX * (newHw - startHw);
+        }
+        if (signY != 0.0) {
+          final newHh = (startHh + signY * ldy * 0.5).clamp(12.0, _lastCanvasSize.height * 1.4);
+          final ratioY = newHh / startHh;
+          nextScaleY = (_layerGestureStartScaleY * ratioY).clamp(0.25, 4.0);
+          shiftLocalY = signY * (newHh - startHh);
+        }
+
+        final cosPos = math.cos(_layerGestureStartRot);
+        final sinPos = math.sin(_layerGestureStartRot);
+        final shiftCanvasX = shiftLocalX * cosPos - shiftLocalY * sinPos;
+        final shiftCanvasY = shiftLocalX * sinPos + shiftLocalY * cosPos;
+
+        setState(() {
+          sel.scaleX = nextScaleX;
+          sel.scaleY = nextScaleY;
+          sel.pos = Offset(
+            (_layerGestureStartPos!.dx + shiftCanvasX / math.max(1.0, _lastCanvasSize.width)).clamp(0.02, 0.98),
+            (_layerGestureStartPos!.dy + shiftCanvasY / math.max(1.0, _lastCanvasSize.height)).clamp(0.02, 0.98),
+          );
+        });
+        return;
+      }
+
       final delta = norm - _layerGestureFocalStart!;
       setState(() {
         sel.pos = Offset(
@@ -35879,8 +36899,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     _activeCropHandle = null;
     _cropDragLastNorm = null;
     _liveStroke = null;
+    _activeLayerHandle = null;
     _layerGestureStartPos = null;
     _layerGestureFocalStart = null;
+    _layerGestureStartLocalPx = null;
 
     if (_activeTab == 'objects' &&
         (_objectMode == 'lasso' || _objectMode == 'rect_cut') &&
@@ -35923,6 +36945,13 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
+              _studioChip(
+                icon: Icons.auto_awesome_mosaic_rounded,
+                label: _autoSegmenting ? tr('Разбивка...') : tr('Авто-слои'),
+                active: _autoSegmenting,
+                onTap: () => unawaited(_autoSegmentImageIntoLayers()),
+              ),
+              const SizedBox(width: 8),
               _studioChip(
                 icon: Icons.open_with_rounded,
                 label: tr('Двигать'),
@@ -37100,8 +38129,8 @@ class TextNoteEditorScreen extends StatefulWidget {
 }
 
 class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
-  static const int _kMaxPreviewBytes = 2 * 1024 * 1024;
-  static const int _kMaxEditableChars = 350000;
+  static const int _kEditChunkBytes = 128 * 1024;
+  static const int _kMaxJsonFormatBytes = 8 * 1024 * 1024;
   static const int _kVisualLineChunkLen = 1200;
 
   final TextEditingController _ctrl = TextEditingController();
@@ -37116,11 +38145,16 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   bool _saving = false;
   bool _editMode = false;
   bool _mono = false;
-  bool _truncated = false;
+  bool _isChunkedMode = false;
   bool _jsonPretty = false;
+  bool _formattingJson = false;
   bool _searchVisible = false;
   double _fontSize = 14.5;
   int _totalFileBytes = 0;
+  int _chunkIndex = 0;
+  int _chunkCount = 1;
+  int _chunkStartByte = 0;
+  int _chunkEndByte = 0;
   int _cachedLineCount = 0;
   int _cachedCharCount = 0;
   String _rawLoadedText = '';
@@ -37171,42 +38205,123 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
     return out;
   }
 
-  Future<void> _loadContent() async {
+  static int _alignUtf8Start(Uint8List buf, int offset) {
+    int p = offset.clamp(0, buf.length);
+    while (p < buf.length && (buf[p] & 0xC0) == 0x80) {
+      p++;
+    }
+    return p;
+  }
+
+  static int _alignUtf8End(Uint8List buf, int offset) {
+    int p = offset.clamp(0, buf.length);
+    if (p == buf.length) return p;
+    while (p > 0 && (buf[p] & 0xC0) == 0x80) {
+      p--;
+    }
+    return p;
+  }
+
+  Future<({int start, int end, String text})> _readAlignedChunk(
+    File f,
+    int fileLen,
+    int targetIdx,
+  ) async {
+    final totalChunks = math.max(1, (fileLen / _kEditChunkBytes).ceil());
+    final idx = targetIdx.clamp(0, totalChunks - 1);
+    final rawStart = idx * _kEditChunkBytes;
+    final rawEnd = math.min(fileLen, rawStart + _kEditChunkBytes);
+    final padBefore = idx > 0 ? math.min(4, rawStart) : 0;
+    final padAfter = rawEnd < fileLen ? math.min(256, fileLen - rawEnd) : 0;
+    final readStart = rawStart - padBefore;
+    final readLen = (rawEnd - readStart) + padAfter;
+
+    final raf = await f.open();
+    Uint8List buf;
+    try {
+      await raf.setPosition(readStart);
+      buf = await raf.read(readLen);
+    } finally {
+      await raf.close();
+    }
+
+    int localStart = padBefore;
+    if (idx > 0) {
+      localStart = _alignUtf8Start(buf, localStart);
+      // По возможности начинаем с новой строки, чтобы не разрывать строку JSON
+      final searchLimit = math.min(buf.length, localStart + 256);
+      for (int i = localStart; i < searchLimit; i++) {
+        if (buf[i] == 0x0A && i + 1 < buf.length) {
+          localStart = i + 1;
+          break;
+        }
+      }
+    }
+
+    int localEnd = math.min(buf.length, (rawEnd - readStart));
+    if (rawEnd < fileLen) {
+      localEnd = _alignUtf8End(buf, localEnd);
+      final searchLimit = math.min(buf.length, localEnd + 256);
+      for (int i = localEnd; i < searchLimit; i++) {
+        if (buf[i] == 0x0A) {
+          localEnd = i + 1;
+          break;
+        }
+      }
+      localEnd = _alignUtf8End(buf, localEnd);
+    } else {
+      localEnd = buf.length;
+    }
+    if (localEnd < localStart) localEnd = localStart;
+
+    final slice = Uint8List.sublistView(buf, localStart, localEnd);
+    final text = utf8.decode(slice, allowMalformed: true);
+    return (start: readStart + localStart, end: readStart + localEnd, text: text);
+  }
+
+  Future<void> _loadContent({int chunkIdx = 0, bool keepEditMode = false}) async {
     try {
       final f = File(_currentPath);
       final fileLen = await f.length();
-      bool truncated = false;
-      Uint8List bytes;
-      if (fileLen > _kMaxPreviewBytes) {
-        truncated = true;
-        final raf = await f.open();
-        try {
-          bytes = await raf.read(_kMaxPreviewBytes);
-        } finally {
-          await raf.close();
-        }
-      } else {
-        bytes = await f.readAsBytes();
-      }
-      var decoded = utf8.decode(bytes, allowMalformed: true);
+      final isChunked = fileLen > _kEditChunkBytes;
+      final totalChunks = math.max(1, (fileLen / _kEditChunkBytes).ceil());
+      String decoded;
+      int startByte = 0;
+      int endByte = fileLen;
       bool prettyApplied = false;
-      // Минифицированный JSON в одну гигантскую строку тормозит Skia TextPainter — форматируем автоматически!
-      if (_isJsonFile && !truncated && decoded.length <= 512 * 1024) {
-        final firstNl = decoded.indexOf('\n');
-        final looksMinified = firstNl < 0 || firstNl > 1500;
-        if (looksMinified) {
-          try {
-            final parsed = jsonDecode(decoded);
-            decoded = const JsonEncoder.withIndent('  ').convert(parsed);
-            prettyApplied = true;
-          } catch (_) {}
+
+      if (isChunked) {
+        final chunk = await _readAlignedChunk(f, fileLen, chunkIdx);
+        decoded = chunk.text;
+        startByte = chunk.start;
+        endByte = chunk.end;
+      } else {
+        final bytes = await f.readAsBytes();
+        decoded = utf8.decode(bytes, allowMalformed: true);
+        if (_isJsonFile && decoded.isNotEmpty) {
+          final firstNl = decoded.indexOf('\n');
+          final looksMinified = firstNl < 0 || firstNl > 1500;
+          if (looksMinified) {
+            try {
+              decoded = await Isolate.run(() {
+                final parsed = jsonDecode(decoded);
+                return const JsonEncoder.withIndent('  ').convert(parsed);
+              });
+              prettyApplied = true;
+            } catch (_) {}
+          }
         }
       }
+
       final visualLines = _splitToSafeVisualLines(decoded);
       if (!mounted) return;
       setState(() {
         _totalFileBytes = fileLen;
-        _truncated = truncated;
+        _isChunkedMode = isChunked;
+        _chunkCount = totalChunks;
+        _chunkIndex = chunkIdx.clamp(0, totalChunks - 1);
+        _chunkStartByte = startByte;
+        _chunkEndByte = endByte;
         _jsonPretty = prettyApplied;
         _rawLoadedText = decoded;
         _displayLines = visualLines;
@@ -37214,9 +38329,12 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
         _cachedCharCount = decoded.length;
         _loading = false;
         _dirty = false;
-        // Маленькие заметки можно сразу редактировать по желанию, но открываем мгновенно в виртуальном списке!
-        _editMode = false;
+        _editMode = keepEditMode;
       });
+      if (keepEditMode) {
+        _ctrl.text = decoded;
+      }
+      _rebuildSearchMatches();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -37226,22 +38344,115 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
     }
   }
 
-  void _toggleJsonPretty() {
-    if (_truncated || _rawLoadedText.length > 600 * 1024) {
+  Future<void> _switchToChunk(int nextIdx) async {
+    final target = nextIdx.clamp(0, math.max(0, _chunkCount - 1));
+    if (target == _chunkIndex) return;
+    if (_dirty) {
+      final saved = await _save();
+      if (!saved || !mounted) return;
+    }
+    setState(() => _loading = true);
+    await _loadContent(chunkIdx: target, keepEditMode: _editMode);
+    if (_readScrollCtrl.hasClients) {
+      _readScrollCtrl.jumpTo(0);
+    }
+  }
+
+  Future<void> _pickChunkDialog() async {
+    if (_chunkCount <= 1) return;
+    final ctrl = TextEditingController(text: '${_chunkIndex + 1}');
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(tr('Перейти к части файла')),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            hintText: '1..$_chunkCount',
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Отмена'))),
+          FilledButton(
+            onPressed: () {
+              final v = int.tryParse(ctrl.text.trim());
+              if (v != null && v >= 1 && v <= _chunkCount) {
+                Navigator.pop(ctx, v - 1);
+              }
+            },
+            child: Text(tr('Перейти')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (picked != null && mounted) {
+      await _switchToChunk(picked);
+    }
+  }
+
+  Future<void> _toggleJsonPretty() async {
+    if (_formattingJson) return;
+    if (_totalFileBytes > _kMaxJsonFormatBytes) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('Файл слишком большой для автоформатирования'))),
+        SnackBar(content: Text(tr('Файл больше 8 МБ — редактируйте нужную часть без переформатирования'))),
       );
       return;
     }
+    setState(() => _formattingJson = true);
     try {
+      final wantPretty = !_jsonPretty;
+      if (_isChunkedMode) {
+        if (_dirty) {
+          final saved = await _save();
+          if (!saved || !mounted) {
+            if (mounted) setState(() => _formattingJson = false);
+            return;
+          }
+        }
+        final fullRaw = await File(_currentPath).readAsString(encoding: utf8);
+        final formatted = await Isolate.run(() {
+          final parsed = jsonDecode(fullRaw);
+          return wantPretty
+              ? const JsonEncoder.withIndent('  ').convert(parsed)
+              : jsonEncode(parsed);
+        });
+        await File(_currentPath).writeAsString(formatted, encoding: utf8);
+        await NativeBridge.notifyMediaScanner([_currentPath]);
+        kFsMutationRevision.value++;
+        if (!mounted) return;
+        _jsonPretty = wantPretty;
+        await _loadContent(chunkIdx: 0, keepEditMode: _editMode);
+        if (!mounted) return;
+        setState(() {
+          _jsonPretty = wantPretty;
+          _formattingJson = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(wantPretty ? tr('JSON отформатирован по строкам') : tr('JSON сжат в одну строку')),
+            behavior: SnackBarBehavior.floating,
+            backgroundColor: const Color(0xFF059669),
+          ),
+        );
+        return;
+      }
+
       final source = _editMode ? _ctrl.text : _rawLoadedText;
-      final parsed = jsonDecode(source);
-      final formatted = _jsonPretty
-          ? jsonEncode(parsed)
-          : const JsonEncoder.withIndent('  ').convert(parsed);
+      final formatted = await Isolate.run(() {
+        final parsed = jsonDecode(source);
+        return wantPretty
+            ? const JsonEncoder.withIndent('  ').convert(parsed)
+            : jsonEncode(parsed);
+      });
       final lines = _splitToSafeVisualLines(formatted);
+      if (!mounted) return;
       setState(() {
-        _jsonPretty = !_jsonPretty;
+        _formattingJson = false;
+        _jsonPretty = wantPretty;
         _rawLoadedText = formatted;
         _displayLines = lines;
         _cachedLineCount = lines.length;
@@ -37253,6 +38464,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
       });
       _rebuildSearchMatches();
     } catch (_) {
+      if (!mounted) return;
+      setState(() => _formattingJson = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(tr('Некорректный JSON — не удалось отформатировать')),
@@ -37263,19 +38476,18 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   }
 
   void _enterEditMode() {
-    if (_truncated || _rawLoadedText.length > _kMaxEditableChars) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            tr('Файл слишком большой (${formatBytes(_totalFileBytes)}) для быстрого редактирования целиком — доступен быстрый просмотр и поиск'),
-          ),
-          backgroundColor: const Color(0xFFF59E0B),
-        ),
-      );
-      return;
-    }
     _ctrl.text = _rawLoadedText;
     setState(() => _editMode = true);
+    if (_isChunkedMode) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${tr('Режим быстрого редактирования по частям')}: ${_chunkIndex + 1} / $_chunkCount'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFF0EA5E9),
+        ),
+      );
+    }
   }
 
   void _exitEditModeToRead() {
@@ -37325,12 +38537,66 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
     );
   }
 
+  Future<void> _writeLosslessChunkToDest(String destPath, String editedChunkText) async {
+    final srcFile = File(_currentPath);
+    final chunkBytes = utf8.encode(editedChunkText);
+    if (!_isChunkedMode) {
+      await File(destPath).writeAsBytes(chunkBytes, flush: true);
+      return;
+    }
+
+    final sameTarget = destPath == _currentPath;
+    final outPath = sameTarget ? '$destPath.provodnik_tmp_${DateTime.now().millisecondsSinceEpoch}' : destPath;
+    final srcLen = await srcFile.length();
+    final safeStart = _chunkStartByte.clamp(0, srcLen);
+    final safeEnd = _chunkEndByte.clamp(safeStart, srcLen);
+
+    final raf = await srcFile.open();
+    final sink = File(outPath).openWrite();
+    try {
+      const int bufSize = 256 * 1024;
+      // 1. Потоково копируем неизменённый префикс [0 .. safeStart)
+      int copied = 0;
+      await raf.setPosition(0);
+      while (copied < safeStart) {
+        final toRead = math.min(bufSize, safeStart - copied);
+        final data = await raf.read(toRead);
+        if (data.isEmpty) break;
+        sink.add(data);
+        copied += data.length;
+      }
+      // 2. Записываем отредактированную часть
+      sink.add(chunkBytes);
+      // 3. Потоково копируем неизменённый суффикс [safeEnd .. srcLen)
+      await raf.setPosition(safeEnd);
+      int pos = safeEnd;
+      while (pos < srcLen) {
+        final toRead = math.min(bufSize, srcLen - pos);
+        final data = await raf.read(toRead);
+        if (data.isEmpty) break;
+        sink.add(data);
+        pos += data.length;
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+      await raf.close();
+    }
+
+    if (sameTarget) {
+      await File(outPath).rename(destPath);
+      _chunkEndByte = safeStart + chunkBytes.length;
+      _totalFileBytes = await File(destPath).length();
+      _chunkCount = math.max(1, (_totalFileBytes / _kEditChunkBytes).ceil());
+    }
+  }
+
   Future<bool> _save() async {
-    if (_saving || _truncated) return false;
+    if (_saving) return false;
     setState(() => _saving = true);
     try {
       final contentToSave = _editMode ? _ctrl.text : _rawLoadedText;
-      await File(_currentPath).writeAsString(contentToSave, encoding: utf8);
+      await _writeLosslessChunkToDest(_currentPath, contentToSave);
       await NativeBridge.notifyMediaScanner([_currentPath]);
       kFsMutationRevision.value++;
       _rawLoadedText = contentToSave;
@@ -37367,7 +38633,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
   }
 
   Future<bool> _saveAs() async {
-    if (_saving || _truncated) return false;
+    if (_saving) return false;
     final destPath = await showSaveAsFolderPickerDialog(
       context,
       currentPath: _currentPath,
@@ -37376,7 +38642,7 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
     setState(() => _saving = true);
     try {
       final contentToSave = _editMode ? _ctrl.text : _rawLoadedText;
-      await File(destPath).writeAsString(contentToSave, encoding: utf8);
+      await _writeLosslessChunkToDest(destPath, contentToSave);
       await NativeBridge.notifyMediaScanner([destPath]);
       kFsMutationRevision.value++;
       await widget.onSaved();
@@ -37517,13 +38783,19 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
               icon: Icon(_searchVisible ? Icons.search_off_rounded : Icons.search_rounded),
               tooltip: tr('Поиск по тексту'),
             ),
-          if (_isJsonFile && !_truncated)
+          if (_isJsonFile)
             IconButton(
-              onPressed: _toggleJsonPretty,
-              icon: Icon(
-                Icons.data_object_rounded,
-                color: _jsonPretty ? const Color(0xFF10B981) : null,
-              ),
+              onPressed: _formattingJson ? null : _toggleJsonPretty,
+              icon: _formattingJson
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(
+                      Icons.data_object_rounded,
+                      color: _jsonPretty ? const Color(0xFF10B981) : null,
+                    ),
               tooltip: tr('Форматировать JSON'),
             ),
           IconButton(
@@ -37531,18 +38803,17 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
             icon: Icon(_mono ? Icons.text_fields_rounded : Icons.code_rounded),
             tooltip: _mono ? tr('Обычный шрифт') : tr('Моноширинный шрифт'),
           ),
-          if (!_editMode && !_truncated)
+          if (!_editMode)
             IconButton(
               onPressed: _enterEditMode,
               icon: const Icon(Icons.edit_rounded),
               tooltip: tr('Редактировать'),
             ),
-          if (!_truncated)
-            IconButton(
-              onPressed: _saving ? null : _saveAs,
-              icon: const Icon(Icons.save_as_rounded),
-              tooltip: tr('Сохранить как...'),
-            ),
+          IconButton(
+            onPressed: _saving ? null : _saveAs,
+            icon: const Icon(Icons.save_as_rounded),
+            tooltip: tr('Сохранить как...'),
+          ),
           if (_editMode) ...[
             IconButton(
               onPressed: _exitEditModeToRead,
@@ -37577,20 +38848,41 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
                 )
               : Column(
                   children: [
-                    if (_truncated)
+                    if (_isChunkedMode)
                       Container(
                         width: double.infinity,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        color: const Color(0xFFF59E0B).withAlpha(isDark ? 45 : 30),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        color: const Color(0xFF0EA5E9).withAlpha(isDark ? 36 : 22),
                         child: Row(
                           children: [
-                            const Icon(Icons.bolt_rounded, size: 18, color: Color(0xFFD97706)),
-                            const SizedBox(width: 8),
+                            const Icon(Icons.bolt_rounded, size: 17, color: Color(0xFF0EA5E9)),
+                            const SizedBox(width: 6),
                             Expanded(
-                              child: Text(
-                                tr('Большой файл (${formatBytes(_totalFileBytes)}): показаны первые 2 МБ для мгновенной работы без тормозов'),
-                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                              child: GestureDetector(
+                                onTap: _pickChunkDialog,
+                                child: Text(
+                                  '${tr('Часть')} ${_chunkIndex + 1} / $_chunkCount • ${formatBytes(_chunkStartByte)}–${formatBytes(_chunkEndByte)} / ${formatBytes(_totalFileBytes)}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11.8, fontWeight: FontWeight.w800),
+                                ),
                               ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                              padding: EdgeInsets.zero,
+                              onPressed: _chunkIndex > 0 ? () => _switchToChunk(_chunkIndex - 1) : null,
+                              icon: const Icon(Icons.chevron_left_rounded, size: 20),
+                              tooltip: tr('Предыдущая часть'),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+                              padding: EdgeInsets.zero,
+                              onPressed: _chunkIndex < _chunkCount - 1 ? () => _switchToChunk(_chunkIndex + 1) : null,
+                              icon: const Icon(Icons.chevron_right_rounded, size: 20),
+                              tooltip: tr('Следующая часть'),
                             ),
                           ],
                         ),
@@ -39288,6 +40580,8 @@ class _PdfAnnotation {
 
   _PdfAnnotation copyWith({
     List<Offset>? points,
+    double? x,
+    double? y,
     double? x2,
     double? y2,
   }) {
@@ -39296,8 +40590,8 @@ class _PdfAnnotation {
       color: color,
       strokeWidth: strokeWidth,
       points: points ?? List<Offset>.from(this.points),
-      x: x,
-      y: y,
+      x: x ?? this.x,
+      y: y ?? this.y,
       x2: x2 ?? this.x2,
       y2: y2 ?? this.y2,
       text: text,
@@ -39667,6 +40961,7 @@ class _PdfAnnotationsPainter extends CustomPainter {
   final List<_PdfTableBlock> tables;
   final bool isEditMode;
   final String activeEditGroup;
+  final String activeEditTool;
 
   const _PdfAnnotationsPainter({
     required this.annotations,
@@ -39675,6 +40970,7 @@ class _PdfAnnotationsPainter extends CustomPainter {
     this.tables = const <_PdfTableBlock>[],
     this.isEditMode = false,
     this.activeEditGroup = 'text',
+    this.activeEditTool = 'edit_text',
   });
 
   void _paintTextBlocks(Canvas canvas, Size size) {
@@ -39713,7 +41009,7 @@ class _PdfAnnotationsPainter extends CustomPainter {
         )..layout(minWidth: boxW, maxWidth: boxW);
         tp.paint(canvas, Offset(b.x * w, b.y * h));
       }
-      if (isEditMode && activeEditGroup == 'text') {
+      if (isEditMode && (activeEditGroup == 'text' || activeEditTool == 'move_element')) {
         final rect = Rect.fromLTWH(
           b.x * w - 2,
           b.y * h - 2,
@@ -39735,8 +41031,20 @@ class _PdfAnnotationsPainter extends CustomPainter {
           Paint()
             ..color = borderCol
             ..style = PaintingStyle.stroke
-            ..strokeWidth = hasEdit ? 1.4 : 0.9,
+            ..strokeWidth = hasEdit ? 1.5 : 0.9,
         );
+        if (!b.deleted && (hasEdit || activeEditTool == 'move_element')) {
+          // Угловой маркер изменения размера текстового блока
+          canvas.drawCircle(rect.bottomRight, 5.5, Paint()..color = Colors.white);
+          canvas.drawCircle(
+            rect.bottomRight,
+            5.5,
+            Paint()
+              ..color = borderCol
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.8,
+          );
+        }
       }
     }
   }
@@ -39837,7 +41145,7 @@ class _PdfAnnotationsPainter extends CustomPainter {
         }
       }
 
-      if (isEditMode && activeEditGroup == 'tables') {
+      if (isEditMode && (activeEditGroup == 'tables' || activeEditTool == 'move_element')) {
         final rect = Rect.fromLTWH(tx - 2, ty - 2, tw + 4, totalTh + 4);
         final rr = RRect.fromRectAndRadius(rect, const Radius.circular(4));
         final Color col = tb.deleted ? const Color(0xFFE11D48) : const Color(0xFF059669);
@@ -39856,7 +41164,7 @@ class _PdfAnnotationsPainter extends CustomPainter {
         );
         final badgeTp = TextPainter(
           text: TextSpan(
-            text: 'T${ti + 1} · ${tb.rowCount}×${tb.colCount}',
+            text: '✥ T${ti + 1} · ${tb.rowCount}×${tb.colCount}',
             style: const TextStyle(
               color: Colors.white,
               fontSize: 10,
@@ -39876,6 +41184,18 @@ class _PdfAnnotationsPainter extends CustomPainter {
         );
         canvas.drawRRect(badgeRect, Paint()..color = col);
         badgeTp.paint(canvas, Offset(badgeRect.left + 5, badgeRect.top + 2));
+        if (!tb.deleted) {
+          // Угловой маркер изменения ширины/высоты таблицы
+          canvas.drawCircle(rect.bottomRight, 6.5, Paint()..color = Colors.white);
+          canvas.drawCircle(
+            rect.bottomRight,
+            6.5,
+            Paint()
+              ..color = col
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2.0,
+          );
+        }
       }
     }
   }
@@ -40012,6 +41332,42 @@ class _PdfAnnotationsPainter extends CustomPainter {
     _paintTables(canvas, size);
     for (final a in annotations) {
       _paintOne(canvas, size, a);
+      if (isEditMode && activeEditTool == 'move_element') {
+        Rect? handleRect;
+        if (a.type == 'stamp' || a.type == 'text') {
+          handleRect = Rect.fromLTWH(a.x * size.width - 8, a.y * size.height - 8, 96, 32);
+        } else if (a.points.isNotEmpty) {
+          double minX = 1, minY = 1, maxX = 0, maxY = 0;
+          for (final p in a.points) {
+            if (p.dx < minX) minX = p.dx;
+            if (p.dy < minY) minY = p.dy;
+            if (p.dx > maxX) maxX = p.dx;
+            if (p.dy > maxY) maxY = p.dy;
+          }
+          handleRect = Rect.fromLTRB(minX * size.width - 4, minY * size.height - 4, maxX * size.width + 4, maxY * size.height + 4);
+        } else {
+          handleRect = Rect.fromPoints(
+            Offset(a.x * size.width, a.y * size.height),
+            Offset(a.x2 * size.width, a.y2 * size.height),
+          ).inflate(4);
+        }
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(handleRect, const Radius.circular(4)),
+          Paint()
+            ..color = const Color(0xFF0EA5E9)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.4,
+        );
+        canvas.drawCircle(handleRect.bottomRight, 5.5, Paint()..color = Colors.white);
+        canvas.drawCircle(
+          handleRect.bottomRight,
+          5.5,
+          Paint()
+            ..color = const Color(0xFF0EA5E9)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.8,
+        );
+      }
     }
     if (liveAnnotation != null) {
       _paintOne(canvas, size, liveAnnotation!);
@@ -40078,6 +41434,20 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   String _selectedStampText = 'ОДОБРЕНО';
   int? _drawingPageIdx;
   _PdfAnnotation? _liveAnnotation;
+
+  // Перетаскивание и изменение размера таблиц, текстовых блоков и всех вставленных элементов PDF
+  String? _dragElemKind; // table | text | annotation
+  String? _dragElemMode; // move | resize
+  int _dragPageIdx = -1;
+  int _dragElemIdx = -1;
+  Offset? _dragStartNorm;
+  double _dragOrigX = 0.0;
+  double _dragOrigY = 0.0;
+  double _dragOrigW = 0.0;
+  double _dragOrigH = 0.0;
+  double _dragOrigX2 = 0.0;
+  double _dragOrigY2 = 0.0;
+  List<Offset> _dragOrigPts = const <Offset>[];
 
   static const List<Color> _kEditPalette = <Color>[
     Color(0xFFE11D48),
@@ -40655,6 +42025,12 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     bool isNew = false,
   }) async {
     if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    final list = _editPages[displayIdx].textBlocks;
+    final preIdx = list.indexWhere((b) => b.id == block.id);
+    final _PdfTextBlock? preSnapshot = preIdx >= 0 ? list[preIdx].copyWith() : null;
+    final preUndoSnap = _editPages.map((p) => p.deepCopy()).toList();
+    final preHadUnsaved = _hasUnsavedEdits;
+
     final ctrl = TextEditingController(text: block.text);
     double fs = block.fontSize.clamp(0.012, 0.085);
     double boxW = block.w.clamp(0.14, (1.0 - block.x).clamp(0.14, 0.96));
@@ -40665,263 +42041,373 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
     Color bgColor = Color(block.bgColor);
     final Color autoBg = Color(block.bgColor);
 
+    void applyLiveToPage() {
+      if (!mounted || displayIdx < 0 || displayIdx >= _editPages.length) return;
+      final liveTxt = ctrl.text.trimRight();
+      final liveBlock = block.copyWith(
+        text: liveTxt,
+        w: boxW,
+        fontSize: fs,
+        bold: bold,
+        italic: italic,
+        color: textColor.toARGB32(),
+        bgColor: bgColor.toARGB32(),
+        align: align,
+        modified: true,
+        deleted: liveTxt.trim().isEmpty && block.isOriginal,
+      );
+      final curList = _editPages[displayIdx].textBlocks;
+      final curIdx = curList.indexWhere((b) => b.id == block.id);
+      setState(() {
+        if (curIdx >= 0) {
+          curList[curIdx] = liveBlock;
+        } else if (liveTxt.isNotEmpty) {
+          curList.add(liveBlock);
+        }
+      });
+    }
+
     final action = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
+      barrierColor: Colors.black.withAlpha(45),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       builder: (sCtx) => StatefulBuilder(
-        builder: (sCtx, setSheet) => Padding(
-          padding: EdgeInsets.fromLTRB(
-            18,
-            12,
-            18,
-            MediaQuery.of(sCtx).viewInsets.bottom + 18,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 12),
+        builder: (sCtx, setSheet) {
+          final previewAlign = align == 'center'
+              ? TextAlign.center
+              : (align == 'right' ? TextAlign.right : TextAlign.left);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              12,
+              18,
+              MediaQuery.of(sCtx).viewInsets.bottom + 18,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withAlpha(90),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      const Icon(Icons.edit_note_rounded, color: Color(0xFF6366F1)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isNew ? tr('Новый текстовый блок') : tr('Редактировать текст'),
+                          style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      if (!isNew && block.isOriginal && (block.modified || block.deleted))
+                        TextButton(
+                          onPressed: () => Navigator.pop(sCtx, 'reset'),
+                          child: Text(tr('Сбросить')),
+                        ),
+                      if (!isNew)
+                        IconButton(
+                          tooltip: tr('Удалить блок'),
+                          onPressed: () => Navigator.pop(sCtx, 'delete'),
+                          icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  // Живой предпросмотр текста точно так, как он выглядит на странице PDF
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                     decoration: BoxDecoration(
-                      color: Colors.grey.withAlpha(90),
-                      borderRadius: BorderRadius.circular(8),
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF6366F1).withAlpha(110), width: 1.2),
+                    ),
+                    child: Text(
+                      ctrl.text.isEmpty ? tr('Предпросмотр текста на странице') : ctrl.text,
+                      textAlign: previewAlign,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ctrl.text.isEmpty ? Colors.grey : textColor,
+                        fontSize: (fs * 440).clamp(11.0, 28.0),
+                        fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
+                        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
+                        height: 1.22,
+                      ),
                     ),
                   ),
-                ),
-                Row(
-                  children: [
-                    const Icon(Icons.edit_note_rounded, color: Color(0xFF6366F1)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        isNew ? tr('Новый текстовый блок') : tr('Редактировать текст'),
-                        style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
-                      ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    maxLines: 5,
+                    minLines: 2,
+                    onChanged: (_) {
+                      setSheet(() {});
+                      applyLiveToPage();
+                    },
+                    decoration: InputDecoration(
+                      hintText: tr('Введите текст или комментарий...'),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                      contentPadding: const EdgeInsets.all(12),
                     ),
-                    if (!isNew && block.isOriginal && (block.modified || block.deleted))
-                      TextButton(
-                        onPressed: () => Navigator.pop(sCtx, 'reset'),
-                        child: Text(tr('Сбросить')),
-                      ),
-                    if (!isNew)
-                      IconButton(
-                        tooltip: tr('Удалить блок'),
-                        onPressed: () => Navigator.pop(sCtx, 'delete'),
-                        icon: const Icon(Icons.delete_outline_rounded, color: Color(0xFFE11D48)),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: ctrl,
-                  autofocus: true,
-                  maxLines: 6,
-                  minLines: 2,
-                  decoration: InputDecoration(
-                    hintText: tr('Введите текст или комментарий...'),
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                    contentPadding: const EdgeInsets.all(12),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Text(
-                      '${tr('Размер')} ${(fs * 595).round()}pt',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: fs,
-                        min: 0.012,
-                        max: 0.075,
-                        onChanged: (v) => setSheet(() => fs = v),
-                      ),
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    Text(
-                      '${tr('Ширина блока')} ${(boxW * 100).round()}%',
-                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: boxW.clamp(0.14, (1.0 - block.x).clamp(0.14, 0.96)),
-                        min: 0.14,
-                        max: (1.0 - block.x).clamp(0.15, 0.96),
-                        onChanged: (v) => setSheet(() => boxW = v),
-                      ),
-                    ),
-                  ],
-                ),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    FilterChip(
-                      selected: bold,
-                      label: const Text('B', style: TextStyle(fontWeight: FontWeight.w900)),
-                      onSelected: (v) => setSheet(() => bold = v),
-                    ),
-                    FilterChip(
-                      selected: italic,
-                      label: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700)),
-                      onSelected: (v) => setSheet(() => italic = v),
-                    ),
-                    ChoiceChip(
-                      selected: align == 'left',
-                      label: const Icon(Icons.format_align_left_rounded, size: 17),
-                      onSelected: (_) => setSheet(() => align = 'left'),
-                    ),
-                    ChoiceChip(
-                      selected: align == 'center',
-                      label: const Icon(Icons.format_align_center_rounded, size: 17),
-                      onSelected: (_) => setSheet(() => align = 'center'),
-                    ),
-                    ChoiceChip(
-                      selected: align == 'right',
-                      label: const Icon(Icons.format_align_right_rounded, size: 17),
-                      onSelected: (_) => setSheet(() => align = 'right'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 8,
-                        children: _kEditPalette.map((c) {
-                          final sel = c.toARGB32() == textColor.toARGB32();
-                          return GestureDetector(
-                            onTap: () => setSheet(() => textColor = c),
-                            child: Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                color: c,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: sel ? const Color(0xFF6366F1) : Colors.grey.withAlpha(120),
-                                  width: sel ? 3 : 1,
-                                ),
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ],
-                ),
-                if (block.isOriginal) ...[
                   const SizedBox(height: 10),
                   Row(
                     children: [
                       Text(
-                        '${tr('Фон перекрытия')}: ',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        '${tr('Размер')} ${(fs * 595).round()}pt',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                       ),
-                      const SizedBox(width: 6),
-                      for (final bgOpt in <(Color, String)>[
-                        (autoBg, tr('Авто')),
-                        (Colors.white, ''),
-                        (const Color(0xFFF8FAFC), ''),
-                        (const Color(0xFFFEFCE8), ''),
-                      ])
-                        GestureDetector(
-                          onTap: () => setSheet(() => bgColor = bgOpt.$1),
-                          child: Container(
-                            height: 24,
-                            padding: bgOpt.$2.isNotEmpty
-                                ? const EdgeInsets.symmetric(horizontal: 8)
-                                : EdgeInsets.zero,
-                            width: bgOpt.$2.isNotEmpty ? null : 24,
-                            margin: const EdgeInsets.only(right: 6),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: bgOpt.$1,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: bgColor.toARGB32() == bgOpt.$1.toARGB32()
-                                    ? const Color(0xFF6366F1)
-                                    : Colors.grey.withAlpha(120),
-                                width: bgColor.toARGB32() == bgOpt.$1.toARGB32() ? 2.4 : 1,
-                              ),
-                            ),
-                            child: bgOpt.$2.isNotEmpty
-                                ? Text(
-                                    bgOpt.$2,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: bgOpt.$1.computeLuminance() > 0.5
-                                          ? Colors.black87
-                                          : Colors.white,
-                                    ),
-                                  )
-                                : null,
-                          ),
+                      Expanded(
+                        child: Slider(
+                          value: fs,
+                          min: 0.012,
+                          max: 0.075,
+                          onChanged: (v) {
+                            setSheet(() => fs = v);
+                            applyLiveToPage();
+                          },
                         ),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      Text(
+                        '${tr('Ширина блока')} ${(boxW * 100).round()}%',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          value: boxW.clamp(0.14, (1.0 - block.x).clamp(0.14, 0.96)),
+                          min: 0.14,
+                          max: (1.0 - block.x).clamp(0.15, 0.96),
+                          onChanged: (v) {
+                            setSheet(() => boxW = v);
+                            applyLiveToPage();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      FilterChip(
+                        selected: bold,
+                        label: const Text('B', style: TextStyle(fontWeight: FontWeight.w900)),
+                        onSelected: (v) {
+                          setSheet(() => bold = v);
+                          applyLiveToPage();
+                        },
+                      ),
+                      FilterChip(
+                        selected: italic,
+                        label: const Text('I', style: TextStyle(fontStyle: FontStyle.italic, fontWeight: FontWeight.w700)),
+                        onSelected: (v) {
+                          setSheet(() => italic = v);
+                          applyLiveToPage();
+                        },
+                      ),
+                      ChoiceChip(
+                        selected: align == 'left',
+                        label: const Icon(Icons.format_align_left_rounded, size: 17),
+                        onSelected: (_) {
+                          setSheet(() => align = 'left');
+                          applyLiveToPage();
+                        },
+                      ),
+                      ChoiceChip(
+                        selected: align == 'center',
+                        label: const Icon(Icons.format_align_center_rounded, size: 17),
+                        onSelected: (_) {
+                          setSheet(() => align = 'center');
+                          applyLiveToPage();
+                        },
+                      ),
+                      ChoiceChip(
+                        selected: align == 'right',
+                        label: const Icon(Icons.format_align_right_rounded, size: 17),
+                        onSelected: (_) {
+                          setSheet(() => align = 'right');
+                          applyLiveToPage();
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          children: _kEditPalette.map((c) {
+                            final sel = c.toARGB32() == textColor.toARGB32();
+                            return GestureDetector(
+                              onTap: () {
+                                setSheet(() => textColor = c);
+                                applyLiveToPage();
+                              },
+                              child: Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: c,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: sel ? const Color(0xFF6366F1) : Colors.grey.withAlpha(120),
+                                    width: sel ? 3 : 1,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (block.isOriginal) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          '${tr('Фон перекрытия')}: ',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 6),
+                        for (final bgOpt in <(Color, String)>[
+                          (autoBg, tr('Авто')),
+                          (Colors.white, ''),
+                          (const Color(0xFFF8FAFC), ''),
+                          (const Color(0xFFFEFCE8), ''),
+                        ])
+                          GestureDetector(
+                            onTap: () {
+                              setSheet(() => bgColor = bgOpt.$1);
+                              applyLiveToPage();
+                            },
+                            child: Container(
+                              height: 24,
+                              padding: bgOpt.$2.isNotEmpty
+                                  ? const EdgeInsets.symmetric(horizontal: 8)
+                                  : EdgeInsets.zero,
+                              width: bgOpt.$2.isNotEmpty ? null : 24,
+                              margin: const EdgeInsets.only(right: 6),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: bgOpt.$1,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: bgColor.toARGB32() == bgOpt.$1.toARGB32()
+                                      ? const Color(0xFF6366F1)
+                                      : Colors.grey.withAlpha(120),
+                                  width: bgColor.toARGB32() == bgOpt.$1.toARGB32() ? 2.4 : 1,
+                                ),
+                              ),
+                              child: bgOpt.$2.isNotEmpty
+                                  ? Text(
+                                      bgOpt.$2,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: bgOpt.$1.computeLuminance() > 0.5
+                                            ? Colors.black87
+                                            : Colors.white,
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(sCtx, 'cancel'),
+                        child: Text(tr('Отмена')),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        onPressed: () => Navigator.pop(sCtx, 'save'),
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: Text(tr('Применить')),
+                      ),
                     ],
                   ),
                 ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(sCtx, 'cancel'),
-                      child: Text(tr('Отмена')),
-                    ),
-                    const Spacer(),
-                    FilledButton.icon(
-                      onPressed: () => Navigator.pop(sCtx, 'save'),
-                      icon: const Icon(Icons.check_rounded, size: 18),
-                      label: Text(tr('Применить')),
-                    ),
-                  ],
-                ),
-              ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
     final updatedText = ctrl.text.trimRight();
     ctrl.dispose();
-    if (!mounted || action == null || action == 'cancel') return;
-    if (displayIdx < 0 || displayIdx >= _editPages.length) return;
+    if (!mounted || displayIdx < 0 || displayIdx >= _editPages.length) return;
 
-    final list = _editPages[displayIdx].textBlocks;
-    final idx = list.indexWhere((b) => b.id == block.id);
+    final curList = _editPages[displayIdx].textBlocks;
+    final idx = curList.indexWhere((b) => b.id == block.id);
+    if (action == null || action == 'cancel') {
+      // Откатываем живой предпросмотр, если пользователь отменил редактирование
+      setState(() {
+        if (preSnapshot != null) {
+          if (idx >= 0) {
+            curList[idx] = preSnapshot;
+          } else {
+            curList.add(preSnapshot);
+          }
+        } else if (idx >= 0) {
+          curList.removeAt(idx);
+        }
+        _hasUnsavedEdits = preHadUnsaved;
+      });
+      return;
+    }
+
+    void commitUndoPre() {
+      _undoStack.add(preUndoSnap);
+      if (_undoStack.length > 30) _undoStack.removeAt(0);
+      _redoStack.clear();
+      _hasUnsavedEdits = true;
+    }
+
     if (action == 'delete') {
-      _pushUndoSnapshot();
+      commitUndoPre();
       setState(() {
         if (idx >= 0) {
-          if (list[idx].isOriginal) {
-            list[idx] = list[idx].copyWith(deleted: true, modified: true);
+          if (curList[idx].isOriginal) {
+            curList[idx] = curList[idx].copyWith(deleted: true, modified: true);
           } else {
-            list.removeAt(idx);
+            curList.removeAt(idx);
           }
         }
       });
       return;
     }
-    if (action == 'reset' && idx >= 0 && list[idx].isOriginal) {
-      _pushUndoSnapshot();
+    if (action == 'reset' && idx >= 0 && curList[idx].isOriginal) {
+      commitUndoPre();
       setState(() {
-        final o = list[idx];
-        list[idx] = o.copyWith(
+        final o = curList[idx];
+        curList[idx] = o.copyWith(
           text: o.origText,
           x: o.origX,
           y: o.origY,
@@ -40934,8 +42420,11 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       return;
     }
     if (action == 'save') {
-      if (isNew && updatedText.trim().isEmpty) return;
-      _pushUndoSnapshot();
+      if (isNew && updatedText.trim().isEmpty) {
+        if (idx >= 0) setState(() => curList.removeAt(idx));
+        return;
+      }
+      commitUndoPre();
       setState(() {
         _editTextBold = bold;
         _editColor = textColor;
@@ -40953,9 +42442,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           deleted: updatedText.trim().isEmpty && block.isOriginal,
         );
         if (idx >= 0) {
-          list[idx] = nextBlock;
+          curList[idx] = nextBlock;
         } else {
-          list.add(nextBlock);
+          curList.add(nextBlock);
         }
       });
     }
@@ -41589,9 +43078,233 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
       _placeStampAt(displayIdx, normPos);
       return;
     }
+    if (_editTool == 'move_element') {
+      for (final tb in pg.tables.reversed) {
+        if (!tb.deleted &&
+            normPos.dx >= tb.x - 0.015 &&
+            normPos.dx <= tb.x + tb.w + 0.015 &&
+            normPos.dy >= tb.y - 0.015 &&
+            normPos.dy <= tb.y + tb.h + 0.025) {
+          _openTableEditorSheet(displayIdx, tb);
+          return;
+        }
+      }
+      for (final b in pg.textBlocks.reversed) {
+        if (!b.deleted &&
+            normPos.dx >= b.x - 0.015 &&
+            normPos.dx <= b.x + b.w + 0.015 &&
+            normPos.dy >= b.y - 0.015 &&
+            normPos.dy <= b.y + b.h + 0.015) {
+          _openTextBlockEditorSheet(displayIdx, b);
+          return;
+        }
+      }
+      return;
+    }
     if (_editTool == 'eraser') {
       _eraseNear(displayIdx, normPos);
     }
+  }
+
+  bool _beginDragPdfElement(int displayIdx, Offset normPos) {
+    if (displayIdx < 0 || displayIdx >= _editPages.length) return false;
+    final pg = _editPages[displayIdx];
+    const double cornerTol = 0.048;
+
+    // 1. Сначала проверяем таблицы (угловой маркер изменения размера или перетаскивание)
+    for (int i = pg.tables.length - 1; i >= 0; i--) {
+      final tb = pg.tables[i];
+      if (tb.deleted) continue;
+      final br = Offset(tb.x + tb.w, tb.y + tb.h);
+      if ((normPos - br).distance <= cornerTol) {
+        _pushUndoSnapshot();
+        setState(() {
+          _dragElemKind = 'table';
+          _dragElemMode = 'resize';
+          _dragPageIdx = displayIdx;
+          _dragElemIdx = i;
+          _dragStartNorm = normPos;
+          _dragOrigX = tb.x;
+          _dragOrigY = tb.y;
+          _dragOrigW = tb.w;
+          _dragOrigH = tb.h;
+        });
+        return true;
+      }
+      if (normPos.dx >= tb.x - 0.015 &&
+          normPos.dx <= tb.x + tb.w + 0.015 &&
+          normPos.dy >= tb.y - 0.025 &&
+          normPos.dy <= tb.y + tb.h + 0.025) {
+        _pushUndoSnapshot();
+        setState(() {
+          _dragElemKind = 'table';
+          _dragElemMode = 'move';
+          _dragPageIdx = displayIdx;
+          _dragElemIdx = i;
+          _dragStartNorm = normPos;
+          _dragOrigX = tb.x;
+          _dragOrigY = tb.y;
+          _dragOrigW = tb.w;
+          _dragOrigH = tb.h;
+        });
+        return true;
+      }
+    }
+
+    // 2. Затем текстовые блоки (перемещение и растяжение)
+    for (int i = pg.textBlocks.length - 1; i >= 0; i--) {
+      final b = pg.textBlocks[i];
+      if (b.deleted) continue;
+      final br = Offset(b.x + b.w, b.y + b.h);
+      if ((normPos - br).distance <= cornerTol) {
+        _pushUndoSnapshot();
+        setState(() {
+          _dragElemKind = 'text';
+          _dragElemMode = 'resize';
+          _dragPageIdx = displayIdx;
+          _dragElemIdx = i;
+          _dragStartNorm = normPos;
+          _dragOrigX = b.x;
+          _dragOrigY = b.y;
+          _dragOrigW = b.w;
+          _dragOrigH = b.h;
+        });
+        return true;
+      }
+      if (normPos.dx >= b.x - 0.015 &&
+          normPos.dx <= b.x + b.w + 0.015 &&
+          normPos.dy >= b.y - 0.015 &&
+          normPos.dy <= b.y + b.h + 0.015) {
+        _pushUndoSnapshot();
+        setState(() {
+          _dragElemKind = 'text';
+          _dragElemMode = 'move';
+          _dragPageIdx = displayIdx;
+          _dragElemIdx = i;
+          _dragStartNorm = normPos;
+          _dragOrigX = b.x;
+          _dragOrigY = b.y;
+          _dragOrigW = b.w;
+          _dragOrigH = b.h;
+        });
+        return true;
+      }
+    }
+
+    // 3. Все вставленные аннотации (штампы, рамки, стрелки, линии, скрытие, рисунки)
+    for (int i = pg.annotations.length - 1; i >= 0; i--) {
+      final a = pg.annotations[i];
+      bool hit = false;
+      String mode = 'move';
+      if (a.points.isNotEmpty) {
+        hit = a.points.any((pt) => (pt - normPos).distance <= 0.06);
+      } else if (a.type == 'stamp' || a.type == 'text') {
+        hit = (normPos.dx - a.x).abs() <= 0.24 && (normPos.dy - a.y).abs() <= 0.07;
+      } else {
+        if ((normPos - Offset(a.x2, a.y2)).distance <= cornerTol) {
+          hit = true;
+          mode = 'resize';
+        } else {
+          final minX = math.min(a.x, a.x2) - 0.03;
+          final maxX = math.max(a.x, a.x2) + 0.03;
+          final minY = math.min(a.y, a.y2) - 0.03;
+          final maxY = math.max(a.y, a.y2) + 0.03;
+          hit = normPos.dx >= minX && normPos.dx <= maxX && normPos.dy >= minY && normPos.dy <= maxY;
+        }
+      }
+      if (hit) {
+        _pushUndoSnapshot();
+        setState(() {
+          _dragElemKind = 'annotation';
+          _dragElemMode = mode;
+          _dragPageIdx = displayIdx;
+          _dragElemIdx = i;
+          _dragStartNorm = normPos;
+          _dragOrigX = a.x;
+          _dragOrigY = a.y;
+          _dragOrigX2 = a.x2;
+          _dragOrigY2 = a.y2;
+          _dragOrigPts = List<Offset>.from(a.points);
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void _updateDragPdfElement(Offset normPos) {
+    if (_dragElemKind == null ||
+        _dragStartNorm == null ||
+        _dragPageIdx < 0 ||
+        _dragPageIdx >= _editPages.length) {
+      return;
+    }
+    final delta = normPos - _dragStartNorm!;
+    final pg = _editPages[_dragPageIdx];
+    setState(() {
+      if (_dragElemKind == 'table' && _dragElemIdx >= 0 && _dragElemIdx < pg.tables.length) {
+        final tb = pg.tables[_dragElemIdx];
+        if (_dragElemMode == 'resize') {
+          final nw = (_dragOrigW + delta.dx).clamp(0.16, math.max(0.16, 1.0 - _dragOrigX));
+          final nh = (_dragOrigH + delta.dy).clamp(0.06, math.max(0.06, 1.0 - _dragOrigY));
+          pg.tables[_dragElemIdx] = tb.copyWith(w: nw, h: nh, modified: true);
+        } else {
+          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - tb.w).clamp(0.01, 0.95));
+          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - tb.h).clamp(0.01, 0.95));
+          pg.tables[_dragElemIdx] = tb.copyWith(x: nx, y: ny, modified: true);
+        }
+      } else if (_dragElemKind == 'text' && _dragElemIdx >= 0 && _dragElemIdx < pg.textBlocks.length) {
+        final b = pg.textBlocks[_dragElemIdx];
+        if (_dragElemMode == 'resize') {
+          final nw = (_dragOrigW + delta.dx).clamp(0.12, math.max(0.12, 1.0 - _dragOrigX));
+          final nh = (_dragOrigH + delta.dy).clamp(0.03, math.max(0.03, 1.0 - _dragOrigY));
+          pg.textBlocks[_dragElemIdx] = b.copyWith(w: nw, h: nh, modified: true);
+        } else {
+          final nx = (_dragOrigX + delta.dx).clamp(0.01, (0.99 - b.w).clamp(0.01, 0.95));
+          final ny = (_dragOrigY + delta.dy).clamp(0.01, (0.99 - b.h).clamp(0.01, 0.95));
+          pg.textBlocks[_dragElemIdx] = b.copyWith(x: nx, y: ny, modified: true);
+        }
+      } else if (_dragElemKind == 'annotation' &&
+          _dragElemIdx >= 0 &&
+          _dragElemIdx < pg.annotations.length) {
+        final a = pg.annotations[_dragElemIdx];
+        if (a.points.isNotEmpty) {
+          final movedPts = _dragOrigPts
+              .map((p) => Offset((p.dx + delta.dx).clamp(0.0, 1.0), (p.dy + delta.dy).clamp(0.0, 1.0)))
+              .toList();
+          pg.annotations[_dragElemIdx] = a.copyWith(points: movedPts);
+        } else if (a.type == 'stamp' || a.type == 'text') {
+          pg.annotations[_dragElemIdx] = a.copyWith(
+            x: (_dragOrigX + delta.dx).clamp(0.02, 0.92),
+            y: (_dragOrigY + delta.dy).clamp(0.02, 0.96),
+          );
+        } else if (_dragElemMode == 'resize') {
+          pg.annotations[_dragElemIdx] = a.copyWith(
+            x2: (_dragOrigX2 + delta.dx).clamp(0.01, 0.99),
+            y2: (_dragOrigY2 + delta.dy).clamp(0.01, 0.99),
+          );
+        } else {
+          pg.annotations[_dragElemIdx] = a.copyWith(
+            x: (_dragOrigX + delta.dx).clamp(0.01, 0.99),
+            y: (_dragOrigY + delta.dy).clamp(0.01, 0.99),
+            x2: (_dragOrigX2 + delta.dx).clamp(0.01, 0.99),
+            y2: (_dragOrigY2 + delta.dy).clamp(0.01, 0.99),
+          );
+        }
+      }
+    });
+  }
+
+  void _endDragPdfElement() {
+    if (_dragElemKind == null) return;
+    setState(() {
+      _dragElemKind = null;
+      _dragElemMode = null;
+      _dragPageIdx = -1;
+      _dragElemIdx = -1;
+      _dragStartNorm = null;
+      _dragOrigPts = const <Offset>[];
+    });
   }
 
   void _placeStampAt(int displayIdx, Offset normPos) {
@@ -42081,7 +43794,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             .contains(_editTool);
     final bool isTapContentTool = _isEditMode &&
         !_isPinching &&
-        const {'edit_text', 'add_text', 'edit_table', 'add_table', 'stamp'}
+        const {'edit_text', 'add_text', 'edit_table', 'add_table', 'stamp', 'move_element'}
             .contains(_editTool);
 
     final Widget annotationsLayer = CustomPaint(
@@ -42093,6 +43806,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         tables: pg.tables,
         isEditMode: _isEditMode,
         activeEditGroup: _activeEditGroup,
+        activeEditTool: _editTool,
       ),
     );
 
@@ -42106,6 +43820,20 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           setState(() => _currentPage = displayIndex);
           _handleContentTap(displayIndex, Offset(nx, ny));
         },
+        onPanStart: (details) {
+          final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+          final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+          setState(() => _currentPage = displayIndex);
+          _beginDragPdfElement(displayIndex, Offset(nx, ny));
+        },
+        onPanUpdate: (details) {
+          if (_dragElemKind == null) return;
+          final nx = (details.localPosition.dx / cardW).clamp(0.0, 1.0);
+          final ny = (details.localPosition.dy / cardH).clamp(0.0, 1.0);
+          _updateDragPdfElement(Offset(nx, ny));
+        },
+        onPanEnd: (_) => _endDragPdfElement(),
+        onPanCancel: _endDragPdfElement,
         child: annotationsLayer,
       );
     } else if (isDragDrawTool) {
@@ -42389,6 +44117,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
               children: [
                 toolChip(toolId: 'edit_text', icon: Icons.edit_note_rounded, label: 'Править текст'),
                 toolChip(toolId: 'add_text', icon: Icons.add_box_rounded, label: '+ Текст'),
+                toolChip(toolId: 'move_element', icon: Icons.open_with_rounded, label: 'Перемещать'),
                 toolChip(
                   toolId: 'list_text',
                   icon: Icons.format_list_bulleted_rounded,
@@ -42422,11 +44151,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           Text(
             _extractingPageContent
                 ? tr('Анализ текста и таблиц...')
-                : (_editTool == 'stamp'
-                    ? tr('Нажмите в нужное место страницы, чтобы поставить штамп')
-                    : (_editTool == 'add_text'
-                        ? tr('Нажмите в нужное место страницы, чтобы добавить текст')
-                        : tr('Нажмите на любой текст на странице, чтобы изменить или удалить его'))),
+                : (_editTool == 'move_element'
+                    ? tr('Перетаскивайте любой текст, таблицу или элемент в нужное место, за угол — меняйте размер')
+                    : (_editTool == 'stamp'
+                        ? tr('Нажмите в нужное место страницы, чтобы поставить штамп')
+                        : (_editTool == 'add_text'
+                            ? tr('Нажмите в нужное место страницы, чтобы добавить текст')
+                            : tr('Нажмите на текст для правки или потяните, чтобы переместить')))),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
@@ -42449,6 +44180,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                   isSelected: false,
                   onTap: () => _openCreateTableDialog(_currentPage),
                 ),
+                toolChip(toolId: 'move_element', icon: Icons.open_with_rounded, label: 'Перемещать'),
                 for (int ti = 0; ti < pgTables.length; ti++)
                   if (!pgTables[ti].deleted)
                     toolChip(
@@ -42465,7 +44197,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
           Text(
             _extractingPageContent
                 ? tr('Анализ текста и таблиц...')
-                : tr('Нажмите на таблицу на странице или создайте новую'),
+                : tr('Нажмите на таблицу для правки или перетащите её в любое место между текстом'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500, fontWeight: FontWeight.w600),
@@ -42502,6 +44234,7 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
                 toolChip(toolId: 'arrow', icon: Icons.arrow_outward_rounded, label: 'Стрелка'),
                 toolChip(toolId: 'line', icon: Icons.horizontal_rule_rounded, label: 'Линия'),
                 toolChip(toolId: 'redact', icon: Icons.rectangle_rounded, label: 'Скрыть'),
+                toolChip(toolId: 'move_element', icon: Icons.open_with_rounded, label: 'Перемещать'),
               ],
             ),
           ),
@@ -42662,8 +44395,9 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             : (isDark ? const Color(0xFF0E131D) : const Color(0xFFE6EBF3));
     final totalPages = _editPages.length;
     final bool drawingLockScroll = _isEditMode &&
-        const {'ink', 'highlight', 'eraser', 'rect', 'arrow', 'line', 'redact'}
-            .contains(_editTool);
+        (_dragElemKind != null ||
+            const {'ink', 'highlight', 'eraser', 'rect', 'arrow', 'line', 'redact', 'move_element'}
+                .contains(_editTool));
 
     return PopScope(
       canPop: _allowPop || !_hasUnsavedEdits,
@@ -44549,6 +46283,126 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     });
   }
 
+  void _moveDocBlock(int paraIdx, int delta) {
+    final target = paraIdx + delta;
+    if (paraIdx < 0 ||
+        paraIdx >= _paragraphs.length ||
+        target < 0 ||
+        target >= _paragraphs.length) {
+      return;
+    }
+    _pushUndo();
+    setState(() {
+      final item = _paragraphs.removeAt(paraIdx);
+      _paragraphs.insert(target, item);
+      _selectedIdx = target;
+      _syncFullDocFromParagraphs(preserveCursor: false);
+      _dirty = true;
+    });
+  }
+
+  void _deleteDocBlock(int paraIdx) {
+    if (paraIdx < 0 || paraIdx >= _paragraphs.length) return;
+    _pushUndo();
+    setState(() {
+      _paragraphs.removeAt(paraIdx);
+      if (_paragraphs.isEmpty) {
+        _paragraphs.add(_DocParagraph(text: ''));
+      }
+      _selectedIdx = _selectedIdx.clamp(0, _paragraphs.length - 1);
+      _syncFullDocFromParagraphs(preserveCursor: false);
+      _dirty = true;
+    });
+  }
+
+  Future<void> _editDocTableDialog(int paraIdx) async {
+    if (paraIdx < 0 || paraIdx >= _paragraphs.length) return;
+    final p = _paragraphs[paraIdx];
+    if (p.tableRows == null || p.tableRows!.isEmpty) return;
+    final rowsCopy = p.tableRows!.map((r) => List<String>.from(r)).toList();
+    final ctrls = rowsCopy
+        .map((r) => r.map((c) => TextEditingController(text: c)).toList())
+        .toList();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: Text(tr('Редактировать таблицу')),
+          content: SizedBox(
+            width: 340,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (int r = 0; r < ctrls.length; r++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          for (int c = 0; c < ctrls[r].length; c++)
+                            Expanded(
+                              child: Padding(
+                                padding: EdgeInsets.only(right: c + 1 < ctrls[r].length ? 5 : 0),
+                                child: TextField(
+                                  controller: ctrls[r][c],
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: r == 0 ? FontWeight.w800 : FontWeight.w500,
+                                  ),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton.icon(
+                        onPressed: () {
+                          final cols = ctrls.isNotEmpty ? ctrls.first.length : 2;
+                          setD(() {
+                            ctrls.add(List.generate(cols, (_) => TextEditingController()));
+                          });
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 17),
+                        label: Text(tr('+ Строка')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Отмена'))),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(tr('Сохранить'))),
+          ],
+        ),
+      ),
+    );
+    final updatedRows = ctrls.map((r) => r.map((c) => c.text).toList()).toList();
+    for (final r in ctrls) {
+      for (final c in r) {
+        c.dispose();
+      }
+    }
+    if (saved != true || !mounted) return;
+    _pushUndo();
+    final summary = updatedRows.map((r) => r.join(' | ')).join('  ||  ');
+    setState(() {
+      _paragraphs[paraIdx] = _DocParagraph(text: summary, tableRows: updatedRows);
+      _syncFullDocFromParagraphs(preserveCursor: false);
+      _dirty = true;
+    });
+  }
+
   Future<void> _showDocumentOutline() async {
     final headings = <(int idx, _DocParagraph p)>[];
     for (int i = 0; i < _paragraphs.length; i++) {
@@ -45685,6 +47539,20 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                   enabled: curPara.indent < 6,
                                   onTap: () => _mutateParagraph((p) => p.indent = math.min(6, p.indent + 1)),
                                 ),
+                                _ribbonIconBtn(
+                                  icon: Icons.arrow_upward_rounded,
+                                  tooltip: tr('Переместить блок выше'),
+                                  groupColor: const Color(0xFF0D9488),
+                                  enabled: _selectedIdx > 0,
+                                  onTap: () => _moveDocBlock(_selectedIdx, -1),
+                                ),
+                                _ribbonIconBtn(
+                                  icon: Icons.arrow_downward_rounded,
+                                  tooltip: tr('Переместить блок ниже'),
+                                  groupColor: const Color(0xFF0D9488),
+                                  enabled: _selectedIdx + 1 < _paragraphs.length,
+                                  onTap: () => _moveDocBlock(_selectedIdx, 1),
+                                ),
                               ],
                             ),
                           ),
@@ -45852,39 +47720,98 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
                                                         border: Border.all(color: Colors.grey.withAlpha(90)),
                                                       ),
                                                       clipBehavior: Clip.antiAlias,
-                                                      child: Table(
-                                                        border: TableBorder.all(
-                                                          color: Colors.grey.withAlpha(90),
-                                                          width: 0.9,
-                                                        ),
+                                                      child: Column(
+                                                        crossAxisAlignment: CrossAxisAlignment.stretch,
                                                         children: [
-                                                          for (int r = 0; r < p.tableRows!.length; r++)
-                                                            TableRow(
-                                                              decoration: BoxDecoration(
-                                                                color: r == 0
-                                                                    ? const Color(0xFF3B82F6).withAlpha(28)
-                                                                    : Colors.transparent,
-                                                              ),
+                                                          Container(
+                                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                                            color: const Color(0xFF3B82F6).withAlpha(20),
+                                                            child: Row(
                                                               children: [
-                                                                for (final cell in p.tableRows![r])
-                                                                  Padding(
-                                                                    padding: const EdgeInsets.symmetric(
-                                                                      horizontal: 8,
-                                                                      vertical: 7,
-                                                                    ),
-                                                                    child: Text(
-                                                                      cell,
-                                                                      style: TextStyle(
-                                                                        fontSize: _fontSize * 0.88,
-                                                                        fontWeight: r == 0
-                                                                            ? FontWeight.w800
-                                                                            : FontWeight.w500,
-                                                                        color: textColor,
-                                                                      ),
+                                                                const Icon(Icons.table_chart_rounded, size: 14, color: Color(0xFF2563EB)),
+                                                                const SizedBox(width: 5),
+                                                                Expanded(
+                                                                  child: Text(
+                                                                    tr('Таблица'),
+                                                                    style: const TextStyle(
+                                                                      fontSize: 11,
+                                                                      fontWeight: FontWeight.w800,
+                                                                      color: Color(0xFF2563EB),
                                                                     ),
                                                                   ),
+                                                                ),
+                                                                IconButton(
+                                                                  visualDensity: VisualDensity.compact,
+                                                                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                                                                  padding: EdgeInsets.zero,
+                                                                  tooltip: tr('Переместить выше'),
+                                                                  onPressed: paraIdx > 0 ? () => _moveDocBlock(paraIdx, -1) : null,
+                                                                  icon: const Icon(Icons.arrow_upward_rounded, size: 16),
+                                                                ),
+                                                                IconButton(
+                                                                  visualDensity: VisualDensity.compact,
+                                                                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                                                                  padding: EdgeInsets.zero,
+                                                                  tooltip: tr('Переместить ниже'),
+                                                                  onPressed: paraIdx + 1 < _paragraphs.length
+                                                                      ? () => _moveDocBlock(paraIdx, 1)
+                                                                      : null,
+                                                                  icon: const Icon(Icons.arrow_downward_rounded, size: 16),
+                                                                ),
+                                                                IconButton(
+                                                                  visualDensity: VisualDensity.compact,
+                                                                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                                                                  padding: EdgeInsets.zero,
+                                                                  tooltip: tr('Редактировать таблицу'),
+                                                                  onPressed: () => _editDocTableDialog(paraIdx),
+                                                                  icon: const Icon(Icons.edit_rounded, size: 15, color: Color(0xFF2563EB)),
+                                                                ),
+                                                                IconButton(
+                                                                  visualDensity: VisualDensity.compact,
+                                                                  constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                                                                  padding: EdgeInsets.zero,
+                                                                  tooltip: tr('Удалить'),
+                                                                  onPressed: () => _deleteDocBlock(paraIdx),
+                                                                  icon: const Icon(Icons.delete_outline_rounded, size: 16, color: Color(0xFFE11D48)),
+                                                                ),
                                                               ],
                                                             ),
+                                                          ),
+                                                          Table(
+                                                            border: TableBorder.all(
+                                                              color: Colors.grey.withAlpha(90),
+                                                              width: 0.9,
+                                                            ),
+                                                            children: [
+                                                              for (int r = 0; r < p.tableRows!.length; r++)
+                                                                TableRow(
+                                                                  decoration: BoxDecoration(
+                                                                    color: r == 0
+                                                                        ? const Color(0xFF3B82F6).withAlpha(28)
+                                                                        : Colors.transparent,
+                                                                  ),
+                                                                  children: [
+                                                                    for (final cell in p.tableRows![r])
+                                                                      Padding(
+                                                                        padding: const EdgeInsets.symmetric(
+                                                                          horizontal: 8,
+                                                                          vertical: 7,
+                                                                        ),
+                                                                        child: Text(
+                                                                          cell,
+                                                                          style: TextStyle(
+                                                                            fontSize: _fontSize * 0.88,
+                                                                            fontWeight: r == 0
+                                                                                ? FontWeight.w800
+                                                                                : FontWeight.w500,
+                                                                            color: textColor,
+                                                                          ),
+                                                                        ),
+                                                                      ),
+                                                                  ],
+                                                                ),
+                                                            ],
+                                                          ),
                                                         ],
                                                       ),
                                                     );
@@ -52734,11 +54661,12 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
 
   bool _matchesAudioQuery(ExplorerItem item, String q) {
     if (q.isEmpty) return true;
+    final variants = expandUniversalSearchVariants(q);
     final meta = widget.metaCache[item.path];
-    if (_titleFor(item).toLowerCase().contains(q)) return true;
-    if (_artistFor(item).toLowerCase().contains(q)) return true;
-    if (item.name.toLowerCase().contains(q)) return true;
-    if (meta != null && meta.album.toLowerCase().contains(q)) return true;
+    if (matchesAnySearchVariant(_titleFor(item).toLowerCase().replaceAll('ё', 'е'), variants)) return true;
+    if (matchesAnySearchVariant(_artistFor(item).toLowerCase().replaceAll('ё', 'е'), variants)) return true;
+    if (matchesAnySearchVariant(item.name.toLowerCase().replaceAll('ё', 'е'), variants)) return true;
+    if (meta != null && matchesAnySearchVariant(meta.album.toLowerCase().replaceAll('ё', 'е'), variants)) return true;
     return false;
   }
 
@@ -52827,10 +54755,11 @@ class _AudioLibraryScreenState extends State<AudioLibraryScreen> {
         .toList();
 
     final byPathAll = {for (final f in _audioFiles) f.path: f};
+    final qVars = expandUniversalSearchVariants(q);
     final filteredPlaylists = q.isEmpty
         ? _playlists
         : _playlists.where((pl) {
-            if (pl.name.toLowerCase().contains(q)) return true;
+            if (matchesAnySearchVariant(pl.name.toLowerCase().replaceAll('ё', 'е'), qVars)) return true;
             return pl.trackPaths.any((p) {
               final f = byPathAll[p];
               return f != null && _matchesAudioQuery(f, q);
@@ -54925,8 +56854,9 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
           return false;
         }
         if (q.isNotEmpty) {
-          return item.name.toLowerCase().contains(q) ||
-              item.parentPath.toLowerCase().contains(q);
+          final qVars = expandUniversalSearchVariants(q);
+          return matchesAnySearchVariant(item.name.toLowerCase().replaceAll('ё', 'е'), qVars) ||
+              matchesAnySearchVariant(item.parentPath.toLowerCase().replaceAll('ё', 'е'), qVars);
         }
         return true;
       }).take(250).toList();
