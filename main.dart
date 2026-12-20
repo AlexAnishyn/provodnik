@@ -34828,7 +34828,7 @@ class CollaboraOnlineService {
   }) async {
     final curCollabora = await getServerUrl();
     final curWopi = await getWopiHostOverride();
-    final curQwen = await QwenImageLayeredService.getServerUrl();
+    final curQwen = await QwenImageLayeredService.getSavedServerUrl();
     final lanIp = await detectDeviceLanIp();
     if (!context.mounted) return false;
 
@@ -35043,7 +35043,7 @@ class CollaboraOnlineService {
                           decoration: InputDecoration(
                             labelText: tr('Сервер Qwen-Image-Layered (Gradio / Space)'),
                             labelStyle: const TextStyle(color: Colors.white60, fontSize: 11.5),
-                            hintText: QwenImageLayeredService.defaultSpaceUrl,
+                            hintText: kDefaultQwenLayeredUrl,
                             hintStyle: const TextStyle(color: Colors.white30, fontSize: 11.5),
                             filled: true,
                             fillColor: Colors.black26,
@@ -35103,7 +35103,7 @@ class CollaboraOnlineService {
                         serverUrl: collaboraCtrl.text,
                         wopiHostOverride: wopiCtrl.text,
                       );
-                      await QwenImageLayeredService.setServerUrl(qwenCtrl.text);
+                      await QwenImageLayeredService.saveServerUrl(qwenCtrl.text);
                       if (ctx.mounted) Navigator.pop(ctx, true);
                     },
                     icon: const Icon(Icons.check_circle_rounded, size: 18),
@@ -35740,8 +35740,10 @@ class SherpaOnnxVoiceService {
     if (micRes['ok'] != true) {
       _active = false;
       NativeBridge.setVoicePcmHandler(null);
+      _onState?.call(false, micRes['message']?.toString());
       return micRes;
     }
+    _onState?.call(true, null);
     return {'ok': true, 'engine': 'sherpa'};
   }
 
