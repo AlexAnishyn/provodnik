@@ -1585,6 +1585,33 @@ jobs:
           val w = bmp.width
           val h = bmp.height
           if (w < 8 || h < 8) return mapOf("ok" to false, "error" to "too_small")
+          val origPx = IntArray(w * h)
+          bmp.getPixels(origPx, 0, w, 0, 0, w, h)
+          val maxWork = 220
+          val scale = maxOf(w, h).toFloat() / maxWork.toFloat()
+          val mw = if (scale > 1f) (w / scale).toInt().coerceAtLeast(24) else w
+          val mh = if (scale > 1f) (h / scale).toInt().coerceAtLeast(24) else h
+          val mSize = mw * mh
+          val rawR = FloatArray(mSize)
+          val rawG = FloatArray(mSize)
+          val rawB = FloatArray(mSize)
+          for (my in 0 until mh) {
+          val sy = ((my * h + h / 2) / mh).coerceIn(0, h - 1)
+          val sRow = sy * w
+          val mRow = my * mw
+          for (mx in 0 until mw) {
+          val sx = ((mx * w + w / 2) / mw).coerceIn(0, w - 1)
+          val c = origPx[sRow + sx]
+          val idx = mRow + mx
+          rawR[idx] = ((c shr 16) and 0xFF).toFloat()
+          rawG[idx] = ((c shr 8) and 0xFF).toFloat()
+          rawB[idx] = (c and 0xFF).toFloat()
+          }
+          }
+          val mlTaken = BooleanArray(mSize)
+          val fgAlpha = FloatArray(w * h)
+          val rawOutLayers = ArrayList<Pair<Int, Map<String, Any>>>(32)
+          try {
           if (mlSubjectSegmenter == null) {
           val sro = SubjectSegmenterOptions.SubjectResultOptions.Builder()
           .enableSubjectBitmap()
@@ -1597,98 +1624,347 @@ jobs:
           mlSubjectSegmenter = SubjectSegmentation.getClient(so)
           }
           val seg = mlSubjectSegmenter!!
-          val segRes = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 8, java.util.concurrent.TimeUnit.SECONDS)
+          val segRes = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 5, java.util.concurrent.TimeUnit.SECONDS)
           val subjects = segRes.subjects
-          if (subjects.isEmpty()) return mapOf("ok" to false, "error" to "no_subjects")
-          val subjList = ArrayList<Map<String, Any>>(subjects.size)
-          val fgAlpha = FloatArray(w * h)
-          val fgBuf = segRes.foregroundConfidenceMask
-          if (fgBuf != null) {
-          fgBuf.rewind()
-          var i = 0
-          val n = fgAlpha.size
-          while (i < n && fgBuf.hasRemaining()) {
-          fgAlpha[i] = fgBuf.get()
-          i++
-          }
-          }
+          val fullArea = (w * h).toFloat()
           for (s in subjects) {
           val sb = s.bitmap ?: continue
-          if (s.width < 4 || s.height < 4) continue
+          if (s.width < 6 || s.height < 6) continue
+          val sm = s.confidenceMask
+          var pxArea = 0
+          if (sm != null) {
+          sm.rewind()
+          for (sy in 0 until s.height) {
+          for (sx in 0 until s.width) {
+          if (sm.hasRemaining() && sm.get() > 0.35f) pxArea++
+          }
+          }
+          } else {
+          pxArea = s.width * s.height
+          }
+          val frac = pxArea / maxOf(1f, fullArea)
+          if (frac < 0.002f || frac > 0.62f) continue
           val baos = java.io.ByteArrayOutputStream()
-          sb.compress(Bitmap.CompressFormat.PNG, 100, baos)
-          subjList.add(mapOf(
+          sb.compress(Bitmap.CompressFormat.PNG, 96, baos)
+          rawOutLayers.add(Pair(pxArea, mapOf(
           "x" to s.startX,
           "y" to s.startY,
           "w" to s.width,
           "h" to s.height,
           "png" to baos.toByteArray()
-          ))
-          if (fgBuf == null) {
-          val sm = s.confidenceMask
+          )))
           if (sm != null) {
           sm.rewind()
           for (sy in 0 until s.height) {
           val gy = s.startY + sy
-          if (gy < 0 || gy >= h) continue
+          if (gy < 0 || gy >= h) {
+          for (skip in 0 until s.width) if (sm.hasRemaining()) sm.get()
+          continue
+          }
+          val my = ((gy * mh) / h).coerceIn(0, mh - 1)
           for (sx in 0 until s.width) {
-          val gx = s.startX + sx
-          if (gx < 0 || gx >= w || !sm.hasRemaining()) continue
+          if (!sm.hasRemaining()) break
           val v = sm.get()
+          val gx = s.startX + sx
+          if (gx < 0 || gx >= w) continue
           val gi = gy * w + gx
           if (v > fgAlpha[gi]) fgAlpha[gi] = v
+          if (v > 0.25f) {
+          val mx = ((gx * mw) / w).coerceIn(0, mw - 1)
+          mlTaken[my * mw + mx] = true
           }
           }
           }
           }
           }
-          if (subjList.isEmpty()) return mapOf("ok" to false, "error" to "no_bitmaps")
-          val origPx = IntArray(w * h)
-          bmp.getPixels(origPx, 0, w, 0, 0, w, h)
-          val maxWork = 160
-          val scale = maxOf(w, h).toFloat() / maxWork.toFloat()
-          val mw = if (scale > 1f) (w / scale).toInt().coerceAtLeast(16) else w
-          val mh = if (scale > 1f) (h / scale).toInt().coerceAtLeast(16) else h
-          val mSize = mw * mh
-          val hole = BooleanArray(mSize)
+          } catch (_: Throwable) {}
+          val sR = FloatArray(mSize)
+          val sG = FloatArray(mSize)
+          val sB = FloatArray(mSize)
+          for (my in 0 until mh) {
+          val row = my * mw
+          for (mx in 0 until mw) {
+          val i = row + mx
+          val r0 = rawR[i]; val g0 = rawG[i]; val b0 = rawB[i]
+          var sr = r0 * 2f; var sg = g0 * 2f; var sb = b0 * 2f; var ws = 2f
+          for (dy in -1..1) {
+          val ny = my + dy
+          if (ny < 0 || ny >= mh) continue
+          val nRow = ny * mw
+          for (dx in -1..1) {
+          if (dx == 0 && dy == 0) continue
+          val nx = mx + dx
+          if (nx < 0 || nx >= mw) continue
+          val ni = nRow + nx
+          val diff = kotlin.math.abs(rawR[ni] - r0) + kotlin.math.abs(rawG[ni] - g0) + kotlin.math.abs(rawB[ni] - b0)
+          if (diff < 42f) {
+          val wt = if (dx == 0 || dy == 0) 1.0f else 0.6f
+          sr += rawR[ni] * wt; sg += rawG[ni] * wt; sb += rawB[ni] * wt; ws += wt
+          }
+          }
+          }
+          sR[i] = sr / ws; sG[i] = sg / ws; sB[i] = sb / ws
+          }
+          }
+          val maxEdges = mSize * 4
+          val edgeU = IntArray(maxEdges)
+          val edgeV = IntArray(maxEdges)
+          val edgeNext = IntArray(maxEdges)
+          val bucketHead = IntArray(512) { -1 }
+          var eCnt = 0
+          fun addEdge(u: Int, v: Int) {
+          if (mlTaken[u] || mlTaken[v]) return
+          val dr = sR[u] - sR[v]
+          val dg = sG[u] - sG[v]
+          val db = sB[u] - sB[v]
+          val dl = 0.299f * dr + 0.587f * dg + 0.114f * db
+          val dc1 = (dr - dl) * 0.85f
+          val dc2 = (db - dl) * 0.85f
+          val dist = kotlin.math.sqrt(dl * dl * 1.85f + dc1 * dc1 + dc2 * dc2)
+          val bkt = (dist * 1.65f).toInt().coerceIn(0, 511)
+          edgeU[eCnt] = u
+          edgeV[eCnt] = v
+          edgeNext[eCnt] = bucketHead[bkt]
+          bucketHead[bkt] = eCnt
+          eCnt++
+          }
+          for (my in 0 until mh) {
+          val row = my * mw
+          for (mx in 0 until mw) {
+          val u = row + mx
+          if (mlTaken[u]) continue
+          if (mx + 1 < mw) addEdge(u, u + 1)
+          if (my + 1 < mh) {
+          addEdge(u, u + mw)
+          if (mx + 1 < mw) addEdge(u, u + mw + 1)
+          if (mx > 0) addEdge(u, u + mw - 1)
+          }
+          }
+          }
+          val parent = IntArray(mSize) { it }
+          val compSize = IntArray(mSize) { 1 }
+          val intDiff = FloatArray(mSize)
+          fun findRoot(x0: Int): Int {
+          var x = x0
+          while (parent[x] != x) {
+          parent[x] = parent[parent[x]]
+          x = parent[x]
+          }
+          return x
+          }
+          val kThresh = 140f
+          for (bkt in 0 until 512) {
+          val wf = bkt.toFloat()
+          var ei = bucketHead[bkt]
+          while (ei >= 0) {
+          val ra = findRoot(edgeU[ei])
+          val rb = findRoot(edgeV[ei])
+          if (ra != rb) {
+          val ta = intDiff[ra] + kThresh / compSize[ra]
+          val tb = intDiff[rb] + kThresh / compSize[rb]
+          if (wf <= ta && wf <= tb) {
+          if (compSize[ra] >= compSize[rb]) {
+          parent[rb] = ra
+          compSize[ra] += compSize[rb]
+          intDiff[ra] = wf
+          } else {
+          parent[ra] = rb
+          compSize[rb] += compSize[ra]
+          intDiff[rb] = wf
+          }
+          }
+          }
+          ei = edgeNext[ei]
+          }
+          }
+          val minNoise = maxOf(10, (mSize * 0.0009).toInt())
+          for (bkt in 0 until 512) {
+          var ei = bucketHead[bkt]
+          while (ei >= 0) {
+          val ra = findRoot(edgeU[ei])
+          val rb = findRoot(edgeV[ei])
+          if (ra != rb && (compSize[ra] < minNoise || compSize[rb] < minNoise)) {
+          if (compSize[ra] >= compSize[rb]) {
+          parent[rb] = ra
+          compSize[ra] += compSize[rb]
+          } else {
+          parent[ra] = rb
+          compSize[rb] += compSize[ra]
+          }
+          }
+          ei = edgeNext[ei]
+          }
+          }
+          val sumR = FloatArray(mSize)
+          val sumG = FloatArray(mSize)
+          val sumB = FloatArray(mSize)
+          for (i in 0 until mSize) {
+          if (mlTaken[i]) continue
+          val r = findRoot(i)
+          sumR[r] += sR[i]; sumG[r] += sG[i]; sumB[r] += sB[i]
+          }
+          val maxMergeArea = (mSize * 0.42).toInt()
+          for (bkt in 0 until 42) {
+          var ei = bucketHead[bkt]
+          while (ei >= 0) {
+          val ra = findRoot(edgeU[ei])
+          val rb = findRoot(edgeV[ei])
+          if (ra != rb && compSize[ra] + compSize[rb] <= maxMergeArea) {
+          val invA = 1f / maxOf(1, compSize[ra])
+          val invB = 1f / maxOf(1, compSize[rb])
+          val dMean = kotlin.math.abs(sumR[ra] * invA - sumR[rb] * invB) +
+          kotlin.math.abs(sumG[ra] * invA - sumG[rb] * invB) +
+          kotlin.math.abs(sumB[ra] * invA - sumB[rb] * invB)
+          if (dMean < 26f) {
+          if (compSize[ra] >= compSize[rb]) {
+          parent[rb] = ra; compSize[ra] += compSize[rb]
+          sumR[ra] += sumR[rb]; sumG[ra] += sumG[rb]; sumB[ra] += sumB[rb]
+          } else {
+          parent[ra] = rb; compSize[rb] += compSize[ra]
+          sumR[rb] += sumR[ra]; sumG[rb] += sumG[ra]; sumB[rb] += sumB[ra]
+          }
+          }
+          }
+          ei = edgeNext[ei]
+          }
+          }
+          val rootOf = IntArray(mSize) { if (mlTaken[it]) -1 else findRoot(it) }
+          val cCount = IntArray(mSize)
+          val cBorder = IntArray(mSize)
+          val cMinX = IntArray(mSize) { mw }
+          val cMinY = IntArray(mSize) { mh }
+          val cMaxX = IntArray(mSize) { -1 }
+          val cMaxY = IntArray(mSize) { -1 }
+          for (my in 0 until mh) {
+          val row = my * mw
+          val isYEdge = my <= 1 || my >= mh - 2
+          for (mx in 0 until mw) {
+          val r = rootOf[row + mx]
+          if (r < 0) continue
+          cCount[r]++
+          if (isYEdge || mx <= 1 || mx >= mw - 2) cBorder[r]++
+          if (mx < cMinX[r]) cMinX[r] = mx
+          if (mx > cMaxX[r]) cMaxX[r] = mx
+          if (my < cMinY[r]) cMinY[r] = my
+          if (my > cMaxY[r]) cMaxY[r] = my
+          }
+          }
+          val perimLen = maxOf(1, 2 * (mw + mh))
+          val isBackdrop = BooleanArray(mSize)
+          var backdropCount = 0
+          var bestBorderRoot = -1
+          var bestBorderScore = 0
+          for (r in 0 until mSize) {
+          if (cCount[r] == 0) continue
+          val bFrac = cBorder[r].toFloat() / perimLen.toFloat()
+          if (bFrac >= 0.18f && cCount[r] >= (mSize * 0.08).toInt()) {
+          isBackdrop[r] = true
+          backdropCount++
+          }
+          if (cBorder[r] >= 8 && cCount[r] > bestBorderScore) {
+          bestBorderScore = cCount[r]
+          bestBorderRoot = r
+          }
+          }
+          if (backdropCount == 0 && bestBorderRoot >= 0 && cCount[bestBorderRoot] >= (mSize * 0.12).toInt()) {
+          isBackdrop[bestBorderRoot] = true
+          }
+          val minObjArea = maxOf(14, (mSize * 0.0012).toInt())
+          val maxObjArea = (mSize * 0.65).toInt()
+          val graphCandidates = ArrayList<Int>(64)
+          for (r in 0 until mSize) {
+          val cnt = cCount[r]
+          if (cnt < minObjArea || cnt > maxObjArea || isBackdrop[r]) continue
+          if (cMaxX[r] - cMinX[r] < 2 || cMaxY[r] - cMinY[r] < 2) continue
+          graphCandidates.add(r)
+          }
+          graphCandidates.sortWith(compareByDescending<Int> { r ->
+          val interiorBoost = if (cBorder[r] == 0) 2.2f else 1.0f
+          val sizeWeight = kotlin.math.sqrt(cCount[r].toFloat())
+          sizeWeight * interiorBoost
+          })
+          val maxGraphObjs = maxOf(6, 28 - rawOutLayers.size)
+          val chosenGraph = if (graphCandidates.size > maxGraphObjs) graphCandidates.subList(0, maxGraphObjs) else graphCandidates
+          val extractedMask = BooleanArray(mSize)
+          for (i in 0 until mSize) if (mlTaken[i]) extractedMask[i] = true
+          val chosenRootSet = HashSet<Int>(chosenGraph.size * 2)
+          for (r in chosenGraph) chosenRootSet.add(r)
+          for (i in 0 until mSize) {
+          val r = rootOf[i]
+          if (r >= 0 && chosenRootSet.contains(r)) extractedMask[i] = true
+          }
+          for (r in chosenGraph) {
+          val padMinX = (cMinX[r] - 1).coerceIn(0, mw - 1)
+          val padMinY = (cMinY[r] - 1).coerceIn(0, mh - 1)
+          val padMaxX = (cMaxX[r] + 1).coerceIn(padMinX, mw - 1)
+          val padMaxY = (cMaxY[r] + 1).coerceIn(padMinY, mh - 1)
+          val fx0 = ((padMinX * w) / mw).coerceIn(0, w - 1)
+          val fy0 = ((padMinY * h) / mh).coerceIn(0, h - 1)
+          val fx1 = (((padMaxX + 1) * w) / mw).coerceIn(fx0 + 1, w)
+          val fy1 = (((padMaxY + 1) * h) / mh).coerceIn(fy0 + 1, h)
+          val bw = fx1 - fx0
+          val bh = fy1 - fy0
+          if (bw < 4 || bh < 4) continue
+          val cutPx = IntArray(bw * bh)
+          var opaquePx = 0
+          for (ly in 0 until bh) {
+          val gy = fy0 + ly
+          val wyF = (gy.toFloat() / maxOf(1, h - 1)) * (mh - 1)
+          val my0 = wyF.toInt().coerceIn(0, mh - 1)
+          val my1 = (my0 + 1).coerceIn(0, mh - 1)
+          val fy = wyF - my0
+          val mRow0 = my0 * mw
+          val mRow1 = my1 * mw
+          val gRow = gy * w
+          val lRow = ly * bw
+          for (lx in 0 until bw) {
+          val gx = fx0 + lx
+          val wxF = (gx.toFloat() / maxOf(1, w - 1)) * (mw - 1)
+          val mx0 = wxF.toInt().coerceIn(0, mw - 1)
+          val mx1 = (mx0 + 1).coerceIn(0, mw - 1)
+          val fx = wxF - mx0
+          val m00 = if (rootOf[mRow0 + mx0] == r) 1f else 0f
+          val m10 = if (rootOf[mRow0 + mx1] == r) 1f else 0f
+          val m01 = if (rootOf[mRow1 + mx0] == r) 1f else 0f
+          val m11 = if (rootOf[mRow1 + mx1] == r) 1f else 0f
+          val mVal = (m00 * (1f - fx) + m10 * fx) * (1f - fy) + (m01 * (1f - fx) + m11 * fx) * fy
+          val alphaF = ((mVal - 0.18f) / 0.64f).coerceIn(0f, 1f)
+          val aByte = (alphaF * 255f).toInt().coerceIn(0, 255)
+          if (aByte > 8) {
+          cutPx[lRow + lx] = (aByte shl 24) or (origPx[gRow + gx] and 0x00FFFFFF)
+          opaquePx++
+          }
+          }
+          }
+          if (opaquePx < 16) continue
+          val cBmp = Bitmap.createBitmap(cutPx, bw, bh, Bitmap.Config.ARGB_8888)
+          val baos = java.io.ByteArrayOutputStream()
+          cBmp.compress(Bitmap.CompressFormat.PNG, 95, baos)
+          cBmp.recycle()
+          rawOutLayers.add(Pair(opaquePx, mapOf(
+          "x" to fx0,
+          "y" to fy0,
+          "w" to bw,
+          "h" to bh,
+          "png" to baos.toByteArray()
+          )))
+          }
+          if (rawOutLayers.isEmpty()) return mapOf("ok" to false, "error" to "no_objects")
+          rawOutLayers.sortByDescending { it.first }
+          val subjList = ArrayList<Map<String, Any>>(rawOutLayers.size)
+          for (p in rawOutLayers) subjList.add(p.second)
           val mr = FloatArray(mSize)
           val mg = FloatArray(mSize)
           val mb = FloatArray(mSize)
           var bgSumR = 0.0; var bgSumG = 0.0; var bgSumB = 0.0; var bgCnt = 0
-          for (my in 0 until mh) {
-          val sy0 = ((my * h) / mh).coerceIn(0, h - 1)
-          val sy1 = (((my + 1) * h) / mh).coerceIn(sy0 + 1, h)
-          val syC = ((sy0 + sy1 - 1) / 2).coerceIn(0, h - 1)
-          for (mx in 0 until mw) {
-          val sx0 = ((mx * w) / mw).coerceIn(0, w - 1)
-          val sx1 = (((mx + 1) * w) / mw).coerceIn(sx0 + 1, w)
-          val sxC = ((sx0 + sx1 - 1) / 2).coerceIn(0, w - 1)
-          var maxA = fgAlpha[syC * w + sxC]
-          var py = sy0
-          while (py < sy1 && maxA <= 0.05f) {
-          var px = sx0
-          while (px < sx1) {
-          val va = fgAlpha[py * w + px]
-          if (va > maxA) maxA = va
-          px += 2
-          }
-          py += 2
-          }
-          val idx = my * mw + mx
-          val c = origPx[syC * w + sxC]
-          val r = ((c shr 16) and 0xFF).toFloat()
-          val g = ((c shr 8) and 0xFF).toFloat()
-          val b = (c and 0xFF).toFloat()
-          if (maxA > 0.05f) {
-          hole[idx] = true
-          } else {
-          mr[idx] = r; mg[idx] = g; mb[idx] = b
-          bgSumR += r; bgSumG += g; bgSumB += b; bgCnt++
+          for (i in 0 until mSize) {
+          if (!extractedMask[i]) {
+          mr[i] = rawR[i]; mg[i] = rawG[i]; mb[i] = rawB[i]
+          bgSumR += rawR[i]; bgSumG += rawG[i]; bgSumB += rawB[i]; bgCnt++
           }
           }
-          }
-          var dilHole = hole.copyOf()
-          for (dPass in 0 until 4) {
+          var dilHole = extractedMask.copyOf()
+          for (dPass in 0 until 2) {
           val nextDil = dilHole.copyOf()
           for (my in 0 until mh) {
           val row = my * mw
@@ -1753,7 +2029,7 @@ jobs:
           System.arraycopy(nextKnown, 0, known, 0, mSize)
           remaining -= filledNow
           }
-          for (iter in 0 until 18) {
+          for (iter in 0 until 10) {
           for (my in 0 until mh) {
           val row = my * mw
           for (mx in 0 until mw) {
