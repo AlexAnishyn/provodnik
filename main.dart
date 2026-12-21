@@ -37033,7 +37033,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
 
       // 3. Графовая сегментация Felzenszwalb-Huttenlocher (Union-Find)
-      final ufParent = Int32List.generate(totalPx, (i) => i);
+      final ufParent = Int32List(totalPx);
+      for (int i = 0; i < totalPx; i++) {
+        ufParent[i] = i;
+      }
       final ufSize = Int32List(totalPx)..fillRange(0, totalPx, 1);
       final ufIntDiff = Float32List(totalPx);
       int findRoot(int x0) {
@@ -37134,7 +37137,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
 
       // 4. Собираем статистику сегментов и отделяем истинный фон от подвижных объектов
-      final labels = Int32List.generate(totalPx, (i) => findRoot(i));
+      final labels = Int32List(totalPx);
+      for (int i = 0; i < totalPx; i++) {
+        labels[i] = findRoot(i);
+      }
       final cCount = Int32List(totalPx);
       final cBorder = Int32List(totalPx);
       final cMinX = Int32List(totalPx)..fillRange(0, totalPx, w);
