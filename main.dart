@@ -36638,7 +36638,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final bgR = Float32List(totalPx);
       final bgG = Float32List(totalPx);
       final bgB = Float32List(totalPx);
-      double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+      double bgSumR = 0.0, bgSumG = 0.0, bgSumB = 0.0;
       int bgCnt = 0;
       for (int i = 0; i < totalPx; i++) {
         final o = i * 4;
@@ -36648,9 +36648,9 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           bgR[i] = rgba[o].toDouble();
           bgG[i] = rgba[o + 1].toDouble();
           bgB[i] = rgba[o + 2].toDouble();
-          sumR += bgR[i];
-          sumG += bgG[i];
-          sumB += bgB[i];
+          bgSumR += bgR[i];
+          bgSumG += bgG[i];
+          bgSumB += bgB[i];
           bgCnt++;
         }
       }
@@ -36664,9 +36664,9 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           }
         }
       }
-      final defR = bgCnt > 0 ? sumR / bgCnt : 128.0;
-      final defG = bgCnt > 0 ? sumG / bgCnt : 128.0;
-      final defB = bgCnt > 0 ? sumB / bgCnt : 128.0;
+      final defR = bgCnt > 0 ? bgSumR / bgCnt : 128.0;
+      final defG = bgCnt > 0 ? bgSumG / bgCnt : 128.0;
+      final defB = bgCnt > 0 ? bgSumB / bgCnt : 128.0;
       for (int i = 0; i < totalPx; i++) {
         if (dilHole[i] == 1) {
           bgR[i] = defR;
