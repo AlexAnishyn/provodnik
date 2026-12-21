@@ -9397,6 +9397,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   final Map<String, FolderVisual> _inferredFolderVisualCache = {};
   String _searchQuery = '';
   String _searchTypeFilter = 'all';
+  Timer? _searchDebounceTimer;
+  String _searchCacheKey = '';
+  List<ExplorerItem> _cachedSearchResults = const [];
+  Map<String, FolderColorPalette> _cachedSearchAudioPalettes = const {};
+  Map<String, FolderVisual> _cachedSearchFolderVisuals = const {};
+  int _cachedSearchTotalMedia = 0;
+  int _searchDataVersion = 0;
+  int _lastSearchBgUiTickMs = 0;
   String _cleanupSubTab = 'smart'; // 'smart' | 'duplicates' | 'treemap'
   String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
   final Set<String> _selectedCleanupPaths = {};
@@ -10124,6 +10132,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   @override
   void dispose() {
     _autoRefreshTimer?.cancel();
+    _searchDebounceTimer?.cancel();
     _extractAutoHideTimer?.cancel();
     _audioTimer?.cancel();
     _opProgressDelayTimer?.cancel();
@@ -10233,46 +10242,59 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   void _onSearchQueryUpdated(String raw) {
     final trimmed = raw.trim();
-    final prevQuery = _searchQuery;
-    setState(() => _searchQuery = trimmed);
+    _searchDebounceTimer?.cancel();
     if (trimmed.isEmpty) {
       _cancelVisualSearch();
+      if (_searchQuery.isNotEmpty || _searchCacheKey.isNotEmpty) {
+        setState(() {
+          _searchQuery = '';
+          _searchCacheKey = '';
+          _cachedSearchResults = const [];
+          _cachedSearchAudioPalettes = const {};
+          _cachedSearchFolderVisuals = const {};
+          _cachedSearchTotalMedia = 0;
+        });
+      }
       return;
     }
-    if (_tabIndex == 4) {
-      // В Корзине ищем только среди удалённых файлов — ML-скан не нужен
-      _cancelVisualSearch();
-      return;
-    }
-    final audioList = _indexedFiles
-        .where((e) => !e.isDirectory && e.category == FileCategory.audio)
-        .toList();
-    if (audioList.isNotEmpty) {
-      unawaited(_prefetchAudioMetaFor(audioList));
-    }
-    final intent = _parseSmartSearchIntent(trimmed);
-    final looksLikeDescriptiveQuery = trimmed.length >= 3 &&
-        !trimmed.contains('.') &&
-        (intent.targetCategory == null ||
-            intent.targetCategory == FileCategory.image ||
-            intent.targetCategory == FileCategory.video);
-    final shouldRunVisual = intent.needsVisualScan || looksLikeDescriptiveQuery;
-    if (shouldRunVisual) {
-      final target = intent.targetCategory;
-      final targetChanged = _visualIndexing && _visualIndexingTarget != target;
-      final freshQueryRestart = prevQuery.isEmpty || targetChanged;
-      if (freshQueryRestart) {
+
+    // Дебаунс 140 мс: быстрый ввод букв не тормозит UI пересчётом всего индекса на каждый символ
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 140), () {
+      if (!mounted) return;
+      final prevQuery = _searchQuery;
+      setState(() => _searchQuery = trimmed);
+      if (_tabIndex == 4) {
+        // В Корзине ищем только среди удалённых файлов — тяжёлый ML-скан не нужен
+        _cancelVisualSearch();
+        return;
+      }
+
+      final intent = _parseSmartSearchIntent(trimmed);
+      // Запускаем тяжёлый ML-скан фото/видео ТОЛЬКО для реальных визуально-смысловых запросов
+      // (напр. «кот», «море», «селфи», «2 лица»), чтобы обычный поиск по имени/формату летал мгновенно!
+      if (intent.needsVisualScan) {
+        final target = intent.targetCategory;
+        final targetChanged = _visualIndexing && _visualIndexingTarget != target;
+        final freshQueryRestart = prevQuery.isEmpty || targetChanged;
+        if (freshQueryRestart) {
+          _cancelVisualSearch();
+        }
+        if (!_visualIndexing || freshQueryRestart) {
+          unawaited(_ensureVisualIndexForSearch(targetCategory: target));
+        }
+      } else if (_visualIndexing) {
         _cancelVisualSearch();
       }
-      if (!_visualIndexing || freshQueryRestart) {
-        unawaited(_ensureVisualIndexForSearch(targetCategory: target));
+
+      // Индексируем текст документов только для текстовых запросов (не для чистых расширений/медиа)
+      final shouldIndexDocs = trimmed.length >= 4 &&
+          !trimmed.contains('.') &&
+          !intent.needsVisualScan &&
+          (intent.targetCategory == null || intent.targetCategory == FileCategory.doc);
+      if (shouldIndexDocs) {
+        unawaited(_ensureDocSnippetIndex());
       }
-    } else if (_visualIndexing) {
-      _cancelVisualSearch();
-    }
-    if (trimmed.length >= 3) {
-      unawaited(_ensureDocSnippetIndex());
-    }
+    });
   }
 
   String _visualCacheKey(ExplorerItem item) =>
@@ -10350,9 +10372,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (pending.isEmpty) return;
     _docIndexing = true;
     try {
-      const batchSize = 10;
+      const batchSize = 6;
       for (int i = 0; i < pending.length; i += batchSize) {
-        if (!mounted) break;
+        if (!mounted || _searchQuery.isEmpty) break;
         final chunk = pending.sublist(i, math.min(i + batchSize, pending.length));
         final res = await NativeBridge.extractDocumentSnippetsBatch(
           chunk.map((e) => e.path).toList(),
@@ -10360,7 +10382,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         for (final doc in chunk) {
           _docSnippetIndex[_visualCacheKey(doc)] = (res[doc.path] ?? '').toLowerCase();
         }
-        if (mounted && _searchQuery.isNotEmpty) setState(() {});
+        _searchDataVersion++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1300 || i + batchSize >= pending.length)) {
+          _lastSearchBgUiTickMs = nowMs;
+          setState(() {});
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 120));
       }
       await _saveDocSnippetCache();
     } finally {
@@ -10651,7 +10679,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int doneNow = 0;
     int sinceLastSave = 0;
     try {
-      const imgBatch = 16;
+      const imgBatch = 8;
       for (int i = 0; i < pendingImages.length; i += imgBatch) {
         if (!mounted || _visualSearchGeneration != myGen) return;
         final chunk = pendingImages.sublist(i, math.min(i + imgBatch, pendingImages.length));
@@ -10674,7 +10702,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         doneNow += chunk.length;
         sinceLastSave += chunk.length;
-        if (mounted && _visualSearchGeneration == myGen) {
+        _searchDataVersion++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (mounted &&
+            _visualSearchGeneration == myGen &&
+            (nowMs - _lastSearchBgUiTickMs >= 1100 || i + imgBatch >= pendingImages.length)) {
+          _lastSearchBgUiTickMs = nowMs;
           setState(() {
             _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
           });
@@ -10683,9 +10716,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           sinceLastSave = 0;
           unawaited(_saveVisualIndexCache());
         }
+        await Future<void>.delayed(const Duration(milliseconds: 90));
       }
 
-      const vidBatch = 8;
+      const vidBatch = 4;
       for (int i = 0; i < pendingVideos.length; i += vidBatch) {
         if (!mounted || _visualSearchGeneration != myGen) return;
         final chunk = pendingVideos.sublist(i, math.min(i + vidBatch, pendingVideos.length));
@@ -10708,7 +10742,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         doneNow += chunk.length;
         sinceLastSave += chunk.length;
-        if (mounted && _visualSearchGeneration == myGen) {
+        _searchDataVersion++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (mounted &&
+            _visualSearchGeneration == myGen &&
+            (nowMs - _lastSearchBgUiTickMs >= 1100 || i + vidBatch >= pendingVideos.length)) {
+          _lastSearchBgUiTickMs = nowMs;
           setState(() {
             _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
           });
@@ -10717,6 +10756,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           sinceLastSave = 0;
           unawaited(_saveVisualIndexCache());
         }
+        await Future<void>.delayed(const Duration(milliseconds: 110));
       }
       if (_visualSearchGeneration == myGen) {
         await _saveVisualIndexCache();
@@ -10724,6 +10764,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     } finally {
       if (mounted && _visualSearchGeneration == myGen) {
+        _searchDataVersion++;
         setState(() => _visualIndexing = false);
       }
     }
@@ -20623,6 +20664,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         visualDensity: VisualDensity.compact,
                         tooltip: tr('Очистить поиск'),
                         onPressed: () {
+                          _searchDebounceTimer?.cancel();
                           _searchController.clear();
                           if (_voiceListening) {
                             NativeBridge.updateVoiceBaseText('');
@@ -20632,6 +20674,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           setState(() {
                             _searchQuery = '';
                             _searchTypeFilter = 'all';
+                            _searchCacheKey = '';
+                            _cachedSearchResults = const [];
+                            _cachedSearchAudioPalettes = const {};
+                            _cachedSearchFolderVisuals = const {};
+                            _cachedSearchTotalMedia = 0;
                           });
                         },
                       ),
@@ -27756,242 +27803,333 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final intent = _parseSmartSearchIntent(_searchQuery);
     final scopePool = _searchScopePool();
     final scopeLabel = _searchScopeLabel();
-    final qTokens = q
-        .replaceAll('ё', 'е')
-        .replaceAll(RegExp(r'[,.;:!?()"«»]'), ' ')
-        .split(RegExp(r'\s+'))
-        .where((t) => t.length >= 2)
-        .toList();
 
-    final scoredResults = <({ExplorerItem item, int score})>[];
-    for (final f in scopePool) {
-      if (_searchTypeFilter == 'folder' && !f.isDirectory) continue;
-      if (_searchTypeFilter == 'image' && f.category != FileCategory.image) continue;
-      if (_searchTypeFilter == 'video' && f.category != FileCategory.video) continue;
-      if (_searchTypeFilter == 'doc' && f.category != FileCategory.doc) continue;
-      if (_searchTypeFilter == 'audio' && f.category != FileCategory.audio) continue;
-      if (_searchTypeFilter == 'archive' &&
-          f.category != FileCategory.archive &&
-          f.category != FileCategory.apk) {
-        continue;
-      }
+    final cacheKey =
+        '$_searchQuery|$_tabIndex|$_currentPath|$_searchTypeFilter|$_searchSortBy|$_searchSortAsc|${scopePool.length}|$_searchDataVersion|${kFsMutationRevision.value}|${_customFolderColors.length}|${_tags.length}|${_fileTags.length}';
 
-      // Фильтры по дате и размеру (если указаны в запросе)
-      if (intent.filterYear != null && f.modified.year != intent.filterYear) {
-        continue;
-      }
-      if (intent.filterMonths.isNotEmpty &&
-          !intent.filterMonths.contains(f.modified.month)) {
-        continue;
-      }
-      if (intent.minDate != null && f.modified.isBefore(intent.minDate!)) {
-        continue;
-      }
-      if (intent.maxDate != null && f.modified.isAfter(intent.maxDate!)) {
-        continue;
-      }
-      if (intent.minSizeBytes != null &&
-          (f.isDirectory || f.sizeBytes < intent.minSizeBytes!)) {
-        continue;
-      }
-      if (intent.maxSizeBytes != null &&
-          (f.isDirectory || f.sizeBytes > intent.maxSizeBytes!)) {
-        continue;
-      }
-
-      final lowerName = f.name.toLowerCase().replaceAll('ё', 'е');
-      final lowerPath = f.path.toLowerCase().replaceAll('ё', 'е');
-      final userTagNames = _tagsForPath(f.path)
-          .expand((t) => [
-                t.name.toLowerCase().replaceAll('ё', 'е'),
-                t.displayName.toLowerCase().replaceAll('ё', 'е'),
-              ])
+    if (_searchCacheKey != cacheKey) {
+      final qTokens = q
+          .replaceAll('ё', 'е')
+          .replaceAll(RegExp(r'[,.;:!?()"«»]'), ' ')
+          .split(RegExp(r'\s+'))
+          .where((t) => t.length >= 2)
           .toList();
 
-      String audioHaystack = '';
-      if (!f.isDirectory && f.category == FileCategory.audio) {
-        final meta = _audioMetaCache[f.path];
-        final artist = _artistNameForAudio(f).toLowerCase().replaceAll('ё', 'е');
-        final title = (meta?.title ?? '').toLowerCase().replaceAll('ё', 'е');
-        final album = (meta?.album ?? '').toLowerCase().replaceAll('ё', 'е');
-        audioHaystack = '$artist $title $album';
-      }
-
-      final docSnippet = (!f.isDirectory && f.category == FileCategory.doc)
-          ? (_docSnippetIndex[_visualCacheKey(f)] ?? '').replaceAll('ё', 'е')
-          : '';
-
-      final visualInfo =
-          (!f.isDirectory && (f.category == FileCategory.image || f.category == FileCategory.video))
-              ? _visualIndex[_visualCacheKey(f)]
+      // Предвычисляем варианты раскладки/транслита/алиасов ОДИН РАЗ на запрос, а не внутри цикла по 10 000+ файлов!
+      final kwVarCache = <String, ({List<String> vars, List<String>? stemVars})>{};
+      ({List<String> vars, List<String>? stemVars}) varsForKw(String kw) {
+        return kwVarCache.putIfAbsent(kw, () {
+          final v = expandUniversalSearchVariants(kw);
+          final sv = kw.length >= 4
+              ? expandUniversalSearchVariants(kw.substring(0, kw.length - 1))
               : null;
-      final faces = (visualInfo?['faces'] as num?)?.toInt() ?? 0;
-      final rawLabels = visualInfo?['labels'];
-      final labels = rawLabels is List
-          ? rawLabels.map((e) => e.toString().toLowerCase()).toList()
-          : <String>[];
-      final ruLabels = <String>[];
-      for (final l in labels) {
-        final ru = _mlLabelToRu[l];
-        if (ru != null) ruLabels.add(ru.toLowerCase().replaceAll('ё', 'е'));
+          return (vars: v, stemVars: sv);
+        });
+      }
+      for (final t in qTokens) {
+        varsForKw(t);
+      }
+      for (final ek in intent.extraKeywords) {
+        varsForKw(ek);
       }
 
-      bool keywordMatchesAnySource(String kw) {
-        final kVars = expandUniversalSearchVariants(kw);
-        if (matchesAnySearchVariant(lowerName, kVars) ||
-            matchesAnySearchVariant(lowerPath, kVars)) {
-          return true;
+      final hasAnyVisualIndex = _visualIndex.isNotEmpty;
+      final hasAnyDocIndex = _docSnippetIndex.isNotEmpty;
+      final hasAnyTags = _fileTags.isNotEmpty;
+
+      final scoredResults = <({ExplorerItem item, int score})>[];
+      int mediaInScopeCount = 0;
+
+      for (final f in scopePool) {
+        if (!f.isDirectory &&
+            (intent.targetCategory == FileCategory.video
+                ? f.category == FileCategory.video
+                : intent.targetCategory == FileCategory.image
+                    ? f.category == FileCategory.image
+                    : (f.category == FileCategory.image || f.category == FileCategory.video))) {
+          mediaInScopeCount++;
         }
-        if (userTagNames.any((t) => matchesAnySearchVariant(t, kVars))) return true;
-        if (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, kVars)) return true;
-        if (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, kVars)) return true;
-        if (labels.any((l) => matchesAnySearchVariant(l, kVars))) return true;
-        if (ruLabels.any((r) => matchesAnySearchVariant(r, kVars))) return true;
-        // Частичный корень (>= 4 символов) для русских окончаний
-        if (kw.length >= 4) {
-          final stem = kw.substring(0, kw.length - 1);
-          final stemVars = expandUniversalSearchVariants(stem);
-          if (matchesAnySearchVariant(lowerName, stemVars) ||
-              ruLabels.any((r) => matchesAnySearchVariant(r, stemVars)) ||
-              (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, stemVars)) ||
-              (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, stemVars))) {
+
+        if (_searchTypeFilter == 'folder' && !f.isDirectory) continue;
+        if (_searchTypeFilter == 'image' && f.category != FileCategory.image) continue;
+        if (_searchTypeFilter == 'video' && f.category != FileCategory.video) continue;
+        if (_searchTypeFilter == 'doc' && f.category != FileCategory.doc) continue;
+        if (_searchTypeFilter == 'audio' && f.category != FileCategory.audio) continue;
+        if (_searchTypeFilter == 'archive' &&
+            f.category != FileCategory.archive &&
+            f.category != FileCategory.apk) {
+          continue;
+        }
+
+        // Фильтры по дате и размеру (если указаны в запросе)
+        if (intent.filterYear != null && f.modified.year != intent.filterYear) {
+          continue;
+        }
+        if (intent.filterMonths.isNotEmpty &&
+            !intent.filterMonths.contains(f.modified.month)) {
+          continue;
+        }
+        if (intent.minDate != null && f.modified.isBefore(intent.minDate!)) {
+          continue;
+        }
+        if (intent.maxDate != null && f.modified.isAfter(intent.maxDate!)) {
+          continue;
+        }
+        if (intent.minSizeBytes != null &&
+            (f.isDirectory || f.sizeBytes < intent.minSizeBytes!)) {
+          continue;
+        }
+        if (intent.maxSizeBytes != null &&
+            (f.isDirectory || f.sizeBytes > intent.maxSizeBytes!)) {
+          continue;
+        }
+
+        final lowerName = f.name.toLowerCase().replaceAll('ё', 'е');
+        String? lowerPathCache;
+        String getLowerPath() =>
+            lowerPathCache ??= f.path.toLowerCase().replaceAll('ё', 'е');
+
+        List<String>? userTagNamesCache;
+        List<String> getUserTagNames() {
+          if (userTagNamesCache != null) return userTagNamesCache!;
+          if (!hasAnyTags || !_fileTags.containsKey(f.path)) {
+            return userTagNamesCache = const [];
+          }
+          return userTagNamesCache = _tagsForPath(f.path)
+              .expand((t) => [
+                    t.name.toLowerCase().replaceAll('ё', 'е'),
+                    t.displayName.toLowerCase().replaceAll('ё', 'е'),
+                  ])
+              .toList();
+        }
+
+        String? audioHaystackCache;
+        String getAudioHaystack() {
+          if (audioHaystackCache != null) return audioHaystackCache!;
+          if (f.isDirectory || f.category != FileCategory.audio) {
+            return audioHaystackCache = '';
+          }
+          final meta = _audioMetaCache[f.path];
+          final artist = _artistNameForAudio(f).toLowerCase().replaceAll('ё', 'е');
+          final title = (meta?.title ?? '').toLowerCase().replaceAll('ё', 'е');
+          final album = (meta?.album ?? '').toLowerCase().replaceAll('ё', 'е');
+          return audioHaystackCache = '$artist $title $album';
+        }
+
+        String? docSnippetCache;
+        String getDocSnippet() {
+          if (docSnippetCache != null) return docSnippetCache!;
+          if (!hasAnyDocIndex || f.isDirectory || f.category != FileCategory.doc) {
+            return docSnippetCache = '';
+          }
+          return docSnippetCache =
+              (_docSnippetIndex[_visualCacheKey(f)] ?? '').replaceAll('ё', 'е');
+        }
+
+        Map<String, dynamic>? visualInfo;
+        bool visualLoaded = false;
+        int faces = 0;
+        List<String> labels = const [];
+        List<String> ruLabels = const [];
+        void loadVisualIfNeeded() {
+          if (visualLoaded) return;
+          visualLoaded = true;
+          if (!hasAnyVisualIndex ||
+              f.isDirectory ||
+              (f.category != FileCategory.image && f.category != FileCategory.video)) {
+            return;
+          }
+          visualInfo = _visualIndex[_visualCacheKey(f)];
+          if (visualInfo == null) return;
+          faces = (visualInfo?['faces'] as num?)?.toInt() ?? 0;
+          final rawLabels = visualInfo?['labels'];
+          if (rawLabels is List && rawLabels.isNotEmpty) {
+            labels = rawLabels.map((e) => e.toString().toLowerCase()).toList();
+            final ru = <String>[];
+            for (final l in labels) {
+              final r = _mlLabelToRu[l];
+              if (r != null) ru.add(r.toLowerCase().replaceAll('ё', 'е'));
+            }
+            ruLabels = ru;
+          }
+        }
+
+        bool keywordMatchesAnySource(String kw) {
+          final entry = varsForKw(kw);
+          final kVars = entry.vars;
+          if (matchesAnySearchVariant(lowerName, kVars) ||
+              matchesAnySearchVariant(getLowerPath(), kVars)) {
             return true;
           }
-        }
-        return false;
-      }
-
-      int score = 0;
-
-      // 1. Прямое или транслит/раскладочное совпадение (включая «пдф» → .pdf, ЙЦУКЕН↔QWERTY)
-      if (matchesAnySearchVariant(lowerName, qVariants)) {
-        score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
-      } else if (userTagNames.any((t) => matchesAnySearchVariant(t, qVariants))) {
-        score += 95;
-      } else if (audioHaystack.isNotEmpty && matchesAnySearchVariant(audioHaystack, qVariants)) {
-        score += 90;
-      } else if (docSnippet.isNotEmpty && matchesAnySearchVariant(docSnippet, qVariants)) {
-        score += 85;
-      } else if (labels.any((l) => matchesAnySearchVariant(l, qVariants)) ||
-          ruLabels.any((r) => matchesAnySearchVariant(r, qVariants))) {
-        score += 80;
-      } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
-        score += 75;
-      } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
-        score += 70;
-      }
-
-      // 2. Умный семантический анализ фото, видео и данных (ML Kit + даты/размеры/лица)
-      if (intent.isSemantic) {
-        bool semanticOk = !f.isDirectory;
-        if (semanticOk &&
-            intent.targetCategory != null &&
-            f.category != intent.targetCategory) {
-          semanticOk = false;
+          final uTags = getUserTagNames();
+          if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, kVars))) {
+            return true;
+          }
+          final aHay = getAudioHaystack();
+          if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, kVars)) return true;
+          final dSnip = getDocSnippet();
+          if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, kVars)) return true;
+          loadVisualIfNeeded();
+          if (labels.isNotEmpty && labels.any((l) => matchesAnySearchVariant(l, kVars))) {
+            return true;
+          }
+          if (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, kVars))) {
+            return true;
+          }
+          final stemVars = entry.stemVars;
+          if (stemVars != null) {
+            if (matchesAnySearchVariant(lowerName, stemVars) ||
+                (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, stemVars))) ||
+                (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, stemVars)) ||
+                (aHay.isNotEmpty && matchesAnySearchVariant(aHay, stemVars))) {
+              return true;
+            }
+          }
+          return false;
         }
 
-        if (semanticOk && intent.needsVisualScan) {
-          if (f.category != FileCategory.image && f.category != FileCategory.video) {
-            semanticOk = false;
-          } else if (visualInfo == null) {
-            final isScreenName = lowerName.contains('screenshot') ||
-                lowerName.contains('screen') ||
-                lowerPath.contains('screenshots');
-            semanticOk = intent.wantsScreenshot && isScreenName;
+        int score = 0;
+
+        // 1. Быстрое прямое или транслит/раскладочное совпадение (включая «пдф» → .pdf, ЙЦУКЕН↔QWERTY)
+        if (matchesAnySearchVariant(lowerName, qVariants)) {
+          score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
+        } else {
+          final uTags = getUserTagNames();
+          if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, qVariants))) {
+            score += 95;
           } else {
-            if (intent.minFaces != null) {
-              final hasCrowdHint = intent.minFaces! >= 3 &&
-                  labels.any((l) => l == 'crowd' || l == 'team' || l == 'community');
-              if (faces < intent.minFaces! && !hasCrowdHint) {
-                semanticOk = false;
-              }
-            }
-            if (semanticOk && intent.maxFaces != null && faces > intent.maxFaces!) {
-              semanticOk = false;
-            }
-            if (semanticOk && intent.wantsScreenshot) {
-              final isScreenName = lowerName.contains('screenshot') ||
-                  lowerName.contains('screen') ||
-                  lowerPath.contains('screenshots');
-              final isScreenLabel = labels.any(
-                (l) => l.contains('screenshot') || l.contains('screen') || l.contains('web page'),
-              );
-              if (!isScreenName && !isScreenLabel) semanticOk = false;
-            }
-            if (semanticOk && intent.wantedLabels.isNotEmpty) {
-              int matchedLabelCount = 0;
-              for (final l in labels) {
-                if (intent.wantedLabels.any((w) => l == w || l.contains(w))) {
-                  matchedLabelCount++;
+            final aHay = getAudioHaystack();
+            if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, qVariants)) {
+              score += 90;
+            } else {
+              final dSnip = getDocSnippet();
+              if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, qVariants)) {
+                score += 85;
+              } else {
+                loadVisualIfNeeded();
+                if ((labels.isNotEmpty && labels.any((l) => matchesAnySearchVariant(l, qVariants))) ||
+                    (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, qVariants)))) {
+                  score += 80;
+                } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
+                  score += 75;
+                } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
+                  score += 70;
                 }
               }
-              final faceAlreadySatisfied =
-                  intent.minFaces != null && faces >= intent.minFaces!;
-              if (matchedLabelCount == 0 && !faceAlreadySatisfied) {
-                semanticOk = false;
-              } else {
-                score += matchedLabelCount * 22;
-              }
             }
           }
         }
 
-        if (semanticOk && intent.extraKeywords.isNotEmpty) {
-          final matchedExtra = intent.extraKeywords.where(keywordMatchesAnySource).length;
-          // Если визуальный критерий уже совпал (напр. «фото кота красивый»), не отсекаем IMG_*.jpg
-          // из-за лишнего прилагательного — просто поднимаем совпавшие выше в выдаче!
-          if (intent.needsVisualScan) {
-            score += matchedExtra * 25;
-          } else if (matchedExtra == 0) {
+        // 2. Умный семантический анализ фото, видео и данных (ML Kit + даты/размеры/лица)
+        if (intent.isSemantic) {
+          bool semanticOk = !f.isDirectory;
+          if (semanticOk &&
+              intent.targetCategory != null &&
+              f.category != intent.targetCategory) {
             semanticOk = false;
-          } else {
-            score += matchedExtra * 30;
+          }
+
+          if (semanticOk && intent.needsVisualScan) {
+            loadVisualIfNeeded();
+            if (f.category != FileCategory.image && f.category != FileCategory.video) {
+              semanticOk = false;
+            } else if (visualInfo == null) {
+              final isScreenName = lowerName.contains('screenshot') ||
+                  lowerName.contains('screen') ||
+                  getLowerPath().contains('screenshots');
+              semanticOk = intent.wantsScreenshot && isScreenName;
+            } else {
+              if (intent.minFaces != null) {
+                final hasCrowdHint = intent.minFaces! >= 3 &&
+                    labels.any((l) => l == 'crowd' || l == 'team' || l == 'community');
+                if (faces < intent.minFaces! && !hasCrowdHint) {
+                  semanticOk = false;
+                }
+              }
+              if (semanticOk && intent.maxFaces != null && faces > intent.maxFaces!) {
+                semanticOk = false;
+              }
+              if (semanticOk && intent.wantsScreenshot) {
+                final isScreenName = lowerName.contains('screenshot') ||
+                    lowerName.contains('screen') ||
+                    getLowerPath().contains('screenshots');
+                final isScreenLabel = labels.any(
+                  (l) => l.contains('screenshot') || l.contains('screen') || l.contains('web page'),
+                );
+                if (!isScreenName && !isScreenLabel) semanticOk = false;
+              }
+              if (semanticOk && intent.wantedLabels.isNotEmpty) {
+                int matchedLabelCount = 0;
+                for (final l in labels) {
+                  if (intent.wantedLabels.any((w) => l == w || l.contains(w))) {
+                    matchedLabelCount++;
+                  }
+                }
+                final faceAlreadySatisfied =
+                    intent.minFaces != null && faces >= intent.minFaces!;
+                if (matchedLabelCount == 0 && !faceAlreadySatisfied) {
+                  semanticOk = false;
+                } else {
+                  score += matchedLabelCount * 22;
+                }
+              }
+            }
+          }
+
+          if (semanticOk && intent.extraKeywords.isNotEmpty) {
+            final matchedExtra = intent.extraKeywords.where(keywordMatchesAnySource).length;
+            if (intent.needsVisualScan) {
+              score += matchedExtra * 25;
+            } else if (matchedExtra == 0) {
+              semanticOk = false;
+            } else {
+              score += matchedExtra * 30;
+            }
+          }
+
+          if (semanticOk) {
+            score += 55;
           }
         }
 
-        if (semanticOk) {
-          score += 55;
+        if (score > 0) {
+          scoredResults.add((item: f, score: score));
         }
       }
 
-      if (score > 0) {
-        scoredResults.add((item: f, score: score));
+      if (_searchSortBy == 'relevance') {
+        scoredResults.sort((a, b) {
+          final sc = b.score.compareTo(a.score);
+          if (sc != 0) return sc;
+          return b.item.modified.compareTo(a.item.modified);
+        });
+      } else {
+        scoredResults.sort(
+          (a, b) => _compareExplorerItems(a.item, b.item, _searchSortBy, _searchSortAsc),
+        );
       }
-    }
 
-    if (_searchSortBy == 'relevance') {
-      scoredResults.sort((a, b) {
-        final sc = b.score.compareTo(a.score);
-        if (sc != 0) return sc;
-        return b.item.modified.compareTo(a.item.modified);
-      });
-    } else {
-      scoredResults.sort(
-        (a, b) => _compareExplorerItems(a.item, b.item, _searchSortBy, _searchSortAsc),
+      final computedResults = scoredResults.map((e) => e.item).toList();
+      _cachedSearchResults = computedResults;
+      _cachedSearchAudioPalettes = buildAudioPalettesForList(computedResults);
+      _cachedSearchFolderVisuals = buildSiblingFolderVisuals(
+        computedResults,
+        _customFolderColors,
+        contentVisuals: _inferredFolderVisualsFor(computedResults),
       );
+      _cachedSearchTotalMedia = mediaInScopeCount;
+      _searchCacheKey = cacheKey;
     }
-    final results = scoredResults.map((e) => e.item).toList();
 
-    final searchAudioPalettes = buildAudioPalettesForList(results);
-    final searchFolderVisuals = buildSiblingFolderVisuals(
-      results,
-      _customFolderColors,
-      contentVisuals: _inferredFolderVisualsFor(results),
-    );
+    final results = _cachedSearchResults;
+    final searchAudioPalettes = _cachedSearchAudioPalettes;
+    final searchFolderVisuals = _cachedSearchFolderVisuals;
+    final totalMediaInScope = _cachedSearchTotalMedia;
     final targetMediaLabel = _visualIndexingTarget == FileCategory.video
         ? tr('видео')
         : _visualIndexingTarget == FileCategory.image
             ? tr('фото')
             : tr('медиа');
-    final totalMediaInScope = scopePool
-        .where((e) =>
-            !e.isDirectory &&
-            (intent.targetCategory == FileCategory.video
-                ? e.category == FileCategory.video
-                : intent.targetCategory == FileCategory.image
-                    ? e.category == FileCategory.image
-                    : (e.category == FileCategory.image || e.category == FileCategory.video)))
-        .length;
 
     return Column(
       children: [
@@ -28176,6 +28314,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               : ListView.builder(
                   key: const PageStorageKey<String>('search_results_list'),
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
+                  addAutomaticKeepAlives: false,
+                  addRepaintBoundaries: true,
                   itemCount: results.length,
                   itemBuilder: (_, i) {
                     final item = results[i];
@@ -34085,17 +34225,23 @@ class _PhotoCutoutHole {
   final List<Offset> normPolygon; // normalized 0..1 in cropped image space
   final String patchMode; // blur | color | none
   final Color patchColor;
+  final ui.Image? patchImage;
+  final Rect? patchRectNorm;
 
   _PhotoCutoutHole({
     required this.normPolygon,
     required this.patchMode,
     required this.patchColor,
+    this.patchImage,
+    this.patchRectNorm,
   });
 
   _PhotoCutoutHole clone() => _PhotoCutoutHole(
         normPolygon: List<Offset>.from(normPolygon),
         patchMode: patchMode,
         patchColor: patchColor,
+        patchImage: patchImage,
+        patchRectNorm: patchRectNorm,
       );
 }
 
@@ -35246,29 +35392,27 @@ void _renderPhotoComposition({
       path.close();
 
       canvas.save();
-      canvas.clipPath(path);
-      if (hole.patchMode == 'blur') {
-        final blurPaint = Paint()
-          ..filterQuality = FilterQuality.high
-          ..colorFilter = ColorFilter.matrix(colorMatrix)
-          ..imageFilter = ui.ImageFilter.blur(
-            sigmaX: (minSide * 0.045).clamp(6.0, 32.0),
-            sigmaY: (minSide * 0.045).clamp(6.0, 32.0),
-          );
-        // Смещаем и растягиваем слегка, чтобы мягко заполнить вырезанную область фоном
-        canvas.save();
-        final b = path.getBounds();
-        canvas.translate(b.center.dx, b.center.dy);
-        canvas.scale(1.16, 1.16);
-        canvas.translate(-b.center.dx, -b.center.dy);
-        drawTransformedBaseImage(blurPaint);
-        canvas.restore();
+      if (hole.patchMode == 'blur' && hole.patchImage != null && hole.patchRectNorm != null) {
+        final pr = hole.patchRectNorm!;
+        final dstPatch = Rect.fromLTRB(
+          innerRect.left + pr.left * innerRect.width,
+          innerRect.top + pr.top * innerRect.height,
+          innerRect.left + pr.right * innerRect.width,
+          innerRect.top + pr.bottom * innerRect.height,
+        );
+        canvas.drawImageRect(
+          hole.patchImage!,
+          Rect.fromLTWH(0, 0, hole.patchImage!.width.toDouble(), hole.patchImage!.height.toDouble()),
+          dstPatch,
+          Paint()..filterQuality = FilterQuality.high,
+        );
       } else {
+        canvas.clipPath(path);
         canvas.drawPath(
           path,
           Paint()
             ..color = hole.patchColor
-            ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, (minSide * 0.008).clamp(1.0, 6.0)),
+            ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, (minSide * 0.008).clamp(1.0, 6.0).toDouble()),
         );
       }
       canvas.restore();
@@ -36149,32 +36293,270 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     final outW = cropPx.width.round().clamp(24, 1200);
     final outH = cropPx.height.round().clamp(24, 1200);
 
-    // Оцениваем средний цвет границы выделения для режима заплатки «Залить цветом»
+    // Строим честную бесшовную заплатку фона вокруг вырезанной области (без фантомного контура объекта)
     Color sampledColor = const Color(0xFF64748B);
+    ui.Image? inpaintedPatchImg;
+    Rect? inpaintedPatchRectNorm;
     try {
-      final rawBytes = await baseSnap.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final rawBytes = await baseSnap.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
       if (rawBytes != null) {
         final data = rawBytes.buffer.asUint8List();
-        int rSum = 0, gSum = 0, bSum = 0, cnt = 0;
-        for (int i = 0; i < normPoly.length; i += math.max(1, normPoly.length ~/ 24)) {
-          final px = (normPoly[i].dx * (baseSnap.width - 1)).round().clamp(0, baseSnap.width - 1);
-          final py = (normPoly[i].dy * (baseSnap.height - 1)).round().clamp(0, baseSnap.height - 1);
-          final off = (py * baseSnap.width + px) * 4;
-          if (off + 3 < data.length) {
-            rSum += data[off];
-            gSum += data[off + 1];
-            bSum += data[off + 2];
-            cnt++;
+        final sbW = baseSnap.width;
+        final sbH = baseSnap.height;
+
+        // Берём небольшой отступ вокруг полигона, чтобы захватить чистые пиксели окружающего фона
+        final padX = math.max<double>(0.04, boxW * 0.16);
+        final padY = math.max<double>(0.04, boxH * 0.16);
+        final pMinX = (minX - padX).clamp(0.0, 1.0).toDouble();
+        final pMinY = (minY - padY).clamp(0.0, 1.0).toDouble();
+        final pMaxX = (maxX + padX).clamp(pMinX + 0.02, 1.0).toDouble();
+        final pMaxY = (maxY + padY).clamp(pMinY + 0.02, 1.0).toDouble();
+        inpaintedPatchRectNorm = Rect.fromLTRB(pMinX, pMinY, pMaxX, pMaxY);
+
+        final pBoxW = (pMaxX - pMinX) * sbW;
+        final pBoxH = (pMaxY - pMinY) * sbH;
+        final pScale = math.max<double>(pBoxW, pBoxH) / 128.0;
+        final pw = (pScale > 1.0 ? (pBoxW / pScale).round() : pBoxW.round()).clamp(16, 128).toInt();
+        final ph = (pScale > 1.0 ? (pBoxH / pScale).round() : pBoxH.round()).clamp(16, 128).toInt();
+        final pSize = pw * ph;
+
+        // Переводим вершины полигона в координаты патча
+        final polyX = List<double>.generate(
+          normPoly.length,
+          (i) => ((normPoly[i].dx - pMinX) / math.max<double>(0.001, pMaxX - pMinX)) * (pw - 1),
+        );
+        final polyY = List<double>.generate(
+          normPoly.length,
+          (i) => ((normPoly[i].dy - pMinY) / math.max<double>(0.001, pMaxY - pMinY)) * (ph - 1),
+        );
+
+        bool pointInPoly(double px, double py) {
+          bool inside = false;
+          for (int i = 0, j = polyX.length - 1; i < polyX.length; j = i++) {
+            final yi = polyY[i];
+            final yj = polyY[j];
+            if ((yi > py) != (yj > py)) {
+              final xCross = (polyX[j] - polyX[i]) * (py - yi) / (yj - yi) + polyX[i];
+              if (px < xCross) inside = !inside;
+            }
+          }
+          return inside;
+        }
+
+        final pHole = Uint8List(pSize);
+        final pr = Float32List(pSize);
+        final pg = Float32List(pSize);
+        final pb = Float32List(pSize);
+        double outR = 0.0, outG = 0.0, outB = 0.0;
+        int outCnt = 0;
+
+        for (int py = 0; py < ph; py++) {
+          final sy = ((pMinY + (py / math.max<int>(1, ph - 1)) * (pMaxY - pMinY)) * (sbH - 1))
+              .round()
+              .clamp(0, sbH - 1)
+              .toInt();
+          for (int px = 0; px < pw; px++) {
+            final sx = ((pMinX + (px / math.max<int>(1, pw - 1)) * (pMaxX - pMinX)) * (sbW - 1))
+                .round()
+                .clamp(0, sbW - 1)
+                .toInt();
+            final idx = py * pw + px;
+            final off = (sy * sbW + sx) * 4;
+            final r = data[off].toDouble();
+            final g = data[off + 1].toDouble();
+            final b = data[off + 2].toDouble();
+            if (pointInPoly(px.toDouble(), py.toDouble())) {
+              pHole[idx] = 1;
+            } else {
+              pr[idx] = r;
+              pg[idx] = g;
+              pb[idx] = b;
+              outR += r;
+              outG += g;
+              outB += b;
+              outCnt++;
+            }
           }
         }
-        if (cnt > 0) {
-          sampledColor = Color.fromARGB(255, rSum ~/ cnt, gSum ~/ cnt, bSum ~/ cnt);
+        if (outCnt > 0) {
+          sampledColor = Color.fromARGB(
+            255,
+            (outR / outCnt).round().clamp(0, 255).toInt(),
+            (outG / outCnt).round().clamp(0, 255).toInt(),
+            (outB / outCnt).round().clamp(0, 255).toInt(),
+          );
+        }
+
+        if (_cutoutPatchMode == 'blur') {
+          // Расширяем дыру на 3 пикселя, чтобы убрать весь ореол контура вырезанного объекта
+          var pDil = Uint8List.fromList(pHole);
+          for (int dp = 0; dp < 3; dp++) {
+            final nextD = Uint8List.fromList(pDil);
+            for (int py = 0; py < ph; py++) {
+              final row = py * pw;
+              for (int px = 0; px < pw; px++) {
+                final i = row + px;
+                if (pDil[i] == 1) continue;
+                if ((px > 0 && pDil[i - 1] == 1) ||
+                    (px + 1 < pw && pDil[i + 1] == 1) ||
+                    (py > 0 && pDil[i - pw] == 1) ||
+                    (py + 1 < ph && pDil[i + pw] == 1)) {
+                  nextD[i] = 1;
+                }
+              }
+            }
+            pDil = nextD;
+          }
+
+          final defR = outCnt > 0 ? outR / outCnt : 128.0;
+          final defG = outCnt > 0 ? outG / outCnt : 128.0;
+          final defB = outCnt > 0 ? outB / outCnt : 128.0;
+
+          final pKnown = Uint8List(pSize);
+          int rem = 0;
+          for (int i = 0; i < pSize; i++) {
+            if (pDil[i] == 0) {
+              pKnown[i] = 1;
+            } else {
+              rem++;
+            }
+          }
+          final pNextKnown = Uint8List.fromList(pKnown);
+          final npr = Float32List.fromList(pr);
+          final npg = Float32List.fromList(pg);
+          final npb = Float32List.fromList(pb);
+          int guard = 0;
+          while (rem > 0 && guard < pw + ph) {
+            guard++;
+            int filled = 0;
+            for (int py = 0; py < ph; py++) {
+              final row = py * pw;
+              for (int px = 0; px < pw; px++) {
+                final i = row + px;
+                if (pKnown[i] == 1) continue;
+                double sr = 0.0, sg = 0.0, sb = 0.0, ws = 0.0;
+                for (int dy = -1; dy <= 1; dy++) {
+                  final ny = py + dy;
+                  if (ny < 0 || ny >= ph) continue;
+                  final nRow = ny * pw;
+                  for (int dx = -1; dx <= 1; dx++) {
+                    if (dx == 0 && dy == 0) continue;
+                    final nx = px + dx;
+                    if (nx < 0 || nx >= pw) continue;
+                    final ni = nRow + nx;
+                    if (pKnown[ni] == 1) {
+                      final wt = (dx == 0 || dy == 0) ? 1.0 : 0.7;
+                      sr += pr[ni] * wt;
+                      sg += pg[ni] * wt;
+                      sb += pb[ni] * wt;
+                      ws += wt;
+                    }
+                  }
+                }
+                if (ws > 0.0) {
+                  npr[i] = sr / ws;
+                  npg[i] = sg / ws;
+                  npb[i] = sb / ws;
+                  pNextKnown[i] = 1;
+                  filled++;
+                }
+              }
+            }
+            if (filled == 0) {
+              for (int i = 0; i < pSize; i++) {
+                if (pKnown[i] == 0) {
+                  npr[i] = defR;
+                  npg[i] = defG;
+                  npb[i] = defB;
+                  pNextKnown[i] = 1;
+                }
+              }
+              break;
+            }
+            pr.setAll(0, npr);
+            pg.setAll(0, npg);
+            pb.setAll(0, npb);
+            pKnown.setAll(0, pNextKnown);
+            rem -= filled;
+          }
+
+          // Сглаживаем только заполненную область для естественного перехода
+          for (int it = 0; it < 14; it++) {
+            for (int py = 0; py < ph; py++) {
+              final row = py * pw;
+              for (int px = 0; px < pw; px++) {
+                final i = row + px;
+                if (pDil[i] == 0) continue;
+                double sr = 0.0, sg = 0.0, sb = 0.0;
+                int c = 0;
+                if (px > 0) { sr += pr[i - 1]; sg += pg[i - 1]; sb += pb[i - 1]; c++; }
+                if (px + 1 < pw) { sr += pr[i + 1]; sg += pg[i + 1]; sb += pb[i + 1]; c++; }
+                if (py > 0) { sr += pr[i - pw]; sg += pg[i - pw]; sb += pb[i - pw]; c++; }
+                if (py + 1 < ph) { sr += pr[i + pw]; sg += pg[i + pw]; sb += pb[i + pw]; c++; }
+                if (c > 0) {
+                  npr[i] = sr / c;
+                  npg[i] = sg / c;
+                  npb[i] = sb / c;
+                }
+              }
+            }
+            pr.setAll(0, npr);
+            pg.setAll(0, npg);
+            pb.setAll(0, npb);
+          }
+
+          // Мягкая альфа-маска краёв заплатки (1.0 внутри дыры, плавно затухает снаружи)
+          final pAlpha = Float32List(pSize);
+          for (int i = 0; i < pSize; i++) {
+            pAlpha[i] = pDil[i] == 1 ? 1.0 : 0.0;
+          }
+          final pNextAlpha = Float32List.fromList(pAlpha);
+          for (int ap = 0; ap < 2; ap++) {
+            for (int py = 1; py < ph - 1; py++) {
+              final row = py * pw;
+              for (int px = 1; px < pw - 1; px++) {
+                final i = row + px;
+                if (pDil[i] == 1) {
+                  pNextAlpha[i] = 1.0;
+                } else {
+                  pNextAlpha[i] = (pAlpha[i] * 2.0 + pAlpha[i - 1] + pAlpha[i + 1] + pAlpha[i - pw] + pAlpha[i + pw]) / 6.0;
+                }
+              }
+            }
+            pAlpha.setAll(0, pNextAlpha);
+          }
+
+          final patchBytes = Uint8List(pSize * 4);
+          for (int i = 0; i < pSize; i++) {
+            final aByte = (pAlpha[i] * 255.0).round().clamp(0, 255).toInt();
+            final o = i * 4;
+            if (aByte == 0) {
+              patchBytes[o] = 0;
+              patchBytes[o + 1] = 0;
+              patchBytes[o + 2] = 0;
+              patchBytes[o + 3] = 0;
+            } else {
+              patchBytes[o] = (pr[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+              patchBytes[o + 1] = (pg[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+              patchBytes[o + 2] = (pb[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+              patchBytes[o + 3] = aByte;
+            }
+          }
+          final patchComp = Completer<ui.Image>();
+          ui.decodeImageFromPixels(
+            patchBytes,
+            pw,
+            ph,
+            ui.PixelFormat.rgba8888,
+            (decoded) => patchComp.complete(decoded),
+          );
+          inpaintedPatchImg = await patchComp.future;
         }
       }
     } catch (_) {}
 
     final relPoly = normPoly
-        .map((p) => Offset(((p.dx - minX) / boxW).clamp(0.0, 1.0), ((p.dy - minY) / boxH).clamp(0.0, 1.0)))
+        .map((p) => Offset(((p.dx - minX) / boxW).clamp(0.0, 1.0).toDouble(), ((p.dy - minY) / boxH).clamp(0.0, 1.0).toDouble()))
         .toList();
 
     final rec = ui.PictureRecorder();
@@ -36203,14 +36585,15 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
     if (!mounted) {
       cutoutImg.dispose();
+      inpaintedPatchImg?.dispose();
       return;
     }
 
     _pushUndo();
-    final aspect = (outW / outH).clamp(0.15, 6.0);
+    final aspect = (outW / outH).clamp(0.15, 6.0).toDouble();
     final minCanvas = math.min(_lastCanvasSize.width, _lastCanvasSize.height);
     final targetPxW = boxW * _lastCanvasSize.width;
-    final initialScale = (targetPxW / (minCanvas * 0.42)).clamp(0.25, 2.8);
+    final initialScale = (targetPxW / (minCanvas * 0.42)).clamp(0.25, 2.8).toDouble();
     final newId = 'layer_${++_layerSeq}';
     setState(() {
       if (_cutoutPatchMode != 'none') {
@@ -36218,13 +36601,15 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           normPolygon: List<Offset>.from(normPoly),
           patchMode: _cutoutPatchMode,
           patchColor: sampledColor,
+          patchImage: inpaintedPatchImg,
+          patchRectNorm: inpaintedPatchRectNorm,
         ));
       }
       _layers.add(_PhotoOverlayLayer(
         id: newId,
         kind: 'cutout',
         label: '${tr('Объект')} #$_layerSeq',
-        pos: Offset(((minX + maxX) * 0.5 + 0.04).clamp(0.1, 0.9), ((minY + maxY) * 0.5 - 0.04).clamp(0.1, 0.9)),
+        pos: Offset(((minX + maxX) * 0.5 + 0.04).clamp(0.1, 0.9).toDouble(), ((minY + maxY) * 0.5 - 0.04).clamp(0.1, 0.9).toDouble()),
         scale: initialScale,
         image: cutoutImg,
         aspectRatio: aspect,
@@ -36291,121 +36676,130 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       _autoSegmenting = true;
       _autoSegmentStatus = tr('Разбивка изображения на слои...');
     });
+    // Даём UI отрисовать индикатор до старта расчётов
+    await Future<void>.delayed(const Duration(milliseconds: 16));
     ui.Image? snapImg;
+    bool mlSucceeded = false;
     try {
-      snapImg = await _renderBaseSnapshotForCutout(maxS: 1024.0);
-      if (snapImg == null || !mounted) return;
-      final pngBd = await snapImg.toByteData(format: ui.ImageByteFormat.png);
-      if (pngBd != null) {
-        final mlRes = await NativeBridge.segmentImageSubjects(pngBd.buffer.asUint8List());
-        if (mlRes != null && mlRes['ok'] == true && mlRes['subjects'] is List) {
-          final rawSubjects = mlRes['subjects'] as List;
-          final imgW = (mlRes['width'] as num?)?.toInt() ?? snapImg.width;
-          final imgH = (mlRes['height'] as num?)?.toInt() ?? snapImg.height;
-          final bgBytes = mlRes['bgPng'];
-          final newLayers = <_PhotoOverlayLayer>[];
+      snapImg = await _renderBaseSnapshotForCutout(maxS: 960.0);
+      if (snapImg != null && mounted) {
+        final pngBd = await snapImg.toByteData(format: ui.ImageByteFormat.png);
+        if (pngBd != null) {
+          final mlRes = await NativeBridge.segmentImageSubjects(pngBd.buffer.asUint8List())
+              .timeout(const Duration(seconds: 9), onTimeout: () => null);
+          if (mlRes != null && mlRes['ok'] == true && mlRes['subjects'] is List) {
+            final rawSubjects = mlRes['subjects'] as List;
+            final imgW = (mlRes['width'] as num?)?.toInt() ?? snapImg.width;
+            final imgH = (mlRes['height'] as num?)?.toInt() ?? snapImg.height;
+            final bgBytes = mlRes['bgPng'];
+            final newLayers = <_PhotoOverlayLayer>[];
 
-          if (bgBytes is Uint8List && bgBytes.length > 64) {
-            final codec = await ui.instantiateImageCodec(bgBytes);
-            final frame = await codec.getNextFrame();
-            codec.dispose();
-            final bgImg = frame.image;
-            newLayers.add(_PhotoOverlayLayer(
-              id: 'layer_${++_layerSeq}',
-              kind: 'cutout',
-              label: tr('Фон'),
-              pos: const Offset(0.5, 0.5),
-              scale: 1.0,
-              scaleX: 1.0,
-              scaleY: 1.0,
-              isFullCanvas: true,
-              visible: !hideBackgroundAfter,
-              image: bgImg,
-              aspectRatio: (bgImg.width / math.max<int>(1, bgImg.height)).clamp(0.15, 6.0).toDouble(),
-            ));
-          }
+            if (bgBytes is Uint8List && bgBytes.length > 64) {
+              final codec = await ui.instantiateImageCodec(bgBytes);
+              final frame = await codec.getNextFrame();
+              codec.dispose();
+              final bgImg = frame.image;
+              newLayers.add(_PhotoOverlayLayer(
+                id: 'layer_${++_layerSeq}',
+                kind: 'cutout',
+                label: tr('Фон'),
+                pos: const Offset(0.5, 0.5),
+                scale: 1.0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                isFullCanvas: true,
+                visible: !hideBackgroundAfter,
+                image: bgImg,
+                aspectRatio: (bgImg.width / math.max<int>(1, bgImg.height)).clamp(0.15, 6.0).toDouble(),
+              ));
+            }
 
-          int objIdx = 0;
-          for (final entry in rawSubjects) {
-            if (entry is! Map) continue;
-            final sPng = entry['png'];
-            if (sPng is! Uint8List || sPng.length < 32) continue;
-            final sx = (entry['x'] as num?)?.toDouble() ?? 0.0;
-            final sy = (entry['y'] as num?)?.toDouble() ?? 0.0;
-            final sw = (entry['w'] as num?)?.toDouble() ?? imgW.toDouble();
-            final sh = (entry['h'] as num?)?.toDouble() ?? imgH.toDouble();
-            if (sw < 4 || sh < 4) continue;
+            int objIdx = 0;
+            for (final entry in rawSubjects) {
+              if (entry is! Map) continue;
+              final sPng = entry['png'];
+              if (sPng is! Uint8List || sPng.length < 32) continue;
+              final sx = (entry['x'] as num?)?.toDouble() ?? 0.0;
+              final sy = (entry['y'] as num?)?.toDouble() ?? 0.0;
+              final sw = (entry['w'] as num?)?.toDouble() ?? imgW.toDouble();
+              final sh = (entry['h'] as num?)?.toDouble() ?? imgH.toDouble();
+              if (sw < 4 || sh < 4) continue;
 
-            final codec = await ui.instantiateImageCodec(sPng);
-            final frame = await codec.getNextFrame();
-            codec.dispose();
-            final sImg = frame.image;
+              final codec = await ui.instantiateImageCodec(sPng);
+              final frame = await codec.getNextFrame();
+              codec.dispose();
+              final sImg = frame.image;
 
-            objIdx++;
-            final cxNorm = ((sx + sw * 0.5) / math.max<int>(1, imgW)).clamp(0.01, 0.99).toDouble();
-            final cyNorm = ((sy + sh * 0.5) / math.max<int>(1, imgH)).clamp(0.01, 0.99).toDouble();
-            final boxW = (sw / math.max<int>(1, imgW)).clamp(0.02, 1.0).toDouble();
-            final boxH = (sh / math.max<int>(1, imgH)).clamp(0.02, 1.0).toDouble();
+              objIdx++;
+              final cxNorm = ((sx + sw * 0.5) / math.max<int>(1, imgW)).clamp(0.01, 0.99).toDouble();
+              final cyNorm = ((sy + sh * 0.5) / math.max<int>(1, imgH)).clamp(0.01, 0.99).toDouble();
+              final boxW = (sw / math.max<int>(1, imgW)).clamp(0.02, 1.0).toDouble();
+              final boxH = (sh / math.max<int>(1, imgH)).clamp(0.02, 1.0).toDouble();
 
-            newLayers.add(_PhotoOverlayLayer(
-              id: 'layer_${++_layerSeq}',
-              kind: 'cutout',
-              label: '${tr('Объект')} #$objIdx',
-              pos: Offset(cxNorm, cyNorm),
-              scale: 1.0,
-              scaleX: boxW,
-              scaleY: boxH,
-              isFullCanvas: true,
-              image: sImg,
-              aspectRatio: (sImg.width / math.max<int>(1, sImg.height)).clamp(0.15, 6.0).toDouble(),
-            ));
-          }
+              newLayers.add(_PhotoOverlayLayer(
+                id: 'layer_${++_layerSeq}',
+                kind: 'cutout',
+                label: '${tr('Объект')} #$objIdx',
+                pos: Offset(cxNorm, cyNorm),
+                scale: 1.0,
+                scaleX: boxW,
+                scaleY: boxH,
+                isFullCanvas: true,
+                image: sImg,
+                aspectRatio: (sImg.width / math.max<int>(1, sImg.height)).clamp(0.15, 6.0).toDouble(),
+              ));
+            }
 
-          if (objIdx > 0) {
-            if (!mounted) {
+            if (objIdx > 0 && mounted) {
+              mlSucceeded = true;
+              _pushUndo();
+              setState(() {
+                _holes.clear();
+                _layers
+                  ..clear()
+                  ..addAll(newLayers);
+                _hideBaseImage = true;
+                _selectedLayerId = newLayers.last.id;
+                _objectMode = 'move';
+                _activeTab = 'objects';
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    hideBackgroundAfter
+                        ? tr('Фон скрыт! Сохраните как PNG с прозрачностью или добавьте новый фон.')
+                        : '${tr('Найдено слоёв')}: ${newLayers.length}. ${tr('Перемещайте, растягивайте или удаляйте элементы!')}',
+                  ),
+                  behavior: SnackBarBehavior.floating,
+                  duration: const Duration(seconds: 3),
+                  backgroundColor: hideBackgroundAfter ? const Color(0xFF10B981) : const Color(0xFF0EA5E9),
+                ),
+              );
+            } else {
               for (final l in newLayers) {
                 l.image?.dispose();
               }
-              return;
-            }
-            _pushUndo();
-            setState(() {
-              _holes.clear();
-              _layers
-                ..clear()
-                ..addAll(newLayers);
-              _hideBaseImage = true;
-              _selectedLayerId = newLayers.last.id;
-              _objectMode = 'move';
-              _activeTab = 'objects';
-            });
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  hideBackgroundAfter
-                      ? tr('Фон скрыт! Сохраните как PNG с прозрачностью или добавьте новый фон.')
-                      : '${tr('Найдено слоёв')}: ${newLayers.length}. ${tr('Перемещайте, растягивайте или удаляйте элементы!')}',
-                ),
-                behavior: SnackBarBehavior.floating,
-                duration: const Duration(seconds: 3),
-                backgroundColor: hideBackgroundAfter ? const Color(0xFF10B981) : const Color(0xFF0EA5E9),
-              ),
-            );
-            return;
-          } else {
-            for (final l in newLayers) {
-              l.image?.dispose();
             }
           }
         }
       }
+      if (!mlSucceeded && mounted) {
+        // Резервная офлайн-сегментация на устройстве (для иллюстраций, скриншотов и устройств без ML Kit)
+        await _autoSegmentImageIntoLayersOfflineFallback(hideBackgroundAfter: hideBackgroundAfter);
+      }
     } catch (_) {
+      if (!mlSucceeded && mounted) {
+        await _autoSegmentImageIntoLayersOfflineFallback(hideBackgroundAfter: hideBackgroundAfter);
+      }
     } finally {
       snapImg?.dispose();
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
+      }
     }
-
-    // Резервная офлайн-сегментация на устройстве (для иллюстраций, скриншотов и устройств без ML Kit)
-    await _autoSegmentImageIntoLayersOfflineFallback(hideBackgroundAfter: hideBackgroundAfter);
   }
 
   /// Резервная офлайн-разбивка на слои по контрасту с периметром, границам Собеля, порогу Отсу и изотропной заливке фона.
@@ -36633,7 +37027,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final chosenIds = chosen.map((c) => c.id).toSet();
       final newLayers = <_PhotoOverlayLayer>[];
 
-      // 7. Изотропная 2D-диффузия фона (36 проходов — ровный чистый фон без полос)
+      // 7. Заполнение фона от границ внутрь (onion-peel inpainting) с расширенной маской — без фантомов и ореолов
       final holeW = Uint8List(totalPx);
       final bgR = Float32List(totalPx);
       final bgG = Float32List(totalPx);
@@ -36654,30 +37048,95 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           bgCnt++;
         }
       }
-      final dilHole = Uint8List.fromList(holeW);
-      for (int y = 1; y < h - 1; y++) {
-        final row = y * w;
-        for (int x = 1; x < w - 1; x++) {
-          final i = row + x;
-          if (holeW[i - 1] == 1 || holeW[i + 1] == 1 || holeW[i - w] == 1 || holeW[i + w] == 1) {
-            dilHole[i] = 1;
+      var dilHole = Uint8List.fromList(holeW);
+      for (int dPass = 0; dPass < 4; dPass++) {
+        final nextDil = Uint8List.fromList(dilHole);
+        for (int y = 0; y < h; y++) {
+          final row = y * w;
+          for (int x = 0; x < w; x++) {
+            final i = row + x;
+            if (dilHole[i] == 1) continue;
+            if ((x > 0 && dilHole[i - 1] == 1) ||
+                (x + 1 < w && dilHole[i + 1] == 1) ||
+                (y > 0 && dilHole[i - w] == 1) ||
+                (y + 1 < h && dilHole[i + w] == 1)) {
+              nextDil[i] = 1;
+            }
           }
         }
+        dilHole = nextDil;
       }
       final defR = bgCnt > 0 ? bgSumR / bgCnt : 128.0;
       final defG = bgCnt > 0 ? bgSumG / bgCnt : 128.0;
       final defB = bgCnt > 0 ? bgSumB / bgCnt : 128.0;
+      final knownBg = Uint8List(totalPx);
+      int remBg = 0;
       for (int i = 0; i < totalPx; i++) {
-        if (dilHole[i] == 1) {
-          bgR[i] = defR;
-          bgG[i] = defG;
-          bgB[i] = defB;
+        if (dilHole[i] == 0) {
+          knownBg[i] = 1;
+        } else {
+          remBg++;
         }
       }
+      final nextKnownBg = Uint8List.fromList(knownBg);
       final nxtR = Float32List.fromList(bgR);
       final nxtG = Float32List.fromList(bgG);
       final nxtB = Float32List.fromList(bgB);
-      for (int iter = 0; iter < 36; iter++) {
+      int peelStep = 0;
+      while (remBg > 0 && peelStep < w + h) {
+        peelStep++;
+        int filled = 0;
+        for (int y = 0; y < h; y++) {
+          final row = y * w;
+          for (int x = 0; x < w; x++) {
+            final i = row + x;
+            if (knownBg[i] == 1) continue;
+            double sr = 0.0, sg = 0.0, sb = 0.0, ws = 0.0;
+            for (int dy = -1; dy <= 1; dy++) {
+              final ny = y + dy;
+              if (ny < 0 || ny >= h) continue;
+              final nRow = ny * w;
+              for (int dx = -1; dx <= 1; dx++) {
+                if (dx == 0 && dy == 0) continue;
+                final nx = x + dx;
+                if (nx < 0 || nx >= w) continue;
+                final ni = nRow + nx;
+                if (knownBg[ni] == 1) {
+                  final wt = (dx == 0 || dy == 0) ? 1.0 : 0.7;
+                  sr += bgR[ni] * wt;
+                  sg += bgG[ni] * wt;
+                  sb += bgB[ni] * wt;
+                  ws += wt;
+                }
+              }
+            }
+            if (ws > 0.0) {
+              nxtR[i] = sr / ws;
+              nxtG[i] = sg / ws;
+              nxtB[i] = sb / ws;
+              nextKnownBg[i] = 1;
+              filled++;
+            }
+          }
+        }
+        if (filled == 0) {
+          for (int i = 0; i < totalPx; i++) {
+            if (knownBg[i] == 0) {
+              nxtR[i] = defR;
+              nxtG[i] = defG;
+              nxtB[i] = defB;
+              nextKnownBg[i] = 1;
+            }
+          }
+          break;
+        }
+        bgR.setAll(0, nxtR);
+        bgG.setAll(0, nxtG);
+        bgB.setAll(0, nxtB);
+        knownBg.setAll(0, nextKnownBg);
+        remBg -= filled;
+      }
+      for (int iter = 0; iter < 16; iter++) {
         for (int y = 0; y < h; y++) {
           final row = y * w;
           for (int x = 0; x < w; x++) {
@@ -36701,27 +37160,64 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         bgB.setAll(0, nxtB);
       }
 
+      final blendBg = Float32List(totalPx);
+      for (int i = 0; i < totalPx; i++) {
+        blendBg[i] = dilHole[i] == 1 ? 1.0 : 0.0;
+      }
+      final nextBlendBg = Float32List.fromList(blendBg);
+      for (int bp = 0; bp < 2; bp++) {
+        for (int y = 1; y < h - 1; y++) {
+          final row = y * w;
+          for (int x = 1; x < w - 1; x++) {
+            final i = row + x;
+            if (dilHole[i] == 1) {
+              nextBlendBg[i] = 1.0;
+            } else {
+              nextBlendBg[i] = (blendBg[i] * 2.0 + blendBg[i - 1] + blendBg[i + 1] + blendBg[i - w] + blendBg[i + w]) / 6.0;
+            }
+          }
+        }
+        blendBg.setAll(0, nextBlendBg);
+      }
+
       final bgOutW = hiW.clamp(64, 960).toInt();
       final bgOutH = hiH.clamp(64, 960).toInt();
       final bgPixels = Uint8List(bgOutW * bgOutH * 4);
       for (int oy = 0; oy < bgOutH; oy++) {
         final syHi = (oy * hiH ~/ bgOutH).clamp(0, hiH - 1).toInt();
-        final wy = (oy * h ~/ bgOutH).clamp(0, h - 1).toInt();
+        final wyF = (oy / math.max<int>(1, bgOutH - 1)) * (h - 1);
+        final wy0 = wyF.floor().clamp(0, h - 1).toInt();
+        final wy1 = (wy0 + 1).clamp(0, h - 1).toInt();
+        final fy = wyF - wy0;
+        final wRow0 = wy0 * w;
+        final wRow1 = wy1 * w;
         for (int ox = 0; ox < bgOutW; ox++) {
           final sxHi = (ox * hiW ~/ bgOutW).clamp(0, hiW - 1).toInt();
-          final wx = (ox * w ~/ bgOutW).clamp(0, w - 1).toInt();
+          final wxF = (ox / math.max<int>(1, bgOutW - 1)) * (w - 1);
+          final wx0 = wxF.floor().clamp(0, w - 1).toInt();
+          final wx1 = (wx0 + 1).clamp(0, w - 1).toInt();
+          final fx = wxF - wx0;
           final dstOff = (oy * bgOutW + ox) * 4;
-          final wi = wy * w + wx;
-          if (dilHole[wi] == 1) {
-            bgPixels[dstOff] = bgR[wi].round().clamp(0, 255).toInt();
-            bgPixels[dstOff + 1] = bgG[wi].round().clamp(0, 255).toInt();
-            bgPixels[dstOff + 2] = bgB[wi].round().clamp(0, 255).toInt();
-            bgPixels[dstOff + 3] = 255;
-          } else {
-            final srcOff = (syHi * hiW + sxHi) * 4;
+          final t = ((blendBg[wRow0 + wx0] * (1.0 - fx) + blendBg[wRow0 + wx1] * fx) * (1.0 - fy) +
+                  (blendBg[wRow1 + wx0] * (1.0 - fx) + blendBg[wRow1 + wx1] * fx) * fy)
+              .clamp(0.0, 1.0)
+              .toDouble();
+          final srcOff = (syHi * hiW + sxHi) * 4;
+          if (t < 0.01) {
             bgPixels[dstOff] = hiRgba[srcOff];
             bgPixels[dstOff + 1] = hiRgba[srcOff + 1];
             bgPixels[dstOff + 2] = hiRgba[srcOff + 2];
+            bgPixels[dstOff + 3] = 255;
+          } else {
+            final ir = (bgR[wRow0 + wx0] * (1.0 - fx) + bgR[wRow0 + wx1] * fx) * (1.0 - fy) +
+                (bgR[wRow1 + wx0] * (1.0 - fx) + bgR[wRow1 + wx1] * fx) * fy;
+            final ig = (bgG[wRow0 + wx0] * (1.0 - fx) + bgG[wRow0 + wx1] * fx) * (1.0 - fy) +
+                (bgG[wRow1 + wx0] * (1.0 - fx) + bgG[wRow1 + wx1] * fx) * fy;
+            final ib = (bgB[wRow0 + wx0] * (1.0 - fx) + bgB[wRow0 + wx1] * fx) * (1.0 - fy) +
+                (bgB[wRow1 + wx0] * (1.0 - fx) + bgB[wRow1 + wx1] * fx) * fy;
+            bgPixels[dstOff] = (hiRgba[srcOff] * (1.0 - t) + ir * t).round().clamp(0, 255).toInt();
+            bgPixels[dstOff + 1] = (hiRgba[srcOff + 1] * (1.0 - t) + ig * t).round().clamp(0, 255).toInt();
+            bgPixels[dstOff + 2] = (hiRgba[srcOff + 2] * (1.0 - t) + ib * t).round().clamp(0, 255).toInt();
             bgPixels[dstOff + 3] = 255;
           }
         }
@@ -39439,36 +39935,50 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           backgroundColor: const Color(0xFF0D1320),
           foregroundColor: Colors.white,
           elevation: 0,
+          titleSpacing: 0,
+          leadingWidth: 42,
           leading: IconButton(
             onPressed: _confirmExit,
-            icon: const Icon(Icons.close_rounded),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+            icon: const Icon(Icons.close_rounded, size: 22),
           ),
-          title: Text(
-            tr('Фотостудия'),
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Text(
+              tr('Фотостудия'),
+              maxLines: 1,
+              softWrap: false,
+              style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800),
+            ),
           ),
           actions: [
             IconButton(
               onPressed: _undoStack.isNotEmpty ? _undo : null,
               tooltip: tr('Отменить'),
-              icon: const Icon(Icons.undo_rounded, size: 21),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 36),
+              icon: const Icon(Icons.undo_rounded, size: 20),
             ),
             IconButton(
               onPressed: _redoStack.isNotEmpty ? _redo : null,
               tooltip: tr('Повторить'),
-              icon: const Icon(Icons.redo_rounded, size: 21),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 36),
+              icon: const Icon(Icons.redo_rounded, size: 20),
             ),
             GestureDetector(
               onTapDown: (_) => setState(() => _comparingOriginal = true),
               onTapUp: (_) => setState(() => _comparingOriginal = false),
               onTapCancel: () => setState(() => _comparingOriginal = false),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 5),
                 child: Tooltip(
                   message: tr('Удерживайте для сравнения с оригиналом'),
                   child: Icon(
                     Icons.compare_rounded,
-                    size: 22,
+                    size: 20,
                     color: _comparingOriginal ? const Color(0xFF38BDF8) : Colors.white70,
                   ),
                 ),
@@ -39477,25 +39987,28 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             IconButton(
               onPressed: _showLayersSheet,
               tooltip: tr('Слои'),
-              icon: const Icon(Icons.layers_rounded, size: 21),
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 34, height: 36),
+              icon: const Icon(Icons.layers_rounded, size: 20),
             ),
             Padding(
-              padding: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.only(left: 2, right: 8),
               child: FilledButton(
                 onPressed: _saving || _sourceImage == null ? null : _showSaveOptionsSheet,
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xFF10B981),
                   foregroundColor: Colors.white,
                   visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  minimumSize: const Size(0, 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 child: _saving
                     ? const SizedBox(
-                        width: 15,
-                        height: 15,
+                        width: 14,
+                        height: 14,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                       )
-                    : Text(tr('Сохранить'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12.5)),
+                    : Text(tr('Сохранить'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
               ),
             ),
           ],
@@ -39515,6 +40028,33 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                   )
                 : Column(
                     children: [
+                      Container(
+                        width: double.infinity,
+                        color: const Color(0xFF0D1320),
+                        padding: const EdgeInsets.fromLTRB(14, 0, 14, 7),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.image_outlined, size: 14, color: Color(0xFF38BDF8)),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                physics: const BouncingScrollPhysics(),
+                                child: Text(
+                                  widget.photoName,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: const TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       Expanded(
                         child: Center(
                           child: Padding(
@@ -41221,27 +41761,6 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: _cycleSpeed,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                        decoration: BoxDecoration(
-                          color: _speed != 1.0
-                              ? const Color(0xFF06B6D4).withAlpha(200)
-                              : Colors.white.withAlpha(40),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          _speedLabel(_speed),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 15,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ),
                     IconButton(
                       onPressed: _cycleAspect,
                       tooltip: tr('Соотношение сторон ($_aspectMode)'),
@@ -41641,6 +42160,31 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                           ),
                         ),
                         const SizedBox(width: 4),
+                        if (isFs) ...[
+                          // Кнопка скорости видео рядом с кнопкой громкости в полноэкранном режиме
+                          InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: _cycleSpeed,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: _speed != 1.0
+                                    ? const Color(0xFF06B6D4).withAlpha(195)
+                                    : Colors.white.withAlpha(26),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                _speedLabel(_speed),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
                         // Кнопка громкости — открывает ползунок громкости
                         InkWell(
                           borderRadius: BorderRadius.circular(12),
