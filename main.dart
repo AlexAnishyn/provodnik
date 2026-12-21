@@ -7361,6 +7361,9 @@ class AppL10n {
     'Плейлисты и исполнители': 'Playlists & artists',
     'Повтор 1': 'Repeat 1',
     'Повтор всех': 'Repeat all',
+    'Повтор выкл.': 'Repeat off',
+    'Продолжено с': 'Resumed from',
+    'Сначала': 'From start',
     'Повтор': 'Repeat',
     'Вперемешку': 'Shuffle',
     'Не удалось воспроизвести аудио': 'Could not play audio',
@@ -9593,6 +9596,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _lastFsSignature = '';
   final Map<String, List<TreemapNode>> _treemapCache = {};
   String _treemapCacheSig = '';
+  int _treemapLoadGen = 0;
 
   // Умная очистка с защитой семейных фото/видео и книг
 
@@ -12326,6 +12330,63 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ThumbnailCache.invalidatePath(p);
     }
 
+    // Предварительно собираем размеры удаляемых файлов для мгновенного пересчёта блоков Карты памяти
+    final removedBytesByPath = <String, int>{};
+    for (final it in _indexedFiles) {
+      if (!it.isDirectory && isRemoved(it.path)) {
+        removedBytesByPath[it.path] = it.sizeBytes;
+      }
+    }
+    for (final n in _treemapNodes) {
+      if (isRemoved(n.path) && !removedBytesByPath.containsKey(n.path)) {
+        removedBytesByPath[n.path] = n.sizeBytes;
+      }
+    }
+    for (final p in pathList) {
+      unawaited(VideoResumeStore.clearPosition(p));
+    }
+
+    List<TreemapNode> pruneTreemapNodesNow(List<TreemapNode> src) {
+      if (src.isEmpty) return src;
+      final out = <TreemapNode>[];
+      for (final node in src) {
+        if (isRemoved(node.path)) continue;
+        if (node.isDirectory) {
+          final prefix = '${node.path}/';
+          int deltaBytes = 0;
+          int deltaCount = 0;
+          removedBytesByPath.forEach((rp, sz) {
+            if (rp.startsWith(prefix)) {
+              deltaBytes += sz;
+              deltaCount++;
+            }
+          });
+          if (deltaBytes > 0 || deltaCount > 0) {
+            final nextSize = math.max<int>(0, node.sizeBytes - deltaBytes);
+            final nextCnt = math.max<int>(0, node.fileCount - deltaCount);
+            if (nextSize <= 0) continue;
+            out.add(TreemapNode(
+              path: node.path,
+              name: node.name,
+              sizeBytes: nextSize,
+              isDirectory: true,
+              category: node.category,
+              palette: node.palette,
+              folderVisual: node.folderVisual,
+              fileCount: nextCnt,
+            ));
+            continue;
+          }
+        }
+        out.add(node);
+      }
+      out.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+      return out;
+    }
+
+    _treemapCache.clear();
+    _treemapCacheSig = '';
+
     if (mounted) {
       setState(() {
         _currentEntries.removeWhere((e) => isRemoved(e.path));
@@ -12356,6 +12417,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         _rebuildFolderStatsCache();
 
+        // Мгновенно убираем удалённые файлы/папки и пересчитываем блоки Карты памяти в реальном времени
+        if (_treemapPath.isNotEmpty && isRemoved(_treemapPath)) {
+          final parentDir = Directory(_treemapPath).parent.path;
+          if (parentDir.isNotEmpty) {
+            _treemapPath = parentDir;
+          }
+        }
+        if (_treemapNodes.isNotEmpty) {
+          _treemapNodes = pruneTreemapNodesNow(_treemapNodes);
+        }
+
         if (_duplicateGroups.isNotEmpty) {
           final updatedGroups = <DuplicateGroup>[];
           for (final g in _duplicateGroups) {
@@ -12382,6 +12454,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _selectedPaths.removeWhere(isRemoved);
       _selectedItemsByPath.removeWhere((k, _) => isRemoved(k));
       _audioPlaylist.removeWhere((e) => isRemoved(e.path));
+      if (_treemapNodes.isNotEmpty) {
+        _treemapNodes = pruneTreemapNodesNow(_treemapNodes);
+      }
       if (_audioItem != null && isRemoved(_audioItem!.path)) {
         stopActiveAudio = true;
       }
@@ -12399,7 +12474,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     unawaited(_refreshStorageVolumesFast());
     if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-      unawaited(_loadTreemapDirectory(_treemapPath));
+      unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
     }
     if (hadDirectory) {
       unawaited(_scanAllVolumes(showFeedback: false, silent: true));
@@ -16138,9 +16213,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             (isDirectory && _currentPath.startsWith(oldPrefix))) {
           _currentPath = remapPath(_currentPath);
         }
+        if (_treemapPath == oldPath ||
+            (isDirectory && _treemapPath.startsWith(oldPrefix))) {
+          _treemapPath = remapPath(_treemapPath);
+        }
+        if (_treemapNodes.isNotEmpty) {
+          _treemapNodes = _treemapNodes.map((n) {
+            if (n.path == oldPath || (isDirectory && n.path.startsWith(oldPrefix))) {
+              final nextP = remapPath(n.path);
+              return TreemapNode(
+                path: nextP,
+                name: nextP == newPath ? newName : n.name,
+                sizeBytes: n.sizeBytes,
+                isDirectory: n.isDirectory,
+                category: nextP == newPath ? detectCategory(newName, n.isDirectory) : n.category,
+                palette: n.palette,
+                folderVisual: n.folderVisual,
+                fileCount: n.fileCount,
+              );
+            }
+            return n;
+          }).toList();
+        }
       });
     }
 
+    _treemapCache.clear();
+    _treemapCacheSig = '';
+    unawaited(VideoResumeStore.handleRename(oldPath, newPath));
     if (recentChanged) {
       unawaited(_saveRecentOpenedFiles());
     }
@@ -16148,7 +16248,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     unawaited(NativeBridge.notifyMediaScanner([oldPath, newPath]));
     unawaited(_refreshFsSignatureAfterLocalMutation());
     if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-      unawaited(_loadTreemapDirectory(_treemapPath));
+      unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
     }
 
     return updatedPrimary ??
@@ -16964,10 +17064,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
      ВИЗУАЛЬНАЯ ТЕПЛОВАЯ КАРТА ПАМЯТИ (TREEMAP)
      ========================================================================= */
 
-  Future<void> _loadTreemapDirectory(String dirPath, {bool force = false}) async {
+  Future<void> _loadTreemapDirectory(
+    String dirPath, {
+    bool force = false,
+    bool silent = false,
+  }) async {
+    final expectedSig = '$_lastFsSignature::${kFsMutationRevision.value}';
     if (!force &&
         _treemapCacheSig.isNotEmpty &&
-        _treemapCacheSig == _lastFsSignature &&
+        _treemapCacheSig == expectedSig &&
         _treemapCache.containsKey(dirPath)) {
       setState(() {
         _treemapPath = dirPath;
@@ -16977,11 +17082,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
 
-    setState(() {
-      _treemapPath = dirPath;
-      _isLoadingTreemap = true;
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 12));
+    final reqGen = ++_treemapLoadGen;
+    if (!silent) {
+      setState(() {
+        _treemapPath = dirPath;
+        _isLoadingTreemap = true;
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 12));
+    } else if (_treemapPath != dirPath) {
+      setState(() => _treemapPath = dirPath);
+    }
 
     final nodes = <TreemapNode>[];
     final rawDirs = <Map<String, dynamic>>[];
@@ -17089,9 +17199,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
     nodes.sort((a, b) => b.sizeBytes.compareTo(a.sizeBytes));
+    if (!mounted || reqGen != _treemapLoadGen) return;
     _treemapCache[dirPath] = nodes;
-    _treemapCacheSig = _lastFsSignature;
-    if (!mounted) return;
+    _treemapCacheSig = '$_lastFsSignature::${kFsMutationRevision.value}';
     setState(() {
       _treemapNodes = nodes;
       _isLoadingTreemap = false;
@@ -24055,8 +24165,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       });
                       if (seg.$1 == 'duplicates' && _duplicateGroups.isEmpty && !_isScanningDuplicates) {
                         _scanDuplicates(showFeedback: false);
-                      } else if (seg.$1 == 'treemap' && _treemapNodes.isEmpty && !_isLoadingTreemap) {
-                        _loadTreemapDirectory(_treemapPath);
+                      } else if (seg.$1 == 'treemap' &&
+                          !_isLoadingTreemap &&
+                          (_treemapNodes.isEmpty ||
+                              _treemapCacheSig !=
+                                  '$_lastFsSignature::${kFsMutationRevision.value}')) {
+                        _loadTreemapDirectory(
+                          _treemapPath,
+                          silent: _treemapNodes.isNotEmpty,
+                        );
                       }
                     },
                     child: AnimatedContainer(
@@ -26753,11 +26870,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     children: rects.map((r) {
                       final isTileSelected = _selectedPaths.contains(r.node.path);
                       return Positioned(
+                        key: ValueKey('tm_${r.node.path}'),
                         left: r.x + 1.5,
                         top: r.y + 1.5,
                         width: math.max(0.0, r.w - 3.0),
                         height: math.max(0.0, r.h - 3.0),
                         child: TreemapTileWidget(
+                          key: ValueKey('tmt_${r.node.path}_${r.node.sizeBytes}'),
                           rectItem: r,
                           isSelected: isTileSelected,
                           onLongPress: () => _toggleSelectItem(
@@ -35049,6 +35168,7 @@ class _PhotoOverlayLayer {
   bool visible;
   bool locked;
   bool isFullCanvas;
+  bool isBackground;
   String blendMode; // normal | multiply | screen | overlay | softLight | lighten | darken | difference
   double brightness; // -0.6..0.6
   double contrast; // -0.5..0.8
@@ -35082,6 +35202,7 @@ class _PhotoOverlayLayer {
     this.visible = true,
     this.locked = false,
     this.isFullCanvas = false,
+    this.isBackground = false,
     this.blendMode = 'normal',
     this.brightness = 0.0,
     this.contrast = 0.0,
@@ -35112,6 +35233,7 @@ class _PhotoOverlayLayer {
         visible: visible,
         locked: locked,
         isFullCanvas: isFullCanvas,
+        isBackground: isBackground,
         blendMode: blendMode,
         brightness: brightness,
         contrast: contrast,
@@ -36708,6 +36830,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                 scaleX: 1.0,
                 scaleY: 1.0,
                 isFullCanvas: true,
+                isBackground: true,
                 visible: !hideBackgroundAfter,
                 image: bgImg,
                 aspectRatio: (bgImg.width / math.max<int>(1, bgImg.height)).clamp(0.15, 6.0).toDouble(),
@@ -36803,15 +36926,17 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   /// Резервная офлайн-разбивка на слои по контрасту с периметром, границам Собеля, порогу Отсу и изотропной заливке фона.
+  /// Детальная офлайн-фрагментация сцены на множество подвижных объектов (Felzenszwalb-Huttenlocher EGBIS)
+  /// вплоть до мелких элементов + чистый фон без замыливания остального изображения.
   Future<void> _autoSegmentImageIntoLayersOfflineFallback({
-    int maxLayers = 6,
+    int maxLayers = 24,
     bool hideBackgroundAfter = false,
   }) async {
     if (_sourceImage == null || !mounted) return;
     ui.Image? workImg;
     ui.Image? hiResImg;
     try {
-      workImg = await _renderBaseSnapshotForCutout(maxS: 220.0);
+      workImg = await _renderBaseSnapshotForCutout(maxS: 180.0);
       hiResImg = await _renderBaseSnapshotForCutout(maxS: 1024.0);
       if (workImg == null || hiResImg == null || !mounted) return;
 
@@ -36827,187 +36952,247 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final hiW = hiResImg.width;
       final hiH = hiResImg.height;
 
-      // 1. Собираем палитру цветов фона по всему периметру кадра (до 8 кластеров)
-      final bgClusters = <List<double>>[];
-      void sampleBorder(int x, int y) {
-        final o = (y * w + x) * 4;
-        final r = rgba[o].toDouble(), g = rgba[o + 1].toDouble(), b = rgba[o + 2].toDouble();
-        for (final c in bgClusters) {
-          if ((r - c[0]).abs() + (g - c[1]).abs() + (b - c[2]).abs() < 46.0) {
-            final n = c[3] + 1.0;
-            c[0] = (c[0] * c[3] + r) / n;
-            c[1] = (c[1] * c[3] + g) / n;
-            c[2] = (c[2] * c[3] + b) / n;
-            c[3] = n;
-            return;
-          }
-        }
-        if (bgClusters.length < 8) bgClusters.add(<double>[r, g, b, 1.0]);
-      }
-
-      for (int x = 0; x < w; x++) {
-        sampleBorder(x, 0);
-        sampleBorder(x, h - 1);
-      }
-      for (int y = 1; y < h - 1; y++) {
-        sampleBorder(0, y);
-        sampleBorder(w - 1, y);
-      }
-      bgClusters.sort((a, b) => b[3].compareTo(a[3]));
-      final topBg = bgClusters.take(5).toList();
-
-      // 2. Карта выделенности (saliency): перцептивная разница с фоном + центр-приоритет
-      final sal = Uint8List(totalPx);
-      final hist = Int32List(256);
-      for (int y = 0; y < h; y++) {
-        final ny = (y / math.max<int>(1, h - 1)) * 2.0 - 1.0;
-        for (int x = 0; x < w; x++) {
-          final nx = (x / math.max<int>(1, w - 1)) * 2.0 - 1.0;
-          final i = y * w + x;
-          final o = i * 4;
-          final r = rgba[o].toDouble(), g = rgba[o + 1].toDouble(), b = rgba[o + 2].toDouble();
-          double minD = 9999.0;
-          for (final c in topBg) {
-            final dr = r - c[0];
-            final dg = g - c[1];
-            final db = b - c[2];
-            final d = math.sqrt(dr * dr * 0.30 + dg * dg * 0.59 + db * db * 0.11);
-            if (d < minD) minD = d;
-          }
-          final distEdge = math.min<double>(math.min<double>(x.toDouble(), (w - 1 - x).toDouble()), math.min<double>(y.toDouble(), (h - 1 - y).toDouble()));
-          final centerBoost = 0.85 + 0.30 * (1.0 - (nx * nx + ny * ny) * 0.35).clamp(0.0, 1.0).toDouble();
-          final edgeDamp = distEdge < 3 ? 0.55 : 1.0;
-          final v = (minD * 1.45 * centerBoost * edgeDamp).round().clamp(0, 255).toInt();
-          sal[i] = v;
-          hist[v]++;
-        }
-      }
-
-      // 3. Адаптивный порог Отсу
-      double totalSum = 0.0;
-      for (int t = 0; t < 256; t++) {
-        totalSum += t * hist[t];
-      }
-      double sumB = 0.0;
-      int wB = 0;
-      double maxVar = -1.0;
-      int thresh = 42;
-      for (int t = 12; t < 235; t++) {
-        wB += hist[t];
-        if (wB == 0) continue;
-        final wF = totalPx - wB;
-        if (wF == 0) break;
-        sumB += t * hist[t];
-        final mB = sumB / wB;
-        final mF = (totalSum - sumB) / wF;
-        final between = wB.toDouble() * wF.toDouble() * (mB - mF) * (mB - mF);
-        if (between > maxVar) {
-          maxVar = between;
-          thresh = t;
-        }
-      }
-      thresh = thresh.clamp(24, 150).toInt();
-
-      // 4. Формируем маску переднего плана и корректируем порог, если доля объектов вне [4%, 76%]
-      final fgMask = Uint8List(totalPx);
-      int fgCount = 0;
+      // 1. Краесберегающее сглаживание (убираем шум матрицы, сохраняя чёткие контуры мелких объектов)
+      final rawR = Float32List(totalPx);
+      final rawG = Float32List(totalPx);
+      final rawB = Float32List(totalPx);
       for (int i = 0; i < totalPx; i++) {
-        if (sal[i] >= thresh) {
-          fgMask[i] = 1;
-          fgCount++;
-        }
+        final o = i * 4;
+        rawR[i] = rgba[o].toDouble();
+        rawG[i] = rgba[o + 1].toDouble();
+        rawB[i] = rgba[o + 2].toDouble();
       }
-      if (fgCount < (totalPx * 0.04).round() || fgCount > (totalPx * 0.76).round()) {
-        int acc = 0;
-        int targetFg = (totalPx * 0.32).round();
-        int fallbackT = 40;
-        for (int t = 255; t >= 10; t--) {
-          acc += hist[t];
-          if (acc >= targetFg) {
-            fallbackT = t;
-            break;
-          }
-        }
-        fgCount = 0;
-        for (int i = 0; i < totalPx; i++) {
-          fgMask[i] = sal[i] >= fallbackT ? 1 : 0;
-          fgCount += fgMask[i];
-        }
-      }
-
-      // 5. Морфологическое закрытие + медианная очистка (убираем шум, склеиваем дыры внутри объектов)
-      final closed = Uint8List(totalPx);
-      for (int y = 1; y < h - 1; y++) {
-        for (int x = 1; x < w - 1; x++) {
-          int cnt = 0;
-          for (int dy = -1; dy <= 1; dy++) {
-            final row = (y + dy) * w;
-            for (int dx = -1; dx <= 1; dx++) {
-              cnt += fgMask[row + x + dx];
-            }
-          }
-          if (cnt >= 4) closed[y * w + x] = 1;
-        }
-      }
-      final clean = Uint8List(totalPx);
-      for (int y = 1; y < h - 1; y++) {
-        for (int x = 1; x < w - 1; x++) {
-          int cnt = 0;
-          for (int dy = -1; dy <= 1; dy++) {
-            final row = (y + dy) * w;
-            for (int dx = -1; dx <= 1; dx++) {
-              cnt += closed[row + x + dx];
-            }
-          }
-          if (cnt >= 5) clean[y * w + x] = 1;
-        }
-      }
-
-      // 6. Выделяем связные объекты (connected components)
-      final labels = Int32List(totalPx);
-      final bfsQ = Int32List(totalPx);
-      final comps = <({int id, int count, int minX, int minY, int maxX, int maxY})>[];
-      final minArea = math.max<int>(45, (totalPx * 0.010).round());
-      final maxArea = (totalPx * 0.85).round();
-      int nextLabel = 0;
-
+      final sR = Float32List(totalPx);
+      final sG = Float32List(totalPx);
+      final sB = Float32List(totalPx);
       for (int y = 0; y < h; y++) {
+        final row = y * w;
         for (int x = 0; x < w; x++) {
-          final idx = y * w + x;
-          if (clean[idx] == 1 && labels[idx] == 0) {
-            nextLabel++;
-            int qh = 0, qt = 0;
-            bfsQ[qt++] = idx;
-            labels[idx] = nextLabel;
-            int cnt = 0, mnX = x, mxX = x, mnY = y, mxY = y;
-            while (qh < qt) {
-              final cur = bfsQ[qh++];
-              final cx = cur % w;
-              final cy = cur ~/ w;
-              cnt++;
-              if (cx < mnX) mnX = cx;
-              if (cx > mxX) mxX = cx;
-              if (cy < mnY) mnY = cy;
-              if (cy > mxY) mxY = cy;
-              for (int dy = -1; dy <= 1; dy++) {
-                final ny = cy + dy;
-                if (ny < 0 || ny >= h) continue;
-                for (int dx = -1; dx <= 1; dx++) {
-                  final nx = cx + dx;
-                  if (nx < 0 || nx >= w) continue;
-                  final ni = ny * w + nx;
-                  if (clean[ni] == 1 && labels[ni] == 0) {
-                    labels[ni] = nextLabel;
-                    bfsQ[qt++] = ni;
-                  }
-                }
+          final i = row + x;
+          final r0 = rawR[i], g0 = rawG[i], b0 = rawB[i];
+          double sr = r0 * 2.0, sg = g0 * 2.0, sb = b0 * 2.0, ws = 2.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            final ny = y + dy;
+            if (ny < 0 || ny >= h) continue;
+            final nRow = ny * w;
+            for (int dx = -1; dx <= 1; dx++) {
+              if (dx == 0 && dy == 0) continue;
+              final nx = x + dx;
+              if (nx < 0 || nx >= w) continue;
+              final ni = nRow + nx;
+              final diff = (rawR[ni] - r0).abs() + (rawG[ni] - g0).abs() + (rawB[ni] - b0).abs();
+              if (diff < 42.0) {
+                final wt = (dx == 0 || dy == 0) ? 1.0 : 0.6;
+                sr += rawR[ni] * wt;
+                sg += rawG[ni] * wt;
+                sb += rawB[ni] * wt;
+                ws += wt;
               }
             }
-            if (cnt >= minArea && cnt <= maxArea) {
-              comps.add((id: nextLabel, count: cnt, minX: mnX, minY: mnY, maxX: mxX, maxY: mxY));
-            }
+          }
+          sR[i] = sr / ws;
+          sG[i] = sg / ws;
+          sB[i] = sb / ws;
+        }
+      }
+
+      // 2. Граф 8-связных перцептивных рёбер + карманная сортировка O(E)
+      final maxEdges = totalPx * 4;
+      final edgeU = Int32List(maxEdges);
+      final edgeV = Int32List(maxEdges);
+      final edgeNext = Int32List(maxEdges);
+      final bucketHead = Int32List(512)..fillRange(0, 512, -1);
+      int eCnt = 0;
+      void addEdge(int u, int v) {
+        final dr = sR[u] - sR[v];
+        final dg = sG[u] - sG[v];
+        final db = sB[u] - sB[v];
+        final dl = 0.299 * dr + 0.587 * dg + 0.114 * db;
+        final dc1 = (dr - dl) * 0.85;
+        final dc2 = (db - dl) * 0.85;
+        final dist = math.sqrt(dl * dl * 1.85 + dc1 * dc1 + dc2 * dc2);
+        final bkt = (dist * 1.65).toInt().clamp(0, 511).toInt();
+        edgeU[eCnt] = u;
+        edgeV[eCnt] = v;
+        edgeNext[eCnt] = bucketHead[bkt];
+        bucketHead[bkt] = eCnt;
+        eCnt++;
+      }
+
+      for (int y = 0; y < h; y++) {
+        final row = y * w;
+        for (int x = 0; x < w; x++) {
+          final u = row + x;
+          if (x + 1 < w) addEdge(u, u + 1);
+          if (y + 1 < h) {
+            addEdge(u, u + w);
+            if (x + 1 < w) addEdge(u, u + w + 1);
+            if (x > 0) addEdge(u, u + w - 1);
           }
         }
+      }
+
+      // 3. Графовая сегментация Felzenszwalb-Huttenlocher (Union-Find)
+      final ufParent = Int32List.generate(totalPx, (i) => i);
+      final ufSize = Int32List(totalPx)..fillRange(0, totalPx, 1);
+      final ufIntDiff = Float32List(totalPx);
+      int findRoot(int x0) {
+        int x = x0;
+        while (ufParent[x] != x) {
+          ufParent[x] = ufParent[ufParent[x]];
+          x = ufParent[x];
+        }
+        return x;
+      }
+
+      const double kThresh = 140.0;
+      for (int bkt = 0; bkt < 512; bkt++) {
+        final wf = bkt.toDouble();
+        int ei = bucketHead[bkt];
+        while (ei >= 0) {
+          final ra = findRoot(edgeU[ei]);
+          final rb = findRoot(edgeV[ei]);
+          if (ra != rb) {
+            final ta = ufIntDiff[ra] + kThresh / ufSize[ra];
+            final tb = ufIntDiff[rb] + kThresh / ufSize[rb];
+            if (wf <= ta && wf <= tb) {
+              if (ufSize[ra] >= ufSize[rb]) {
+                ufParent[rb] = ra;
+                ufSize[ra] += ufSize[rb];
+                ufIntDiff[ra] = wf;
+              } else {
+                ufParent[ra] = rb;
+                ufSize[rb] += ufSize[ra];
+                ufIntDiff[rb] = wf;
+              }
+            }
+          }
+          ei = edgeNext[ei];
+        }
+      }
+
+      // Сливаем микрошум меньше 0.09% площади кадра
+      final minNoise = math.max<int>(10, (totalPx * 0.0009).round());
+      for (int bkt = 0; bkt < 512; bkt++) {
+        int ei = bucketHead[bkt];
+        while (ei >= 0) {
+          final ra = findRoot(edgeU[ei]);
+          final rb = findRoot(edgeV[ei]);
+          if (ra != rb && (ufSize[ra] < minNoise || ufSize[rb] < minNoise)) {
+            if (ufSize[ra] >= ufSize[rb]) {
+              ufParent[rb] = ra;
+              ufSize[ra] += ufSize[rb];
+            } else {
+              ufParent[ra] = rb;
+              ufSize[rb] += ufSize[ra];
+            }
+          }
+          ei = edgeNext[ei];
+        }
+      }
+
+      // Объединяем соседние сегменты почти одинакового цвета (чтобы плавные тени объекта не дробились)
+      final segSumR = Float32List(totalPx);
+      final segSumG = Float32List(totalPx);
+      final segSumB = Float32List(totalPx);
+      for (int i = 0; i < totalPx; i++) {
+        final r = findRoot(i);
+        segSumR[r] += sR[i];
+        segSumG[r] += sG[i];
+        segSumB[r] += sB[i];
+      }
+      final maxMergeArea = (totalPx * 0.42).round();
+      for (int bkt = 0; bkt < 42; bkt++) {
+        int ei = bucketHead[bkt];
+        while (ei >= 0) {
+          final ra = findRoot(edgeU[ei]);
+          final rb = findRoot(edgeV[ei]);
+          if (ra != rb && ufSize[ra] + ufSize[rb] <= maxMergeArea) {
+            final invA = 1.0 / math.max<int>(1, ufSize[ra]);
+            final invB = 1.0 / math.max<int>(1, ufSize[rb]);
+            final dMean = (segSumR[ra] * invA - segSumR[rb] * invB).abs() +
+                (segSumG[ra] * invA - segSumG[rb] * invB).abs() +
+                (segSumB[ra] * invA - segSumB[rb] * invB).abs();
+            if (dMean < 26.0) {
+              if (ufSize[ra] >= ufSize[rb]) {
+                ufParent[rb] = ra;
+                ufSize[ra] += ufSize[rb];
+                segSumR[ra] += segSumR[rb];
+                segSumG[ra] += segSumG[rb];
+                segSumB[ra] += segSumB[rb];
+              } else {
+                ufParent[ra] = rb;
+                ufSize[rb] += ufSize[ra];
+                segSumR[rb] += segSumR[ra];
+                segSumG[rb] += segSumG[ra];
+                segSumB[rb] += segSumB[ra];
+              }
+            }
+          }
+          ei = edgeNext[ei];
+        }
+      }
+
+      // 4. Собираем статистику сегментов и отделяем истинный фон от подвижных объектов
+      final labels = Int32List.generate(totalPx, (i) => findRoot(i));
+      final cCount = Int32List(totalPx);
+      final cBorder = Int32List(totalPx);
+      final cMinX = Int32List(totalPx)..fillRange(0, totalPx, w);
+      final cMinY = Int32List(totalPx)..fillRange(0, totalPx, h);
+      final cMaxX = Int32List(totalPx)..fillRange(0, totalPx, -1);
+      final cMaxY = Int32List(totalPx)..fillRange(0, totalPx, -1);
+
+      for (int y = 0; y < h; y++) {
+        final row = y * w;
+        final isYEdge = y <= 1 || y >= h - 2;
+        for (int x = 0; x < w; x++) {
+          final r = labels[row + x];
+          cCount[r]++;
+          if (isYEdge || x <= 1 || x >= w - 2) cBorder[r]++;
+          if (x < cMinX[r]) cMinX[r] = x;
+          if (x > cMaxX[r]) cMaxX[r] = x;
+          if (y < cMinY[r]) cMinY[r] = y;
+          if (y > cMaxY[r]) cMaxY[r] = y;
+        }
+      }
+
+      final perimLen = math.max<int>(1, 2 * (w + h));
+      final isBackdrop = Uint8List(totalPx);
+      int backdropCnt = 0;
+      int bestBorderRoot = -1;
+      int bestBorderArea = 0;
+      for (int r = 0; r < totalPx; r++) {
+        if (cCount[r] == 0) continue;
+        final bFrac = cBorder[r] / perimLen;
+        if (bFrac >= 0.18 && cCount[r] >= (totalPx * 0.08).round()) {
+          isBackdrop[r] = 1;
+          backdropCnt++;
+        }
+        if (cBorder[r] >= 8 && cCount[r] > bestBorderArea) {
+          bestBorderArea = cCount[r];
+          bestBorderRoot = r;
+        }
+      }
+      if (backdropCnt == 0 && bestBorderRoot >= 0 && cCount[bestBorderRoot] >= (totalPx * 0.12).round()) {
+        isBackdrop[bestBorderRoot] = 1;
+      }
+
+      final minObjArea = math.max<int>(14, (totalPx * 0.0014).round());
+      final maxObjArea = (totalPx * 0.65).round();
+      final comps = <({int id, int count, int border, int minX, int minY, int maxX, int maxY})>[];
+      for (int r = 0; r < totalPx; r++) {
+        final cnt = cCount[r];
+        if (cnt < minObjArea || cnt > maxObjArea || isBackdrop[r] == 1) continue;
+        if (cMaxX[r] - cMinX[r] < 2 || cMaxY[r] - cMinY[r] < 2) continue;
+        comps.add((
+          id: r,
+          count: cnt,
+          border: cBorder[r],
+          minX: cMinX[r],
+          minY: cMinY[r],
+          maxX: cMaxX[r],
+          maxY: cMaxY[r],
+        ));
       }
 
       if (comps.isEmpty) {
@@ -37022,12 +37207,18 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         return;
       }
 
-      comps.sort((a, b) => b.count.compareTo(a.count));
-      final chosen = comps.take(maxLayers.clamp(2, 6).toInt()).toList();
+      // Приоритет внутренним и заметным объектам всех размеров, затем сортировка от крупных к мелким (мелкие поверх!)
+      comps.sort((a, b) {
+        final sa = math.sqrt(a.count.toDouble()) * (a.border == 0 ? 2.2 : 1.0);
+        final sb = math.sqrt(b.count.toDouble()) * (b.border == 0 ? 2.2 : 1.0);
+        return sb.compareTo(sa);
+      });
+      final chosen = comps.take(maxLayers.clamp(6, 26).toInt()).toList()
+        ..sort((a, b) => b.count.compareTo(a.count));
       final chosenIds = chosen.map((c) => c.id).toSet();
       final newLayers = <_PhotoOverlayLayer>[];
 
-      // 7. Заполнение фона от границ внутрь (onion-peel inpainting) с расширенной маской — без фантомов и ореолов
+      // 5. Чистый фон: нетронутые пиксели остаются 100% чёткими, заполняются только места вырезанных объектов
       final holeW = Uint8List(totalPx);
       final bgR = Float32List(totalPx);
       final bgG = Float32List(totalPx);
@@ -37035,13 +37226,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       double bgSumR = 0.0, bgSumG = 0.0, bgSumB = 0.0;
       int bgCnt = 0;
       for (int i = 0; i < totalPx; i++) {
-        final o = i * 4;
         if (chosenIds.contains(labels[i])) {
           holeW[i] = 1;
         } else {
-          bgR[i] = rgba[o].toDouble();
-          bgG[i] = rgba[o + 1].toDouble();
-          bgB[i] = rgba[o + 2].toDouble();
+          bgR[i] = rawR[i];
+          bgG[i] = rawG[i];
+          bgB[i] = rawB[i];
           bgSumR += bgR[i];
           bgSumG += bgG[i];
           bgSumB += bgB[i];
@@ -37049,7 +37239,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         }
       }
       var dilHole = Uint8List.fromList(holeW);
-      for (int dPass = 0; dPass < 4; dPass++) {
+      for (int dPass = 0; dPass < 2; dPass++) {
         final nextDil = Uint8List.fromList(dilHole);
         for (int y = 0; y < h; y++) {
           final row = y * w;
@@ -37136,7 +37326,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         knownBg.setAll(0, nextKnownBg);
         remBg -= filled;
       }
-      for (int iter = 0; iter < 16; iter++) {
+      for (int iter = 0; iter < 10; iter++) {
         for (int y = 0; y < h; y++) {
           final row = y * w;
           for (int x = 0; x < w; x++) {
@@ -37240,18 +37430,19 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         scaleX: 1.0,
         scaleY: 1.0,
         isFullCanvas: true,
+        isBackground: true,
         visible: !hideBackgroundAfter,
         image: bgImg,
         aspectRatio: (bgOutW / math.max<int>(1, bgOutH)).clamp(0.15, 6.0).toDouble(),
       ));
 
-      // 8. Слои каждого найденного объекта с точным положением и мягким краем
+      // 6. Чёткие полноразмерные вырезки для каждого найденного объекта
       int objIdx = 0;
       for (final comp in chosen) {
-        final padMinX = (comp.minX - 2).clamp(0, math.max<int>(0, w - 2)).toInt();
-        final padMinY = (comp.minY - 2).clamp(0, math.max<int>(0, h - 2)).toInt();
-        final padMaxX = (comp.maxX + 2).clamp(padMinX + 1, w - 1).toInt();
-        final padMaxY = (comp.maxY + 2).clamp(padMinY + 1, h - 1).toInt();
+        final padMinX = (comp.minX - 1).clamp(0, math.max<int>(0, w - 2)).toInt();
+        final padMinY = (comp.minY - 1).clamp(0, math.max<int>(0, h - 2)).toInt();
+        final padMaxX = (comp.maxX + 1).clamp(padMinX + 1, w - 1).toInt();
+        final padMaxY = (comp.maxY + 1).clamp(padMinY + 1, h - 1).toInt();
 
         final normMinX = padMinX / w;
         final normMinY = padMinY / h;
@@ -37268,13 +37459,13 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         final outPixels = Uint8List(outW * outH * 4);
         for (int oy = 0; oy < outH; oy++) {
           final syHi = (hiMinY + (oy * (hiMaxY - hiMinY) / outH)).floor().clamp(0, hiH - 1).toInt();
-          final wy = ((syHi / hiH) * h).clamp(0.0, (h - 1).toDouble()).toDouble();
+          final wy = ((syHi / math.max<int>(1, hiH - 1)) * (h - 1)).clamp(0.0, (h - 1).toDouble()).toDouble();
           final wy0 = wy.floor();
           final wy1 = (wy0 + 1).clamp(0, h - 1).toInt();
           final fy = wy - wy0;
           for (int ox = 0; ox < outW; ox++) {
             final sxHi = (hiMinX + (ox * (hiMaxX - hiMinX) / outW)).floor().clamp(0, hiW - 1).toInt();
-            final wx = ((sxHi / hiW) * w).clamp(0.0, (w - 1).toDouble()).toDouble();
+            final wx = ((sxHi / math.max<int>(1, hiW - 1)) * (w - 1)).clamp(0.0, (w - 1).toDouble()).toDouble();
             final wx0 = wx.floor();
             final wx1 = (wx0 + 1).clamp(0, w - 1).toInt();
             final fx = wx - wx0;
@@ -37283,11 +37474,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             final m10 = labels[wy0 * w + wx1] == comp.id ? 1.0 : 0.0;
             final m01 = labels[wy1 * w + wx0] == comp.id ? 1.0 : 0.0;
             final m11 = labels[wy1 * w + wx1] == comp.id ? 1.0 : 0.0;
-            final alphaF = ((m00 * (1 - fx) + m10 * fx) * (1 - fy) + (m01 * (1 - fx) + m11 * fx) * fy);
-            final aByte = alphaF > 0.28 ? (alphaF * 255.0).round().clamp(0, 255).toInt() : 0;
+            final mVal = ((m00 * (1 - fx) + m10 * fx) * (1 - fy) + (m01 * (1 - fx) + m11 * fx) * fy);
+            final alphaF = ((mVal - 0.18) / 0.64).clamp(0.0, 1.0).toDouble();
+            final aByte = (alphaF * 255.0).round().clamp(0, 255).toInt();
 
             final dstOff = (oy * outW + ox) * 4;
-            if (aByte == 0) {
+            if (aByte <= 8) {
               outPixels[dstOff] = 0;
               outPixels[dstOff + 1] = 0;
               outPixels[dstOff + 2] = 0;
@@ -37315,8 +37507,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         objIdx++;
         final cxNorm = (normMinX + normMaxX) * 0.5;
         final cyNorm = (normMinY + normMaxY) * 0.5;
-        final boxNormW = (normMaxX - normMinX).clamp(0.02, 1.0).toDouble();
-        final boxNormH = (normMaxY - normMinY).clamp(0.02, 1.0).toDouble();
+        final boxNormW = (normMaxX - normMinX).clamp(0.015, 1.0).toDouble();
+        final boxNormH = (normMaxY - normMinY).clamp(0.015, 1.0).toDouble();
         newLayers.add(_PhotoOverlayLayer(
           id: 'layer_${++_layerSeq}',
           kind: 'cutout',
@@ -37326,6 +37518,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           scaleX: boxNormW,
           scaleY: boxNormH,
           isFullCanvas: true,
+          isBackground: false,
           image: layerImg,
           aspectRatio: (outW / math.max<int>(1, outH)).clamp(0.15, 6.0).toDouble(),
         ));
@@ -38579,18 +38772,33 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     return best;
   }
 
-  _PhotoOverlayLayer? _hitTestLayer(Offset localPx, {bool skipFullCanvas = false}) {
+  _PhotoOverlayLayer? _hitTestLayer(Offset localPx, {bool skipBackground = true}) {
+    _PhotoOverlayLayer? best;
+    double bestScore = double.infinity;
     for (int i = _layers.length - 1; i >= 0; i--) {
       final l = _layers[i];
       if (!l.visible || l.locked) continue;
-      if (skipFullCanvas && l.isFullCanvas) continue;
+      if (skipBackground && l.isBackground) continue;
       final half = _layerHalfSizePx(l);
       final pt = _toLayerLocalPx(l, localPx);
-      if (pt.dx.abs() <= half.width + 14.0 && pt.dy.abs() <= half.height + 14.0) {
-        return l;
+      final padX = half.width < 18.0 ? 12.0 : 5.0;
+      final padY = half.height < 18.0 ? 12.0 : 5.0;
+      if (pt.dx.abs() <= half.width + padX && pt.dy.abs() <= half.height + padY) {
+        // Предпочитаем самый точный (наименьший по площади / ближайший к центру) объект,
+        // чтобы мелкие элементы поверх или рядом с крупными всегда захватывались пальцем
+        final area = math.max<double>(1.0, half.width * half.height);
+        final normDist = math.sqrt(
+          (pt.dx / math.max<double>(6.0, half.width)) * (pt.dx / math.max<double>(6.0, half.width)) +
+              (pt.dy / math.max<double>(6.0, half.height)) * (pt.dy / math.max<double>(6.0, half.height)),
+        );
+        final score = math.sqrt(area) * (0.65 + 0.35 * normDist);
+        if (score < bestScore) {
+          bestScore = score;
+          best = l;
+        }
       }
     }
-    return null;
+    return best;
   }
 
   void _eraseStrokeAt(Offset norm) {
@@ -38734,12 +38942,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
     }
 
-    // 5. Перемещение / масштабирование / поворот слоёв (для полноформатных слоёв удерживаем выбранный слой!)
-    final nonFullHit = _hitTestLayer(localPx, skipFullCanvas: true);
-    final _PhotoOverlayLayer? hit = nonFullHit ??
-        ((curSel != null && curSel.visible && !curSel.locked && curSel.isFullCanvas)
+    // 5. Прямой захват любого подвижного объекта под пальцем (фон двигается только если выбран вручную в «Слои»)
+    final objectHit = _hitTestLayer(localPx, skipBackground: true);
+    final _PhotoOverlayLayer? hit = objectHit ??
+        ((curSel != null && curSel.visible && !curSel.locked && curSel.isBackground)
             ? curSel
-            : _hitTestLayer(localPx));
+            : null);
     if (hit != null) {
       _pushUndo();
       setState(() => _selectedLayerId = hit.id);
@@ -41230,6 +41438,120 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
    11. ВСТРОЕННЫЙ ВИДЕО-МИНИПЛЕЕР И ПОЛНОЭКРАННЫЙ ВИДЕОПЛЕЕР
    ========================================================================= */
 
+/// Автоматическое сохранение позиции просмотра для длинных видео (>= 30 минут).
+/// Хранится локально в provodnik_video_resume.json и автоматически очищается при досмотре до конца.
+class VideoResumeStore {
+  static const int kMinDurationMs = 30 * 60 * 1000; // 30 минут
+  static const int kMinSavePosMs = 15 * 1000; // не запоминаем первые 15 сек
+  static const int kFinishedTailMs = 45 * 1000; // досмотр последних 45 сек сбрасывает закладку
+  static const int _kMaxEntries = 150;
+
+  static bool _loaded = false;
+  static final Map<String, Map<String, dynamic>> _entries = <String, Map<String, dynamic>>{};
+
+  static Future<File?> _file() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      return File('$dir/provodnik_video_resume.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    try {
+      final f = await _file();
+      if (f == null || !await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (k is String && v is Map) {
+            _entries[k] = Map<String, dynamic>.from(v);
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  static Future<void> _persist() async {
+    try {
+      final f = await _file();
+      if (f == null) return;
+      if (_entries.length > _kMaxEntries) {
+        final sorted = _entries.entries.toList()
+          ..sort((a, b) =>
+              ((b.value['updatedMs'] as num?)?.toInt() ?? 0)
+                  .compareTo((a.value['updatedMs'] as num?)?.toInt() ?? 0));
+        _entries
+          ..clear()
+          ..addEntries(sorted.take(_kMaxEntries));
+      }
+      await f.writeAsString(jsonEncode(_entries));
+    } catch (_) {}
+  }
+
+  static Future<int> getSavedPositionMs(String path) async {
+    if (path.isEmpty) return 0;
+    await _ensureLoaded();
+    final entry = _entries[path];
+    if (entry == null) return 0;
+    final posMs = (entry['posMs'] as num?)?.toInt() ?? 0;
+    final durMs = (entry['durationMs'] as num?)?.toInt() ?? 0;
+    if (durMs > 0 && durMs < kMinDurationMs) return 0;
+    if (posMs < kMinSavePosMs) return 0;
+    if (durMs > 0 && (posMs >= durMs - kFinishedTailMs || posMs / durMs >= 0.97)) {
+      return 0;
+    }
+    return posMs;
+  }
+
+  static Future<void> saveProgress({
+    required String path,
+    required int positionMs,
+    required int durationMs,
+    bool completed = false,
+  }) async {
+    if (path.isEmpty || durationMs < kMinDurationMs) return;
+    await _ensureLoaded();
+    final isFinished = completed ||
+        positionMs >= durationMs - kFinishedTailMs ||
+        (durationMs > 0 && positionMs / durationMs >= 0.97);
+    if (isFinished || positionMs < kMinSavePosMs) {
+      if (_entries.remove(path) != null) {
+        await _persist();
+      }
+      return;
+    }
+    _entries[path] = <String, dynamic>{
+      'posMs': positionMs,
+      'durationMs': durationMs,
+      'updatedMs': DateTime.now().millisecondsSinceEpoch,
+    };
+    await _persist();
+  }
+
+  static Future<void> clearPosition(String path) async {
+    if (path.isEmpty) return;
+    await _ensureLoaded();
+    if (_entries.remove(path) != null) {
+      await _persist();
+    }
+  }
+
+  static Future<void> handleRename(String oldPath, String newPath) async {
+    if (oldPath.isEmpty || newPath.isEmpty || oldPath == newPath) return;
+    await _ensureLoaded();
+    final existing = _entries.remove(oldPath);
+    if (existing != null) {
+      _entries[newPath] = existing;
+      await _persist();
+    }
+  }
+}
+
 class InlineVideoPlayerWidget extends StatefulWidget {
   final String path;
   final String? title;
@@ -41257,11 +41579,13 @@ class InlineVideoPlayerWidget extends StatefulWidget {
       _InlineVideoPlayerWidgetState();
 }
 
-class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
+class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
+    with WidgetsBindingObserver {
   MethodChannel? _channel;
   Timer? _pollTimer;
   Timer? _hudTimer;
   Timer? _seekBadgeTimer;
+  Timer? _resumeBannerTimer;
   bool _polling = false;
   bool _prepared = false;
   bool _isPlaying = false;
@@ -41282,6 +41606,13 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   int _positionMs = 0;
   int _durationMs = 0;
 
+  // Автовозобновление для фильмов и длинных видео (>= 30 мин)
+  bool _resumeApplied = false;
+  int _pendingResumeMs = 0;
+  int? _resumedFromMs;
+  int _lastSavedPosMs = -1;
+  int _lastSaveEpochMs = 0;
+
   late String _activePath;
   late String _activeTitle;
   int _activeInitialPos = 0;
@@ -41292,22 +41623,88 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     NativeBridge.setKeepScreenOn(keepOn);
   }
 
+  void _saveCurrentProgressNow({bool completed = false}) {
+    final path = _activePath;
+    final dur = _durationMs;
+    final pos = _positionMs;
+    if (path.isEmpty || dur < VideoResumeStore.kMinDurationMs) return;
+    _lastSavedPosMs = pos;
+    _lastSaveEpochMs = DateTime.now().millisecondsSinceEpoch;
+    unawaited(VideoResumeStore.saveProgress(
+      path: path,
+      positionMs: pos,
+      durationMs: dur,
+      completed: completed,
+    ));
+  }
+
+  Future<void> _loadSavedResumeForActivePath() async {
+    final targetPath = _activePath;
+    if (_activeInitialPos > 0 || targetPath.isEmpty) {
+      _resumeApplied = true;
+      return;
+    }
+    final savedMs = await VideoResumeStore.getSavedPositionMs(targetPath);
+    if (!mounted || _activePath != targetPath || savedMs < VideoResumeStore.kMinSavePosMs) {
+      return;
+    }
+    _pendingResumeMs = savedMs;
+    if (_prepared && _channel != null && !_resumeApplied) {
+      await _applyPendingResumeSeek();
+    }
+  }
+
+  Future<void> _applyPendingResumeSeek() async {
+    final ch = _channel;
+    if (_resumeApplied || _pendingResumeMs <= 0 || ch == null || !_prepared) return;
+    final maxAllowed = _durationMs > 15000 ? _durationMs - 10000 : _pendingResumeMs;
+    final targetMs = _pendingResumeMs.clamp(0, maxAllowed).toInt();
+    _resumeApplied = true;
+    _pendingResumeMs = 0;
+    if (targetMs < VideoResumeStore.kMinSavePosMs) return;
+    try {
+      await ch.invokeMethod('seekTo', {'positionMs': targetMs});
+      if (!mounted) return;
+      setState(() {
+        _positionMs = targetMs;
+        _resumedFromMs = targetMs;
+      });
+      _resumeBannerTimer?.cancel();
+      _resumeBannerTimer = Timer(const Duration(seconds: 6), () {
+        if (mounted) setState(() => _resumedFromMs = null);
+      });
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _activePath = widget.path;
     _activeTitle = widget.title ?? widget.path.split('/').last;
     _activeInitialPos = widget.initialPositionMs;
     _positionMs = widget.initialPositionMs;
+    _resumeApplied = widget.initialPositionMs > 0;
+    unawaited(_loadSavedResumeForActivePath());
     _scheduleHudAutoHide();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
+      _saveCurrentProgressNow();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _saveCurrentProgressNow();
     _syncScreenAwake(false);
     _pollTimer?.cancel();
     _hudTimer?.cancel();
     _seekBadgeTimer?.cancel();
+    _resumeBannerTimer?.cancel();
     super.dispose();
   }
 
@@ -41347,15 +41744,32 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
         if (!mounted || raw == null) return;
         final completed = raw['completed'] == true;
         final nowPlaying = raw['isPlaying'] == true;
+        final nowPrepared = raw['prepared'] == true;
+        final nextPos = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
+        final nextDur = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
         _syncScreenAwake(nowPlaying);
         setState(() {
-          _prepared = raw['prepared'] == true;
+          _prepared = nowPrepared;
           _isPlaying = nowPlaying;
           _muted = raw['muted'] == true;
           _hasError = raw['error'] == true;
-          _positionMs = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
-          _durationMs = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
+          _positionMs = nextPos;
+          _durationMs = nextDur;
         });
+        if (nowPrepared && _pendingResumeMs > 0 && !_resumeApplied) {
+          await _applyPendingResumeSeek();
+        }
+        if (nextDur >= VideoResumeStore.kMinDurationMs) {
+          if (completed) {
+            _saveCurrentProgressNow(completed: true);
+          } else if (nowPlaying) {
+            final nowEpoch = DateTime.now().millisecondsSinceEpoch;
+            if (nowEpoch - _lastSaveEpochMs >= 6000 &&
+                (nextPos - _lastSavedPosMs).abs() >= 3000) {
+              _saveCurrentProgressNow();
+            }
+          }
+        }
         if (completed && !_handledComplete && _repeatMode != 'one') {
           _handledComplete = true;
           if (_shuffle && widget.playlist.length > 1) {
@@ -41375,6 +41789,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     if (widget.playlist.length < 2) return;
     final idx = widget.playlist.indexWhere((e) => e.path == _activePath);
     if (idx < 0) return;
+    _saveCurrentProgressNow();
     int nextIdx;
     if (_shuffle && delta > 0) {
       final rnd = math.Random();
@@ -41385,6 +41800,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     }
     final nextItem = widget.playlist[nextIdx];
     _pollTimer?.cancel();
+    _resumeBannerTimer?.cancel();
     _channel = null;
     _syncScreenAwake(false);
     setState(() {
@@ -41396,9 +41812,15 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
       _prepared = false;
       _hasError = false;
       _handledComplete = false;
+      _resumeApplied = false;
+      _pendingResumeMs = 0;
+      _resumedFromMs = null;
+      _lastSavedPosMs = -1;
+      _lastSaveEpochMs = 0;
       _showControls = true;
       _showVolumeSlider = false;
     });
+    unawaited(_loadSavedResumeForActivePath());
     _scheduleHudAutoHide();
   }
 
@@ -41408,6 +41830,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
     if (_isPlaying) {
       await ch.invokeMethod('pause');
       _syncScreenAwake(false);
+      _saveCurrentProgressNow();
       if (mounted) setState(() => _isPlaying = false);
       _hudTimer?.cancel();
     } else {
@@ -41466,11 +41889,47 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   }
 
   Future<void> _cycleRepeat() async {
-    final next = _repeatMode == 'off'
-        ? 'one'
-        : (_repeatMode == 'one' ? 'all' : 'off');
-    setState(() => _repeatMode = next);
-    await _channel?.invokeMethod('setLooping', {'loop': next == 'one'});
+    final hasPlaylist = widget.playlist.length > 1;
+    String nextRepeat;
+    bool nextShuffle;
+    String badge;
+    if (!hasPlaylist) {
+      if (_repeatMode == 'off') {
+        nextRepeat = 'one';
+        nextShuffle = false;
+        badge = tr('Зациклено');
+      } else {
+        nextRepeat = 'off';
+        nextShuffle = false;
+        badge = tr('Повтор выкл.');
+      }
+    } else if (_shuffle) {
+      nextRepeat = 'off';
+      nextShuffle = false;
+      badge = tr('Повтор выкл.');
+    } else if (_repeatMode == 'off') {
+      nextRepeat = 'one';
+      nextShuffle = false;
+      badge = tr('Зациклено');
+    } else if (_repeatMode == 'one') {
+      nextRepeat = 'all';
+      nextShuffle = false;
+      badge = tr('Повтор всех');
+    } else {
+      nextRepeat = 'all';
+      nextShuffle = true;
+      badge = tr('Вперемешку');
+    }
+    setState(() {
+      _repeatMode = nextRepeat;
+      _shuffle = nextShuffle;
+      _seekBadgeText = badge;
+    });
+    _seekBadgeTimer?.cancel();
+    _seekBadgeTimer = Timer(const Duration(milliseconds: 850), () {
+      if (mounted) setState(() => _seekBadgeText = null);
+    });
+    await _channel?.invokeMethod('setLooping', {'loop': nextRepeat == 'one'});
     _scheduleHudAutoHide();
   }
 
@@ -41494,6 +41953,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
         if (badge != null) _seekBadgeText = badge;
       });
     }
+    _saveCurrentProgressNow();
     if (badge != null) {
       _seekBadgeTimer?.cancel();
       _seekBadgeTimer = Timer(const Duration(milliseconds: 700), () {
@@ -41506,6 +41966,7 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
   Future<void> _openFullscreen() async {
     final ch = _channel;
     final currentPos = _positionMs;
+    _saveCurrentProgressNow();
     if (ch != null && _isPlaying) {
       try {
         await ch.invokeMethod('pause');
@@ -41660,6 +42121,62 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                 ),
               ),
             ),
+          // Плашка автовозобновления для фильмов (>= 30 мин) с быстрой кнопкой «Сначала»
+          if (_resumedFromMs != null && !_locked)
+            Positioned(
+              left: 16,
+              right: 16,
+              top: isFs ? MediaQuery.of(context).padding.top + 66 : 12,
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(210),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFF06B6D4).withAlpha(155)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.history_rounded, color: Color(0xFF38BDF8), size: 17),
+                      const SizedBox(width: 7),
+                      Text(
+                        '${tr('Продолжено с')} ${_fmtMs(_resumedFromMs!)}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: () {
+                          _resumeBannerTimer?.cancel();
+                          setState(() => _resumedFromMs = null);
+                          unawaited(VideoResumeStore.clearPosition(_activePath));
+                          unawaited(_seekTo(0, badge: tr('Сначала')));
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF06B6D4).withAlpha(195),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            tr('Сначала'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           // Блокировка экрана при просмотре фильма
           if (_locked && _showControls)
             Positioned(
@@ -41707,8 +42224,10 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                 child: Row(
                   children: [
                     IconButton(
-                      onPressed: () =>
-                          widget.onCloseFullscreen?.call(_positionMs),
+                      onPressed: () {
+                        _saveCurrentProgressNow();
+                        widget.onCloseFullscreen?.call(_positionMs);
+                      },
                       iconSize: 30,
                       icon: const Icon(
                         Icons.arrow_back_rounded,
@@ -42073,88 +42592,63 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget> {
                                   ),
                                   const SizedBox(width: 8),
                                 ],
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(11),
-                                  onTap: _cycleRepeat,
-                                  child: Container(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: isFs ? 13 : 11,
-                                      vertical: isFs ? 7 : 6,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _repeatMode != 'off'
-                                          ? const Color(0xFF6366F1).withAlpha(195)
-                                          : Colors.white.withAlpha(30),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(
-                                          _repeatMode == 'one'
-                                              ? Icons.repeat_one_rounded
-                                              : Icons.repeat_rounded,
-                                          color: Colors.white,
-                                          size: isFs ? 20 : 18,
-                                        ),
-                                        const SizedBox(width: 5),
-                                        Text(
-                                          _repeatMode == 'one'
-                                              ? tr('Зациклено')
-                                              : (_repeatMode == 'all'
-                                                  ? tr('Повтор всех')
-                                                  : tr('Повтор')),
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontSize: isFs ? 14 : 13,
-                                            fontWeight: FontWeight.w800,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (hasPlaylist) ...[
-                                  const SizedBox(width: 8),
-                                  InkWell(
+                                Tooltip(
+                                  message: _shuffle
+                                      ? tr('Вперемешку')
+                                      : (_repeatMode == 'one'
+                                          ? tr('Зациклено')
+                                          : (_repeatMode == 'all'
+                                              ? tr('Повтор всех')
+                                              : tr('Повтор'))),
+                                  child: InkWell(
                                     borderRadius: BorderRadius.circular(11),
-                                    onTap: () {
-                                      setState(() => _shuffle = !_shuffle);
-                                      _scheduleHudAutoHide();
-                                    },
+                                    onTap: _cycleRepeat,
                                     child: Container(
                                       padding: EdgeInsets.symmetric(
-                                        horizontal: isFs ? 13 : 11,
-                                        vertical: isFs ? 7 : 6,
+                                        horizontal: isFs ? 11 : 10,
+                                        vertical: isFs ? 8 : 7,
                                       ),
                                       decoration: BoxDecoration(
                                         color: _shuffle
-                                            ? const Color(0xFF10B981).withAlpha(195)
-                                            : Colors.white.withAlpha(30),
+                                            ? const Color(0xFF10B981).withAlpha(205)
+                                            : (_repeatMode != 'off'
+                                                ? const Color(0xFF6366F1).withAlpha(205)
+                                                : Colors.white.withAlpha(26)),
                                         borderRadius: BorderRadius.circular(11),
                                       ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
+                                      child: Stack(
+                                        clipBehavior: Clip.none,
+                                        alignment: Alignment.center,
                                         children: [
                                           Icon(
-                                            Icons.shuffle_rounded,
-                                            color: Colors.white,
-                                            size: isFs ? 20 : 18,
+                                            _shuffle
+                                                ? Icons.shuffle_rounded
+                                                : (_repeatMode == 'one'
+                                                    ? Icons.repeat_one_rounded
+                                                    : Icons.repeat_rounded),
+                                            color: (_shuffle || _repeatMode != 'off')
+                                                ? Colors.white
+                                                : Colors.white.withAlpha(170),
+                                            size: isFs ? 22 : 20,
                                           ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            tr('Вперемешку'),
-                                            style: TextStyle(
-                                              color: Colors.white,
-                                              fontSize: isFs ? 14 : 13,
-                                              fontWeight: FontWeight.w800,
+                                          if (!_shuffle && _repeatMode == 'all')
+                                            Positioned(
+                                              right: -2,
+                                              bottom: -2,
+                                              child: Container(
+                                                width: 5,
+                                                height: 5,
+                                                decoration: const BoxDecoration(
+                                                  color: Colors.white,
+                                                  shape: BoxShape.circle,
+                                                ),
+                                              ),
                                             ),
-                                          ),
                                         ],
                                       ),
                                     ),
                                   ),
-                                ],
+                                ),
                               ],
                             ),
                           ),
