@@ -1597,7 +1597,7 @@ jobs:
           mlSubjectSegmenter = SubjectSegmentation.getClient(so)
           }
           val seg = mlSubjectSegmenter!!
-          val segRes = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 25, java.util.concurrent.TimeUnit.SECONDS)
+          val segRes = Tasks.await(seg.process(InputImage.fromBitmap(bmp, 0)), 8, java.util.concurrent.TimeUnit.SECONDS)
           val subjects = segRes.subjects
           if (subjects.isEmpty()) return mapOf("ok" to false, "error" to "no_subjects")
           val subjList = ArrayList<Map<String, Any>>(subjects.size)
@@ -1645,7 +1645,7 @@ jobs:
           if (subjList.isEmpty()) return mapOf("ok" to false, "error" to "no_bitmaps")
           val origPx = IntArray(w * h)
           bmp.getPixels(origPx, 0, w, 0, 0, w, h)
-          val maxWork = 256
+          val maxWork = 160
           val scale = maxOf(w, h).toFloat() / maxWork.toFloat()
           val mw = if (scale > 1f) (w / scale).toInt().coerceAtLeast(16) else w
           val mh = if (scale > 1f) (h / scale).toInt().coerceAtLeast(16) else h
@@ -1656,16 +1656,30 @@ jobs:
           val mb = FloatArray(mSize)
           var bgSumR = 0.0; var bgSumG = 0.0; var bgSumB = 0.0; var bgCnt = 0
           for (my in 0 until mh) {
-          val sy = ((my * h) / mh).coerceIn(0, h - 1)
+          val sy0 = ((my * h) / mh).coerceIn(0, h - 1)
+          val sy1 = (((my + 1) * h) / mh).coerceIn(sy0 + 1, h)
+          val syC = ((sy0 + sy1 - 1) / 2).coerceIn(0, h - 1)
           for (mx in 0 until mw) {
-          val sx = ((mx * w) / mw).coerceIn(0, w - 1)
+          val sx0 = ((mx * w) / mw).coerceIn(0, w - 1)
+          val sx1 = (((mx + 1) * w) / mw).coerceIn(sx0 + 1, w)
+          val sxC = ((sx0 + sx1 - 1) / 2).coerceIn(0, w - 1)
+          var maxA = fgAlpha[syC * w + sxC]
+          var py = sy0
+          while (py < sy1 && maxA <= 0.05f) {
+          var px = sx0
+          while (px < sx1) {
+          val va = fgAlpha[py * w + px]
+          if (va > maxA) maxA = va
+          px += 2
+          }
+          py += 2
+          }
           val idx = my * mw + mx
-          val gIdx = sy * w + sx
-          val c = origPx[gIdx]
+          val c = origPx[syC * w + sxC]
           val r = ((c shr 16) and 0xFF).toFloat()
           val g = ((c shr 8) and 0xFF).toFloat()
           val b = (c and 0xFF).toFloat()
-          if (fgAlpha[gIdx] > 0.25f) {
+          if (maxA > 0.05f) {
           hole[idx] = true
           } else {
           mr[idx] = r; mg[idx] = g; mb[idx] = b
@@ -1673,21 +1687,73 @@ jobs:
           }
           }
           }
-          val dilHole = hole.copyOf()
-          for (my in 1 until mh - 1) {
-          for (mx in 1 until mw - 1) {
-          val i = my * mw + mx
-          if (hole[i - 1] || hole[i + 1] || hole[i - mw] || hole[i + mw]) dilHole[i] = true
+          var dilHole = hole.copyOf()
+          for (dPass in 0 until 4) {
+          val nextDil = dilHole.copyOf()
+          for (my in 0 until mh) {
+          val row = my * mw
+          for (mx in 0 until mw) {
+          val i = row + mx
+          if (dilHole[i]) continue
+          if ((mx > 0 && dilHole[i - 1]) || (mx + 1 < mw && dilHole[i + 1]) || (my > 0 && dilHole[i - mw]) || (my + 1 < mh && dilHole[i + mw])) {
+          nextDil[i] = true
           }
+          }
+          }
+          dilHole = nextDil
           }
           val defR = if (bgCnt > 0) (bgSumR / bgCnt).toFloat() else 128f
           val defG = if (bgCnt > 0) (bgSumG / bgCnt).toFloat() else 128f
           val defB = if (bgCnt > 0) (bgSumB / bgCnt).toFloat() else 128f
-          for (i in 0 until mSize) {
-          if (dilHole[i]) { mr[i] = defR; mg[i] = defG; mb[i] = defB }
-          }
+          val known = BooleanArray(mSize) { !dilHole[it] }
+          val nextKnown = known.copyOf()
           val nr = mr.copyOf(); val ng = mg.copyOf(); val nb = mb.copyOf()
-          for (iter in 0 until 44) {
+          var remaining = 0
+          for (i in 0 until mSize) if (!known[i]) remaining++
+          var peelGuard = 0
+          val maxPeel = mw + mh
+          while (remaining > 0 && peelGuard < maxPeel) {
+          peelGuard++
+          var filledNow = 0
+          for (my in 0 until mh) {
+          val row = my * mw
+          for (mx in 0 until mw) {
+          val i = row + mx
+          if (known[i]) continue
+          var sr = 0f; var sg = 0f; var sb = 0f; var wSum = 0f
+          for (dy in -1..1) {
+          val ny = my + dy
+          if (ny < 0 || ny >= mh) continue
+          val nRow = ny * mw
+          for (dx in -1..1) {
+          if (dx == 0 && dy == 0) continue
+          val nx = mx + dx
+          if (nx < 0 || nx >= mw) continue
+          val ni = nRow + nx
+          if (known[ni]) {
+          val wt = if (dx == 0 || dy == 0) 1.0f else 0.7f
+          sr += mr[ni] * wt; sg += mg[ni] * wt; sb += mb[ni] * wt; wSum += wt
+          }
+          }
+          }
+          if (wSum > 0f) {
+          nr[i] = sr / wSum; ng[i] = sg / wSum; nb[i] = sb / wSum
+          nextKnown[i] = true
+          filledNow++
+          }
+          }
+          }
+          if (filledNow == 0) {
+          for (i in 0 until mSize) if (!known[i]) { nr[i] = defR; ng[i] = defG; nb[i] = defB; nextKnown[i] = true }
+          break
+          }
+          System.arraycopy(nr, 0, mr, 0, mSize)
+          System.arraycopy(ng, 0, mg, 0, mSize)
+          System.arraycopy(nb, 0, mb, 0, mSize)
+          System.arraycopy(nextKnown, 0, known, 0, mSize)
+          remaining -= filledNow
+          }
+          for (iter in 0 until 18) {
           for (my in 0 until mh) {
           val row = my * mw
           for (mx in 0 until mw) {
@@ -1705,24 +1771,47 @@ jobs:
           System.arraycopy(ng, 0, mg, 0, mSize)
           System.arraycopy(nb, 0, mb, 0, mSize)
           }
+          val blendMask = FloatArray(mSize) { if (dilHole[it]) 1f else 0f }
+          val nextBlend = blendMask.copyOf()
+          for (bPass in 0 until 2) {
+          for (my in 1 until mh - 1) {
+          val row = my * mw
+          for (mx in 1 until mw - 1) {
+          val i = row + mx
+          if (dilHole[i]) { nextBlend[i] = 1f } else {
+          nextBlend[i] = (blendMask[i] * 2f + blendMask[i - 1] + blendMask[i + 1] + blendMask[i - mw] + blendMask[i + mw]) / 6f
+          }
+          }
+          }
+          System.arraycopy(nextBlend, 0, blendMask, 0, mSize)
+          }
           val bgPx = IntArray(w * h)
           for (y in 0 until h) {
-          val my = ((y * mh) / h).coerceIn(0, mh - 1)
+          val fyFull = (y.toFloat() / maxOf(1, h - 1)) * (mh - 1)
+          val my0 = fyFull.toInt().coerceIn(0, mh - 1)
+          val my1 = (my0 + 1).coerceIn(0, mh - 1)
+          val fy = fyFull - my0
           val row = y * w
-          val mRow = my * mw
+          val mRow0 = my0 * mw
+          val mRow1 = my1 * mw
           for (x in 0 until w) {
           val gi = row + x
-          val a = fgAlpha[gi]
-          if (a < 0.15f) {
+          val fxFull = (x.toFloat() / maxOf(1, w - 1)) * (mw - 1)
+          val mx0 = fxFull.toInt().coerceIn(0, mw - 1)
+          val mx1 = (mx0 + 1).coerceIn(0, mw - 1)
+          val fx = fxFull - mx0
+          val bm = (blendMask[mRow0 + mx0] * (1f - fx) + blendMask[mRow0 + mx1] * fx) * (1f - fy) + (blendMask[mRow1 + mx0] * (1f - fx) + blendMask[mRow1 + mx1] * fx) * fy
+          val t = maxOf(bm, if (fgAlpha[gi] > 0.04f) 1f else 0f).coerceIn(0f, 1f)
+          if (t < 0.01f) {
           bgPx[gi] = origPx[gi]
           } else {
-          val mx = ((x * mw) / w).coerceIn(0, mw - 1)
-          val mi = mRow + mx
-          val t = ((a - 0.15f) / 0.35f).coerceIn(0f, 1f)
+          val ir = (mr[mRow0 + mx0] * (1f - fx) + mr[mRow0 + mx1] * fx) * (1f - fy) + (mr[mRow1 + mx0] * (1f - fx) + mr[mRow1 + mx1] * fx) * fy
+          val ig = (mg[mRow0 + mx0] * (1f - fx) + mg[mRow0 + mx1] * fx) * (1f - fy) + (mg[mRow1 + mx0] * (1f - fx) + mg[mRow1 + mx1] * fx) * fy
+          val ib = (mb[mRow0 + mx0] * (1f - fx) + mb[mRow0 + mx1] * fx) * (1f - fy) + (mb[mRow1 + mx0] * (1f - fx) + mb[mRow1 + mx1] * fx) * fy
           val oc = origPx[gi]
-          val rr = (((oc shr 16) and 0xFF) * (1f - t) + mr[mi] * t).toInt().coerceIn(0, 255)
-          val gg = (((oc shr 8) and 0xFF) * (1f - t) + mg[mi] * t).toInt().coerceIn(0, 255)
-          val bb = ((oc and 0xFF) * (1f - t) + mb[mi] * t).toInt().coerceIn(0, 255)
+          val rr = (((oc shr 16) and 0xFF) * (1f - t) + ir * t).toInt().coerceIn(0, 255)
+          val gg = (((oc shr 8) and 0xFF) * (1f - t) + ig * t).toInt().coerceIn(0, 255)
+          val bb = ((oc and 0xFF) * (1f - t) + ib * t).toInt().coerceIn(0, 255)
           bgPx[gi] = (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
           }
           }
