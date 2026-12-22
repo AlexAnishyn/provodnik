@@ -14,6 +14,9 @@ void main() {
   runZonedGuarded<void>(
     () {
       WidgetsFlutterBinding.ensureInitialized();
+      // Оптимальный потолок кэша изображений снижает пиковое потребление ОЗУ и паузы GC при скролле
+      PaintingBinding.instance.imageCache.maximumSize = 200;
+      PaintingBinding.instance.imageCache.maximumSizeBytes = 64 * 1024 * 1024;
       FlutterError.onError = (FlutterErrorDetails details) {
         FlutterError.presentError(details);
       };
@@ -1787,6 +1790,7 @@ class TreemapNode {
   final FolderColorPalette palette;
   final FolderVisual? folderVisual;
   final int fileCount;
+  final DateTime? modified;
 
   TreemapNode({
     required this.path,
@@ -1797,6 +1801,7 @@ class TreemapNode {
     required this.palette,
     this.folderVisual,
     this.fileCount = 0,
+    this.modified,
   });
 }
 
@@ -4043,13 +4048,19 @@ class ThumbnailCache {
   static const int _maxConcurrentNormal = 3;
   static const int _maxPendingNormal = 16;
   static const int _maxEntries = 320;
+  static const int _maxCachedBytes = 24 * 1024 * 1024;
+  static int _cachedBytesTotal = 0;
 
   static Uint8List? peekBytes(
     String path,
     String type, {
     int maxSize = 220,
   }) {
-    return _bytesCache['$type|$maxSize|$path'];
+    final key = '$type|$maxSize|$path';
+    if (!_bytesCache.containsKey(key)) return null;
+    final hit = _bytesCache.remove(key);
+    _bytesCache[key] = hit;
+    return hit;
   }
 
   static Uint8List? peekAnySize(String path, String type) {
@@ -4069,7 +4080,15 @@ class ThumbnailCache {
 
   static void invalidatePath(String path) {
     final suffix = '|$path';
-    _bytesCache.removeWhere((k, _) => k.endsWith(suffix));
+    _bytesCache.removeWhere((k, v) {
+      if (k.endsWith(suffix)) {
+        if (v != null) {
+          _cachedBytesTotal = math.max(0, _cachedBytesTotal - v.lengthInBytes);
+        }
+        return true;
+      }
+      return false;
+    });
     _inFlight.removeWhere((k, _) => k.endsWith(suffix));
     _textCache.removeWhere((k, _) => k.endsWith(suffix));
     _pendingNormal.removeWhere((entry) {
@@ -4092,10 +4111,22 @@ class ThumbnailCache {
             key.startsWith('apk|'))) {
       return;
     }
-    if (_bytesCache.length >= _maxEntries) {
-      _bytesCache.remove(_bytesCache.keys.first);
+    final prev = _bytesCache.remove(key);
+    if (prev != null) {
+      _cachedBytesTotal = math.max(0, _cachedBytesTotal - prev.lengthInBytes);
+    }
+    final addLen = data?.lengthInBytes ?? 0;
+    while (_bytesCache.isNotEmpty &&
+        (_bytesCache.length >= _maxEntries ||
+            _cachedBytesTotal + addLen > _maxCachedBytes)) {
+      final oldestKey = _bytesCache.keys.first;
+      final evicted = _bytesCache.remove(oldestKey);
+      if (evicted != null) {
+        _cachedBytesTotal = math.max(0, _cachedBytesTotal - evicted.lengthInBytes);
+      }
     }
     _bytesCache[key] = data;
+    _cachedBytesTotal += addLen;
   }
 
   static void _pumpQueue() {
@@ -4221,6 +4252,7 @@ class ThumbnailCache {
 
   static void clear() {
     _bytesCache.clear();
+    _cachedBytesTotal = 0;
     _textCache.clear();
     _inFlight.clear();
     for (final entry in _pendingNormal) {
@@ -9577,6 +9609,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   String _treemapCacheSig = '';
   int _treemapLoadGen = 0;
 
+  // Мемоизация отсортированного списка файлов и палитр для плавного скролла 60 FPS
+  String _filesTabCacheKey = '';
+  List<ExplorerItem> _filesTabCachedItems = const [];
+  Map<String, FolderVisual> _filesTabCachedFolderVisuals = const {};
+  Map<String, FolderColorPalette> _filesTabCachedAudioPalettes = const {};
+
   // Умная очистка с защитой семейных фото/видео и книг
 
   // История недавно открытых файлов (сохраняется на устройстве для блока на главном экране)
@@ -12353,6 +12391,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               palette: node.palette,
               folderVisual: node.folderVisual,
               fileCount: nextCnt,
+              modified: node.modified,
             ));
             continue;
           }
@@ -16209,6 +16248,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 palette: n.palette,
                 folderVisual: n.folderVisual,
                 fileCount: n.fileCount,
+                modified: n.modified,
               );
             }
             return n;
@@ -17104,6 +17144,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             isDirectory: false,
             category: cat,
             palette: kPalette[palKey] ?? kPalette['blue']!,
+            modified: modMs > 0 ? DateTime.fromMillisecondsSinceEpoch(modMs) : null,
           ));
         }
       }
@@ -17134,6 +17175,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                   isDirectory: false,
                   category: cat,
                   palette: kPalette[palKey] ?? kPalette['blue']!,
+                  modified: stat.modified,
                 ));
               }
             } catch (_) {}
@@ -17174,6 +17216,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           palette: kPalette[visual.colorKey] ?? kPalette['indigo']!,
           folderVisual: visual,
           fileCount: d['count'] as int,
+          modified: d['modified'] as DateTime?,
         ));
       }
     }
@@ -22100,27 +22143,57 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         ? computeFileTypeFilterCounts(tagBaseItems.map((e) => e.category))
         : const {};
 
-    final items = activeTag != null
-        ? (_tagCategoryFilter == null
-            ? tagBaseItems
-            : tagBaseItems
-                .where((e) => _matchesTypeTabFilter(e.category, _tagCategoryFilter))
-                .toList())
-        : _activeCategoryFilter != null
+    final List<ExplorerItem> items;
+    final Map<String, FolderVisual> displayFolderVisuals;
+    final Map<String, FolderColorPalette> displayAudioPalettes;
+
+    if (activeTag != null) {
+      items = _tagCategoryFilter == null
+          ? tagBaseItems
+          : tagBaseItems
+              .where((e) => _matchesTypeTabFilter(e.category, _tagCategoryFilter))
+              .toList();
+      displayFolderVisuals = buildSiblingFolderVisuals(
+        items,
+        _customFolderColors,
+        contentVisuals: _inferredFolderVisualsFor(items),
+      );
+      displayAudioPalettes = buildAudioPalettesForList(items);
+    } else {
+      final filesCacheKey =
+          '${_activeCategoryFilter?.name}|$_currentPath|$_sortBy|$_sortAsc|'
+          '${identityHashCode(_currentEntries)}:${_currentEntries.length}|'
+          '${identityHashCode(_indexedFiles)}:${_indexedFiles.length}|'
+          '${kFsMutationRevision.value}|'
+          '${_customFolderColors.length}:${Object.hashAll(_customFolderColors.values)}|'
+          '${_audioMetaCache.length}|${_folderStatsCache.length}';
+      if (_filesTabCacheKey == filesCacheKey) {
+        items = _filesTabCachedItems;
+        displayFolderVisuals = _filesTabCachedFolderVisuals;
+        displayAudioPalettes = _filesTabCachedAudioPalettes;
+      } else {
+        final computedItems = _activeCategoryFilter != null
             ? _sortedItems(
                 _indexedFiles
                     .where((e) => _matchesCategoryFilter(e, _activeCategoryFilter!))
                     .toList(),
               )
             : _sortedItems(_currentEntries);
-
-    // Чередующиеся контрастные цвета + тематические значки (по имени и содержимому папок)
-    final displayFolderVisuals = buildSiblingFolderVisuals(
-      items,
-      _customFolderColors,
-      contentVisuals: _inferredFolderVisualsFor(items),
-    );
-    final displayAudioPalettes = buildAudioPalettesForList(items);
+        final computedVisuals = buildSiblingFolderVisuals(
+          computedItems,
+          _customFolderColors,
+          contentVisuals: _inferredFolderVisualsFor(computedItems),
+        );
+        final computedAudio = buildAudioPalettesForList(computedItems);
+        _filesTabCacheKey = filesCacheKey;
+        _filesTabCachedItems = computedItems;
+        _filesTabCachedFolderVisuals = computedVisuals;
+        _filesTabCachedAudioPalettes = computedAudio;
+        items = computedItems;
+        displayFolderVisuals = computedVisuals;
+        displayAudioPalettes = computedAudio;
+      }
+    }
 
     return Stack(
       children: [
@@ -22465,6 +22538,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             'files_grid_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}_${_tagCategoryFilter?.name}',
                           ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
+                          addAutomaticKeepAlives: false,
+                          addRepaintBoundaries: true,
                           gridDelegate:
                               const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 2,
@@ -22486,6 +22561,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             'files_list_${_currentPath}_${_activeCategoryFilter?.name}_${_activeTagFilterId}_${_tagCategoryFilter?.name}',
                           ),
                           padding: const EdgeInsets.fromLTRB(14, 4, 14, 120),
+                          addAutomaticKeepAlives: false,
+                          addRepaintBoundaries: true,
                           itemCount: items.length,
                           itemBuilder: (_, i) => _buildFileListTile(
                             items[i],
@@ -24578,6 +24655,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _safeHealthDisplayScore = startScore;
     });
 
+    try {
     int deletedCount = 0;
     int freedStorageBytes = 0;
     int freedRamBytes = 0;
@@ -24775,6 +24853,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _ramCachedItemsCount = 0;
       _safeJunkBuckets['ram_memory'] = const [];
       _lastSafeRamCleanAt = DateTime.now();
+    } else if (cleanAppCache && dartFreedRamBytes > 0) {
+      _ramReclaimableBytes = math.max(0, _ramReclaimableBytes - dartFreedRamBytes);
+      if (_ramReclaimableBytes == 0) {
+        _safeJunkBuckets['ram_memory'] = const [];
+      }
     }
 
     final realFinalScore = _computeSafeHealthScore();
@@ -24845,6 +24928,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           : tr('Очищено • ${parts.join(' • ')}'),
       title: tr('Оптимизация завершена'),
     );
+    } finally {
+      if (mounted && _isCleaningSafeJunk) {
+        setState(() => _isCleaningSafeJunk = false);
+      } else {
+        _isCleaningSafeJunk = false;
+      }
+    }
   }
 
   Widget _buildSafeMemoryCleanerCard(bool isDark) {
@@ -26679,20 +26769,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }
 
   ExplorerItem _treemapNodeToExplorerItem(TreemapNode node) {
-    final f = File(node.path);
-    DateTime mod = DateTime.now();
-    if (!node.isDirectory) {
-      try {
-        mod = f.statSync().modified;
-      } catch (_) {}
-    }
+    final sepIdx = node.path.lastIndexOf('/');
+    final parentPath = sepIdx > 0 ? node.path.substring(0, sepIdx) : '/';
     return ExplorerItem(
       path: node.path,
       name: node.name,
-      parentPath: f.parent.path,
+      parentPath: parentPath,
       isDirectory: node.isDirectory,
       sizeBytes: node.sizeBytes,
-      modified: mod,
+      modified: node.modified ?? DateTime.now(),
       category: node.category,
     );
   }
@@ -29004,10 +29089,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 ],
                               ),
                               clipBehavior: Clip.antiAlias,
-                              child: artPath.isNotEmpty && File(artPath).existsSync()
+                              child: artPath.isNotEmpty
                                   ? Image.file(
                                       File(artPath),
                                       fit: BoxFit.cover,
+                                      cacheWidth: 512,
+                                      gaplessPlayback: true,
                                       errorBuilder: (_, _, _) => const Center(
                                         child: Icon(
                                           Icons.music_note_rounded,
@@ -41680,17 +41767,30 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
         final completed = raw['completed'] == true;
         final nowPlaying = raw['isPlaying'] == true;
         final nowPrepared = raw['prepared'] == true;
+        final nowMuted = raw['muted'] == true;
+        final nowError = raw['error'] == true;
         final nextPos = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
         final nextDur = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
         _syncScreenAwake(nowPlaying);
-        setState(() {
-          _prepared = nowPrepared;
-          _isPlaying = nowPlaying;
-          _muted = raw['muted'] == true;
-          _hasError = raw['error'] == true;
+        final stateChanged = nowPrepared != _prepared ||
+            nowPlaying != _isPlaying ||
+            nowMuted != _muted ||
+            nowError != _hasError ||
+            completed;
+        if (stateChanged || _showControls || !nowPlaying) {
+          setState(() {
+            _prepared = nowPrepared;
+            _isPlaying = nowPlaying;
+            _muted = nowMuted;
+            _hasError = nowError;
+            _positionMs = nextPos;
+            _durationMs = nextDur;
+          });
+        } else {
+          // Когда HUD скрыт, обновляем таймкод тихо без перерисовки всего дерева 3 раза/сек
           _positionMs = nextPos;
           _durationMs = nextDur;
-        });
+        }
         if (nowPrepared && _pendingResumeMs > 0 && !_resumeApplied) {
           await _applyPendingResumeSeek();
         }
@@ -42495,178 +42595,160 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
                           ),
                         ),
                         Expanded(
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            physics: const BouncingScrollPhysics(),
-                            child: Row(
-                              children: [
-                                if (!isFs) ...[
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  // Единая кнопка повтора / перемешивания в правой группе меню
+                                  Tooltip(
+                                    message: _shuffle
+                                        ? tr('Вперемешку')
+                                        : (_repeatMode == 'one'
+                                            ? tr('Зациклено')
+                                            : (_repeatMode == 'all'
+                                                ? tr('Повтор всех')
+                                                : tr('Повтор'))),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(11),
+                                      onTap: _cycleRepeat,
+                                      child: Container(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: isFs ? 11 : 10,
+                                          vertical: isFs ? 8 : 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: _shuffle
+                                              ? const Color(0xFF10B981).withAlpha(205)
+                                              : (_repeatMode != 'off'
+                                                  ? const Color(0xFF6366F1).withAlpha(205)
+                                                  : Colors.white.withAlpha(26)),
+                                          borderRadius: BorderRadius.circular(11),
+                                        ),
+                                        child: Stack(
+                                          clipBehavior: Clip.none,
+                                          alignment: Alignment.center,
+                                          children: [
+                                            Icon(
+                                              _shuffle
+                                                  ? Icons.shuffle_rounded
+                                                  : (_repeatMode == 'one'
+                                                      ? Icons.repeat_one_rounded
+                                                      : Icons.repeat_rounded),
+                                              color: (_shuffle || _repeatMode != 'off')
+                                                  ? Colors.white
+                                                  : Colors.white.withAlpha(170),
+                                              size: isFs ? 22 : 20,
+                                            ),
+                                            if (!_shuffle && _repeatMode == 'all')
+                                              Positioned(
+                                                right: -2,
+                                                bottom: -2,
+                                                child: Container(
+                                                  width: 5,
+                                                  height: 5,
+                                                  decoration: const BoxDecoration(
+                                                    color: Colors.white,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  // Кнопка скорости видео рядом с кнопкой громкости в полноэкранном режиме
                                   InkWell(
-                                    borderRadius: BorderRadius.circular(11),
+                                    borderRadius: BorderRadius.circular(12),
                                     onTap: _cycleSpeed,
                                     child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 11,
-                                        vertical: 6,
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: isFs ? 11 : 10,
+                                        vertical: isFs ? 8 : 6,
                                       ),
                                       decoration: BoxDecoration(
                                         color: _speed != 1.0
-                                            ? const Color(0xFF06B6D4).withAlpha(190)
-                                            : Colors.white.withAlpha(34),
-                                        borderRadius: BorderRadius.circular(11),
+                                            ? const Color(0xFF06B6D4).withAlpha(195)
+                                            : Colors.white.withAlpha(26),
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
                                       child: Text(
                                         _speedLabel(_speed),
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           color: Colors.white,
-                                          fontSize: 13.5,
+                                          fontSize: isFs ? 14 : 13.5,
                                           fontWeight: FontWeight.w900,
                                         ),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 8),
-                                ],
-                                Tooltip(
-                                  message: _shuffle
-                                      ? tr('Вперемешку')
-                                      : (_repeatMode == 'one'
-                                          ? tr('Зациклено')
-                                          : (_repeatMode == 'all'
-                                              ? tr('Повтор всех')
-                                              : tr('Повтор'))),
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(11),
-                                    onTap: _cycleRepeat,
+                                  const SizedBox(width: 6),
+                                  // Кнопка громкости — открывает ползунок громкости
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(12),
+                                    onTap: () {
+                                      setState(() => _showVolumeSlider = !_showVolumeSlider);
+                                      _scheduleHudAutoHide();
+                                    },
+                                    onLongPress: _toggleMute,
                                     child: Container(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: isFs ? 11 : 10,
-                                        vertical: isFs ? 8 : 7,
-                                      ),
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                                       decoration: BoxDecoration(
-                                        color: _shuffle
-                                            ? const Color(0xFF10B981).withAlpha(205)
-                                            : (_repeatMode != 'off'
-                                                ? const Color(0xFF6366F1).withAlpha(205)
-                                                : Colors.white.withAlpha(26)),
-                                        borderRadius: BorderRadius.circular(11),
+                                        color: _showVolumeSlider
+                                            ? const Color(0xFF06B6D4).withAlpha(195)
+                                            : Colors.white.withAlpha(26),
+                                        borderRadius: BorderRadius.circular(12),
                                       ),
-                                      child: Stack(
-                                        clipBehavior: Clip.none,
-                                        alignment: Alignment.center,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
-                                            _shuffle
-                                                ? Icons.shuffle_rounded
-                                                : (_repeatMode == 'one'
-                                                    ? Icons.repeat_one_rounded
-                                                    : Icons.repeat_rounded),
-                                            color: (_shuffle || _repeatMode != 'off')
-                                                ? Colors.white
-                                                : Colors.white.withAlpha(170),
-                                            size: isFs ? 22 : 20,
+                                            _volumeIconData(),
+                                            color: Colors.white,
+                                            size: isFs ? 27 : 24,
                                           ),
-                                          if (!_shuffle && _repeatMode == 'all')
-                                            Positioned(
-                                              right: -2,
-                                              bottom: -2,
-                                              child: Container(
-                                                width: 5,
-                                                height: 5,
-                                                decoration: const BoxDecoration(
-                                                  color: Colors.white,
-                                                  shape: BoxShape.circle,
-                                                ),
+                                          if (isFs) ...[
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '$volPct%',
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w900,
                                               ),
                                             ),
+                                          ],
                                         ],
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        if (isFs) ...[
-                          // Кнопка скорости видео рядом с кнопкой громкости в полноэкранном режиме
-                          InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: _cycleSpeed,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: _speed != 1.0
-                                    ? const Color(0xFF06B6D4).withAlpha(195)
-                                    : Colors.white.withAlpha(26),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                _speedLabel(_speed),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                        ],
-                        // Кнопка громкости — открывает ползунок громкости
-                        InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () {
-                            setState(() => _showVolumeSlider = !_showVolumeSlider);
-                            _scheduleHudAutoHide();
-                          },
-                          onLongPress: _toggleMute,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: _showVolumeSlider
-                                  ? const Color(0xFF06B6D4).withAlpha(195)
-                                  : Colors.white.withAlpha(26),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  _volumeIconData(),
-                                  color: Colors.white,
-                                  size: isFs ? 27 : 24,
-                                ),
-                                if (isFs) ...[
                                   const SizedBox(width: 4),
-                                  Text(
-                                    '$volPct%',
-                                    style: const TextStyle(
+                                  IconButton(
+                                    tooltip: isFs
+                                        ? tr('Выйти из полноэкранного режима')
+                                        : tr('На весь экран'),
+                                    onPressed: isFs
+                                        ? () {
+                                            _saveCurrentProgressNow();
+                                            widget.onCloseFullscreen?.call(_positionMs);
+                                          }
+                                        : _openFullscreen,
+                                    icon: Icon(
+                                      isFs
+                                          ? Icons.fullscreen_exit_rounded
+                                          : Icons.fullscreen_rounded,
                                       color: Colors.white,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w900,
+                                      size: isFs ? 32 : 28,
                                     ),
                                   ),
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: isFs
-                              ? tr('Выйти из полноэкранного режима')
-                              : tr('На весь экран'),
-                          onPressed: isFs
-                              ? () => widget.onCloseFullscreen?.call(_positionMs)
-                              : _openFullscreen,
-                          icon: Icon(
-                            isFs
-                                ? Icons.fullscreen_exit_rounded
-                                : Icons.fullscreen_rounded,
-                            color: Colors.white,
-                            size: isFs ? 32 : 28,
                           ),
                         ),
                       ],
