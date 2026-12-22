@@ -22166,7 +22166,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           '${identityHashCode(_indexedFiles)}:${_indexedFiles.length}|'
           '${kFsMutationRevision.value}|'
           '${_customFolderColors.length}:${Object.hashAll(_customFolderColors.values)}|'
-          '${_audioMetaCache.length}|${_folderStatsCache.length}';
+          '${_audioMetaCache.length}|${_folderSizeCache.length}';
       if (_filesTabCacheKey == filesCacheKey) {
         items = _filesTabCachedItems;
         displayFolderVisuals = _filesTabCachedFolderVisuals;
