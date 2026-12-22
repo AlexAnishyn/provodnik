@@ -5352,27 +5352,6 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
                 ),
               ),
             ),
-            if (widget.fill)
-              Positioned(
-                left: 8,
-                bottom: 8,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(160),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    tr('ВИДЕО'),
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                ),
-              ),
           ],
         ),
       );
@@ -8296,7 +8275,7 @@ class AppL10n {
     'Переместить выше': 'Move up',
     'Переместить ниже': 'Move down',
     'Разбивка изображения на слои...': 'Splitting image into layers...',
-    'Нажмите «Авто-слои» для автоматической разбивки на объекты или выберите «Лассо-вырезка» / «Область»': 'Tap "Auto-Layers" to automatically split objects or pick Lasso / Region cutout',
+    'Выберите «Лассо-вырезка» или «Область», чтобы вырезать и двигать объекты': 'Pick Lasso or Region cutout to cut and move objects',
     'Не удалось закодировать слой': 'Failed to encode layer',
     'Не удалось подготовить кадр': 'Failed to prepare frame',
     'Не удалось закодировать PNG': 'Failed to encode PNG',
@@ -19406,39 +19385,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                 Icons.play_arrow_rounded,
                                 color: Colors.white,
                                 size: 42,
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            left: 12,
-                            bottom: 10,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withAlpha(145),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    Icons.play_circle_outline_rounded,
-                                    color: Colors.white,
-                                    size: 14,
-                                  ),
-                                  SizedBox(width: 5),
-                                  Text(
-                                    tr('Нажмите Play для просмотра здесь'),
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ],
                               ),
                             ),
                           ),
@@ -38272,16 +38218,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                         ),
                       ),
                     ),
-                    TextButton.icon(
-                      onPressed: _autoSegmenting
-                          ? null
-                          : () {
-                              Navigator.pop(ctx);
-                              unawaited(_autoSegmentImageIntoLayers());
-                            },
-                      icon: const Icon(Icons.auto_awesome_rounded, size: 17, color: Color(0xFF38BDF8)),
-                      label: Text(tr('Авто-слои'), style: const TextStyle(color: Color(0xFF38BDF8), fontWeight: FontWeight.w700)),
-                    ),
                     if (_layers.isNotEmpty)
                       IconButton(
                         tooltip: tr('Экспорт PNG'),
@@ -39203,13 +39139,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           child: Row(
             children: [
               _studioChip(
-                icon: Icons.auto_awesome_rounded,
-                label: _autoSegmenting ? tr('Разбивка...') : tr('Авто-слои'),
-                active: _autoSegmenting,
-                onTap: () => unawaited(_autoSegmentImageIntoLayers()),
-              ),
-              const SizedBox(width: 8),
-              _studioChip(
                 icon: Icons.auto_fix_high_rounded,
                 label: tr('Убрать фон'),
                 active: false,
@@ -39296,7 +39225,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             child: Text(
-              tr('Нажмите «Авто-слои» для автоматической разбивки на объекты или выберите «Лассо-вырезка» / «Область»'),
+              tr('Выберите «Лассо-вырезка» или «Область», чтобы вырезать и двигать объекты'),
               textAlign: TextAlign.center,
               style: const TextStyle(color: Colors.white54, fontSize: 12),
             ),
