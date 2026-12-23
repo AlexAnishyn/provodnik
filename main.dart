@@ -150,6 +150,43 @@ class NativeBridge {
     return null;
   }
 
+  static Future<Map<String, dynamic>?> removeBackgroundOnnxNative(
+    Uint8List pngBytes,
+    String modelPath,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'segmentImageSubjects',
+        {
+          'pngBytes': pngBytes,
+          'foregroundOnly': true,
+          'modelPath': modelPath,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> segmentMaskOnnxNative(
+    Uint8List pngBytes,
+    String modelPath,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'segmentImageSubjects',
+        {
+          'pngBytes': pngBytes,
+          'foregroundOnly': true,
+          'returnCompactMask': true,
+          'modelPath': modelPath,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<bool> shareFile(String path) async {
     try {
       final ok = await _channel.invokeMethod<bool>('shareFile', {'path': path});
@@ -8320,6 +8357,9 @@ class AppL10n {
     'Разбивка изображения на слои...': 'Splitting image into layers...',
     'Удаление фона...': 'Removing background...',
     'Не удалось убрать фон': 'Failed to remove background',
+    'Подготовка нейросети...': 'Preparing AI model...',
+    'Загрузка нейросети': 'Downloading AI model',
+    'Выделение объекта...': 'Detecting object...',
     'Выберите «Лассо-вырезка» или «Область», чтобы вырезать и двигать объекты': 'Pick Lasso or Region cutout to cut and move objects',
     'Не удалось закодировать слой': 'Failed to encode layer',
     'Не удалось подготовить кадр': 'Failed to prepare frame',
@@ -36452,8 +36492,13 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   /// Вырезает выделенный пользователем объект (лассо/прямоугольник) в отдельный перетаскиваемый слой!
-  Future<void> _extractCutoutFromPolygon(List<Offset> normPoly) async {
-    if (_sourceImage == null || normPoly.length < 3) return;
+  /// Интегрированная ONNX-модель BRIA RMBG-1.4 автоматически распознаёт точный контур объекта внутри
+  /// выделенной области/лассо и очищает фон строго по силуэту объекта без фантомных следов.
+  Future<void> _extractCutoutFromPolygon(
+    List<Offset> normPoly, {
+    bool isRectSelection = false,
+  }) async {
+    if (_sourceImage == null || normPoly.length < 3 || _autoSegmenting) return;
     double minX = 1.0, minY = 1.0, maxX = 0.0, maxY = 0.0;
     for (final p in normPoly) {
       if (p.dx < minX) minX = p.dx;
@@ -36469,34 +36514,180 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     final boxH = maxY - minY;
     if (boxW < 0.03 || boxH < 0.03) return;
 
-    // Рендерим текущую базу без слоёв, чтобы вырезанный объект точно совпадал с цветами и поворотом
-    final baseSnap = await _renderBaseSnapshotForCutout();
-    if (baseSnap == null || !mounted) return;
+    setState(() {
+      _autoSegmenting = true;
+      _autoSegmentStatus = tr('Выделение объекта...');
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 16));
 
-    final bw = baseSnap.width.toDouble();
-    final bh = baseSnap.height.toDouble();
-    final cropPx = Rect.fromLTRB(minX * bw, minY * bh, maxX * bw, maxY * bh);
-    final outW = cropPx.width.round().clamp(24, 1200);
-    final outH = cropPx.height.round().clamp(24, 1200);
-
-    // Строим честную бесшовную заплатку фона вокруг вырезанной области (без фантомного контура объекта)
-    Color sampledColor = const Color(0xFF64748B);
-    ui.Image? inpaintedPatchImg;
-    Rect? inpaintedPatchRectNorm;
+    ui.Image? baseSnap;
     try {
-      final rawBytes = await baseSnap.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-      if (rawBytes != null) {
-        final data = rawBytes.buffer.asUint8List();
-        final sbW = baseSnap.width;
-        final sbH = baseSnap.height;
+      // Рендерим текущую базу без слоёв, чтобы вырезанный объект точно совпадал с цветами и поворотом
+      baseSnap = await _renderBaseSnapshotForCutout(maxS: 1280.0);
+      if (baseSnap == null || !mounted) return;
 
-        // Берём небольшой отступ вокруг полигона, чтобы захватить чистые пиксели окружающего фона
-        final padX = math.max<double>(0.04, boxW * 0.16);
-        final padY = math.max<double>(0.04, boxH * 0.16);
-        final pMinX = (minX - padX).clamp(0.0, 1.0).toDouble();
-        final pMinY = (minY - padY).clamp(0.0, 1.0).toDouble();
-        final pMaxX = (maxX + padX).clamp(pMinX + 0.02, 1.0).toDouble();
-        final pMaxY = (maxY + padY).clamp(pMinY + 0.02, 1.0).toDouble();
+      final sbW = baseSnap.width;
+      final sbH = baseSnap.height;
+      final bw = sbW.toDouble();
+      final bh = sbH.toDouble();
+      final rawBytes = await baseSnap.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      if (rawBytes == null || !mounted) return;
+      final data = rawBytes.buffer.asUint8List();
+
+      // Пытаемся распознать точный контур объекта внутри выделенной зоны с помощью локальной ONNX-модели RMBG-1.4
+      Uint8List? neuralMaskAlpha;
+      int neuralMaskW = 0;
+      int neuralMaskH = 0;
+      double ctxMinX = minX;
+      double ctxMinY = minY;
+      double ctxMaxX = maxX;
+      double ctxMaxY = maxY;
+      try {
+        String? modelPath = await RmbgOnnxModelStore.getCachedModelPath();
+        if (modelPath == null && isRectSelection) {
+          modelPath = await RmbgOnnxModelStore.ensureModelPath(
+            onProgress: (prog, recv, total) {
+              if (!mounted) return;
+              final pct = (prog * 100.0).round().clamp(0, 100);
+              final mbDone = (recv / (1024 * 1024)).toStringAsFixed(0);
+              final mbTot = total > 0 ? (total / (1024 * 1024)).toStringAsFixed(0) : '44';
+              setState(() {
+                _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
+              });
+            },
+          );
+          if (mounted) {
+            setState(() => _autoSegmentStatus = tr('Выделение объекта...'));
+          }
+        }
+        if (modelPath != null && mounted) {
+          // Небольшой контекстный отступ вокруг рамки, чтобы нейросеть видела фон вокруг объекта
+          final ctxPadX = isRectSelection ? math.max<double>(0.025, boxW * 0.12) : math.max<double>(0.015, boxW * 0.06);
+          final ctxPadY = isRectSelection ? math.max<double>(0.025, boxH * 0.12) : math.max<double>(0.015, boxH * 0.06);
+          ctxMinX = (minX - ctxPadX).clamp(0.0, 0.96).toDouble();
+          ctxMinY = (minY - ctxPadY).clamp(0.0, 0.96).toDouble();
+          ctxMaxX = (maxX + ctxPadX).clamp(ctxMinX + 0.04, 1.0).toDouble();
+          ctxMaxY = (maxY + ctxPadY).clamp(ctxMinY + 0.04, 1.0).toDouble();
+          final cRect = Rect.fromLTRB(ctxMinX * bw, ctxMinY * bh, ctxMaxX * bw, ctxMaxY * bh);
+          final cW = cRect.width.round().clamp(32, 1024);
+          final cH = cRect.height.round().clamp(32, 1024);
+          final cRec = ui.PictureRecorder();
+          final cCan = Canvas(cRec, Rect.fromLTWH(0, 0, cW.toDouble(), cH.toDouble()));
+          cCan.drawImageRect(
+            baseSnap,
+            cRect,
+            Rect.fromLTWH(0, 0, cW.toDouble(), cH.toDouble()),
+            Paint()..filterQuality = FilterQuality.high,
+          );
+          final cPic = cRec.endRecording();
+          final cImg = await cPic.toImage(cW, cH);
+          cPic.dispose();
+          final cPngBd = await cImg.toByteData(format: ui.ImageByteFormat.png);
+          cImg.dispose();
+          if (cPngBd != null && mounted) {
+            final mRes = await NativeBridge.segmentMaskOnnxNative(
+              cPngBd.buffer.asUint8List(),
+              modelPath,
+            ).timeout(const Duration(seconds: 35), onTimeout: () => null);
+            if (mRes != null && mRes['ok'] == true && mRes['maskAlpha'] is Uint8List) {
+              final fgFrac = (mRes['fgFrac'] as num?)?.toDouble() ?? 0.0;
+              final mw = (mRes['maskW'] as num?)?.toInt() ?? 0;
+              final mh = (mRes['maskH'] as num?)?.toInt() ?? 0;
+              final ma = mRes['maskAlpha'] as Uint8List;
+              if (mw >= 16 && mh >= 16 && ma.length >= mw * mh && fgFrac >= 0.03 && fgFrac <= 0.94) {
+                neuralMaskAlpha = ma;
+                neuralMaskW = mw;
+                neuralMaskH = mh;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+
+      double sampleNeuralAlphaNorm(double nx, double ny) {
+        final mask = neuralMaskAlpha;
+        if (mask == null || neuralMaskW <= 0 || neuralMaskH <= 0) return 1.0;
+        final u = ((nx - ctxMinX) / math.max<double>(0.001, ctxMaxX - ctxMinX)).clamp(0.0, 1.0);
+        final v = ((ny - ctxMinY) / math.max<double>(0.001, ctxMaxY - ctxMinY)).clamp(0.0, 1.0);
+        final fxF = u * (neuralMaskW - 1);
+        final fyF = v * (neuralMaskH - 1);
+        final x0 = fxF.floor().clamp(0, neuralMaskW - 1);
+        final y0 = fyF.floor().clamp(0, neuralMaskH - 1);
+        final x1 = (x0 + 1).clamp(0, neuralMaskW - 1);
+        final y1 = (y0 + 1).clamp(0, neuralMaskH - 1);
+        final fx = fxF - x0;
+        final fy = fyF - y0;
+        final r0 = y0 * neuralMaskW;
+        final r1 = y1 * neuralMaskW;
+        final v00 = mask[r0 + x0] / 255.0;
+        final v10 = mask[r0 + x1] / 255.0;
+        final v01 = mask[r1 + x0] / 255.0;
+        final v11 = mask[r1 + x1] / 255.0;
+        return (v00 * (1.0 - fx) + v10 * fx) * (1.0 - fy) + (v01 * (1.0 - fx) + v11 * fx) * fy;
+      }
+
+      bool pointInNormPoly(double nx, double ny) {
+        bool inside = false;
+        for (int i = 0, j = normPoly.length - 1; i < normPoly.length; j = i++) {
+          final yi = normPoly[i].dy;
+          final yj = normPoly[j].dy;
+          if ((yi > ny) != (yj > ny)) {
+            final xCross = (normPoly[j].dx - normPoly[i].dx) * (ny - yi) / (yj - yi) + normPoly[i].dx;
+            if (nx < xCross) inside = !inside;
+          }
+        }
+        return inside;
+      }
+
+      final useNeural = neuralMaskAlpha != null;
+
+      // Определяем итоговую рамку вырезанного объекта (при ONNX-маске — плотно по контуру реального объекта!)
+      double finalMinX = minX;
+      double finalMinY = minY;
+      double finalMaxX = maxX;
+      double finalMaxY = maxY;
+      if (useNeural) {
+        double oMinX = 1.0, oMinY = 1.0, oMaxX = 0.0, oMaxY = 0.0;
+        int hitCnt = 0;
+        const int scanSteps = 96;
+        for (int sy = 0; sy < scanSteps; sy++) {
+          final ny = minY + (sy / (scanSteps - 1)) * boxH;
+          for (int sx = 0; sx < scanSteps; sx++) {
+            final nx = minX + (sx / (scanSteps - 1)) * boxW;
+            if (!isRectSelection && !pointInNormPoly(nx, ny)) continue;
+            if (sampleNeuralAlphaNorm(nx, ny) > 0.14) {
+              hitCnt++;
+              if (nx < oMinX) oMinX = nx;
+              if (nx > oMaxX) oMaxX = nx;
+              if (ny < oMinY) oMinY = ny;
+              if (ny > oMaxY) oMaxY = ny;
+            }
+          }
+        }
+        if (hitCnt >= 16 && (oMaxX - oMinX) >= 0.02 && (oMaxY - oMinY) >= 0.02) {
+          final padBoxX = (oMaxX - oMinX) * 0.02;
+          final padBoxY = (oMaxY - oMinY) * 0.02;
+          finalMinX = (oMinX - padBoxX).clamp(minX, maxX).toDouble();
+          finalMinY = (oMinY - padBoxY).clamp(minY, maxY).toDouble();
+          finalMaxX = (oMaxX + padBoxX).clamp(finalMinX + 0.02, maxX).toDouble();
+          finalMaxY = (oMaxY + padBoxY).clamp(finalMinY + 0.02, maxY).toDouble();
+        }
+      }
+
+      final finalBoxW = (finalMaxX - finalMinX).clamp(0.02, 1.0).toDouble();
+      final finalBoxH = (finalMaxY - finalMinY).clamp(0.02, 1.0).toDouble();
+
+      // Строим честную бесшовную заплатку фона вокруг вырезанной области (строго по силуэту объекта при ONNX!)
+      Color sampledColor = const Color(0xFF64748B);
+      ui.Image? inpaintedPatchImg;
+      Rect? inpaintedPatchRectNorm;
+      try {
+        final padX = math.max<double>(0.04, finalBoxW * 0.16);
+        final padY = math.max<double>(0.04, finalBoxH * 0.16);
+        final pMinX = (finalMinX - padX).clamp(0.0, 1.0).toDouble();
+        final pMinY = (finalMinY - padY).clamp(0.0, 1.0).toDouble();
+        final pMaxX = (finalMaxX + padX).clamp(pMinX + 0.02, 1.0).toDouble();
+        final pMaxY = (finalMaxY + padY).clamp(pMinY + 0.02, 1.0).toDouble();
         inpaintedPatchRectNorm = Rect.fromLTRB(pMinX, pMinY, pMaxX, pMaxY);
 
         final pBoxW = (pMaxX - pMinX) * sbW;
@@ -36506,29 +36697,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         final ph = (pScale > 1.0 ? (pBoxH / pScale).round() : pBoxH.round()).clamp(16, 128).toInt();
         final pSize = pw * ph;
 
-        // Переводим вершины полигона в координаты патча
-        final polyX = List<double>.generate(
-          normPoly.length,
-          (i) => ((normPoly[i].dx - pMinX) / math.max<double>(0.001, pMaxX - pMinX)) * (pw - 1),
-        );
-        final polyY = List<double>.generate(
-          normPoly.length,
-          (i) => ((normPoly[i].dy - pMinY) / math.max<double>(0.001, pMaxY - pMinY)) * (ph - 1),
-        );
-
-        bool pointInPoly(double px, double py) {
-          bool inside = false;
-          for (int i = 0, j = polyX.length - 1; i < polyX.length; j = i++) {
-            final yi = polyY[i];
-            final yj = polyY[j];
-            if ((yi > py) != (yj > py)) {
-              final xCross = (polyX[j] - polyX[i]) * (py - yi) / (yj - yi) + polyX[i];
-              if (px < xCross) inside = !inside;
-            }
-          }
-          return inside;
-        }
-
         final pHole = Uint8List(pSize);
         final pr = Float32List(pSize);
         final pg = Float32List(pSize);
@@ -36537,21 +36705,21 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         int outCnt = 0;
 
         for (int py = 0; py < ph; py++) {
-          final sy = ((pMinY + (py / math.max<int>(1, ph - 1)) * (pMaxY - pMinY)) * (sbH - 1))
-              .round()
-              .clamp(0, sbH - 1)
-              .toInt();
+          final ny = pMinY + (py / math.max<int>(1, ph - 1)) * (pMaxY - pMinY);
+          final sy = (ny * (sbH - 1)).round().clamp(0, sbH - 1).toInt();
           for (int px = 0; px < pw; px++) {
-            final sx = ((pMinX + (px / math.max<int>(1, pw - 1)) * (pMaxX - pMinX)) * (sbW - 1))
-                .round()
-                .clamp(0, sbW - 1)
-                .toInt();
+            final nx = pMinX + (px / math.max<int>(1, pw - 1)) * (pMaxX - pMinX);
+            final sx = (nx * (sbW - 1)).round().clamp(0, sbW - 1).toInt();
             final idx = py * pw + px;
             final off = (sy * sbW + sx) * 4;
             final r = data[off].toDouble();
             final g = data[off + 1].toDouble();
             final b = data[off + 2].toDouble();
-            if (pointInPoly(px.toDouble(), py.toDouble())) {
+            final inUserPoly = pointInNormPoly(nx, ny);
+            final isHolePx = useNeural
+                ? (inUserPoly && sampleNeuralAlphaNorm(nx, ny) > 0.25)
+                : inUserPoly;
+            if (isHolePx) {
               pHole[idx] = 1;
             } else {
               pr[idx] = r;
@@ -36574,7 +36742,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         }
 
         if (_cutoutPatchMode == 'blur') {
-          // Расширяем дыру на 3 пикселя, чтобы убрать весь ореол контура вырезанного объекта
           var pDil = Uint8List.fromList(pHole);
           for (int dp = 0; dp < 3; dp++) {
             final nextD = Uint8List.fromList(pDil);
@@ -36666,7 +36833,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             rem -= filled;
           }
 
-          // Сглаживаем только заполненную область для естественного перехода
           for (int it = 0; it < 14; it++) {
             for (int py = 0; py < ph; py++) {
               final row = py * pw;
@@ -36691,7 +36857,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             pb.setAll(0, npb);
           }
 
-          // Мягкая альфа-маска краёв заплатки (1.0 внутри дыры, плавно затухает снаружи)
           final pAlpha = Float32List(pSize);
           for (int i = 0; i < pSize; i++) {
             pAlpha[i] = pDil[i] == 1 ? 1.0 : 0.0;
@@ -36738,81 +36903,127 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           );
           inpaintedPatchImg = await patchComp.future;
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
 
-    final relPoly = normPoly
-        .map((p) => Offset(((p.dx - minX) / boxW).clamp(0.0, 1.0).toDouble(), ((p.dy - minY) / boxH).clamp(0.0, 1.0).toDouble()))
-        .toList();
+      final cropPx = Rect.fromLTRB(finalMinX * bw, finalMinY * bh, finalMaxX * bw, finalMaxY * bh);
+      final outW = cropPx.width.round().clamp(24, 1200);
+      final outH = cropPx.height.round().clamp(24, 1200);
 
-    final rec = ui.PictureRecorder();
-    final c = Canvas(rec, Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()));
-    final clip = Path();
-    for (int i = 0; i < relPoly.length; i++) {
-      final pt = Offset(relPoly[i].dx * outW, relPoly[i].dy * outH);
-      if (i == 0) {
-        clip.moveTo(pt.dx, pt.dy);
+      late final ui.Image cutoutImg;
+      if (useNeural) {
+        final outPixels = Uint8List(outW * outH * 4);
+        final x0Px = (finalMinX * sbW).round().clamp(0, sbW - 1);
+        final y0Px = (finalMinY * sbH).round().clamp(0, sbH - 1);
+        for (int ly = 0; ly < outH; ly++) {
+          final ny = finalMinY + (ly / math.max<int>(1, outH - 1)) * finalBoxH;
+          final gy = (y0Px + (ly * cropPx.height / math.max<int>(1, outH))).round().clamp(0, sbH - 1);
+          final dRow = ly * outW;
+          for (int lx = 0; lx < outW; lx++) {
+            final nx = finalMinX + (lx / math.max<int>(1, outW - 1)) * finalBoxW;
+            if (!isRectSelection && !pointInNormPoly(nx, ny)) continue;
+            final a = sampleNeuralAlphaNorm(nx, ny);
+            final aByte = (a * 255.0).round().clamp(0, 255);
+            if (aByte > 6) {
+              final gx = (x0Px + (lx * cropPx.width / math.max<int>(1, outW))).round().clamp(0, sbW - 1);
+              final sOff = (gy * sbW + gx) * 4;
+              final dOff = (dRow + lx) * 4;
+              outPixels[dOff] = (data[sOff] * aByte) ~/ 255;
+              outPixels[dOff + 1] = (data[sOff + 1] * aByte) ~/ 255;
+              outPixels[dOff + 2] = (data[sOff + 2] * aByte) ~/ 255;
+              outPixels[dOff + 3] = aByte;
+            }
+          }
+        }
+        final cutComp = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          outPixels,
+          outW,
+          outH,
+          ui.PixelFormat.rgba8888,
+          (decoded) => cutComp.complete(decoded),
+        );
+        cutoutImg = await cutComp.future;
       } else {
-        clip.lineTo(pt.dx, pt.dy);
+        final relPoly = normPoly
+            .map((p) => Offset(((p.dx - finalMinX) / finalBoxW).clamp(0.0, 1.0).toDouble(), ((p.dy - finalMinY) / finalBoxH).clamp(0.0, 1.0).toDouble()))
+            .toList();
+        final rec = ui.PictureRecorder();
+        final c = Canvas(rec, Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()));
+        final clip = Path();
+        for (int i = 0; i < relPoly.length; i++) {
+          final pt = Offset(relPoly[i].dx * outW, relPoly[i].dy * outH);
+          if (i == 0) {
+            clip.moveTo(pt.dx, pt.dy);
+          } else {
+            clip.lineTo(pt.dx, pt.dy);
+          }
+        }
+        clip.close();
+        c.clipPath(clip);
+        c.drawImageRect(
+          baseSnap,
+          cropPx,
+          Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
+          Paint()..filterQuality = FilterQuality.high,
+        );
+        final pic = rec.endRecording();
+        cutoutImg = await pic.toImage(outW, outH);
+        pic.dispose();
       }
-    }
-    clip.close();
-    c.clipPath(clip);
-    c.drawImageRect(
-      baseSnap,
-      cropPx,
-      Rect.fromLTWH(0, 0, outW.toDouble(), outH.toDouble()),
-      Paint()..filterQuality = FilterQuality.high,
-    );
-    final pic = rec.endRecording();
-    final cutoutImg = await pic.toImage(outW, outH);
-    pic.dispose();
-    baseSnap.dispose();
 
-    if (!mounted) {
-      cutoutImg.dispose();
-      inpaintedPatchImg?.dispose();
-      return;
-    }
+      if (!mounted) {
+        cutoutImg.dispose();
+        inpaintedPatchImg?.dispose();
+        return;
+      }
 
-    _pushUndo();
-    final aspect = (outW / outH).clamp(0.15, 6.0).toDouble();
-    final minCanvas = math.min(_lastCanvasSize.width, _lastCanvasSize.height);
-    final targetPxW = boxW * _lastCanvasSize.width;
-    final initialScale = (targetPxW / (minCanvas * 0.42)).clamp(0.25, 2.8).toDouble();
-    final newId = 'layer_${++_layerSeq}';
-    setState(() {
-      if (_cutoutPatchMode != 'none') {
-        _holes.add(_PhotoCutoutHole(
-          normPolygon: List<Offset>.from(normPoly),
-          patchMode: _cutoutPatchMode,
-          patchColor: sampledColor,
-          patchImage: inpaintedPatchImg,
-          patchRectNorm: inpaintedPatchRectNorm,
+      _pushUndo();
+      final aspect = (outW / outH).clamp(0.15, 6.0).toDouble();
+      final newId = 'layer_${++_layerSeq}';
+      setState(() {
+        if (_cutoutPatchMode != 'none') {
+          _holes.add(_PhotoCutoutHole(
+            normPolygon: List<Offset>.from(normPoly),
+            patchMode: _cutoutPatchMode,
+            patchColor: sampledColor,
+            patchImage: inpaintedPatchImg,
+            patchRectNorm: inpaintedPatchRectNorm,
+          ));
+        }
+        _layers.add(_PhotoOverlayLayer(
+          id: newId,
+          kind: 'cutout',
+          label: '${tr('Объект')} #$_layerSeq',
+          pos: Offset(((finalMinX + finalMaxX) * 0.5).clamp(0.02, 0.98).toDouble(), ((finalMinY + finalMaxY) * 0.5).clamp(0.02, 0.98).toDouble()),
+          scale: 1.0,
+          scaleX: finalBoxW.clamp(0.02, 1.0).toDouble(),
+          scaleY: finalBoxH.clamp(0.02, 1.0).toDouble(),
+          isFullCanvas: true,
+          image: cutoutImg,
+          aspectRatio: aspect,
         ));
+        _selectedLayerId = newId;
+        _objectMode = 'move';
+        _activeLassoNorm = <Offset>[];
+        _rectCutStartNorm = null;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Объект вырезан! Перетащите его в нужное место')),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFF0EA5E9),
+        ),
+      );
+    } finally {
+      baseSnap?.dispose();
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
       }
-      _layers.add(_PhotoOverlayLayer(
-        id: newId,
-        kind: 'cutout',
-        label: '${tr('Объект')} #$_layerSeq',
-        pos: Offset(((minX + maxX) * 0.5 + 0.04).clamp(0.1, 0.9).toDouble(), ((minY + maxY) * 0.5 - 0.04).clamp(0.1, 0.9).toDouble()),
-        scale: initialScale,
-        image: cutoutImg,
-        aspectRatio: aspect,
-      ));
-      _selectedLayerId = newId;
-      _objectMode = 'move';
-      _activeLassoNorm = <Offset>[];
-      _rectCutStartNorm = null;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(tr('Объект вырезан! Перетащите его в нужное место')),
-        behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 2),
-        backgroundColor: const Color(0xFF0EA5E9),
-      ),
-    );
+    }
   }
 
   Future<ui.Image?> _renderBaseSnapshotForCutout({double maxS = 1024.0}) async {
@@ -36869,15 +37080,41 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     ui.Image? snapImg;
     bool mlSucceeded = false;
     try {
-      snapImg = await _renderBaseSnapshotForCutout(maxS: hideBackgroundAfter ? 768.0 : 960.0);
+      String? onnxModelPath;
+      if (hideBackgroundAfter) {
+        onnxModelPath = await RmbgOnnxModelStore.ensureModelPath(
+          onProgress: (prog, recv, total) {
+            if (!mounted) return;
+            final pct = (prog * 100.0).round().clamp(0, 100);
+            final mbDone = (recv / (1024 * 1024)).toStringAsFixed(0);
+            final mbTot = total > 0 ? (total / (1024 * 1024)).toStringAsFixed(0) : '44';
+            setState(() {
+              _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
+            });
+          },
+        );
+        if (mounted) {
+          setState(() => _autoSegmentStatus = tr('Удаление фона...'));
+        }
+      }
+      final double targetMaxS = hideBackgroundAfter
+          ? (onnxModelPath != null ? 1280.0 : 768.0)
+          : 960.0;
+      snapImg = await _renderBaseSnapshotForCutout(maxS: targetMaxS);
       if (snapImg != null && mounted) {
         final pngBd = await snapImg.toByteData(format: ui.ImageByteFormat.png);
         if (pngBd != null) {
           final pngBytes = pngBd.buffer.asUint8List();
-          final mlRes = await (hideBackgroundAfter
-                  ? NativeBridge.removeBackgroundNative(pngBytes)
-                  : NativeBridge.segmentImageSubjects(pngBytes))
-              .timeout(const Duration(seconds: 9), onTimeout: () => null);
+          final Map<String, dynamic>? mlRes;
+          if (hideBackgroundAfter && onnxModelPath != null) {
+            mlRes = await NativeBridge.removeBackgroundOnnxNative(pngBytes, onnxModelPath)
+                .timeout(const Duration(seconds: 45), onTimeout: () => null);
+          } else {
+            mlRes = await (hideBackgroundAfter
+                    ? NativeBridge.removeBackgroundNative(pngBytes)
+                    : NativeBridge.segmentImageSubjects(pngBytes))
+                .timeout(const Duration(seconds: 9), onTimeout: () => null);
+          }
           if (mlRes != null && mlRes['ok'] == true && mlRes['subjects'] is List) {
             final rawSubjects = mlRes['subjects'] as List;
             final imgW = (mlRes['width'] as num?)?.toInt() ?? snapImg.width;
@@ -39439,7 +39676,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         (_objectMode == 'lasso' || _objectMode == 'rect_cut') &&
         _activeLassoNorm.length >= 4) {
       final poly = List<Offset>.from(_activeLassoNorm);
-      unawaited(_extractCutoutFromPolygon(poly));
+      final isRect = _objectMode == 'rect_cut';
+      unawaited(_extractCutoutFromPolygon(poly, isRectSelection: isRect));
     }
   }
 
@@ -41710,6 +41948,122 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
 /* =========================================================================
    11. ВСТРОЕННЫЙ ВИДЕО-МИНИПЛЕЕР И ПОЛНОЭКРАННЫЙ ВИДЕОПЛЕЕР
    ========================================================================= */
+
+/// Локальный менеджер ONNX-модели BRIA RMBG-1.4 (quantized ~44 МБ) для студийного удаления фона
+/// и точного распознавания объектов в Фотостудии. Скачивается один раз и работает 100% офлайн.
+class RmbgOnnxModelStore {
+  static const String kModelFileName = 'rmbg_1_4_q.onnx';
+  static const int kMinValidBytes = 15 * 1024 * 1024;
+  static const List<String> kModelUrls = <String>[
+    'https://huggingface.co/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx?download=true',
+    'https://hf-mirror.com/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx?download=true',
+  ];
+
+  static Future<String?>? _inFlight;
+
+  static Future<File?> _modelFile() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      final modelsDir = Directory('$dir/models');
+      if (!await modelsDir.exists()) {
+        await modelsDir.create(recursive: true);
+      }
+      return File('${modelsDir.path}/$kModelFileName');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> getCachedModelPath() async {
+    try {
+      final f = await _modelFile();
+      if (f != null && await f.exists() && await f.length() >= kMinValidBytes) {
+        return f.path;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<String?> ensureModelPath({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) async {
+    final cached = await getCachedModelPath();
+    if (cached != null) return cached;
+    if (_inFlight != null) return _inFlight;
+    final task = _downloadModel(onProgress: onProgress);
+    _inFlight = task;
+    try {
+      return await task;
+    } finally {
+      if (identical(_inFlight, task)) _inFlight = null;
+    }
+  }
+
+  static Future<String?> _downloadModel({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) async {
+    final target = await _modelFile();
+    if (target == null) return null;
+    final tmp = File('${target.path}.part');
+    for (final rawUrl in kModelUrls) {
+      HttpClient? client;
+      IOSink? sink;
+      try {
+        if (await tmp.exists()) {
+          await tmp.delete();
+        }
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+        final req = await client.getUrl(Uri.parse(rawUrl));
+        req.followRedirects = true;
+        req.maxRedirects = 6;
+        req.headers.set(HttpHeaders.userAgentHeader, 'Provodnik/2.32 Android');
+        final resp = await req.close().timeout(const Duration(seconds: 25));
+        if (resp.statusCode != 200) {
+          client.close(force: true);
+          continue;
+        }
+        final totalBytes = resp.contentLength > 0 ? resp.contentLength : 44400000;
+        sink = tmp.openWrite();
+        int received = 0;
+        int lastTickMs = 0;
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          received += chunk.length;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (onProgress != null && (nowMs - lastTickMs >= 180 || received >= totalBytes)) {
+            lastTickMs = nowMs;
+            final prog = (received / math.max<int>(1, totalBytes)).clamp(0.0, 1.0).toDouble();
+            onProgress(prog, received, totalBytes);
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+        client.close(force: true);
+        client = null;
+        if (await tmp.exists() && await tmp.length() >= kMinValidBytes) {
+          if (await target.exists()) {
+            await target.delete();
+          }
+          await tmp.rename(target.path);
+          return target.path;
+        }
+      } catch (_) {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        try {
+          client?.close(force: true);
+        } catch (_) {}
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+      }
+    }
+    return null;
+  }
+}
 
 /// Автоматическое сохранение позиции просмотра для длинных видео (>= 30 минут).
 /// Хранится локально в provodnik_video_resume.json и автоматически очищается при досмотре до конца.
