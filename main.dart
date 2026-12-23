@@ -679,6 +679,112 @@ class NativeBridge {
     }
   }
 
+  static Future<Map<String, String>> extractImageOcrBatch(
+    List<String> paths, {
+    String tessDataParentDir = '',
+    String langs = 'rus+eng',
+  }) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'extractImageOcrBatch',
+        {
+          'paths': paths,
+          'tessDataParentDir': tessDataParentDir,
+          'langs': langs,
+        },
+      );
+      if (raw == null) return {};
+      final out = <String, String>{};
+      raw.forEach((k, v) {
+        if (k is String && v != null) out[k] = v.toString();
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<List<Int8List?>> embedTextsE5Onnx(
+    List<String> texts,
+    String modelPath,
+    String tokenizerPath,
+  ) async {
+    if (texts.isEmpty) return const [];
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'embedTextsE5Onnx',
+        {
+          'texts': texts,
+          'modelPath': modelPath,
+          'tokenizerPath': tokenizerPath,
+        },
+      );
+      if (raw == null) return List<Int8List?>.filled(texts.length, null);
+      return raw.map((e) {
+        if (e is Int8List) return e;
+        if (e is Uint8List) {
+          return Int8List.view(e.buffer, e.offsetInBytes, e.lengthInBytes);
+        }
+        return null;
+      }).toList(growable: false);
+    } catch (_) {
+      return List<Int8List?>.filled(texts.length, null);
+    }
+  }
+
+  static Future<Map<String, Int8List>> embedImagesSiglipOnnx(
+    List<String> paths,
+    String modelPath,
+  ) async {
+    if (paths.isEmpty) return {};
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'embedImagesSiglipOnnx',
+        {'paths': paths, 'modelPath': modelPath},
+      );
+      if (raw == null) return {};
+      final out = <String, Int8List>{};
+      raw.forEach((k, v) {
+        if (k is String) {
+          if (v is Int8List) {
+            out[k] = v;
+          } else if (v is Uint8List) {
+            out[k] = Int8List.view(v.buffer, v.offsetInBytes, v.lengthInBytes);
+          }
+        }
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<Int8List?> embedTextSiglipOnnx(
+    String text,
+    String modelPath,
+    String tokenizerPath,
+  ) async {
+    if (text.trim().isEmpty) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>(
+        'embedTextSiglipOnnx',
+        {
+          'text': text,
+          'modelPath': modelPath,
+          'tokenizerPath': tokenizerPath,
+        },
+      );
+      if (raw is Int8List) return raw;
+      if (raw is Uint8List) {
+        return Int8List.view(raw.buffer, raw.offsetInBytes, raw.lengthInBytes);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   static Future<Map<String, String>> extractDocumentSnippetsBatch(
     List<String> paths,
   ) async {
@@ -8518,6 +8624,28 @@ class AppL10n {
     'Оптимизация страниц PDF...': 'Optimizing PDF pages...',
     'Для больших PDF (книги и сканы)': 'For large PDFs (books & scans)',
     'Сжатая копия сохранена рядом с оригиналом': 'Compressed copy saved next to original',
+    'Умный поиск ИИ': 'Smart AI Search',
+    'Все алгоритмы работают полностью офлайн на телефоне. Базовый поиск (морфология, опечатки, ML Kit OCR и индекс всех документов) уже активен.': 'All engines run 100% offline on device. Core search (stemming, typo tolerance, ML Kit OCR & full document index) is already active.',
+    'Встроено и работает сразу': 'Built-in & active now',
+    'Русский стеммер Snowball + исправление опечаток + очистка голоса + неограниченный индекс документов + быстрый OCR латиницы/цифр.': 'Russian Snowball stemmer + fuzzy typos + voice cleanup + unlimited document index + instant Latin/digits OCR.',
+    'OCR текста на фото (Рус + Англ)': 'Photo & Screenshot OCR (RU + EN)',
+    'Tesseract4Android — ищет русский и английский текст на скриншотах, чеках, договорах и фото': 'Tesseract4Android — searches Russian & English text inside screenshots, receipts, contracts & photos',
+    'Смысловой поиск (E5 Multilingual)': 'Semantic Meaning Search (E5 Multilingual)',
+    'Понимает синонимы и смысл: «коммуналка» найдёт «квитанция_жкх.pdf», «отпуск» — «билеты.pdf»': 'Understands synonyms & meaning: finds conceptually related documents and notes',
+    'Свободный поиск по фото (SigLIP 2)': 'Natural Photo Search (SigLIP 2)',
+    'Ищет фото по любому описанию на русском и английском: «кошка на подоконнике», «человек в красной куртке»': 'Finds photos by any free-form Russian or English description beyond basic tags',
+    'Голосовой поиск (Sber GigaAM v2 / sherpa-onnx)': 'Voice Search (Sber GigaAM v2 / sherpa-onnx)',
+    'Открыть настройки офлайн-распознавания речи': 'Open offline speech recognition settings',
+    'Установлено': 'Installed',
+    'ИИ-поиск': 'AI Search',
+    'Идёт распознавание текста на фото (OCR)...': 'Recognizing text inside photos (OCR)...',
+    'Идёт смысловая индексация файлов...': 'Indexing files for semantic search...',
+    'Модель загружена и активирована': 'Model downloaded and activated',
+    'Не удалось скачать модель. Проверьте интернет.': 'Failed to download model. Check your internet connection.',
+    'Текст на фото': 'Text in photo',
+    'По смыслу': 'By meaning',
+    'Похоже по фото': 'Visual match',
+    'Голосовой ввод': 'Voice input',
   };
 }
 
@@ -8683,6 +8811,11 @@ Widget buildRussianTextContextMenu(
 
 const Map<String, List<String>> _kSearchFormatAliases = <String, List<String>>{
   'пдф': ['pdf'],
+  'пэдээф': ['pdf'],
+  'педеэф': ['pdf'],
+  'пдфка': ['pdf'],
+  'пдфки': ['pdf'],
+  'пдфник': ['pdf'],
   'жпг': ['jpg', 'jpeg'],
   'джпг': ['jpg', 'jpeg'],
   'джейпег': ['jpeg', 'jpg'],
@@ -8690,6 +8823,8 @@ const Map<String, List<String>> _kSearchFormatAliases = <String, List<String>>{
   'пнг': ['png'],
   'вебп': ['webp'],
   'гиф': ['gif'],
+  'гифка': ['gif'],
+  'гифки': ['gif'],
   'свг': ['svg'],
   'джейсон': ['json'],
   'жсон': ['json'],
@@ -8730,6 +8865,15 @@ const Map<String, List<String>> _kSearchFormatAliases = <String, List<String>>{
   'воцап': ['whatsapp'],
   'телеграм': ['telegram'],
   'загрузки': ['download'],
+};
+
+const Set<String> _kKnownSearchExtensions = <String>{
+  'pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'bmp', 'heic', 'avif',
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'rtf', 'odt', 'ods', 'odp',
+  'csv', 'json', 'xml', 'html', 'htm', 'yaml', 'yml', 'md', 'fb2', 'epub',
+  'mp3', 'wav', 'flac', 'ogg', 'm4a', 'aac', 'opus',
+  'mp4', 'mkv', 'avi', 'mov', 'webm', '3gp', 'm4v', 'ts',
+  'zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'apk',
 };
 
 const String _kEnLayoutKeys = r"`qwertyuiop[]asdfghjkl;'zxcvbnm,./";
@@ -8813,8 +8957,12 @@ String _translitLatToCyr(String src) {
 }
 
 /// Строит набор вариантов поискового запроса (прямой, фонетический транслит RU↔EN,
-/// раскладка ЙЦУКЕН↔QWERTY и алиасы расширений вроде «пдф» → «pdf»).
-List<String> expandUniversalSearchVariants(String rawQuery) {
+/// алиасы расширений вроде «пдф» → «pdf» и раскладка ЙЦУКЕН↔QWERTY только для длинных слов >= 4 букв,
+/// чтобы короткие форматы вроде «пдф» не превращались в ложные совпадения «gla» / «glasses»).
+List<String> expandUniversalSearchVariants(
+  String rawQuery, {
+  bool includeKeyboardLayout = true,
+}) {
   final norm = rawQuery.trim().toLowerCase().replaceAll('ё', 'е');
   if (norm.isEmpty) return const [];
   final out = <String>{norm};
@@ -8824,27 +8972,42 @@ List<String> expandUniversalSearchVariants(String rawQuery) {
   final directAlias = _kSearchFormatAliases[strippedDot];
   if (directAlias != null) {
     out.addAll(directAlias);
+    // Для точных алиасов форматов (пдф, жпг, мп4, зип и т.д.) не строим случайную раскладку ЙЦУКЕН→QWERTY!
+    return out.where((v) => v.isNotEmpty).toList(growable: false);
+  }
+  if (_kKnownSearchExtensions.contains(strippedDot)) {
+    for (final entry in _kSearchFormatAliases.entries) {
+      if (entry.value.contains(strippedDot)) {
+        out.add(entry.key);
+      }
+    }
+    return out.where((v) => v.isNotEmpty).toList(growable: false);
   }
 
   final hasCyr = RegExp(r'[а-я]').hasMatch(norm);
   final hasLat = RegExp(r'[a-z]').hasMatch(norm);
+  final allowLayout = includeKeyboardLayout && norm.length >= 4;
 
   if (hasCyr) {
     final lat1 = _translitCyrToLat(norm);
     final lat2 = _translitCyrToLat(norm, alt: true);
-    final qwerty = _convertKeyboardLayout(norm, _kRuLayoutKeys, _kEnLayoutKeys);
     if (lat1.isNotEmpty) out.add(lat1);
     if (lat2.isNotEmpty) out.add(lat2);
-    if (qwerty.isNotEmpty && qwerty != norm) out.add(qwerty);
+    if (allowLayout) {
+      final qwerty = _convertKeyboardLayout(norm, _kRuLayoutKeys, _kEnLayoutKeys);
+      if (qwerty.isNotEmpty && qwerty != norm) out.add(qwerty);
+    }
   }
   if (hasLat) {
     final cyr = _translitLatToCyr(norm);
-    final jcuken = _convertKeyboardLayout(norm, _kEnLayoutKeys, _kRuLayoutKeys);
     if (cyr.isNotEmpty) out.add(cyr);
-    if (jcuken.isNotEmpty && jcuken != norm) {
-      out.add(jcuken);
-      final aliasFromLayout = _kSearchFormatAliases[jcuken];
-      if (aliasFromLayout != null) out.addAll(aliasFromLayout);
+    if (allowLayout) {
+      final jcuken = _convertKeyboardLayout(norm, _kEnLayoutKeys, _kRuLayoutKeys);
+      if (jcuken.isNotEmpty && jcuken != norm) {
+        out.add(jcuken);
+        final aliasFromLayout = _kSearchFormatAliases[jcuken];
+        if (aliasFromLayout != null) out.addAll(aliasFromLayout);
+      }
     }
   }
   return out.where((v) => v.isNotEmpty).toList(growable: false);
@@ -8856,6 +9019,201 @@ bool matchesAnySearchVariant(String normalizedHaystack, List<String> variants) {
     if (normalizedHaystack.contains(v)) return true;
   }
   return false;
+}
+
+/// Очистка голосового поискового запроса от разговорных слов-паразитов
+/// и склейка произнесённых по буквам форматов («пэ дэ эф» → «пдф»).
+String cleanSpokenSearchQuery(String raw) {
+  var s = raw.trim();
+  if (s.isEmpty) return s;
+  s = s.replaceAll(RegExp(r'\s+'), ' ');
+  final lower = s.toLowerCase().replaceAll('ё', 'е');
+  const spokenFormats = <List<String>>[
+    ['пэ дэ эф', 'пдф'],
+    ['пе де эф', 'пдф'],
+    ['пи ди эф', 'пдф'],
+    ['эм пэ три', 'мп3'],
+    ['эм пе три', 'мп3'],
+    ['эм пэ четыре', 'мп4'],
+    ['эм пе четыре', 'мп4'],
+    ['джей пег', 'jpg'],
+    ['жи пег', 'jpg'],
+    ['пэ эн гэ', 'png'],
+    ['пи эн джи', 'png'],
+    ['икс эль эс', 'xlsx'],
+    ['док икс', 'docx'],
+    ['зип архив', 'zip'],
+    ['рар архив', 'rar'],
+    ['семь зип', '7z'],
+  ];
+  var work = lower;
+  for (final pair in spokenFormats) {
+    work = work.replaceAll(pair[0], pair[1]);
+  }
+  final fillerRe = RegExp(
+    r'^(?:пожалуйста\s+|можешь\s+|попробуй\s+|давай\s+)?(?:найди|поищи|покажи|открой|выведи|подбери|где\s+(?:тут|там|лежит|лежат|мои|мой|моя|мое)?)(?:\s+(?:мне|пожалуйста|все|мои|мой|моя|мое|тут|там|эти|этот|эту|файл|файлы))*\s+',
+  );
+  final stripped = work.replaceFirst(fillerRe, '').trim();
+  if (stripped.isNotEmpty) {
+    work = stripped;
+  }
+  final tailFiller = RegExp(r'\s+(?:пожалуйста|плиз|спасибо)$');
+  final strippedTail = work.replaceFirst(tailFiller, '').trim();
+  if (strippedTail.isNotEmpty) {
+    work = strippedTail;
+  }
+  return work;
+}
+
+/// Русский Snowball-стеммер (упрощённый точный алгоритм Портера для русского языка):
+/// приводит падежи и словоформы («договорами», «договоров», «договору» → «договор»)
+/// к единой основе без ложного обрезания коротких слов.
+String stemRussianWord(String rawWord) {
+  var w = rawWord.trim().toLowerCase().replaceAll('ё', 'е');
+  if (w.length < 4 || !RegExp(r'^[а-я]+$').hasMatch(w)) return w;
+  const vowels = 'аеиоуыэюя';
+  int rv = -1;
+  for (int i = 0; i < w.length; i++) {
+    if (vowels.contains(w[i])) {
+      rv = i + 1;
+      break;
+    }
+  }
+  if (rv < 0 || rv >= w.length) return w;
+
+  String stripOne(String src, List<String> suffixes, int minStart) {
+    for (final suf in suffixes) {
+      if (src.length - suf.length >= minStart && src.endsWith(suf)) {
+        return src.substring(0, src.length - suf.length);
+      }
+    }
+    return src;
+  }
+
+  String cur = w;
+  final afterPerf = stripOne(cur, const [
+    'ившись', 'ывшись', 'вшись', 'ивши', 'ывши', 'вши', 'ив', 'ыв', 'в',
+  ], rv);
+  if (afterPerf != cur) {
+    cur = afterPerf;
+  } else {
+    cur = stripOne(cur, const ['ся', 'сь'], rv);
+    final afterAdj = stripOne(cur, const [
+      'ими', 'ыми', 'его', 'ого', 'ему', 'ому', 'ее', 'ие', 'ые', 'ое',
+      'ей', 'ий', 'ый', 'ой', 'ем', 'им', 'ым', 'ом', 'их', 'ых',
+      'ую', 'юю', 'ая', 'яя', 'ою', 'ею',
+    ], rv);
+    if (afterAdj != cur) {
+      cur = stripOne(afterAdj, const ['ивш', 'ывш', 'ующ', 'ем', 'нн', 'вш', 'ющ', 'щ'], rv);
+    } else {
+      final afterVerb = stripOne(cur, const [
+        'ейте', 'уйте', 'ила', 'ыла', 'ена', 'ите', 'или', 'ыли', 'ило', 'ыло',
+        'ено', 'ует', 'уют', 'ены', 'ить', 'ыть', 'ишь', 'ете', 'йте', 'ешь',
+        'ала', 'ана', 'али', 'ало', 'ано', 'ать', 'ает', 'ают', 'аем', 'ают',
+        'ла', 'на', 'ли', 'ло', 'но', 'ет', 'ют', 'ны', 'ть', 'ем', 'им', 'ым',
+        'ил', 'ыл', 'ей', 'уй', 'ит', 'ыт', 'ю', 'у',
+      ], rv);
+      if (afterVerb != cur) {
+        cur = afterVerb;
+      } else {
+        cur = stripOne(cur, const [
+          'иями', 'ями', 'ами', 'иях', 'иям', 'ием', 'ией', 'ию', 'ью', 'ия', 'ья',
+          'ев', 'ов', 'ие', 'ье', 'еи', 'ии', 'ей', 'ой', 'ий', 'ям', 'ем', 'ам',
+          'ом', 'ах', 'ях', 'ию', 'ую', 'ей', 'ю', 'а', 'е', 'и', 'й', 'о', 'у', 'ы', 'ь', 'я',
+        ], rv);
+      }
+    }
+  }
+  cur = stripOne(cur, const ['и'], rv);
+  cur = stripOne(cur, const ['ость', 'ост'], rv + 2);
+  cur = stripOne(cur, const ['ейше', 'ейш'], rv);
+  if (cur.endsWith('нн') && cur.length > rv + 1) {
+    cur = cur.substring(0, cur.length - 1);
+  }
+  if (cur.endsWith('ь') && cur.length > rv) {
+    cur = cur.substring(0, cur.length - 1);
+  }
+  return cur.length >= 3 ? cur : w;
+}
+
+/// Быстрое ограниченное расстояние Дамерау-Левенштейна (с учётом перестановки соседних букв).
+int damerauLevenshtein(String a, String b, int maxDist) {
+  final la = a.length;
+  final lb = b.length;
+  if ((la - lb).abs() > maxDist) return maxDist + 1;
+  if (a == b) return 0;
+  if (la == 0) return lb;
+  if (lb == 0) return la;
+
+  var prev2 = List<int>.filled(lb + 1, 0);
+  var prev1 = List<int>.generate(lb + 1, (j) => j);
+  var curr = List<int>.filled(lb + 1, 0);
+
+  for (int i = 1; i <= la; i++) {
+    curr[0] = i;
+    int rowMin = i;
+    final ca = a.codeUnitAt(i - 1);
+    for (int j = 1; j <= lb; j++) {
+      final cb = b.codeUnitAt(j - 1);
+      final cost = ca == cb ? 0 : 1;
+      int val = prev1[j] + 1;
+      final ins = curr[j - 1] + 1;
+      if (ins < val) val = ins;
+      final sub = prev1[j - 1] + cost;
+      if (sub < val) val = sub;
+      if (i > 1 &&
+          j > 1 &&
+          ca == b.codeUnitAt(j - 2) &&
+          a.codeUnitAt(i - 2) == cb) {
+        final trans = prev2[j - 2] + 1;
+        if (trans < val) val = trans;
+      }
+      curr[j] = val;
+      if (val < rowMin) rowMin = val;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    final tmp = prev2;
+    prev2 = prev1;
+    prev1 = curr;
+    curr = tmp;
+  }
+  return prev1[lb];
+}
+
+/// Проверка совпадения поискового слова с текстом с допуском 1–2 опечаток.
+bool fuzzyTokenMatchesText(String queryToken, String normalizedText) {
+  final q = queryToken.trim().toLowerCase().replaceAll('ё', 'е');
+  if (q.length < 4 || normalizedText.isEmpty) return false;
+  final maxDist = q.length >= 7 ? 2 : 1;
+  final words = normalizedText.split(RegExp(r'[^а-яa-z0-9]+'));
+  for (final w in words) {
+    if (w.length < 3) continue;
+    if ((w.length - q.length).abs() > maxDist) continue;
+    if (w.codeUnitAt(0) != q.codeUnitAt(0) &&
+        (w.length < 2 || q.length < 2 || w.codeUnitAt(1) != q.codeUnitAt(0))) {
+      continue;
+    }
+    if (damerauLevenshtein(q, w, maxDist) <= maxDist) return true;
+  }
+  return false;
+}
+
+/// Косинусное сходство двух квантованных int8-векторов (E5 / SigLIP 2).
+double cosineSimInt8(Int8List a, Int8List b) {
+  final n = a.length;
+  if (n == 0 || n != b.length) return 0.0;
+  int dot = 0;
+  int na = 0;
+  int nb = 0;
+  for (int i = 0; i < n; i++) {
+    final va = a[i];
+    final vb = b[i];
+    dot += va * vb;
+    na += va * va;
+    nb += vb * vb;
+  }
+  if (na == 0 || nb == 0) return 0.0;
+  return dot / math.sqrt(na.toDouble() * nb.toDouble());
 }
 
 class ProvodnikApp extends StatefulWidget {
@@ -9757,19 +10115,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   // Непрерывный голосовой ввод (включается и выключается только пользователем)
   bool _voiceListening = false;
-  bool _voiceUsingSherpa = false;
 
-  // Офлайн-индекс визуального содержимого фото и видео (лица + объекты ML Kit) и текста документов
+  // Офлайн-индекс визуального содержимого фото и видео (лица + объекты ML Kit), текста документов, OCR, E5 и SigLIP 2
   final Map<String, Map<String, dynamic>> _visualIndex = {};
   final Map<String, String> _docSnippetIndex = {};
+  final Map<String, String> _ocrIndex = {};
+  final Map<String, Int8List> _e5VecIndex = {};
+  final Map<String, Int8List> _siglipVecIndex = {};
   bool _visualIndexLoaded = false;
   bool _docIndexLoaded = false;
+  bool _ocrIndexLoaded = false;
+  bool _e5IndexLoaded = false;
+  bool _siglipIndexLoaded = false;
   bool _visualIndexing = false;
   bool _docIndexing = false;
+  bool _ocrIndexing = false;
+  bool _e5Indexing = false;
+  bool _siglipIndexing = false;
   int _visualIndexedCount = 0;
   int _visualTotalToIndex = 0;
   int _visualSearchGeneration = 0;
+  int _aiQueryGeneration = 0;
+  bool _autoWarmingSearchModels = false;
+  int _lastAutoWarmFailMs = 0;
   FileCategory? _visualIndexingTarget;
+  Int8List? _activeE5QueryVec;
+  String _activeE5QueryText = '';
+  Int8List? _activeSiglipQueryVec;
+  String _activeSiglipQueryText = '';
 
   // Мгновенный запуск по кэшу + пересканирование ТОЛЬКО при реальных изменениях ФС
   String _lastFsSignature = '';
@@ -10343,7 +10716,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   void _onVoiceSearchResult(String text, bool isFinal) {
     if (!mounted) return;
-    final clean = text.trim();
+    final clean = cleanSpokenSearchQuery(text);
     _searchController.value = TextEditingValue(
       text: clean,
       selection: TextSelection.collapsed(offset: clean.length),
@@ -10355,7 +10728,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (!mounted) return;
     setState(() {
       _voiceListening = listening;
-      if (!listening) _voiceUsingSherpa = false;
     });
     if (error != null && error.isNotEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(error)));
@@ -10366,7 +10738,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (_voiceListening) {
       setState(() {
         _voiceListening = false;
-        _voiceUsingSherpa = false;
       });
       await SherpaOnnxVoiceService.stop();
       await NativeBridge.stopVoiceInput();
@@ -10375,9 +10746,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final engine = await SherpaOnnxVoiceService.getPreferredEngine();
     if (engine == 'sherpa') {
-      final model = await SherpaOnnxVoiceService.getSelectedModel();
-      final installed = await SherpaOnnxVoiceService.isModelInstalled(model);
-      if (installed) {
+      final preferred = await SherpaOnnxVoiceService.getSelectedModel();
+      SherpaVoiceModelSpec? readyModel;
+      if (await SherpaOnnxVoiceService.isModelInstalled(preferred)) {
+        readyModel = preferred;
+      } else {
+        final candidates = AppL10n.isEn
+            ? const ['en_zipformer']
+            : const ['ru_gigaam_v2', 'ru_zipformer'];
+        for (final id in candidates) {
+          final spec = SherpaOnnxVoiceService.models.firstWhere(
+            (m) => m.id == id,
+            orElse: () => SherpaOnnxVoiceService.models.first,
+          );
+          if (await SherpaOnnxVoiceService.isModelInstalled(spec)) {
+            await SherpaOnnxVoiceService.setSelectedModel(spec.id);
+            readyModel = spec;
+            break;
+          }
+        }
+      }
+      if (readyModel != null) {
         final sherpaRes = await SherpaOnnxVoiceService.start(
           initialText: _searchController.text,
           onResult: _onVoiceSearchResult,
@@ -10387,10 +10776,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (sherpaRes['ok'] == true) {
           setState(() {
             _voiceListening = true;
-            _voiceUsingSherpa = true;
           });
           return;
         }
+      } else {
+        // Тихо подготавливаем офлайн-модель речи в фоне, не задерживая текущий голосовой ввод
+        unawaited(SherpaOnnxVoiceService.ensureBestModelInBackground(isEn: AppL10n.isEn));
       }
     }
 
@@ -10402,7 +10793,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     if (res['ok'] == true) {
       setState(() {
         _voiceListening = true;
-        _voiceUsingSherpa = false;
       });
     } else {
       final msg = tr((res['message'] ?? tr('Не удалось включить голосовой ввод')).toString());
@@ -10476,12 +10866,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
 
       // Индексируем текст документов только для текстовых запросов (не для чистых расширений/медиа)
-      final shouldIndexDocs = trimmed.length >= 4 &&
+      final shouldIndexDocs = trimmed.length >= 3 &&
           !trimmed.contains('.') &&
+          intent.targetExtensions.isEmpty &&
           !intent.needsVisualScan &&
           (intent.targetCategory == null || intent.targetCategory == FileCategory.doc);
       if (shouldIndexDocs) {
         unawaited(_ensureDocSnippetIndex());
+      }
+      // Автоматический OCR на скриншотах и фото + смысловые векторы E5 и SigLIP 2
+      final shouldIndexOcrAndAi = trimmed.length >= 3 &&
+          !trimmed.startsWith('.') &&
+          intent.targetExtensions.isEmpty;
+      if (shouldIndexOcrAndAi) {
+        final needOcr = intent.targetCategory == null || intent.targetCategory == FileCategory.image;
+        final needSiglip = intent.needsVisualScan ||
+            _searchTypeFilter == 'image' ||
+            intent.targetCategory == FileCategory.image;
+        if (needOcr) {
+          unawaited(_ensureOcrIndexForSearch());
+        }
+        unawaited(_triggerAiVectorSearch(trimmed, intent));
+        unawaited(_autoWarmSearchModelsInBackground(
+          needOcr: needOcr,
+          needE5: true,
+          needSiglip: needSiglip,
+        ));
+      } else {
+        _activeE5QueryVec = null;
+        _activeE5QueryText = '';
+        _activeSiglipQueryVec = null;
+        _activeSiglipQueryText = '';
       }
     });
   }
@@ -10556,12 +10971,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       ..sort((a, b) => b.modified.compareTo(a.modified));
     final pending = docs
         .where((d) => !_docSnippetIndex.containsKey(_visualCacheKey(d)))
-        .take(120)
         .toList();
     if (pending.isEmpty) return;
     _docIndexing = true;
+    int unsaved = 0;
     try {
-      const batchSize = 6;
+      const batchSize = 8;
       for (int i = 0; i < pending.length; i += batchSize) {
         if (!mounted || _searchQuery.isEmpty) break;
         final chunk = pending.sublist(i, math.min(i + batchSize, pending.length));
@@ -10571,17 +10986,335 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         for (final doc in chunk) {
           _docSnippetIndex[_visualCacheKey(doc)] = (res[doc.path] ?? '').toLowerCase();
         }
+        unsaved += chunk.length;
         _searchDataVersion++;
         final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1300 || i + batchSize >= pending.length)) {
+        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1100 || i + batchSize >= pending.length)) {
           _lastSearchBgUiTickMs = nowMs;
           setState(() {});
         }
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (unsaved >= 32) {
+          unsaved = 0;
+          unawaited(_saveDocSnippetCache());
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 90));
       }
       await _saveDocSnippetCache();
     } finally {
       _docIndexing = false;
+    }
+  }
+
+  Future<void> _loadOcrIndexCache() async {
+    if (_ocrIndexLoaded) return;
+    _ocrIndexLoaded = true;
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/provodnik_ocr_index.json');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (k is String && v is String) _ocrIndex[k] = v;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveOcrIndexCache() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      await File('$dir/provodnik_ocr_index.json').writeAsString(
+        jsonEncode(_ocrIndex),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _ensureOcrIndexForSearch() async {
+    if (_ocrIndexing) return;
+    await _loadOcrIndexCache();
+    final tessParent = await SearchAiModelStore.getCachedTessdataParentDir() ?? '';
+    final hasRusTess = tessParent.isNotEmpty;
+    final prefix = hasRusTess ? 'ru:' : 'en:';
+    final imgs = _searchScopePool()
+        .where((e) => !e.isDirectory && e.category == FileCategory.image)
+        .toList()
+      ..sort((a, b) {
+        final aSc = a.name.toLowerCase().contains('screen') ||
+                a.parentPath.toLowerCase().contains('screenshot')
+            ? 1
+            : 0;
+        final bSc = b.name.toLowerCase().contains('screen') ||
+                b.parentPath.toLowerCase().contains('screenshot')
+            ? 1
+            : 0;
+        if (aSc != bSc) return bSc.compareTo(aSc);
+        return b.modified.compareTo(a.modified);
+      });
+    final pending = imgs.where((img) {
+      final existing = _ocrIndex[_visualCacheKey(img)];
+      if (existing == null) return true;
+      if (hasRusTess && !existing.startsWith('ru:')) return true;
+      return false;
+    }).take(400).toList();
+    if (pending.isEmpty) return;
+    _ocrIndexing = true;
+    if (mounted) setState(() {});
+    int unsaved = 0;
+    try {
+      const batch = 5;
+      for (int i = 0; i < pending.length; i += batch) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        final chunk = pending.sublist(i, math.min(i + batch, pending.length));
+        final res = await NativeBridge.extractImageOcrBatch(
+          chunk.map((e) => e.path).toList(),
+          tessDataParentDir: tessParent,
+          langs: 'rus+eng',
+        );
+        for (final img in chunk) {
+          final txt = (res[img.path] ?? '').toLowerCase().replaceAll('ё', 'е');
+          _ocrIndex[_visualCacheKey(img)] = '$prefix$txt';
+        }
+        unsaved += chunk.length;
+        _searchDataVersion++;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1200 || i + batch >= pending.length)) {
+          _lastSearchBgUiTickMs = nowMs;
+          setState(() {});
+        }
+        if (unsaved >= 20) {
+          unsaved = 0;
+          unawaited(_saveOcrIndexCache());
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 110));
+      }
+      await _saveOcrIndexCache();
+    } finally {
+      _ocrIndexing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _loadVecCache(String fileName, Map<String, Int8List> target) async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final f = File('$dir/$fileName');
+      if (!await f.exists()) return;
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        raw.forEach((k, v) {
+          if (k is String && v is String && v.isNotEmpty) {
+            final u8 = base64Decode(v);
+            target[k] = Int8List.view(u8.buffer, u8.offsetInBytes, u8.lengthInBytes);
+          }
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveVecCache(String fileName, Map<String, Int8List> src) async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return;
+      final map = <String, String>{};
+      src.forEach((k, v) {
+        map[k] = base64Encode(Uint8List.view(v.buffer, v.offsetInBytes, v.lengthInBytes));
+      });
+      await File('$dir/$fileName').writeAsString(jsonEncode(map));
+    } catch (_) {}
+  }
+
+  Future<void> _triggerAiVectorSearch(String query, _SmartSearchIntent intent) async {
+    final myGen = ++_aiQueryGeneration;
+    final e5Paths = await SearchAiModelStore.getCachedE5Paths();
+    if (e5Paths != null && mounted && _aiQueryGeneration == myGen) {
+      if (!_e5IndexLoaded) {
+        _e5IndexLoaded = true;
+        await _loadVecCache('provodnik_e5_index.json', _e5VecIndex);
+      }
+      final qVecs = await NativeBridge.embedTextsE5Onnx(
+        ['query: $query'],
+        e5Paths.modelPath,
+        e5Paths.tokenizerPath,
+      );
+      if (mounted && _aiQueryGeneration == myGen && qVecs.isNotEmpty && qVecs.first != null) {
+        _activeE5QueryVec = qVecs.first;
+        _activeE5QueryText = query;
+        _searchDataVersion++;
+        setState(() {});
+      }
+      if (!_e5Indexing && mounted && _aiQueryGeneration == myGen) {
+        unawaited(_ensureE5IndexBatch(e5Paths.modelPath, e5Paths.tokenizerPath));
+      }
+    } else if (_activeE5QueryVec != null) {
+      _activeE5QueryVec = null;
+      _activeE5QueryText = '';
+    }
+
+    final sigPaths = await SearchAiModelStore.getCachedSiglipPaths();
+    if (sigPaths != null &&
+        (intent.targetCategory == null || intent.targetCategory == FileCategory.image) &&
+        mounted &&
+        _aiQueryGeneration == myGen) {
+      if (!_siglipIndexLoaded) {
+        _siglipIndexLoaded = true;
+        await _loadVecCache('provodnik_siglip_index.json', _siglipVecIndex);
+      }
+      final qVec = await NativeBridge.embedTextSiglipOnnx(
+        query,
+        sigPaths.textModelPath,
+        sigPaths.tokenizerPath,
+      );
+      if (mounted && _aiQueryGeneration == myGen && qVec != null) {
+        _activeSiglipQueryVec = qVec;
+        _activeSiglipQueryText = query;
+        _searchDataVersion++;
+        setState(() {});
+      }
+      if (!_siglipIndexing && mounted && _aiQueryGeneration == myGen) {
+        unawaited(_ensureSiglipIndexBatch(sigPaths.visionModelPath));
+      }
+    } else if (_activeSiglipQueryVec != null) {
+      _activeSiglipQueryVec = null;
+      _activeSiglipQueryText = '';
+    }
+  }
+
+  Future<void> _ensureE5IndexBatch(String modelPath, String tokPath) async {
+    if (_e5Indexing) return;
+    _e5Indexing = true;
+    if (mounted) setState(() {});
+    int unsaved = 0;
+    try {
+      final pool = _searchScopePool()
+          .where((e) => !e.isDirectory)
+          .toList()
+        ..sort((a, b) => b.modified.compareTo(a.modified));
+      final pending = pool.where((f) => !_e5VecIndex.containsKey(_visualCacheKey(f))).take(350).toList();
+      const batch = 12;
+      for (int i = 0; i < pending.length; i += batch) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        final chunk = pending.sublist(i, math.min(i + batch, pending.length));
+        final texts = chunk.map((f) {
+          final key = _visualCacheKey(f);
+          final doc = _docSnippetIndex[key] ?? '';
+          final rawOcr = _ocrIndex[key] ?? '';
+          final ocr = rawOcr.length > 3 && rawOcr[2] == ':' ? rawOcr.substring(3) : rawOcr;
+          final snippet = doc.isNotEmpty
+              ? (doc.length > 260 ? doc.substring(0, 260) : doc)
+              : (ocr.length > 260 ? ocr.substring(0, 260) : ocr);
+          return 'passage: ${f.name} $snippet';
+        }).toList();
+        final vecs = await NativeBridge.embedTextsE5Onnx(texts, modelPath, tokPath);
+        for (int j = 0; j < chunk.length && j < vecs.length; j++) {
+          final v = vecs[j];
+          if (v != null) _e5VecIndex[_visualCacheKey(chunk[j])] = v;
+        }
+        unsaved += chunk.length;
+        _searchDataVersion++;
+        if (mounted && _searchQuery.isNotEmpty) setState(() {});
+        if (unsaved >= 36) {
+          unsaved = 0;
+          unawaited(_saveVecCache('provodnik_e5_index.json', _e5VecIndex));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      await _saveVecCache('provodnik_e5_index.json', _e5VecIndex);
+    } finally {
+      _e5Indexing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _ensureSiglipIndexBatch(String visionModelPath) async {
+    if (_siglipIndexing) return;
+    _siglipIndexing = true;
+    if (mounted) setState(() {});
+    int unsaved = 0;
+    try {
+      final imgs = _searchScopePool()
+          .where((e) => !e.isDirectory && e.category == FileCategory.image)
+          .toList()
+        ..sort((a, b) => b.modified.compareTo(a.modified));
+      final pending = imgs.where((f) => !_siglipVecIndex.containsKey(_visualCacheKey(f))).take(240).toList();
+      const batch = 6;
+      for (int i = 0; i < pending.length; i += batch) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        final chunk = pending.sublist(i, math.min(i + batch, pending.length));
+        final map = await NativeBridge.embedImagesSiglipOnnx(
+          chunk.map((e) => e.path).toList(),
+          visionModelPath,
+        );
+        for (final img in chunk) {
+          final v = map[img.path];
+          if (v != null) _siglipVecIndex[_visualCacheKey(img)] = v;
+        }
+        unsaved += chunk.length;
+        _searchDataVersion++;
+        if (mounted && _searchQuery.isNotEmpty) setState(() {});
+        if (unsaved >= 18) {
+          unsaved = 0;
+          unawaited(_saveVecCache('provodnik_siglip_index.json', _siglipVecIndex));
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+      }
+      await _saveVecCache('provodnik_siglip_index.json', _siglipVecIndex);
+    } finally {
+      _siglipIndexing = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  Future<void> _autoWarmSearchModelsInBackground({
+    bool needOcr = false,
+    bool needE5 = false,
+    bool needSiglip = false,
+  }) async {
+    if (_autoWarmingSearchModels) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastAutoWarmFailMs < 600000) return; // 10 мин пауза при отсутствии сети
+    _autoWarmingSearchModels = true;
+    try {
+      // 1. Сначала лёгкий OCR-словарь (рус+англ, ~8 МБ) для текста на скриншотах и фото
+      if (needOcr && (await SearchAiModelStore.getCachedTessdataParentDir()) == null) {
+        final ok = await SearchAiModelStore.ensureTessdata(onProgress: (_, _) {});
+        if (!ok) {
+          _lastAutoWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+          return;
+        }
+        if (mounted && _searchQuery.trim().length >= 3) {
+          unawaited(_ensureOcrIndexForSearch());
+        }
+      }
+      // 2. Затем смысловой поиск по синонимам (E5, ~135 МБ)
+      if (needE5 && (await SearchAiModelStore.getCachedE5Paths()) == null) {
+        final ok = await SearchAiModelStore.ensureE5(onProgress: (_, _) {});
+        if (!ok) {
+          _lastAutoWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+          return;
+        }
+        if (mounted && _searchQuery.trim().length >= 3) {
+          unawaited(_triggerAiVectorSearch(_searchQuery, _parseSmartSearchIntent(_searchQuery)));
+        }
+      }
+      // 3. Поиск по описанию фотографий (SigLIP 2, ~380 МБ) — только при фото/визуальных запросах
+      if (needSiglip && (await SearchAiModelStore.getCachedSiglipPaths()) == null) {
+        final ok = await SearchAiModelStore.ensureSiglip(onProgress: (_, _) {});
+        if (!ok) {
+          _lastAutoWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+          return;
+        }
+        if (mounted && _searchQuery.trim().length >= 3) {
+          unawaited(_triggerAiVectorSearch(_searchQuery, _parseSmartSearchIntent(_searchQuery)));
+        }
+      }
+    } catch (_) {
+      _lastAutoWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+    } finally {
+      _autoWarmingSearchModels = false;
     }
   }
 
@@ -11480,6 +12213,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     bool isSemantic,
     bool needsVisualScan,
     FileCategory? targetCategory,
+    Set<String> targetExtensions,
     int? minFaces,
     int? maxFaces,
     Set<String> wantedLabels,
@@ -11496,7 +12230,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final normalized = query
         .toLowerCase()
         .replaceAll('ё', 'е')
-        .replaceAll(RegExp(r'[,.;:!?()"«»]'), ' ')
+        .replaceAll(RegExp(r'[,.;:!?()"«»\-–—]'), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (normalized.isEmpty) {
@@ -11504,6 +12238,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         isSemantic: false,
         needsVisualScan: false,
         targetCategory: null,
+        targetExtensions: <String>{},
         minFaces: null,
         maxFaces: null,
         wantedLabels: <String>{},
@@ -11521,6 +12256,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final words = normalized.split(' ');
     FileCategory? targetCat;
+    final targetExtensions = <String>{};
     int? minFaces;
     int? maxFaces;
     final wantedLabels = <String>{};
@@ -11583,32 +12319,121 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w.startsWith('voice')) {
         targetCat ??= FileCategory.audio;
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('документ') ||
-          w == 'пдф' ||
+      } else if (w == 'пдф' ||
           w == 'pdf' ||
-          w == 'ворд' ||
-          w == 'word' ||
-          w == 'эксель' ||
+          w == 'пэдээф' ||
+          w == 'педеэф' ||
+          w.startsWith('пдфк') ||
+          w.startsWith('пдфн')) {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.add('pdf');
+        matchedWordIndexes.add(i);
+      } else if (w == 'ворд' || w == 'word' || w == 'док' || w == 'докс' || w == 'doc' || w == 'docx') {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.addAll(const ['doc', 'docx', 'rtf', 'odt']);
+        matchedWordIndexes.add(i);
+      } else if (w == 'эксель' ||
+          w == 'ексель' ||
           w == 'excel' ||
+          w == 'хлс' ||
+          w == 'хлсх' ||
+          w == 'xls' ||
+          w == 'xlsx' ||
+          w == 'ксв' ||
+          w == 'csv' ||
+          w.startsWith('spreadsheet')) {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.addAll(const ['xls', 'xlsx', 'csv', 'ods']);
+        matchedWordIndexes.add(i);
+      } else if (w == 'ппт' ||
+          w == 'пптх' ||
+          w == 'ppt' ||
+          w == 'pptx' ||
           w.startsWith('презентац') ||
-          w.startsWith('document') ||
-          w == 'doc' ||
-          w == 'docs' ||
-          w.startsWith('spreadsheet') ||
           w.startsWith('presentation') ||
           w.startsWith('slide')) {
         targetCat ??= FileCategory.doc;
+        targetExtensions.addAll(const ['ppt', 'pptx', 'odp']);
         matchedWordIndexes.add(i);
-      } else if (w.startsWith('архив') ||
-          w == 'зип' ||
-          w == 'zip' ||
-          w == 'rar' ||
-          w.startsWith('archive')) {
+      } else if (w == 'тхт' || w == 'txt') {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.add('txt');
+        matchedWordIndexes.add(i);
+      } else if (w == 'фб2' || w == 'fb2') {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.add('fb2');
+        matchedWordIndexes.add(i);
+      } else if (w == 'епаб' || w == 'epub') {
+        targetCat ??= FileCategory.doc;
+        targetExtensions.add('epub');
+        matchedWordIndexes.add(i);
+      } else if (w == 'жпг' || w == 'джпг' || w == 'жпег' || w == 'джейпег' || w == 'jpg' || w == 'jpeg') {
+        targetCat ??= FileCategory.image;
+        targetExtensions.addAll(const ['jpg', 'jpeg']);
+        matchedWordIndexes.add(i);
+      } else if (w == 'пнг' || w == 'png') {
+        targetCat ??= FileCategory.image;
+        targetExtensions.add('png');
+        matchedWordIndexes.add(i);
+      } else if (w == 'вебп' || w == 'webp') {
+        targetCat ??= FileCategory.image;
+        targetExtensions.add('webp');
+        matchedWordIndexes.add(i);
+      } else if (w == 'гиф' || w.startsWith('гифк') || w == 'gif') {
+        targetCat ??= FileCategory.image;
+        targetExtensions.add('gif');
+        matchedWordIndexes.add(i);
+      } else if (w == 'мп4' || w == 'mp4') {
+        targetCat ??= FileCategory.video;
+        targetExtensions.add('mp4');
+        matchedWordIndexes.add(i);
+      } else if (w == 'мкв' || w == 'mkv') {
+        targetCat ??= FileCategory.video;
+        targetExtensions.add('mkv');
+        matchedWordIndexes.add(i);
+      } else if (w == 'ави' || w == 'avi') {
+        targetCat ??= FileCategory.video;
+        targetExtensions.add('avi');
+        matchedWordIndexes.add(i);
+      } else if (w == 'мов' || w == 'mov') {
+        targetCat ??= FileCategory.video;
+        targetExtensions.add('mov');
+        matchedWordIndexes.add(i);
+      } else if (w == 'мп3' || w == 'mp3') {
+        targetCat ??= FileCategory.audio;
+        targetExtensions.add('mp3');
+        matchedWordIndexes.add(i);
+      } else if (w == 'флак' || w == 'flac') {
+        targetCat ??= FileCategory.audio;
+        targetExtensions.add('flac');
+        matchedWordIndexes.add(i);
+      } else if (w == 'вав' || w == 'wav') {
+        targetCat ??= FileCategory.audio;
+        targetExtensions.add('wav');
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('документ') || w.startsWith('document') || w == 'docs') {
+        targetCat ??= FileCategory.doc;
+        matchedWordIndexes.add(i);
+      } else if (w == 'зип' || w == 'zip') {
+        targetCat ??= FileCategory.archive;
+        targetExtensions.add('zip');
+        matchedWordIndexes.add(i);
+      } else if (w == 'рар' || w == 'rar') {
+        targetCat ??= FileCategory.archive;
+        targetExtensions.add('rar');
+        matchedWordIndexes.add(i);
+      } else if (w == '7з' || w == '7зип' || w == '7z') {
+        targetCat ??= FileCategory.archive;
+        targetExtensions.add('7z');
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('архив') || w.startsWith('archive')) {
         targetCat ??= FileCategory.archive;
         matchedWordIndexes.add(i);
+      } else if (w == 'апк' || w == 'apk') {
+        targetCat ??= FileCategory.apk;
+        targetExtensions.add('apk');
+        matchedWordIndexes.add(i);
       } else if (w.startsWith('приложен') ||
-          w == 'апк' ||
-          w == 'apk' ||
           w == 'app' ||
           w == 'apps' ||
           w.startsWith('installer')) {
@@ -11844,9 +12669,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         maxSizeBytes != null;
     final needsVisualScan =
         minFaces != null || maxFaces != null || wantedLabels.isNotEmpty || wantsScreenshot;
-    final isSemantic = needsVisualScan || targetCat != null || hasDateOrSizeIntent;
+    final isSemantic = needsVisualScan ||
+        targetCat != null ||
+        targetExtensions.isNotEmpty ||
+        hasDateOrSizeIntent;
 
     final parts = <String>[];
+    if (targetExtensions.isNotEmpty) {
+      parts.add(targetExtensions.map((e) => '.${e.toUpperCase()}').take(3).join('/'));
+    }
     if (minFaces != null && maxFaces != null && minFaces == maxFaces) {
       parts.add(tr('$minFaces ${pluralize(minFaces, 'человек', 'человека', 'человек')}'));
     } else if (minFaces != null && maxFaces == null) {
@@ -11868,6 +12699,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       isSemantic: isSemantic,
       needsVisualScan: needsVisualScan,
       targetCategory: targetCat,
+      targetExtensions: targetExtensions,
       minFaces: minFaces,
       maxFaces: maxFaces,
       wantedLabels: wantedLabels,
@@ -21352,7 +22184,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             visualDensity: VisualDensity.compact,
                             tooltip: _voiceListening
                                 ? tr('Остановить голосовой ввод')
-                                : tr('Голосовой ввод (долгое нажатие — sherpa-onnx)'),
+                                : tr('Голосовой ввод'),
                             icon: Icon(
                               _voiceListening
                                   ? Icons.stop_rounded
@@ -21399,54 +22231,30 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                 decoration: BoxDecoration(
-                  color: (_voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444))
-                      .withAlpha(isDark ? 36 : 24),
+                  color: const Color(0xFFEF4444).withAlpha(isDark ? 36 : 24),
                   borderRadius: BorderRadius.circular(13),
                   border: Border.all(
-                    color: (_voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444))
-                        .withAlpha(110),
+                    color: const Color(0xFFEF4444).withAlpha(110),
                   ),
                 ),
                 child: Row(
                   children: [
-                    Icon(
-                      _voiceUsingSherpa ? Icons.offline_bolt_rounded : Icons.mic_rounded,
-                      color: _voiceUsingSherpa ? const Color(0xFF10B981) : const Color(0xFFEF4444),
+                    const Icon(
+                      Icons.mic_rounded,
+                      color: Color(0xFFEF4444),
                       size: 17,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        _voiceUsingSherpa
-                            ? tr('sherpa-onnx (офлайн) — говорите, запись активна')
-                            : tr('Микрофон включён — говорите, запись не выключится сама'),
+                        tr('Микрофон включён — говорите, запись не выключится сама'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: _voiceUsingSherpa
-                              ? (isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857))
-                              : (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C)),
+                          color: isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C),
                         ),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () async {
-                        await _toggleVoiceSearch();
-                        if (mounted) {
-                          await SherpaOnnxVoiceService.showVoiceSettingsSheet(context);
-                        }
-                      },
-                      style: TextButton.styleFrom(
-                        foregroundColor: const Color(0xFF38BDF8),
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        minimumSize: const Size(0, 28),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        _voiceUsingSherpa ? 'sherpa' : tr('Офлайн ИИ'),
-                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 11.5),
                       ),
                     ),
                     TextButton(
@@ -28512,7 +29320,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     final scopeLabel = _searchScopeLabel();
 
     final cacheKey =
-        '$_searchQuery|$_tabIndex|$_currentPath|$_searchTypeFilter|$_searchSortBy|$_searchSortAsc|${scopePool.length}|$_searchDataVersion|${kFsMutationRevision.value}|${_customFolderColors.length}|${_tags.length}|${_fileTags.length}';
+        '$_searchQuery|$_tabIndex|$_currentPath|$_searchTypeFilter|$_searchSortBy|$_searchSortAsc|${scopePool.length}|$_searchDataVersion|${_ocrIndex.length}|${_e5VecIndex.length}|${_siglipVecIndex.length}|$_activeE5QueryText|$_activeSiglipQueryText|${kFsMutationRevision.value}|${_customFolderColors.length}|${_tags.length}|${_fileTags.length}';
 
     if (_searchCacheKey != cacheKey) {
       final qTokens = q
@@ -28522,15 +29330,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           .where((t) => t.length >= 2)
           .toList();
 
-      // Предвычисляем варианты раскладки/транслита/алиасов ОДИН РАЗ на запрос, а не внутри цикла по 10 000+ файлов!
-      final kwVarCache = <String, ({List<String> vars, List<String>? stemVars})>{};
-      ({List<String> vars, List<String>? stemVars}) varsForKw(String kw) {
+      // Предвычисляем варианты раскладки/транслита/алиасов и Snowball-стем ОДИН РАЗ на запрос:
+      // для имён файлов допускается раскладка ЙЦУКЕН↔QWERTY (при длине >= 4), а для ML-меток и содержимого — строго без раскладки!
+      final qContentVariants = expandUniversalSearchVariants(q, includeKeyboardLayout: false);
+      final kwVarCache =
+          <String, ({List<String> vars, List<String> contentVars, List<String>? stemVars, String stem})>{};
+      ({List<String> vars, List<String> contentVars, List<String>? stemVars, String stem}) varsForKw(
+        String kw,
+      ) {
         return kwVarCache.putIfAbsent(kw, () {
           final v = expandUniversalSearchVariants(kw);
-          final sv = kw.length >= 4
-              ? expandUniversalSearchVariants(kw.substring(0, kw.length - 1))
-              : null;
-          return (vars: v, stemVars: sv);
+          final cv = expandUniversalSearchVariants(kw, includeKeyboardLayout: false);
+          final stemmed = stemRussianWord(kw);
+          final sv = stemmed.length >= 3 && stemmed != kw
+              ? expandUniversalSearchVariants(stemmed, includeKeyboardLayout: false)
+              : (kw.length >= 5
+                  ? expandUniversalSearchVariants(
+                      kw.substring(0, kw.length - 1),
+                      includeKeyboardLayout: false,
+                    )
+                  : null);
+          return (vars: v, contentVars: cv, stemVars: sv, stem: stemmed);
         });
       }
       for (final t in qTokens) {
@@ -28542,7 +29362,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
       final hasAnyVisualIndex = _visualIndex.isNotEmpty;
       final hasAnyDocIndex = _docSnippetIndex.isNotEmpty;
+      final hasAnyOcrIndex = _ocrIndex.isNotEmpty;
       final hasAnyTags = _fileTags.isNotEmpty;
+      final activeE5Q = _activeE5QueryText == _searchQuery ? _activeE5QueryVec : null;
+      final activeSiglipQ = _activeSiglipQueryText == _searchQuery ? _activeSiglipQueryVec : null;
+
+      // Если активен SigLIP 2, находим максимальную схожесть для адаптивного порога (исключая шум)
+      double maxSiglipSim = 0.0;
+      if (activeSiglipQ != null && _siglipVecIndex.isNotEmpty) {
+        for (final v in _siglipVecIndex.values) {
+          final sim = cosineSimInt8(activeSiglipQ, v);
+          if (sim > maxSiglipSim) maxSiglipSim = sim;
+        }
+      }
+      final siglipMinSim = math.max(0.13, maxSiglipSim - 0.055);
 
       final scoredResults = <({ExplorerItem item, int score})>[];
       int mediaInScopeCount = 0;
@@ -28568,6 +29401,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           continue;
         }
 
+        final lowerName = f.name.toLowerCase().replaceAll('ё', 'е');
+        final itemExt = f.extension.toLowerCase();
+
+        // Жёсткий фильтр по явному расширению (например «пдф» / «pdf» → строго .pdf, без видео и посторонних файлов!)
+        if (intent.targetExtensions.isNotEmpty) {
+          if (f.isDirectory) {
+            final exactDirMatch = intent.extraKeywords.isEmpty &&
+                (intent.targetExtensions.contains(lowerName) ||
+                    qContentVariants.contains(lowerName));
+            if (!exactDirMatch) continue;
+          } else if (!intent.targetExtensions.contains(itemExt)) {
+            continue;
+          }
+        } else if (intent.targetCategory != null) {
+          if (f.isDirectory) {
+            final exactDirMatch =
+                intent.extraKeywords.isEmpty && qContentVariants.contains(lowerName);
+            if (!exactDirMatch) continue;
+          } else if (f.category != intent.targetCategory) {
+            continue;
+          }
+        }
+
         // Фильтры по дате и размеру (если указаны в запросе)
         if (intent.filterYear != null && f.modified.year != intent.filterYear) {
           continue;
@@ -28591,10 +29447,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           continue;
         }
 
-        final lowerName = f.name.toLowerCase().replaceAll('ё', 'е');
-        String? lowerPathCache;
-        String getLowerPath() =>
-            lowerPathCache ??= f.path.toLowerCase().replaceAll('ё', 'е');
+        String? lowerParentNameCache;
+        String getLowerParentName() {
+          if (lowerParentNameCache != null) return lowerParentNameCache!;
+          final p = f.parentPath;
+          final idx = p.lastIndexOf('/');
+          final seg = idx >= 0 && idx + 1 < p.length ? p.substring(idx + 1) : p;
+          return lowerParentNameCache = seg.toLowerCase().replaceAll('ё', 'е');
+        }
 
         List<String>? userTagNamesCache;
         List<String> getUserTagNames() {
@@ -28633,6 +29493,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               (_docSnippetIndex[_visualCacheKey(f)] ?? '').replaceAll('ё', 'е');
         }
 
+        String? ocrTextCache;
+        String getOcrText() {
+          if (ocrTextCache != null) return ocrTextCache!;
+          if (!hasAnyOcrIndex || f.isDirectory || f.category != FileCategory.image) {
+            return ocrTextCache = '';
+          }
+          final raw = _ocrIndex[_visualCacheKey(f)] ?? '';
+          final body = raw.length > 3 && raw[2] == ':' ? raw.substring(3) : raw;
+          return ocrTextCache = body.replaceAll('ё', 'е');
+        }
+
         Map<String, dynamic>? visualInfo;
         bool visualLoaded = false;
         int faces = 0;
@@ -28664,8 +29535,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         bool keywordMatchesAnySource(String kw) {
           final entry = varsForKw(kw);
           final kVars = entry.vars;
-          if (matchesAnySearchVariant(lowerName, kVars) ||
-              matchesAnySearchVariant(getLowerPath(), kVars)) {
+          final kContentVars = entry.contentVars;
+          if (matchesAnySearchVariant(lowerName, kVars)) {
+            return true;
+          }
+          if (kw.length >= 4 && matchesAnySearchVariant(getLowerParentName(), kContentVars)) {
             return true;
           }
           final uTags = getUserTagNames();
@@ -28673,14 +29547,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             return true;
           }
           final aHay = getAudioHaystack();
-          if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, kVars)) return true;
+          if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, kContentVars)) return true;
           final dSnip = getDocSnippet();
-          if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, kVars)) return true;
+          if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, kContentVars)) return true;
+          final ocrTxt = getOcrText();
+          if (ocrTxt.isNotEmpty && matchesAnySearchVariant(ocrTxt, kContentVars)) return true;
           loadVisualIfNeeded();
-          if (labels.isNotEmpty && labels.any((l) => matchesAnySearchVariant(l, kVars))) {
+          if (labels.isNotEmpty && labels.any((l) => matchesAnySearchVariant(l, kContentVars))) {
             return true;
           }
-          if (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, kVars))) {
+          if (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, kContentVars))) {
             return true;
           }
           final stemVars = entry.stemVars;
@@ -28688,7 +29564,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             if (matchesAnySearchVariant(lowerName, stemVars) ||
                 (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, stemVars))) ||
                 (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, stemVars)) ||
+                (ocrTxt.isNotEmpty && matchesAnySearchVariant(ocrTxt, stemVars)) ||
                 (aHay.isNotEmpty && matchesAnySearchVariant(aHay, stemVars))) {
+              return true;
+            }
+          }
+          // Допуск 1–2 опечаток (Дамерау-Левенштейн) для слов >= 4 символов
+          if (kw.length >= 4) {
+            if (fuzzyTokenMatchesText(kw, lowerName) ||
+                (dSnip.isNotEmpty && fuzzyTokenMatchesText(kw, dSnip)) ||
+                (ocrTxt.isNotEmpty && fuzzyTokenMatchesText(kw, ocrTxt)) ||
+                (aHay.isNotEmpty && fuzzyTokenMatchesText(kw, aHay))) {
               return true;
             }
           }
@@ -28697,39 +29583,59 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
         int score = 0;
 
-        // 1. Быстрое прямое или транслит/раскладочное совпадение (включая «пдф» → .pdf, ЙЦУКЕН↔QWERTY)
-        if (matchesAnySearchVariant(lowerName, qVariants)) {
-          score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
-        } else {
-          final uTags = getUserTagNames();
-          if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, qVariants))) {
-            score += 95;
+        // 1. Точное совпадение по имени/тегу/содержимому/OCR (без ложных попаданий в ML-метки через раскладку!)
+        final allowDirectMatch = !intent.isSemantic ||
+            (intent.extraKeywords.isEmpty && !intent.needsVisualScan);
+        if (allowDirectMatch) {
+          if (intent.targetExtensions.isNotEmpty &&
+              !f.isDirectory &&
+              intent.targetExtensions.contains(itemExt)) {
+            score += 150;
+          } else if (matchesAnySearchVariant(lowerName, qVariants)) {
+            score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
           } else {
-            final aHay = getAudioHaystack();
-            if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, qVariants)) {
-              score += 90;
+            final uTags = getUserTagNames();
+            if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, qVariants))) {
+              score += 95;
             } else {
-              final dSnip = getDocSnippet();
-              if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, qVariants)) {
-                score += 85;
+              final aHay = getAudioHaystack();
+              if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, qContentVariants)) {
+                score += 90;
               } else {
-                loadVisualIfNeeded();
-                if ((labels.isNotEmpty && labels.any((l) => matchesAnySearchVariant(l, qVariants))) ||
-                    (ruLabels.isNotEmpty && ruLabels.any((r) => matchesAnySearchVariant(r, qVariants)))) {
-                  score += 80;
-                } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
-                  score += 75;
-                } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
-                  score += 70;
+                final ocrTxt = getOcrText();
+                if (ocrTxt.isNotEmpty && matchesAnySearchVariant(ocrTxt, qContentVariants)) {
+                  score += 88;
+                } else {
+                  final dSnip = getDocSnippet();
+                  if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, qContentVariants)) {
+                    score += 85;
+                  } else if (intent.targetExtensions.isEmpty && intent.targetCategory == null) {
+                    loadVisualIfNeeded();
+                    if ((labels.isNotEmpty &&
+                            labels.any((l) => matchesAnySearchVariant(l, qContentVariants))) ||
+                        (ruLabels.isNotEmpty &&
+                            ruLabels.any((r) => matchesAnySearchVariant(r, qContentVariants)))) {
+                      score += 80;
+                    } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
+                      score += 75;
+                    } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
+                      score += 70;
+                    }
+                  }
                 }
               }
             }
           }
         }
 
-        // 2. Умный семантический анализ фото, видео и данных (ML Kit + даты/размеры/лица)
+        // 2. Умный семантический анализ фото, видео и документов (ML Kit + расширения + даты/размеры/лица)
         if (intent.isSemantic) {
           bool semanticOk = !f.isDirectory;
+          if (semanticOk &&
+              intent.targetExtensions.isNotEmpty &&
+              !intent.targetExtensions.contains(itemExt)) {
+            semanticOk = false;
+          }
           if (semanticOk &&
               intent.targetCategory != null &&
               f.category != intent.targetCategory) {
@@ -28743,7 +29649,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             } else if (visualInfo == null) {
               final isScreenName = lowerName.contains('screenshot') ||
                   lowerName.contains('screen') ||
-                  getLowerPath().contains('screenshots');
+                  getLowerParentName().contains('screenshot');
               semanticOk = intent.wantsScreenshot && isScreenName;
             } else {
               if (intent.minFaces != null) {
@@ -28759,7 +29665,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               if (semanticOk && intent.wantsScreenshot) {
                 final isScreenName = lowerName.contains('screenshot') ||
                     lowerName.contains('screen') ||
-                    getLowerPath().contains('screenshots');
+                    getLowerParentName().contains('screenshot');
                 final isScreenLabel = labels.any(
                   (l) => l.contains('screenshot') || l.contains('screen') || l.contains('web page'),
                 );
@@ -28785,17 +29691,38 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
           if (semanticOk && intent.extraKeywords.isNotEmpty) {
             final matchedExtra = intent.extraKeywords.where(keywordMatchesAnySource).length;
-            if (intent.needsVisualScan) {
-              score += matchedExtra * 25;
-            } else if (matchedExtra == 0) {
+            if (matchedExtra < intent.extraKeywords.length) {
               semanticOk = false;
             } else {
-              score += matchedExtra * 30;
+              score += matchedExtra * 35;
             }
           }
 
           if (semanticOk) {
-            score += 55;
+            score += intent.targetExtensions.isNotEmpty ? 90 : 55;
+          }
+        }
+
+        // 3. Офлайн-векторный поиск по смыслу (multilingual-e5-small) и свободному описанию фото (SigLIP 2)
+        if (!f.isDirectory && intent.targetExtensions.isEmpty) {
+          final vKey = _visualCacheKey(f);
+          if (activeE5Q != null) {
+            final fVec = _e5VecIndex[vKey];
+            if (fVec != null) {
+              final sim = cosineSimInt8(activeE5Q, fVec);
+              if (sim >= 0.79) {
+                score += (sim * 76).round();
+              }
+            }
+          }
+          if (activeSiglipQ != null && f.category == FileCategory.image) {
+            final imgVec = _siglipVecIndex[vKey];
+            if (imgVec != null) {
+              final sim = cosineSimInt8(activeSiglipQ, imgVec);
+              if (sim >= siglipMinSim) {
+                score += (sim * 280).round();
+              }
+            }
           }
         }
 
@@ -35057,6 +35984,7 @@ class SherpaVoiceModelSpec {
   final String decoderFile;
   final String joinerFile;
   final String tokensFile;
+  final bool isOfflineCtc;
 
   const SherpaVoiceModelSpec({
     required this.id,
@@ -35070,9 +35998,12 @@ class SherpaVoiceModelSpec {
     required this.decoderFile,
     required this.joinerFile,
     required this.tokensFile,
+    this.isOfflineCtc = false,
   });
 
-  List<String> get requiredFiles => <String>[encoderFile, decoderFile, joinerFile, tokensFile];
+  List<String> get requiredFiles => isOfflineCtc
+      ? <String>[encoderFile, tokensFile]
+      : <String>[encoderFile, decoderFile, joinerFile, tokensFile];
 }
 
 class SherpaOnnxVoiceService {
@@ -35080,6 +36011,20 @@ class SherpaOnnxVoiceService {
   static const String _modelKey = 'voice_sherpa_model';
 
   static const List<SherpaVoiceModelSpec> models = <SherpaVoiceModelSpec>[
+    SherpaVoiceModelSpec(
+      id: 'ru_gigaam_v2',
+      titleRu: 'Сбер GigaAM v2 (Русский, топ точность)',
+      titleEn: 'Sber GigaAM v2 (Russian, top accuracy)',
+      subtitleRu: 'Лучшая открытая модель для русской речи, шума и терминов (NeMo CTC int8)',
+      subtitleEn: 'Top open-source Russian ASR model for noisy speech & terms (NeMo CTC int8)',
+      sizeLabel: '~236 МБ',
+      baseUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-nemo-ctc-giga-am-v2-russian-2025-04-19/resolve/main',
+      encoderFile: 'model.int8.onnx',
+      decoderFile: '',
+      joinerFile: '',
+      tokensFile: 'tokens.txt',
+      isOfflineCtc: true,
+    ),
     SherpaVoiceModelSpec(
       id: 'ru_zipformer',
       titleRu: 'Русский потоковый (Zipformer Small RU)',
@@ -35111,6 +36056,10 @@ class SherpaOnnxVoiceService {
   static bool _bindingsInit = false;
   static sherpa_onnx.OnlineRecognizer? _recognizer;
   static sherpa_onnx.OnlineStream? _stream;
+  static sherpa_onnx.OfflineRecognizer? _offlineRecognizer;
+  static final List<double> _offlineSamples = <double>[];
+  static int _offlineSilentChunks = 0;
+  static int _offlineLastDecodedSamples = 0;
   static String? _loadedModelId;
   static bool _active = false;
   static String _baseText = '';
@@ -35162,9 +36111,12 @@ class SherpaOnnxVoiceService {
     await _writeConfig(cfg);
   }
 
+  static bool _autoWarmingVoice = false;
+  static int _lastVoiceWarmFailMs = 0;
+
   static Future<SherpaVoiceModelSpec> getSelectedModel() async {
     final cfg = await _readConfig();
-    final id = (cfg[_modelKey] ?? (AppL10n.isEn ? 'en_zipformer' : 'ru_zipformer')).toString();
+    final id = (cfg[_modelKey] ?? (AppL10n.isEn ? 'en_zipformer' : 'ru_gigaam_v2')).toString();
     return models.firstWhere((m) => m.id == id, orElse: () => models.first);
   }
 
@@ -35172,6 +36124,34 @@ class SherpaOnnxVoiceService {
     final cfg = await _readConfig();
     cfg[_modelKey] = modelId;
     await _writeConfig(cfg);
+  }
+
+  /// Тихо скачивает и активирует лучшую офлайн-модель речи в фоне (без кнопок и диалогов).
+  static Future<void> ensureBestModelInBackground({required bool isEn}) async {
+    if (_autoWarmingVoice) return;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (nowMs - _lastVoiceWarmFailMs < 600000) return;
+    final targetId = isEn ? 'en_zipformer' : 'ru_gigaam_v2';
+    final spec = models.firstWhere((m) => m.id == targetId, orElse: () => models.first);
+    if (await isModelInstalled(spec)) {
+      await setSelectedModel(spec.id);
+      await setPreferredEngine('sherpa');
+      return;
+    }
+    _autoWarmingVoice = true;
+    try {
+      final ok = await downloadModel(spec, onProgress: (_, _) {});
+      if (ok) {
+        await setSelectedModel(spec.id);
+        await setPreferredEngine('sherpa');
+      } else {
+        _lastVoiceWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+      }
+    } catch (_) {
+      _lastVoiceWarmFailMs = DateTime.now().millisecondsSinceEpoch;
+    } finally {
+      _autoWarmingVoice = false;
+    }
   }
 
   static Future<Directory?> _modelDir(SherpaVoiceModelSpec spec) async {
@@ -35229,13 +36209,48 @@ class SherpaOnnxVoiceService {
           onProgress((idx + 1) / files.length, '${tr('Готово')}: $fn');
           continue;
         }
-        final url = '${spec.baseUrl}/$fn';
+        final primaryUrl = '${spec.baseUrl}/$fn';
+        final mirrorUrl = primaryUrl.replaceFirst('https://huggingface.co/', 'https://hf-mirror.com/');
+        final candidateUrls = primaryUrl == mirrorUrl ? <String>[primaryUrl] : <String>[primaryUrl, mirrorUrl];
         onProgress(idx / files.length, '${tr('Скачивание')} $fn (${idx + 1}/${files.length})...');
-        final req = await client.getUrl(Uri.parse(url));
-        req.headers.set('User-Agent', 'Provodnik-Android/1.8');
-        final resp = await req.close().timeout(const Duration(seconds: 30));
-        if (resp.statusCode < 200 || resp.statusCode >= 300) {
-          onProgress(idx / files.length, '${tr('Ошибка загрузки')} $fn (HTTP ${resp.statusCode})');
+        HttpClientResponse? resp;
+        for (final rawUrl in candidateUrls) {
+          if (_downloadCancelled) return false;
+          try {
+            Uri curUri = Uri.parse(rawUrl);
+            HttpClientResponse? got;
+            for (int hop = 0; hop < 8; hop++) {
+              final req = await client.getUrl(curUri);
+              req.followRedirects = false;
+              req.headers.set('User-Agent', 'Provodnik-Android/2.35');
+              final r = await req.close().timeout(const Duration(seconds: 30));
+              if (r.statusCode == 301 ||
+                  r.statusCode == 302 ||
+                  r.statusCode == 303 ||
+                  r.statusCode == 307 ||
+                  r.statusCode == 308) {
+                final loc = r.headers.value(HttpHeaders.locationHeader);
+                try {
+                  await r.drain<void>();
+                } catch (_) {}
+                if (loc == null || loc.isEmpty) {
+                  got = r;
+                  break;
+                }
+                curUri = curUri.resolve(loc);
+                continue;
+              }
+              got = r;
+              break;
+            }
+            if (got != null && got.statusCode >= 200 && got.statusCode < 300) {
+              resp = got;
+              break;
+            }
+          } catch (_) {}
+        }
+        if (resp == null || resp.statusCode < 200 || resp.statusCode >= 300) {
+          onProgress(idx / files.length, '${tr('Ошибка загрузки')} $fn');
           return false;
         }
         final total = resp.contentLength;
@@ -35298,6 +36313,13 @@ class SherpaOnnxVoiceService {
       _recognizer?.free();
     } catch (_) {}
     _recognizer = null;
+    try {
+      _offlineRecognizer?.free();
+    } catch (_) {}
+    _offlineRecognizer = null;
+    _offlineSamples.clear();
+    _offlineSilentChunks = 0;
+    _offlineLastDecodedSamples = 0;
     _loadedModelId = null;
   }
 
@@ -35313,19 +36335,87 @@ class SherpaOnnxVoiceService {
     _baseText = text.trim();
   }
 
+  static String _decodeOfflineBuffer() {
+    final off = _offlineRecognizer;
+    if (off == null || _offlineSamples.length < 3200) return '';
+    final stream = off.createStream();
+    try {
+      final f32 = Float32List.fromList(_offlineSamples);
+      stream.acceptWaveform(samples: f32, sampleRate: 16000);
+      off.decode(stream);
+      return off.getResult(stream).text.trim();
+    } catch (_) {
+      return '';
+    } finally {
+      try {
+        stream.free();
+      } catch (_) {}
+    }
+  }
+
   static void _handlePcmBytes(Uint8List pcmBytes) {
     if (!_active) return;
-    final rec = _recognizer;
-    final st = _stream;
-    if (rec == null || st == null) return;
     final sampleCount = pcmBytes.length ~/ 2;
     if (sampleCount <= 0) return;
 
     final bd = ByteData.sublistView(pcmBytes);
     final floats = Float32List(sampleCount);
+    double energy = 0.0;
     for (int i = 0; i < sampleCount; i++) {
-      floats[i] = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      floats[i] = v;
+      energy += v * v;
     }
+
+    // Режим Sber GigaAM v2 (Offline NeMo CTC): буферизуем 16 кГц PCM и декодируем на паузах / каждые 1.5с
+    if (_offlineRecognizer != null) {
+      final rms = math.sqrt(energy / sampleCount);
+      if (rms < 0.012) {
+        _offlineSilentChunks++;
+      } else {
+        _offlineSilentChunks = 0;
+      }
+      for (int i = 0; i < sampleCount; i++) {
+        _offlineSamples.add(floats[i]);
+      }
+      // Ограничиваем одно высказывание до ~18 секунд
+      if (_offlineSamples.length > 16000 * 18) {
+        final txt = _decodeOfflineBuffer();
+        if (txt.isNotEmpty) {
+          _baseText = _joinVoiceText(_baseText, txt);
+          _lastPartial = '';
+          _onResult?.call(_baseText, true);
+        }
+        _offlineSamples.clear();
+        _offlineLastDecodedSamples = 0;
+        _offlineSilentChunks = 0;
+        return;
+      }
+      final hasSpeech = _offlineSamples.length >= 6400;
+      if (hasSpeech && _offlineSilentChunks >= 9) {
+        final txt = _decodeOfflineBuffer();
+        if (txt.isNotEmpty) {
+          _baseText = _joinVoiceText(_baseText, txt);
+          _lastPartial = '';
+          _onResult?.call(_baseText, true);
+        }
+        _offlineSamples.clear();
+        _offlineLastDecodedSamples = 0;
+        _offlineSilentChunks = 0;
+      } else if (_offlineSamples.length - _offlineLastDecodedSamples >= 24000) {
+        _offlineLastDecodedSamples = _offlineSamples.length;
+        final partial = _decodeOfflineBuffer();
+        if (partial.isNotEmpty && partial != _lastPartial) {
+          _lastPartial = partial;
+          _onResult?.call(_joinVoiceText(_baseText, partial), false);
+        }
+      }
+      return;
+    }
+
+    final rec = _recognizer;
+    final st = _stream;
+    if (rec == null || st == null) return;
 
     try {
       st.acceptWaveform(samples: floats, sampleRate: 16000);
@@ -35365,35 +36455,59 @@ class SherpaOnnxVoiceService {
         sherpa_onnx.initBindings();
         _bindingsInit = true;
       }
-      if (_recognizer == null || _loadedModelId != spec.id) {
+      final needReload = _loadedModelId != spec.id ||
+          (spec.isOfflineCtc ? _offlineRecognizer == null : _recognizer == null);
+      if (needReload) {
         _disposeRecognizer();
-        final cfg = sherpa_onnx.OnlineRecognizerConfig(
-          feat: const sherpa_onnx.FeatureConfig(sampleRate: 16000, featureDim: 80),
-          model: sherpa_onnx.OnlineModelConfig(
-            transducer: sherpa_onnx.OnlineTransducerModelConfig(
-              encoder: '${dir.path}/${spec.encoderFile}',
-              decoder: '${dir.path}/${spec.decoderFile}',
-              joiner: '${dir.path}/${spec.joinerFile}',
+        if (spec.isOfflineCtc) {
+          final offCfg = sherpa_onnx.OfflineRecognizerConfig(
+            model: sherpa_onnx.OfflineModelConfig(
+              nemoCtc: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
+                model: '${dir.path}/${spec.encoderFile}',
+              ),
+              tokens: '${dir.path}/${spec.tokensFile}',
+              numThreads: 2,
+              provider: 'cpu',
+              debug: false,
             ),
-            tokens: '${dir.path}/${spec.tokensFile}',
-            numThreads: 2,
-            provider: 'cpu',
-            debug: false,
-          ),
-          decodingMethod: 'greedy_search',
-          maxActivePaths: 4,
-          enableEndpoint: true,
-          rule1MinTrailingSilence: 2.2,
-          rule2MinTrailingSilence: 1.0,
-          rule3MinUtteranceLength: 18.0,
-        );
-        _recognizer = sherpa_onnx.OnlineRecognizer(cfg);
+            decodingMethod: 'greedy_search',
+          );
+          _offlineRecognizer = sherpa_onnx.OfflineRecognizer(offCfg);
+        } else {
+          final cfg = sherpa_onnx.OnlineRecognizerConfig(
+            feat: const sherpa_onnx.FeatureConfig(sampleRate: 16000, featureDim: 80),
+            model: sherpa_onnx.OnlineModelConfig(
+              transducer: sherpa_onnx.OnlineTransducerModelConfig(
+                encoder: '${dir.path}/${spec.encoderFile}',
+                decoder: '${dir.path}/${spec.decoderFile}',
+                joiner: '${dir.path}/${spec.joinerFile}',
+              ),
+              tokens: '${dir.path}/${spec.tokensFile}',
+              numThreads: 2,
+              provider: 'cpu',
+              debug: false,
+            ),
+            decodingMethod: 'greedy_search',
+            maxActivePaths: 4,
+            enableEndpoint: true,
+            rule1MinTrailingSilence: 2.2,
+            rule2MinTrailingSilence: 1.0,
+            rule3MinUtteranceLength: 18.0,
+          );
+          _recognizer = sherpa_onnx.OnlineRecognizer(cfg);
+        }
         _loadedModelId = spec.id;
       }
-      try {
-        _stream?.free();
-      } catch (_) {}
-      _stream = _recognizer!.createStream();
+      if (spec.isOfflineCtc) {
+        _offlineSamples.clear();
+        _offlineSilentChunks = 0;
+        _offlineLastDecodedSamples = 0;
+      } else {
+        try {
+          _stream?.free();
+        } catch (_) {}
+        _stream = _recognizer!.createStream();
+      }
     } catch (e) {
       _disposeRecognizer();
       return {'ok': false, 'message': '${tr('Ошибка запуска sherpa-onnx')}: $e'};
@@ -35422,7 +36536,16 @@ class SherpaOnnxVoiceService {
     _active = false;
     NativeBridge.setVoicePcmHandler(null);
     await NativeBridge.stopPcmCapture();
-    if (wasActive && _recognizer != null && _stream != null) {
+    if (wasActive && _offlineRecognizer != null && _offlineSamples.length >= 3200) {
+      final tail = _decodeOfflineBuffer();
+      if (tail.isNotEmpty) {
+        _baseText = _joinVoiceText(_baseText, tail);
+        _onResult?.call(_baseText, true);
+      }
+      _offlineSamples.clear();
+      _offlineSilentChunks = 0;
+      _offlineLastDecodedSamples = 0;
+    } else if (wasActive && _recognizer != null && _stream != null) {
       try {
         final tail = _recognizer!.getResult(_stream!).text.trim();
         if (tail.isNotEmpty) {
@@ -36751,6 +37874,7 @@ class PhotoEditorScreen extends StatefulWidget {
 
 class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   ui.Image? _sourceImage;
+  ui.Image? _initialOriginalImage;
   bool _loading = true;
   bool _saving = false;
   bool _dirty = false;
@@ -36843,6 +37967,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
     }
     disposeImg(_sourceImage);
+    disposeImg(_initialOriginalImage);
     for (final h in _holes) {
       disposeImg(h.patchImage);
     }
@@ -36882,6 +38007,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       }
       setState(() {
         _sourceImage = frame.image;
+        _initialOriginalImage = frame.image;
         _loading = false;
       });
     } catch (_) {
@@ -37913,8 +39039,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     }
   }
 
-  /// Повышение чёткости и разрешения фото нейросетью Real-ESRGAN (ONNX) прямо в «Настройки»
-  /// с автоматическим нативным HD-усилением резкости при отсутствии сети или таймауте.
+  /// Повышение чёткости и разрешения фото:
+  /// • Для сжатых/маленьких фото (<= 768px) — нейросеть Real-ESRGAN (x4 ONNX) + студийная доводка резкости;
+  /// • Для полноразмерных камерных фото (> 768px) — сохраняем полное разрешение до 1920px и применяем
+  ///   многомасштабное HD-повышение чёткости (деблюр + структурная чёткость + локальный микроконтраст).
   Future<void> _upscalePhotoWithEsrgan() async {
     final src = _sourceImage;
     if (src == null || _autoSegmenting) return;
@@ -37923,25 +39051,29 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       _autoSegmentStatus = tr('Улучшение чёткости...');
     });
     try {
-      String? esrganPath = await RmbgOnnxModelStore.getCachedEsrganPath();
-      if (esrganPath == null) {
-        esrganPath = await RmbgOnnxModelStore.ensureEsrganModelPath(
-          onProgress: (prog, recv, tot) {
-            if (!mounted) return;
-            final pct = (prog * 100).round().clamp(0, 100);
-            final mbDone = (recv / (1024 * 1024)).toStringAsFixed(1);
-            final mbTot = (tot / (1024 * 1024)).toStringAsFixed(1);
-            setState(() {
-              _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
-            });
-          },
-        );
+      final longest = math.max<int>(src.width, src.height);
+      final bool useNeuralUpscale = longest <= 768;
+      String? esrganPath;
+      if (useNeuralUpscale) {
+        esrganPath = await RmbgOnnxModelStore.getCachedEsrganPath();
+        if (esrganPath == null) {
+          esrganPath = await RmbgOnnxModelStore.ensureEsrganModelPath(
+            onProgress: (prog, recv, tot) {
+              if (!mounted) return;
+              final pct = (prog * 100).round().clamp(0, 100);
+              final mbDone = (recv / (1024 * 1024)).toStringAsFixed(1);
+              final mbTot = (tot / (1024 * 1024)).toStringAsFixed(1);
+              setState(() {
+                _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
+              });
+            },
+          );
+        }
       }
       if (!mounted) return;
 
       setState(() => _autoSegmentStatus = tr('Улучшение чёткости...'));
-      final longest = math.max<int>(src.width, src.height);
-      final int maxIn = esrganPath != null ? 384 : 1024;
+      final int maxIn = (useNeuralUpscale && esrganPath != null) ? 512 : 1920;
       final scale = longest > maxIn ? (maxIn.toDouble() / longest) : 1.0;
       final inW = (src.width * scale).round().clamp(32, maxIn).toInt();
       final inH = (src.height * scale).round().clamp(32, maxIn).toInt();
@@ -37961,13 +39093,16 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       if (pngData == null || !mounted) return;
 
       final pngBytes = pngData.buffer.asUint8List();
-      Map<String, dynamic>? res = await NativeBridge.upscaleImageOnnxNative(
-        pngBytes,
-        esrganPath ?? '',
-      ).timeout(const Duration(seconds: 150), onTimeout: () => null);
+      Map<String, dynamic>? res;
+      if (useNeuralUpscale && esrganPath != null) {
+        res = await NativeBridge.upscaleImageOnnxNative(
+          pngBytes,
+          esrganPath,
+        ).timeout(const Duration(seconds: 150), onTimeout: () => null);
+      }
       if ((res == null || res['ok'] != true) && mounted) {
         res = await NativeBridge.enhanceImageSharpnessNative(pngBytes)
-            .timeout(const Duration(seconds: 30), onTimeout: () => null);
+            .timeout(const Duration(seconds: 45), onTimeout: () => null);
       }
       if (!mounted) return;
       if (res != null && res['ok'] == true && res['png'] is Uint8List) {
@@ -37984,7 +39119,9 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(tr('Чёткость фото улучшена (HD)')),
+            content: Text(
+              '${tr('Чёткость фото улучшена (HD)')} • ${frame.image.width}×${frame.image.height}',
+            ),
             behavior: SnackBarBehavior.floating,
             duration: const Duration(seconds: 2),
             backgroundColor: const Color(0xFF10B981),
@@ -41823,7 +42960,10 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                         height: ch,
                                         child: CustomPaint(
                                           painter: _PhotoStudioCanvasPainter(
-                                            image: _sourceImage!,
+                                            image: (_comparingOriginal &&
+                                                    _initialOriginalImage != null)
+                                                ? _initialOriginalImage!
+                                                : _sourceImage!,
                                             filter: _currentFilter,
                                             filterIntensity: _filterIntensity,
                                             adj: _adj,
@@ -43177,6 +44317,279 @@ class RmbgOnnxModelStore {
       }
     }
     return null;
+  }
+}
+
+/// Локальный менеджер офлайн-моделей Умного поиска:
+/// 1) Tesseract4Android tessdata_fast (rus + eng OCR, ~8 МБ)
+/// 2) Xenova/multilingual-e5-small ONNX int8 (~135 МБ, смысловой поиск по 100 языкам)
+/// 3) onnx-community/siglip2-base-patch16-224-ONNX (~380 МБ, свободный поиск по фото на русском/английском)
+class SearchAiModelStore {
+  static Future<Directory?> _rootDir() async {
+    try {
+      final dir = await NativeBridge.getConfigDir();
+      if (dir == null || dir.isEmpty) return null;
+      return Directory('$dir/search_ai_models');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> getCachedTessdataParentDir() async {
+    final root = await _rootDir();
+    if (root == null) return null;
+    final parent = Directory('${root.path}/tess_root');
+    final rus = File('${parent.path}/tessdata/rus.traineddata');
+    if (await rus.exists() && await rus.length() > 1000000) {
+      return parent.path;
+    }
+    return null;
+  }
+
+  static Future<({String modelPath, String tokenizerPath})?> getCachedE5Paths() async {
+    final root = await _rootDir();
+    if (root == null) return null;
+    final m = File('${root.path}/e5/model_quantized.onnx');
+    final t = File('${root.path}/e5/tokenizer.json');
+    if (await m.exists() && await m.length() > 50000000 && await t.exists() && await t.length() > 1000000) {
+      return (modelPath: m.path, tokenizerPath: t.path);
+    }
+    return null;
+  }
+
+  static Future<({String visionModelPath, String textModelPath, String tokenizerPath})?>
+      getCachedSiglipPaths() async {
+    final root = await _rootDir();
+    if (root == null) return null;
+    final v = File('${root.path}/siglip2/vision_model_int8.onnx');
+    final txt = File('${root.path}/siglip2/text_model_int8.onnx');
+    final tok = File('${root.path}/siglip2/tokenizer.json');
+    if (await v.exists() &&
+        await v.length() > 40000000 &&
+        await txt.exists() &&
+        await txt.length() > 100000000 &&
+        await tok.exists() &&
+        await tok.length() > 5000000) {
+      return (visionModelPath: v.path, textModelPath: txt.path, tokenizerPath: tok.path);
+    }
+    return null;
+  }
+
+  static Future<bool> _downloadToFile({
+    required File target,
+    required List<String> urls,
+    required int minBytes,
+    required int fallbackTotalBytes,
+    required void Function(double frac, String label) onProgress,
+    required String label,
+  }) async {
+    if (await target.exists() && await target.length() >= minBytes) {
+      onProgress(1.0, label);
+      return true;
+    }
+    await target.parent.create(recursive: true);
+    final tmp = File('${target.path}.part');
+    for (final rawUrl in urls) {
+      HttpClient? client;
+      IOSink? sink;
+      try {
+        if (await tmp.exists()) await tmp.delete();
+        client = HttpClient()..connectionTimeout = const Duration(seconds: 25);
+        Uri cur = Uri.parse(rawUrl);
+        HttpClientResponse? resp;
+        for (int hop = 0; hop < 8; hop++) {
+          final req = await client.getUrl(cur);
+          req.followRedirects = false;
+          req.headers.set(HttpHeaders.userAgentHeader, 'Provodnik/2.35 Android');
+          final r = await req.close().timeout(const Duration(seconds: 30));
+          if (r.statusCode == 301 ||
+              r.statusCode == 302 ||
+              r.statusCode == 303 ||
+              r.statusCode == 307 ||
+              r.statusCode == 308) {
+            final loc = r.headers.value(HttpHeaders.locationHeader);
+            try {
+              await r.drain<void>();
+            } catch (_) {}
+            if (loc == null || loc.isEmpty) {
+              resp = r;
+              break;
+            }
+            cur = cur.resolve(loc);
+            continue;
+          }
+          resp = r;
+          break;
+        }
+        if (resp == null || resp.statusCode != 200) {
+          client.close(force: true);
+          continue;
+        }
+        final total = resp.contentLength > 0 ? resp.contentLength : fallbackTotalBytes;
+        sink = tmp.openWrite();
+        int got = 0;
+        int lastMs = 0;
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          got += chunk.length;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastMs >= 200 || got >= total) {
+            lastMs = now;
+            final mb = (got / (1024 * 1024)).toStringAsFixed(1);
+            final tmb = (total / (1024 * 1024)).toStringAsFixed(1);
+            onProgress((got / math.max(1, total)).clamp(0.0, 1.0), '$label · $mb/$tmb МБ');
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+        client.close(force: true);
+        client = null;
+        if (await tmp.exists() && await tmp.length() >= minBytes) {
+          if (await target.exists()) await target.delete();
+          await tmp.rename(target.path);
+          return true;
+        }
+      } catch (_) {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        try {
+          client?.close(force: true);
+        } catch (_) {}
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } catch (_) {}
+      }
+    }
+    return false;
+  }
+
+  static Future<bool> ensureTessdata({
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    final root = await _rootDir();
+    if (root == null) return false;
+    final td = Directory('${root.path}/tess_root/tessdata');
+    final okRus = await _downloadToFile(
+      target: File('${td.path}/rus.traineddata'),
+      urls: const [
+        'https://github.com/tesseract-ocr/tessdata_fast/raw/main/rus.traineddata',
+        'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/rus.traineddata',
+      ],
+      minBytes: 1000000,
+      fallbackTotalBytes: 3861738,
+      label: 'rus.traineddata (1/2)',
+      onProgress: (f, st) => onProgress(f * 0.5, st),
+    );
+    if (!okRus) return false;
+    final okEng = await _downloadToFile(
+      target: File('${td.path}/eng.traineddata'),
+      urls: const [
+        'https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata',
+        'https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/eng.traineddata',
+      ],
+      minBytes: 1000000,
+      fallbackTotalBytes: 4113088,
+      label: 'eng.traineddata (2/2)',
+      onProgress: (f, st) => onProgress(0.5 + f * 0.5, st),
+    );
+    return okEng;
+  }
+
+  static Future<bool> ensureE5({
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    final root = await _rootDir();
+    if (root == null) return false;
+    final dir = Directory('${root.path}/e5');
+    final okTok = await _downloadToFile(
+      target: File('${dir.path}/tokenizer.json'),
+      urls: const [
+        'https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/tokenizer.json?download=true',
+        'https://hf-mirror.com/Xenova/multilingual-e5-small/resolve/main/tokenizer.json?download=true',
+      ],
+      minBytes: 1000000,
+      fallbackTotalBytes: 17082730,
+      label: 'E5 tokenizer (1/2)',
+      onProgress: (f, st) => onProgress(f * 0.15, st),
+    );
+    if (!okTok) return false;
+    return _downloadToFile(
+      target: File('${dir.path}/model_quantized.onnx'),
+      urls: const [
+        'https://huggingface.co/Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx?download=true',
+        'https://hf-mirror.com/Xenova/multilingual-e5-small/resolve/main/onnx/model_quantized.onnx?download=true',
+      ],
+      minBytes: 50000000,
+      fallbackTotalBytes: 118308185,
+      label: 'E5 int8 ONNX (2/2)',
+      onProgress: (f, st) => onProgress(0.15 + f * 0.85, st),
+    );
+  }
+
+  static Future<bool> ensureSiglip({
+    required void Function(double progress, String status) onProgress,
+  }) async {
+    final root = await _rootDir();
+    if (root == null) return false;
+    final dir = Directory('${root.path}/siglip2');
+    final okTok = await _downloadToFile(
+      target: File('${dir.path}/tokenizer.json'),
+      urls: const [
+        'https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/tokenizer.json?download=true',
+        'https://hf-mirror.com/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/tokenizer.json?download=true',
+      ],
+      minBytes: 5000000,
+      fallbackTotalBytes: 34363039,
+      label: 'SigLIP2 tokenizer (1/3)',
+      onProgress: (f, st) => onProgress(f * 0.1, st),
+    );
+    if (!okTok) return false;
+    final okVis = await _downloadToFile(
+      target: File('${dir.path}/vision_model_int8.onnx'),
+      urls: const [
+        'https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/vision_model_int8.onnx?download=true',
+        'https://hf-mirror.com/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/vision_model_int8.onnx?download=true',
+      ],
+      minBytes: 40000000,
+      fallbackTotalBytes: 94553333,
+      label: 'SigLIP2 vision (2/3)',
+      onProgress: (f, st) => onProgress(0.1 + f * 0.25, st),
+    );
+    if (!okVis) return false;
+    return _downloadToFile(
+      target: File('${dir.path}/text_model_int8.onnx'),
+      urls: const [
+        'https://huggingface.co/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/text_model_int8.onnx?download=true',
+        'https://hf-mirror.com/onnx-community/siglip2-base-patch16-224-ONNX/resolve/main/onnx/text_model_int8.onnx?download=true',
+      ],
+      minBytes: 100000000,
+      fallbackTotalBytes: 283438275,
+      label: 'SigLIP2 text (3/3)',
+      onProgress: (f, st) => onProgress(0.35 + f * 0.65, st),
+    );
+  }
+
+  static Future<void> deleteTessdata() async {
+    final root = await _rootDir();
+    if (root == null) return;
+    final d = Directory('${root.path}/tess_root');
+    if (await d.exists()) await d.delete(recursive: true);
+  }
+
+  static Future<void> deleteE5() async {
+    final root = await _rootDir();
+    if (root == null) return;
+    final d = Directory('${root.path}/e5');
+    if (await d.exists()) await d.delete(recursive: true);
+  }
+
+  static Future<void> deleteSiglip() async {
+    final root = await _rootDir();
+    if (root == null) return;
+    final d = Directory('${root.path}/siglip2');
+    if (await d.exists()) await d.delete(recursive: true);
   }
 }
 
