@@ -187,6 +187,46 @@ class NativeBridge {
     return null;
   }
 
+  static Future<Map<String, dynamic>?> inpaintImageOnnxNative(
+    Uint8List pngBytes,
+    Uint8List maskAlpha,
+    int maskW,
+    int maskH,
+    String modelPath,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'inpaintImageOnnx',
+        {
+          'pngBytes': pngBytes,
+          'maskAlpha': maskAlpha,
+          'maskW': maskW,
+          'maskH': maskH,
+          'modelPath': modelPath,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> upscaleImageOnnxNative(
+    Uint8List pngBytes,
+    String modelPath,
+  ) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'upscaleImageOnnx',
+        {
+          'pngBytes': pngBytes,
+          'modelPath': modelPath,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<bool> shareFile(String path) async {
     try {
       final ok = await _channel.invokeMethod<bool>('shareFile', {'path': path});
@@ -8406,6 +8446,12 @@ class AppL10n {
     'Активна': 'Active',
     'Использовать': 'Use',
     'Удалить модель': 'Delete model',
+    'HD чёткость': 'HD Clarity',
+    'Удаление объекта...': 'Removing object...',
+    'Объект удалён': 'Object removed',
+    'Улучшение чёткости...': 'Enhancing sharpness...',
+    'Чёткость фото улучшена (HD)': 'Photo clarity enhanced (HD)',
+    'Не удалось улучшить чёткость': 'Failed to enhance clarity',
   };
 }
 
@@ -35338,6 +35384,7 @@ class _PhotoOverlayLayer {
 }
 
 class _PhotoStudioSnapshot {
+  final ui.Image? sourceImage;
   final String filterId;
   final double filterIntensity;
   final _PhotoAdjustments adj;
@@ -35356,6 +35403,7 @@ class _PhotoStudioSnapshot {
   final bool hideBaseImage;
 
   _PhotoStudioSnapshot({
+    this.sourceImage,
     required this.filterId,
     required this.filterIntensity,
     required this.adj,
@@ -36051,6 +36099,8 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
   final bool showOriginalOnly;
   final String? selectedLayerId;
   final List<Offset> activeLassoNorm;
+  final List<Offset> activeEraserNorm;
+  final double activeEraserWidthNorm;
   final Rect? activeCropPreviewNorm;
   final bool cropMode;
 
@@ -36075,6 +36125,8 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
     required this.showOriginalOnly,
     required this.selectedLayerId,
     required this.activeLassoNorm,
+    this.activeEraserNorm = const <Offset>[],
+    this.activeEraserWidthNorm = 0.036,
     required this.activeCropPreviewNorm,
     required this.cropMode,
   });
@@ -36133,6 +36185,33 @@ class _PhotoStudioCanvasPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.4,
       );
+    }
+
+    // Оверлей активной кисти умного ластика (удаление объекта с фото)
+    if (activeEraserNorm.isNotEmpty && !showOriginalOnly) {
+      final minSide = math.min(size.width, size.height);
+      final brushPx = (activeEraserWidthNorm * minSide * 2.2).clamp(10.0, minSide * 0.22).toDouble();
+      final ePaint = Paint()
+        ..color = const Color(0xFFEF4444).withAlpha(140)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = brushPx
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      if (activeEraserNorm.length == 1) {
+        final pt = Offset(activeEraserNorm.first.dx * size.width, activeEraserNorm.first.dy * size.height);
+        canvas.drawCircle(pt, brushPx * 0.5, Paint()..color = const Color(0xFFEF4444).withAlpha(140));
+      } else {
+        final ep = Path();
+        for (int i = 0; i < activeEraserNorm.length; i++) {
+          final p = Offset(activeEraserNorm[i].dx * size.width, activeEraserNorm[i].dy * size.height);
+          if (i == 0) {
+            ep.moveTo(p.dx, p.dy);
+          } else {
+            ep.lineTo(p.dx, p.dy);
+          }
+        }
+        canvas.drawPath(ep, ePaint);
+      }
     }
 
     // Оверлей кадрирования с сеткой третей и угловыми маркерами
@@ -36255,6 +36334,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   bool _drawFilled = false;
   final List<_PhotoStroke> _strokes = <_PhotoStroke>[];
   _PhotoStroke? _liveStroke;
+  List<Offset> _eraserMaskPoints = <Offset>[];
+  bool _eraserErasedStroke = false;
 
   // Объекты / вырезание / слои
   String _objectMode = 'move'; // move | lasso | rect_cut
@@ -36295,7 +36376,6 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
   @override
   void dispose() {
-    _sourceImage?.dispose();
     final disposed = <ui.Image>{};
     void disposeImg(ui.Image? img) {
       if (img != null && disposed.add(img)) {
@@ -36304,15 +36384,27 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         } catch (_) {}
       }
     }
+    disposeImg(_sourceImage);
+    for (final h in _holes) {
+      disposeImg(h.patchImage);
+    }
     for (final l in _layers) {
       disposeImg(l.image);
     }
     for (final s in _undoStack) {
+      disposeImg(s.sourceImage);
+      for (final h in s.holes) {
+        disposeImg(h.patchImage);
+      }
       for (final l in s.layers) {
         disposeImg(l.image);
       }
     }
     for (final s in _redoStack) {
+      disposeImg(s.sourceImage);
+      for (final h in s.holes) {
+        disposeImg(h.patchImage);
+      }
       for (final l in s.layers) {
         disposeImg(l.image);
       }
@@ -36357,6 +36449,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   _PhotoStudioSnapshot _takeSnapshot() => _PhotoStudioSnapshot(
+        sourceImage: _sourceImage,
         filterId: _filterId,
         filterIntensity: _filterIntensity,
         adj: _adj,
@@ -36384,6 +36477,9 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
   void _restoreSnapshot(_PhotoStudioSnapshot snap) {
     setState(() {
+      if (snap.sourceImage != null) {
+        _sourceImage = snap.sourceImage;
+      }
       _filterId = snap.filterId;
       _filterIntensity = snap.filterIntensity;
       _adj = snap.adj;
@@ -36742,6 +36838,51 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
         }
 
         if (_cutoutPatchMode == 'blur') {
+          // Если локальная модель LaMa уже загружена — дорисовываем фон студийной нейросетью!
+          try {
+            final lamaPath = await RmbgOnnxModelStore.getCachedLamaPath();
+            if (lamaPath != null) {
+              final srcPatchRect = Rect.fromLTRB(pMinX * bw, pMinY * bh, pMaxX * bw, pMaxY * bh);
+              final patchMaxSide = math.max<double>(srcPatchRect.width, srcPatchRect.height);
+              final scaleDown = patchMaxSide > 512.0 ? (512.0 / patchMaxSide) : 1.0;
+              final cwPx = (srcPatchRect.width * scaleDown).round().clamp(32, 512).toInt();
+              final chPx = (srcPatchRect.height * scaleDown).round().clamp(32, 512).toInt();
+              final rec = ui.PictureRecorder();
+              final c = Canvas(rec, Rect.fromLTWH(0, 0, cwPx.toDouble(), chPx.toDouble()));
+              c.drawImageRect(
+                baseSnap,
+                srcPatchRect,
+                Rect.fromLTWH(0, 0, cwPx.toDouble(), chPx.toDouble()),
+                Paint()..filterQuality = FilterQuality.high,
+              );
+              final pic = rec.endRecording();
+              final patchSrcImg = await pic.toImage(cwPx, chPx);
+              pic.dispose();
+              final pngData = await patchSrcImg.toByteData(format: ui.ImageByteFormat.png);
+              patchSrcImg.dispose();
+              if (pngData != null) {
+                final maskBytes = Uint8List(pSize);
+                for (int i = 0; i < pSize; i++) {
+                  maskBytes[i] = pHole[i] == 1 ? 255 : 0;
+                }
+                final lamaRes = await NativeBridge.inpaintImageOnnxNative(
+                  pngData.buffer.asUint8List(),
+                  maskBytes,
+                  pw,
+                  ph,
+                  lamaPath,
+                ).timeout(const Duration(seconds: 40), onTimeout: () => null);
+                if (lamaRes != null && lamaRes['ok'] == true && lamaRes['png'] is Uint8List) {
+                  final codec = await ui.instantiateImageCodec(lamaRes['png'] as Uint8List);
+                  final frame = await codec.getNextFrame();
+                  codec.dispose();
+                  inpaintedPatchImg = frame.image;
+                }
+              }
+            }
+          } catch (_) {}
+
+          if (inpaintedPatchImg == null) {
           var pDil = Uint8List.fromList(pHole);
           for (int dp = 0; dp < 3; dp++) {
             final nextD = Uint8List.fromList(pDil);
@@ -36902,6 +37043,7 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             (decoded) => patchComp.complete(decoded),
           );
           inpaintedPatchImg = await patchComp.future;
+          }
         }
       } catch (_) {}
 
@@ -37017,6 +37159,399 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       );
     } finally {
       baseSnap?.dispose();
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
+      }
+    }
+  }
+
+  /// Умный Ластик на базе LaMa ONNX: стирает закрашенные объекты, провода и дефекты прямо с фото
+  /// с реалистичной достройкой текстуры фона (и с офлайн-резервом при отсутствии сети).
+  Future<void> _inpaintEraserStroke(List<Offset> pts) async {
+    if (_sourceImage == null || _autoSegmenting || pts.isEmpty) return;
+    setState(() {
+      _autoSegmenting = true;
+      _autoSegmentStatus = tr('Удаление объекта...');
+    });
+    ui.Image? baseSnap;
+    try {
+      final brushRadius = math.max<double>(0.020, _drawWidthNorm * 1.15);
+      double minX = 1.0, minY = 1.0, maxX = 0.0, maxY = 0.0;
+      for (final p in pts) {
+        if (p.dx < minX) minX = p.dx;
+        if (p.dy < minY) minY = p.dy;
+        if (p.dx > maxX) maxX = p.dx;
+        if (p.dy > maxY) maxY = p.dy;
+      }
+      final spanX = (maxX - minX + brushRadius * 2.0).clamp(0.04, 1.0).toDouble();
+      final spanY = (maxY - minY + brushRadius * 2.0).clamp(0.04, 1.0).toDouble();
+      final padX = math.max<double>(0.10, spanX * 0.45);
+      final padY = math.max<double>(0.10, spanY * 0.45);
+      final pMinX = (minX - brushRadius - padX).clamp(0.0, 1.0).toDouble();
+      final pMinY = (minY - brushRadius - padY).clamp(0.0, 1.0).toDouble();
+      final pMaxX = (maxX + brushRadius + padX).clamp(pMinX + 0.04, 1.0).toDouble();
+      final pMaxY = (maxY + brushRadius + padY).clamp(pMinY + 0.04, 1.0).toDouble();
+      final padRect = Rect.fromLTRB(pMinX, pMinY, pMaxX, pMaxY);
+
+      baseSnap = await _renderToUiImage(maxDim: 1024);
+      if (baseSnap == null || !mounted) return;
+      final bw = baseSnap.width.toDouble();
+      final bh = baseSnap.height.toDouble();
+
+      final srcPatchRect = Rect.fromLTRB(pMinX * bw, pMinY * bh, pMaxX * bw, pMaxY * bh);
+      final patchMaxSide = math.max<double>(srcPatchRect.width, srcPatchRect.height);
+      final scaleDown = patchMaxSide > 512.0 ? (512.0 / patchMaxSide) : 1.0;
+      final cwPx = (srcPatchRect.width * scaleDown).round().clamp(32, 512).toInt();
+      final chPx = (srcPatchRect.height * scaleDown).round().clamp(32, 512).toInt();
+
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec, Rect.fromLTWH(0, 0, cwPx.toDouble(), chPx.toDouble()));
+      c.drawImageRect(
+        baseSnap,
+        srcPatchRect,
+        Rect.fromLTWH(0, 0, cwPx.toDouble(), chPx.toDouble()),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final pic = rec.endRecording();
+      final cropImg = await pic.toImage(cwPx, chPx);
+      pic.dispose();
+
+      final pngData = await cropImg.toByteData(format: ui.ImageByteFormat.png);
+      final rawRgba = await cropImg.toByteData(format: ui.ImageByteFormat.rawRgba);
+      cropImg.dispose();
+      if (pngData == null || rawRgba == null || !mounted) return;
+
+      // Строим бинарную маску мазка ластика в локальных координатах вырезанной области
+      final mScale = math.max<int>(cwPx, chPx) / 128.0;
+      final mw = (mScale > 1.0 ? (cwPx / mScale).round() : cwPx).clamp(24, 128).toInt();
+      final mh = (mScale > 1.0 ? (chPx / mScale).round() : chPx).clamp(24, 128).toInt();
+      final mSize = mw * mh;
+      final maskAlpha = Uint8List(mSize);
+      final padW = math.max<double>(0.001, pMaxX - pMinX);
+      final padH = math.max<double>(0.001, pMaxY - pMinY);
+      final r2 = brushRadius * brushRadius;
+
+      double distToSegSq(double px, double py, Offset a, Offset b) {
+        final abx = b.dx - a.dx;
+        final aby = b.dy - a.dy;
+        final len2 = abx * abx + aby * aby;
+        if (len2 <= 1e-9) {
+          final dx = px - a.dx;
+          final dy = py - a.dy;
+          return dx * dx + dy * dy;
+        }
+        final t = (((px - a.dx) * abx + (py - a.dy) * aby) / len2).clamp(0.0, 1.0).toDouble();
+        final cx = a.dx + abx * t;
+        final cy = a.dy + aby * t;
+        final dx = px - cx;
+        final dy = py - cy;
+        return dx * dx + dy * dy;
+      }
+
+      for (int my = 0; my < mh; my++) {
+        final ny = pMinY + (my / math.max<int>(1, mh - 1)) * padH;
+        final row = my * mw;
+        for (int mx = 0; mx < mw; mx++) {
+          final nx = pMinX + (mx / math.max<int>(1, mw - 1)) * padW;
+          bool hit = false;
+          if (pts.length == 1) {
+            final dx = nx - pts.first.dx;
+            final dy = ny - pts.first.dy;
+            hit = (dx * dx + dy * dy) <= r2;
+          } else {
+            for (int k = 0; k < pts.length - 1; k++) {
+              if (distToSegSq(nx, ny, pts[k], pts[k + 1]) <= r2) {
+                hit = true;
+                break;
+              }
+            }
+          }
+          if (hit) maskAlpha[row + mx] = 255;
+        }
+      }
+
+      ui.Image? patchImg;
+      String? lamaPath = await RmbgOnnxModelStore.getCachedLamaPath();
+      if (lamaPath == null) {
+        lamaPath = await RmbgOnnxModelStore.ensureLamaModelPath(
+          onProgress: (prog, recv, tot) {
+            if (!mounted) return;
+            final pct = (prog * 100).round().clamp(0, 100);
+            final mbDone = (recv / (1024 * 1024)).toStringAsFixed(0);
+            final mbTot = (tot / (1024 * 1024)).toStringAsFixed(0);
+            setState(() {
+              _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
+            });
+          },
+        );
+      }
+      if (!mounted) return;
+      if (lamaPath != null) {
+        setState(() => _autoSegmentStatus = tr('Удаление объекта...'));
+        final lamaRes = await NativeBridge.inpaintImageOnnxNative(
+          pngData.buffer.asUint8List(),
+          maskAlpha,
+          mw,
+          mh,
+          lamaPath,
+        ).timeout(const Duration(seconds: 45), onTimeout: () => null);
+        if (lamaRes != null && lamaRes['ok'] == true && lamaRes['png'] is Uint8List) {
+          final codec = await ui.instantiateImageCodec(lamaRes['png'] as Uint8List);
+          final frame = await codec.getNextFrame();
+          codec.dispose();
+          patchImg = frame.image;
+        }
+      }
+
+      // Офлайн-резерв (если нет сети для первого скачивания LaMa): плавная диффузия границ
+      Color fallbackColor = const Color(0xFF64748B);
+      if (patchImg == null) {
+        final rgba = rawRgba.buffer.asUint8List();
+        final pr = Float32List(mSize);
+        final pg = Float32List(mSize);
+        final pb = Float32List(mSize);
+        final known = Uint8List(mSize);
+        double outR = 0.0, outG = 0.0, outB = 0.0;
+        int outCnt = 0;
+        int rem = 0;
+        for (int my = 0; my < mh; my++) {
+          final sy = (my * (chPx - 1) / math.max<int>(1, mh - 1)).round().clamp(0, chPx - 1).toInt();
+          for (int mx = 0; mx < mw; mx++) {
+            final sx = (mx * (cwPx - 1) / math.max<int>(1, mw - 1)).round().clamp(0, cwPx - 1).toInt();
+            final idx = my * mw + mx;
+            final off = (sy * cwPx + sx) * 4;
+            if (maskAlpha[idx] == 0) {
+              pr[idx] = rgba[off].toDouble();
+              pg[idx] = rgba[off + 1].toDouble();
+              pb[idx] = rgba[off + 2].toDouble();
+              known[idx] = 1;
+              outR += pr[idx];
+              outG += pg[idx];
+              outB += pb[idx];
+              outCnt++;
+            } else {
+              rem++;
+            }
+          }
+        }
+        final defR = outCnt > 0 ? outR / outCnt : 128.0;
+        final defG = outCnt > 0 ? outG / outCnt : 128.0;
+        final defB = outCnt > 0 ? outB / outCnt : 128.0;
+        fallbackColor = Color.fromARGB(
+          255,
+          defR.round().clamp(0, 255).toInt(),
+          defG.round().clamp(0, 255).toInt(),
+          defB.round().clamp(0, 255).toInt(),
+        );
+        final nextKnown = Uint8List.fromList(known);
+        final npr = Float32List.fromList(pr);
+        final npg = Float32List.fromList(pg);
+        final npb = Float32List.fromList(pb);
+        int guard = 0;
+        while (rem > 0 && guard < mw + mh) {
+          guard++;
+          int filled = 0;
+          for (int my = 0; my < mh; my++) {
+            final row = my * mw;
+            for (int mx = 0; mx < mw; mx++) {
+              final i = row + mx;
+              if (known[i] == 1) continue;
+              double sr = 0.0, sg = 0.0, sb = 0.0, ws = 0.0;
+              for (int dy = -1; dy <= 1; dy++) {
+                final ny = my + dy;
+                if (ny < 0 || ny >= mh) continue;
+                final nRow = ny * mw;
+                for (int dx = -1; dx <= 1; dx++) {
+                  if (dx == 0 && dy == 0) continue;
+                  final nx = mx + dx;
+                  if (nx < 0 || nx >= mw) continue;
+                  final ni = nRow + nx;
+                  if (known[ni] == 1) {
+                    final wt = (dx == 0 || dy == 0) ? 1.0 : 0.7;
+                    sr += pr[ni] * wt;
+                    sg += pg[ni] * wt;
+                    sb += pb[ni] * wt;
+                    ws += wt;
+                  }
+                }
+              }
+              if (ws > 0.0) {
+                npr[i] = sr / ws;
+                npg[i] = sg / ws;
+                npb[i] = sb / ws;
+                nextKnown[i] = 1;
+                filled++;
+              }
+            }
+          }
+          if (filled == 0) break;
+          pr.setAll(0, npr);
+          pg.setAll(0, npg);
+          pb.setAll(0, npb);
+          known.setAll(0, nextKnown);
+          rem -= filled;
+        }
+        final patchBytes = Uint8List(mSize * 4);
+        for (int i = 0; i < mSize; i++) {
+          final aByte = maskAlpha[i];
+          final o = i * 4;
+          if (aByte > 0) {
+            patchBytes[o] = (pr[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+            patchBytes[o + 1] = (pg[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+            patchBytes[o + 2] = (pb[i].round().clamp(0, 255).toInt() * aByte) ~/ 255;
+            patchBytes[o + 3] = aByte;
+          }
+        }
+        final comp = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          patchBytes,
+          mw,
+          mh,
+          ui.PixelFormat.rgba8888,
+          (decoded) => comp.complete(decoded),
+        );
+        patchImg = await comp.future;
+      }
+
+      if (!mounted) {
+        patchImg.dispose();
+        return;
+      }
+      _pushUndo();
+      final rectPoly = <Offset>[
+        padRect.topLeft,
+        padRect.topRight,
+        padRect.bottomRight,
+        padRect.bottomLeft,
+      ];
+      setState(() {
+        _holes.add(_PhotoCutoutHole(
+          normPolygon: rectPoly,
+          patchMode: 'blur',
+          patchColor: fallbackColor,
+          patchImage: patchImg,
+          patchRectNorm: padRect,
+        ));
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Объект удалён')),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 2),
+          backgroundColor: const Color(0xFF0EA5E9),
+        ),
+      );
+    } finally {
+      baseSnap?.dispose();
+      if (mounted) {
+        setState(() {
+          _autoSegmenting = false;
+          _autoSegmentStatus = '';
+        });
+      }
+    }
+  }
+
+  /// Повышение чёткости и разрешения фото нейросетью Real-ESRGAN (x4 ONNX) прямо в «Настройки».
+  Future<void> _upscalePhotoWithEsrgan() async {
+    final src = _sourceImage;
+    if (src == null || _autoSegmenting) return;
+    setState(() {
+      _autoSegmenting = true;
+      _autoSegmentStatus = tr('Улучшение чёткости...');
+    });
+    try {
+      String? esrganPath = await RmbgOnnxModelStore.getCachedEsrganPath();
+      if (esrganPath == null) {
+        esrganPath = await RmbgOnnxModelStore.ensureEsrganModelPath(
+          onProgress: (prog, recv, tot) {
+            if (!mounted) return;
+            final pct = (prog * 100).round().clamp(0, 100);
+            final mbDone = (recv / (1024 * 1024)).toStringAsFixed(1);
+            final mbTot = (tot / (1024 * 1024)).toStringAsFixed(1);
+            setState(() {
+              _autoSegmentStatus = '${tr('Загрузка нейросети')}: $pct% ($mbDone / $mbTot МБ)...';
+            });
+          },
+        );
+      }
+      if (!mounted) return;
+      if (esrganPath == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Не удалось улучшить чёткость')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+
+      setState(() => _autoSegmentStatus = tr('Улучшение чёткости...'));
+      final longest = math.max<int>(src.width, src.height);
+      final scale = longest > 512 ? (512.0 / longest) : 1.0;
+      final inW = (src.width * scale).round().clamp(32, 512).toInt();
+      final inH = (src.height * scale).round().clamp(32, 512).toInt();
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec, Rect.fromLTWH(0, 0, inW.toDouble(), inH.toDouble()));
+      c.drawImageRect(
+        src,
+        Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
+        Rect.fromLTWH(0, 0, inW.toDouble(), inH.toDouble()),
+        Paint()..filterQuality = FilterQuality.high,
+      );
+      final pic = rec.endRecording();
+      final inputImg = await pic.toImage(inW, inH);
+      pic.dispose();
+      final pngData = await inputImg.toByteData(format: ui.ImageByteFormat.png);
+      inputImg.dispose();
+      if (pngData == null || !mounted) return;
+
+      final res = await NativeBridge.upscaleImageOnnxNative(
+        pngData.buffer.asUint8List(),
+        esrganPath,
+      ).timeout(const Duration(seconds: 60), onTimeout: () => null);
+      if (!mounted) return;
+      if (res != null && res['ok'] == true && res['png'] is Uint8List) {
+        final codec = await ui.instantiateImageCodec(res['png'] as Uint8List);
+        final frame = await codec.getNextFrame();
+        codec.dispose();
+        if (!mounted) {
+          frame.image.dispose();
+          return;
+        }
+        _pushUndo();
+        setState(() {
+          _sourceImage = frame.image;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Чёткость фото улучшена (HD)')),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            backgroundColor: const Color(0xFF10B981),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Не удалось улучшить чёткость')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Не удалось улучшить чёткость')),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
       if (mounted) {
         setState(() {
           _autoSegmenting = false;
@@ -39318,16 +39853,17 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     return best;
   }
 
-  void _eraseStrokeAt(Offset norm) {
+  bool _eraseStrokeAt(Offset norm) {
     for (int i = _strokes.length - 1; i >= 0; i--) {
       for (final pt in _strokes[i].points) {
         if ((pt - norm).distance <= 0.045) {
           _pushUndo();
           setState(() => _strokes.removeAt(i));
-          return;
+          return true;
         }
       }
     }
+    return false;
   }
 
   void _applyCropAspect(String id) {
@@ -39409,7 +39945,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     // 2. Режим рисования / фигур / ретуши
     if (_activeTab == 'draw') {
       if (_drawTool == 'eraser') {
-        _eraseStrokeAt(norm);
+        if (_eraseStrokeAt(norm)) {
+          _eraserErasedStroke = true;
+        } else {
+          _eraserErasedStroke = false;
+          setState(() => _eraserMaskPoints = <Offset>[norm]);
+        }
         return;
       }
       _pushUndo();
@@ -39553,7 +40094,11 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
 
     if (_activeTab == 'draw') {
       if (_drawTool == 'eraser') {
-        _eraseStrokeAt(norm);
+        if (_eraserErasedStroke) {
+          _eraseStrokeAt(norm);
+        } else if (_eraserMaskPoints.isNotEmpty && (_eraserMaskPoints.last - norm).distance > 0.006) {
+          setState(() => _eraserMaskPoints = <Offset>[..._eraserMaskPoints, norm]);
+        }
         return;
       }
       final live = _liveStroke;
@@ -39671,6 +40216,15 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     _layerGestureStartPos = null;
     _layerGestureFocalStart = null;
     _layerGestureStartLocalPx = null;
+
+    if (_activeTab == 'draw' && _drawTool == 'eraser' && _eraserMaskPoints.isNotEmpty) {
+      final pts = List<Offset>.from(_eraserMaskPoints);
+      setState(() => _eraserMaskPoints = <Offset>[]);
+      _eraserErasedStroke = false;
+      unawaited(_inpaintEraserStroke(pts));
+      return;
+    }
+    _eraserErasedStroke = false;
 
     if (_activeTab == 'objects' &&
         (_objectMode == 'lasso' || _objectMode == 'rect_cut') &&
@@ -40085,10 +40639,18 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
           child: ListView.separated(
             padding: const EdgeInsets.symmetric(horizontal: 12),
             scrollDirection: Axis.horizontal,
-            itemCount: items.length,
+            itemCount: items.length + 1,
             separatorBuilder: (_, _) => const SizedBox(width: 8),
             itemBuilder: (_, i) {
-              final it = items[i];
+              if (i == 0) {
+                return _studioChip(
+                  icon: Icons.hd_rounded,
+                  label: tr('HD чёткость'),
+                  active: false,
+                  onTap: _autoSegmenting ? () {} : () => unawaited(_upscalePhotoWithEsrgan()),
+                );
+              }
+              final it = items[i - 1];
               final active = it.$1 == _activeAdjKey;
               final nonZero = _getAdjVal(it.$1).abs() > 0.01;
               return _studioChip(
@@ -40825,6 +41387,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                             hideBaseImage: _hideBaseImage,
                                             selectedLayerId: _selectedLayerId,
                                             activeLassoNorm: _activeLassoNorm,
+                                            activeEraserNorm: _eraserMaskPoints,
+                                            activeEraserWidthNorm: math.max<double>(0.020, _drawWidthNorm * 1.15),
                                             activeCropPreviewNorm: _activeTab == 'crop' ? _draftCropNorm : null,
                                             cropMode: _activeTab == 'crop',
                                           ),
@@ -41949,8 +42513,8 @@ class _TextNoteEditorScreenState extends State<TextNoteEditorScreen> {
    11. ВСТРОЕННЫЙ ВИДЕО-МИНИПЛЕЕР И ПОЛНОЭКРАННЫЙ ВИДЕОПЛЕЕР
    ========================================================================= */
 
-/// Локальный менеджер ONNX-модели BRIA RMBG-1.4 (quantized ~44 МБ) для студийного удаления фона
-/// и точного распознавания объектов в Фотостудии. Скачивается один раз и работает 100% офлайн.
+/// Локальный менеджер ONNX-моделей Фотостудии (BRIA RMBG-1.4, LaMa Inpainting, Real-ESRGAN x4).
+/// Каждая модель скачивается один раз по первому требованию (с зеркалом hf-mirror) и работает 100% офлайн.
 class RmbgOnnxModelStore {
   static const String kModelFileName = 'rmbg_1_4_q.onnx';
   static const int kMinValidBytes = 15 * 1024 * 1024;
@@ -41959,9 +42523,23 @@ class RmbgOnnxModelStore {
     'https://hf-mirror.com/briaai/RMBG-1.4/resolve/main/onnx/model_quantized.onnx?download=true',
   ];
 
-  static Future<String?>? _inFlight;
+  static const String kLamaFileName = 'lama_fp32.onnx';
+  static const int kLamaMinValidBytes = 40 * 1024 * 1024;
+  static const List<String> kLamaUrls = <String>[
+    'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx?download=true',
+    'https://hf-mirror.com/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx?download=true',
+  ];
 
-  static Future<File?> _modelFile() async {
+  static const String kEsrganFileName = 'realesr_general_x4v3.onnx';
+  static const int kEsrganMinValidBytes = 1024 * 1024;
+  static const List<String> kEsrganUrls = <String>[
+    'https://huggingface.co/Heliosoph/realesrgan-onnx/resolve/main/realesr-general-x4v3.onnx?download=true',
+    'https://hf-mirror.com/Heliosoph/realesrgan-onnx/resolve/main/realesr-general-x4v3.onnx?download=true',
+  ];
+
+  static final Map<String, Future<String?>> _inFlightByFile = <String, Future<String?>>{};
+
+  static Future<File?> _fileFor(String fileName) async {
     try {
       final dir = await NativeBridge.getConfigDir();
       if (dir == null || dir.isEmpty) return null;
@@ -41969,44 +42547,103 @@ class RmbgOnnxModelStore {
       if (!await modelsDir.exists()) {
         await modelsDir.create(recursive: true);
       }
-      return File('${modelsDir.path}/$kModelFileName');
+      return File('${modelsDir.path}/$fileName');
     } catch (_) {
       return null;
     }
   }
 
-  static Future<String?> getCachedModelPath() async {
+  static Future<String?> _getCachedFor(String fileName, int minBytes) async {
     try {
-      final f = await _modelFile();
-      if (f != null && await f.exists() && await f.length() >= kMinValidBytes) {
+      final f = await _fileFor(fileName);
+      if (f != null && await f.exists() && await f.length() >= minBytes) {
         return f.path;
       }
     } catch (_) {}
     return null;
   }
 
-  static Future<String?> ensureModelPath({
+  static Future<String?> _ensureFor({
+    required String fileName,
+    required List<String> urls,
+    required int minValidBytes,
+    required int fallbackTotalBytes,
     void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
   }) async {
-    final cached = await getCachedModelPath();
+    final cached = await _getCachedFor(fileName, minValidBytes);
     if (cached != null) return cached;
-    if (_inFlight != null) return _inFlight;
-    final task = _downloadModel(onProgress: onProgress);
-    _inFlight = task;
+    final existing = _inFlightByFile[fileName];
+    if (existing != null) return existing;
+    final task = _downloadFileWithMirror(
+      fileName: fileName,
+      urls: urls,
+      minValidBytes: minValidBytes,
+      fallbackTotalBytes: fallbackTotalBytes,
+      onProgress: onProgress,
+    );
+    _inFlightByFile[fileName] = task;
     try {
       return await task;
     } finally {
-      if (identical(_inFlight, task)) _inFlight = null;
+      if (identical(_inFlightByFile[fileName], task)) {
+        _inFlightByFile.remove(fileName);
+      }
     }
   }
 
-  static Future<String?> _downloadModel({
+  static Future<String?> getCachedModelPath() =>
+      _getCachedFor(kModelFileName, kMinValidBytes);
+
+  static Future<String?> ensureModelPath({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) =>
+      _ensureFor(
+        fileName: kModelFileName,
+        urls: kModelUrls,
+        minValidBytes: kMinValidBytes,
+        fallbackTotalBytes: 44400000,
+        onProgress: onProgress,
+      );
+
+  static Future<String?> getCachedLamaPath() =>
+      _getCachedFor(kLamaFileName, kLamaMinValidBytes);
+
+  static Future<String?> ensureLamaModelPath({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) =>
+      _ensureFor(
+        fileName: kLamaFileName,
+        urls: kLamaUrls,
+        minValidBytes: kLamaMinValidBytes,
+        fallbackTotalBytes: 208000000,
+        onProgress: onProgress,
+      );
+
+  static Future<String?> getCachedEsrganPath() =>
+      _getCachedFor(kEsrganFileName, kEsrganMinValidBytes);
+
+  static Future<String?> ensureEsrganModelPath({
+    void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
+  }) =>
+      _ensureFor(
+        fileName: kEsrganFileName,
+        urls: kEsrganUrls,
+        minValidBytes: kEsrganMinValidBytes,
+        fallbackTotalBytes: 5000000,
+        onProgress: onProgress,
+      );
+
+  static Future<String?> _downloadFileWithMirror({
+    required String fileName,
+    required List<String> urls,
+    required int minValidBytes,
+    required int fallbackTotalBytes,
     void Function(double progress, int receivedBytes, int totalBytes)? onProgress,
   }) async {
-    final target = await _modelFile();
+    final target = await _fileFor(fileName);
     if (target == null) return null;
     final tmp = File('${target.path}.part');
-    for (final rawUrl in kModelUrls) {
+    for (final rawUrl in urls) {
       HttpClient? client;
       IOSink? sink;
       try {
@@ -42023,7 +42660,7 @@ class RmbgOnnxModelStore {
           client.close(force: true);
           continue;
         }
-        final totalBytes = resp.contentLength > 0 ? resp.contentLength : 44400000;
+        final totalBytes = resp.contentLength > 0 ? resp.contentLength : fallbackTotalBytes;
         sink = tmp.openWrite();
         int received = 0;
         int lastTickMs = 0;
@@ -42042,7 +42679,7 @@ class RmbgOnnxModelStore {
         sink = null;
         client.close(force: true);
         client = null;
-        if (await tmp.exists() && await tmp.length() >= kMinValidBytes) {
+        if (await tmp.exists() && await tmp.length() >= minValidBytes) {
           if (await target.exists()) {
             await target.delete();
           }
