@@ -287,7 +287,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        resources {\n            excludes += setOf(\n                "META-INF/DEPENDENCIES",\n                "META-INF/LICENSE",\n                "META-INF/LICENSE.txt",\n                "META-INF/NOTICE",\n                "META-INF/NOTICE.txt",\n                "META-INF/ASL2.0"\n            )\n        }\n    }',
+                      r'\1\n    packaging {\n        jniLibs {\n            useLegacyPackaging = false\n            pickFirsts += "**/libonnxruntime.so"\n        }\n        resources {\n            excludes += setOf(\n                "META-INF/DEPENDENCIES",\n                "META-INF/LICENSE",\n                "META-INF/LICENSE.txt",\n                "META-INF/NOTICE",\n                "META-INF/NOTICE.txt",\n                "META-INF/ASL2.0"\n            )\n        }\n    }',
                       g,
                       count=1,
                   )
@@ -303,6 +303,7 @@ jobs:
                       '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                       '    implementation("com.google.mlkit:image-labeling:17.0.9")\n'
                       '    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")\n'
+                      '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")\n'
                       '    implementation("org.apache.commons:commons-compress:1.21")\n'
                       '    implementation("org.tukaani:xz:1.9")\n'
                       '    implementation("com.github.junrar:junrar:7.5.5")\n'
@@ -374,7 +375,7 @@ jobs:
               if "useLegacyPackaging" not in g:
                   g = re.sub(
                       r'(android\s*\{)',
-                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n        }\n        exclude "META-INF/DEPENDENCIES"\n        exclude "META-INF/LICENSE"\n        exclude "META-INF/LICENSE.txt"\n        exclude "META-INF/NOTICE"\n        exclude "META-INF/NOTICE.txt"\n        exclude "META-INF/ASL2.0"\n    }',
+                      r'\1\n    packagingOptions {\n        jniLibs {\n            useLegacyPackaging = false\n            pickFirsts += ["**/libonnxruntime.so"]\n        }\n        exclude "META-INF/DEPENDENCIES"\n        exclude "META-INF/LICENSE"\n        exclude "META-INF/LICENSE.txt"\n        exclude "META-INF/NOTICE"\n        exclude "META-INF/NOTICE.txt"\n        exclude "META-INF/ASL2.0"\n    }',
                       g,
                       count=1,
                   )
@@ -390,6 +391,7 @@ jobs:
                       "    implementation 'com.google.mlkit:face-detection:16.1.7'\n"
                       "    implementation 'com.google.mlkit:image-labeling:17.0.9'\n"
                       "    implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'\n"
+                      "    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.17.1'\n"
                       "    implementation 'org.apache.commons:commons-compress:1.21'\n"
                       "    implementation 'org.tukaani:xz:1.9'\n"
                       "    implementation 'com.github.junrar:junrar:7.5.5'\n"
@@ -565,7 +567,11 @@ jobs:
           import java.nio.FloatBuffer
           import java.nio.charset.Charset
           import java.security.MessageDigest
+          import ai.onnxruntime.OnnxTensor
+          import ai.onnxruntime.OrtEnvironment
+          import ai.onnxruntime.OrtSession
           import java.util.ArrayList
+          import java.util.Collections
           import java.util.Locale
           import java.util.concurrent.Callable
           import java.util.concurrent.ConcurrentHashMap
@@ -642,6 +648,9 @@ jobs:
           private var mlImageLabeler: ImageLabeler? = null
           private var mlSubjectSegmenter: SubjectSegmenter? = null
           private var mlForegroundSegmenter: SubjectSegmenter? = null
+          private val rmbgLock = Any()
+          private var rmbgOrtSession: OrtSession? = null
+          private var rmbgModelLoadedPath: String? = null
           @Volatile private var extractActive: Boolean = false
           @Volatile private var extractCurrentFile: String = ""
           @Volatile private var extractDoneCount: Int = 0
@@ -1561,6 +1570,8 @@ jobs:
           "segmentImageSubjects" -> {
           val pngBytes = call.argument<ByteArray>("pngBytes")
           val foregroundOnly = call.argument<Boolean>("foregroundOnly") ?: false
+          val modelPath = call.argument<String>("modelPath") ?: ""
+          val returnCompactMask = call.argument<Boolean>("returnCompactMask") ?: false
           if (pngBytes == null || pngBytes.isEmpty()) {
           result.success(mapOf("ok" to false, "error" to "empty"))
           } else {
@@ -1573,7 +1584,19 @@ jobs:
           try {
           visionExecutor.execute {
           val payload = try {
+          var onnxRes: Map<String, Any>? = null
+          if (modelPath.isNotEmpty() && (foregroundOnly || returnCompactMask)) {
+          val mf = File(modelPath)
+          if (mf.exists() && mf.isFile && mf.length() > 15L * 1024L * 1024L) {
+          val candidate = runRmbgOnnxInternal(pngBytes, modelPath, returnCompactMask)
+          if (candidate["ok"] == true) onnxRes = candidate
+          }
+          }
+          onnxRes ?: if (returnCompactMask) {
+          mapOf("ok" to false, "error" to "onnx_unavailable")
+          } else {
           segmentImageSubjectsInternal(pngBytes, foregroundOnly)
+          }
           } catch (t: Throwable) {
           mapOf("ok" to false, "error" to (t.message ?: "native_seg_err"))
           }
@@ -1589,6 +1612,249 @@ jobs:
           } catch (_: Throwable) {
           try { result.success(null) } catch (_: Throwable) {}
           }
+          }
+          }
+          private fun getOrCreateRmbgSession(modelPath: String): OrtSession {
+          synchronized(rmbgLock) {
+          val existing = rmbgOrtSession
+          if (existing != null && rmbgModelLoadedPath == modelPath) return existing
+          try { existing?.close() } catch (_: Throwable) {}
+          rmbgOrtSession = null
+          rmbgModelLoadedPath = null
+          val env = OrtEnvironment.getEnvironment()
+          val opts = OrtSession.SessionOptions().apply {
+          setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+          setIntraOpNumThreads(minOf(4, maxOf(2, Runtime.getRuntime().availableProcessors() / 2)))
+          setMemoryPatternOptimization(true)
+          }
+          val sess = env.createSession(modelPath, opts)
+          rmbgOrtSession = sess
+          rmbgModelLoadedPath = modelPath
+          return sess
+          }
+          }
+          private fun runRmbgOnnxInternal(
+          pngBytes: ByteArray,
+          modelPath: String,
+          returnCompactMask: Boolean
+          ): Map<String, Any> {
+          var bmp: Bitmap? = null
+          var resized: Bitmap? = null
+          try {
+          val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+          BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, bounds)
+          val rawW = bounds.outWidth
+          val rawH = bounds.outHeight
+          if (rawW < 8 || rawH < 8) return mapOf("ok" to false, "error" to "too_small")
+          var sample = 1
+          while ((rawW / sample) > 2048 || (rawH / sample) > 2048) sample *= 2
+          val decOpts = BitmapFactory.Options().apply {
+          inSampleSize = sample
+          inPreferredConfig = Bitmap.Config.ARGB_8888
+          }
+          var decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, decOpts)
+          ?: return mapOf("ok" to false, "error" to "decode_failed")
+          val maxSide = 1440
+          if (decoded.width > maxSide || decoded.height > maxSide) {
+          val sc = maxSide.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+          val nw = (decoded.width * sc).toInt().coerceAtLeast(16)
+          val nh = (decoded.height * sc).toInt().coerceAtLeast(16)
+          val scaled = Bitmap.createScaledBitmap(decoded, nw, nh, true)
+          if (scaled != decoded) {
+          try { decoded.recycle() } catch (_: Throwable) {}
+          decoded = scaled
+          }
+          }
+          bmp = decoded
+          val w = bmp.width
+          val h = bmp.height
+          val modelSize = 1024
+          resized = Bitmap.createScaledBitmap(bmp, modelSize, modelSize, true)
+          val mPxCount = modelSize * modelSize
+          val mPx = IntArray(mPxCount)
+          resized.getPixels(mPx, 0, modelSize, 0, 0, modelSize, modelSize)
+          try { resized.recycle() } catch (_: Throwable) {}
+          resized = null
+          val inputBuf = ByteBuffer.allocateDirect(3 * mPxCount * 4)
+          .order(ByteOrder.nativeOrder())
+          .asFloatBuffer()
+          val inv255 = 1.0f / 255.0f
+          for (i in 0 until mPxCount) inputBuf.put(((mPx[i] shr 16) and 0xFF) * inv255 - 0.5f)
+          for (i in 0 until mPxCount) inputBuf.put(((mPx[i] shr 8) and 0xFF) * inv255 - 0.5f)
+          for (i in 0 until mPxCount) inputBuf.put((mPx[i] and 0xFF) * inv255 - 0.5f)
+          inputBuf.rewind()
+          val rawMask = FloatArray(mPxCount)
+          synchronized(rmbgLock) {
+          val env = OrtEnvironment.getEnvironment()
+          val sess = getOrCreateRmbgSession(modelPath)
+          val inputName = sess.inputNames.iterator().next()
+          val shape = longArrayOf(1L, 3L, modelSize.toLong(), modelSize.toLong())
+          OnnxTensor.createTensor(env, inputBuf, shape).use { inTensor ->
+          sess.run(Collections.singletonMap(inputName, inTensor)).use { res ->
+          val outTensor = res.get(0) as OnnxTensor
+          val outBuf = outTensor.floatBuffer
+          val n = minOf(mPxCount, outBuf.remaining())
+          outBuf.get(rawMask, 0, n)
+          }
+          }
+          }
+          var mi = Float.POSITIVE_INFINITY
+          var ma = Float.NEGATIVE_INFINITY
+          for (i in 0 until mPxCount) {
+          val v = rawMask[i]
+          if (v < mi) mi = v
+          if (v > ma) ma = v
+          }
+          val span = ma - mi
+          if (span < 0.06f) return mapOf("ok" to false, "error" to "flat_mask")
+          val invSpan = 1.0f / span
+          var fgSum = 0
+          for (i in 0 until mPxCount) {
+          val norm = ((rawMask[i] - mi) * invSpan).coerceIn(0f, 1f)
+          rawMask[i] = norm
+          if (norm > 0.35f) fgSum++
+          }
+          val fgFrac = fgSum.toDouble() / mPxCount.toDouble()
+          if (returnCompactMask) {
+          val maxM = 256
+          val mSc = maxOf(w, h).toFloat() / maxM.toFloat()
+          val mw = if (mSc > 1f) (w / mSc).toInt().coerceAtLeast(16) else w
+          val mh = if (mSc > 1f) (h / mSc).toInt().coerceAtLeast(16) else h
+          val compact = ByteArray(mw * mh)
+          for (my in 0 until mh) {
+          val fyF = (my.toFloat() / maxOf(1, mh - 1)) * (modelSize - 1)
+          val y0 = fyF.toInt().coerceIn(0, modelSize - 1)
+          val y1 = (y0 + 1).coerceIn(0, modelSize - 1)
+          val fy = fyF - y0
+          val r0 = y0 * modelSize
+          val r1 = y1 * modelSize
+          val dRow = my * mw
+          for (mx in 0 until mw) {
+          val fxF = (mx.toFloat() / maxOf(1, mw - 1)) * (modelSize - 1)
+          val x0 = fxF.toInt().coerceIn(0, modelSize - 1)
+          val x1 = (x0 + 1).coerceIn(0, modelSize - 1)
+          val fx = fxF - x0
+          val mv = (rawMask[r0 + x0] * (1f - fx) + rawMask[r0 + x1] * fx) * (1f - fy) +
+          (rawMask[r1 + x0] * (1f - fx) + rawMask[r1 + x1] * fx) * fy
+          val a = (((mv - 0.04f) / 0.92f).coerceIn(0f, 1f) * 255f).toInt().coerceIn(0, 255)
+          compact[dRow + mx] = a.toByte()
+          }
+          }
+          return mapOf(
+          "ok" to true,
+          "engine" to "rmbg_onnx",
+          "maskW" to mw,
+          "maskH" to mh,
+          "maskAlpha" to compact,
+          "fgFrac" to fgFrac
+          )
+          }
+          if (fgFrac < 0.004 || fgFrac > 0.992) return mapOf("ok" to false, "error" to "invalid_fg")
+          val total = w * h
+          val origPx = IntArray(total)
+          bmp.getPixels(origPx, 0, w, 0, 0, w, h)
+          val fullAlpha = FloatArray(total)
+          var minX = w; var minY = h; var maxX = -1; var maxY = -1
+          for (y in 0 until h) {
+          val fyF = (y.toFloat() / maxOf(1, h - 1)) * (modelSize - 1)
+          val y0 = fyF.toInt().coerceIn(0, modelSize - 1)
+          val y1 = (y0 + 1).coerceIn(0, modelSize - 1)
+          val fy = fyF - y0
+          val r0 = y0 * modelSize
+          val r1 = y1 * modelSize
+          val gRow = y * w
+          for (x in 0 until w) {
+          val fxF = (x.toFloat() / maxOf(1, w - 1)) * (modelSize - 1)
+          val x0 = fxF.toInt().coerceIn(0, modelSize - 1)
+          val x1 = (x0 + 1).coerceIn(0, modelSize - 1)
+          val fx = fxF - x0
+          val mv = (rawMask[r0 + x0] * (1f - fx) + rawMask[r0 + x1] * fx) * (1f - fy) +
+          (rawMask[r1 + x0] * (1f - fx) + rawMask[r1 + x1] * fx) * fy
+          val a = ((mv - 0.04f) / 0.92f).coerceIn(0f, 1f)
+          fullAlpha[gRow + x] = a
+          if (a > 0.05f) {
+          if (x < minX) minX = x
+          if (x > maxX) maxX = x
+          if (y < minY) minY = y
+          if (y > maxY) maxY = y
+          }
+          }
+          }
+          if (maxX <= minX + 3 || maxY <= minY + 3) return mapOf("ok" to false, "error" to "empty_box")
+          val bw = maxX - minX + 1
+          val bh = maxY - minY + 1
+          val cutPx = IntArray(bw * bh)
+          var opaque = 0
+          for (ly in 0 until bh) {
+          val gy = minY + ly
+          val gRow = gy * w
+          val lRow = ly * bw
+          for (lx in 0 until bw) {
+          val gx = minX + lx
+          val gi = gRow + gx
+          val a = fullAlpha[gi]
+          val aByte = (a * 255f).toInt().coerceIn(0, 255)
+          if (aByte > 6) {
+          var c = origPx[gi]
+          if (a in 0.06f..0.72f) {
+          var sr = 0f; var sg = 0f; var sb = 0f; var sw = 0f
+          for (dy in -2..2) {
+          val ny = gy + dy
+          if (ny < 0 || ny >= h) continue
+          val nRow = ny * w
+          for (dx in -2..2) {
+          val nx = gx + dx
+          if (nx < 0 || nx >= w) continue
+          val ni = nRow + nx
+          val na = fullAlpha[ni]
+          if (na > 0.85f) {
+          val nc = origPx[ni]
+          sr += ((nc shr 16) and 0xFF) * na
+          sg += ((nc shr 8) and 0xFF) * na
+          sb += (nc and 0xFF) * na
+          sw += na
+          }
+          }
+          }
+          if (sw > 0f) {
+          val blend = ((0.72f - a) / 0.66f).coerceIn(0f, 0.75f)
+          val rr = (((c shr 16) and 0xFF) * (1f - blend) + (sr / sw) * blend).toInt().coerceIn(0, 255)
+          val gg = (((c shr 8) and 0xFF) * (1f - blend) + (sg / sw) * blend).toInt().coerceIn(0, 255)
+          val bb = ((c and 0xFF) * (1f - blend) + (sb / sw) * blend).toInt().coerceIn(0, 255)
+          c = (rr shl 16) or (gg shl 8) or bb
+          }
+          }
+          cutPx[lRow + lx] = (aByte shl 24) or (c and 0x00FFFFFF)
+          opaque++
+          }
+          }
+          }
+          if (opaque < 16) return mapOf("ok" to false, "error" to "no_opaque")
+          val cutBmp = Bitmap.createBitmap(cutPx, bw, bh, Bitmap.Config.ARGB_8888)
+          val baos = ByteArrayOutputStream()
+          try {
+          cutBmp.compress(Bitmap.CompressFormat.PNG, 95, baos)
+          } finally {
+          try { cutBmp.recycle() } catch (_: Throwable) {}
+          }
+          return mapOf(
+          "ok" to true,
+          "engine" to "rmbg_onnx",
+          "width" to w,
+          "height" to h,
+          "subjects" to listOf(mapOf(
+          "x" to minX,
+          "y" to minY,
+          "w" to bw,
+          "h" to bh,
+          "png" to baos.toByteArray()
+          ))
+          )
+          } catch (t: Throwable) {
+          return mapOf("ok" to false, "error" to (t.message ?: "onnx_err"))
+          } finally {
+          try { resized?.recycle() } catch (_: Throwable) {}
+          try { bmp?.recycle() } catch (_: Throwable) {}
           }
           }
           private fun removeBackgroundForegroundOnly(pngBytes: ByteArray): Map<String, Any> {
@@ -10193,6 +10459,13 @@ jobs:
           try {
           mlForegroundSegmenter?.close()
           mlForegroundSegmenter = null
+          } catch (_: Throwable) {}
+          try {
+          synchronized(rmbgLock) {
+          rmbgOrtSession?.close()
+          rmbgOrtSession = null
+          rmbgModelLoadedPath = null
+          }
           } catch (_: Throwable) {}
           try { audioExecutor.shutdown() } catch (_: Throwable) {}
           try { pdfExecutor.shutdown() } catch (_: Throwable) {}
