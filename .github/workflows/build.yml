@@ -12001,33 +12001,24 @@ jobs:
               }
             } catch (ignored) {}
           }
-          def prependMirror = { repos ->
+          def ensurePluginRepos = { repos ->
             try {
-              def existing = repos.find { it instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository && (it.url?.toString() ?: "").startsWith(gcsMirror) }
-              if (existing == null) {
-                existing = repos.maven { setUrl(gcsMirror) }
+              repos.maven { setUrl(gcsMirror) }
+              repos.google()
+              if (pluginMirror) {
+                repos.maven { setUrl(pluginMirror) }
               }
-              repos.remove(existing)
-              repos.addFirst(existing)
+              repos.gradlePluginPortal()
             } catch (ignored) {}
           }
           gradle.beforeSettings { settings ->
-            prependMirror(settings.pluginManagement.repositories)
+            ensurePluginRepos(settings.pluginManagement.repositories)
             redirectCentral(settings.pluginManagement.repositories)
-            prependMirror(settings.dependencyResolutionManagement.repositories)
-            redirectCentral(settings.dependencyResolutionManagement.repositories)
-          }
-          gradle.settingsEvaluated { settings ->
-            prependMirror(settings.pluginManagement.repositories)
-            redirectCentral(settings.pluginManagement.repositories)
-            prependMirror(settings.dependencyResolutionManagement.repositories)
             redirectCentral(settings.dependencyResolutionManagement.repositories)
           }
           gradle.beforeProject { proj ->
-            prependMirror(proj.buildscript.repositories)
             redirectCentral(proj.buildscript.repositories)
             try {
-              prependMirror(proj.repositories)
               redirectCentral(proj.repositories)
             } catch (ignored) {}
           }
