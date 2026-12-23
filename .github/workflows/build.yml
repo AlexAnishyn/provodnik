@@ -312,6 +312,8 @@ jobs:
                  '\ndependencies {\n'
                  '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                  '    implementation("com.google.mlkit:image-labeling:17.0.9")\n'
+                 '    implementation("com.google.mlkit:text-recognition:16.0.1")\n'
+                 '    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")\n'
                  '    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")\n'
                  '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.17.1")\n'
                  '    implementation("androidx.media3:media3-exoplayer:1.4.1")\n'
@@ -402,6 +404,8 @@ jobs:
                  "\ndependencies {\n"
                  "    implementation 'com.google.mlkit:face-detection:16.1.7'\n"
                  "    implementation 'com.google.mlkit:image-labeling:17.0.9'\n"
+                 "    implementation 'com.google.mlkit:text-recognition:16.0.1'\n"
+                 "    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'\n"
                  "    implementation 'com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1'\n"
                  "    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.17.1'\n"
                  "    implementation 'androidx.media3:media3-exoplayer:1.4.1'\n"
@@ -545,6 +549,11 @@ jobs:
      import com.google.mlkit.vision.segmentation.subject.SubjectSegmentation
      import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter
      import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions
+     import com.google.mlkit.vision.text.TextRecognition
+     import com.google.mlkit.vision.text.TextRecognizer
+     import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+     import com.googlecode.tesseract.android.TessBaseAPI
+     import android.util.JsonReader
      import io.flutter.embedding.android.FlutterActivity
      import io.flutter.embedding.engine.FlutterEngine
      import io.flutter.plugin.common.BinaryMessenger
@@ -575,10 +584,12 @@ jobs:
      import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
      import java.io.BufferedInputStream
      import java.io.BufferedOutputStream
+     import java.io.BufferedReader
      import java.io.ByteArrayOutputStream
      import java.io.File
      import java.io.FileInputStream
      import java.io.FileOutputStream
+     import java.io.FileReader
      import java.io.InputStream
      import java.io.RandomAccessFile
      import java.net.Inet4Address
@@ -586,6 +597,7 @@ jobs:
      import java.nio.ByteBuffer
      import java.nio.ByteOrder
      import java.nio.FloatBuffer
+     import java.nio.LongBuffer
      import java.nio.charset.Charset
      import java.security.MessageDigest
      import ai.onnxruntime.OnnxTensor
@@ -678,6 +690,8 @@ jobs:
      private var mlImageLabeler: ImageLabeler? = null
      private var mlSubjectSegmenter: SubjectSegmenter? = null
      private var mlForegroundSegmenter: SubjectSegmenter? = null
+     private var mlTextRecognizer: TextRecognizer? = null
+     private val aiSearchExecutor = Executors.newSingleThreadExecutor()
      private val rmbgLock = Any()
      private var rmbgOrtSession: OrtSession? = null
      private var rmbgModelLoadedPath: String? = null
@@ -685,6 +699,16 @@ jobs:
      private var lamaModelLoadedPath: String? = null
      private var esrganOrtSession: OrtSession? = null
      private var esrganModelLoadedPath: String? = null
+     private var e5OrtSession: OrtSession? = null
+     private var e5ModelLoadedPath: String? = null
+     private var e5Vocab: HashMap<String, Int>? = null
+     private var e5TokLoadedPath: String? = null
+     private var siglipVisSession: OrtSession? = null
+     private var siglipVisLoadedPath: String? = null
+     private var siglipTxtSession: OrtSession? = null
+     private var siglipTxtLoadedPath: String? = null
+     private var siglipVocab: HashMap<String, Int>? = null
+     private var siglipTokLoadedPath: String? = null
      @Volatile private var extractActive: Boolean = false
      @Volatile private var extractCurrentFile: String = ""
      @Volatile private var extractDoneCount: Int = 0
@@ -1736,6 +1760,41 @@ jobs:
      pdfCompressCancelled = true
      result.success(true)
      }
+     "extractImageOcrBatch" -> {
+     val paths = call.argument<List<String>>("paths") ?: emptyList()
+     val tessParent = call.argument<String>("tessDataParentDir") ?: ""
+     val langs = call.argument<String>("langs") ?: "rus+eng"
+     visionExecutor.execute {
+     val out = extractImageOcrBatchInternal(paths, tessParent, langs)
+     runOnUiThread { result.success(out) }
+     }
+     }
+     "embedTextsE5Onnx" -> {
+     val texts = call.argument<List<String>>("texts") ?: emptyList()
+     val mPath = call.argument<String>("modelPath") ?: ""
+     val tPath = call.argument<String>("tokenizerPath") ?: ""
+     aiSearchExecutor.execute {
+     val out = embedTextsE5Internal(texts, mPath, tPath)
+     runOnUiThread { result.success(out) }
+     }
+     }
+     "embedImagesSiglipOnnx" -> {
+     val paths = call.argument<List<String>>("paths") ?: emptyList()
+     val mPath = call.argument<String>("modelPath") ?: ""
+     aiSearchExecutor.execute {
+     val out = embedImagesSiglipInternal(paths, mPath)
+     runOnUiThread { result.success(out) }
+     }
+     }
+     "embedTextSiglipOnnx" -> {
+     val text = call.argument<String>("text") ?: ""
+     val mPath = call.argument<String>("modelPath") ?: ""
+     val tPath = call.argument<String>("tokenizerPath") ?: ""
+     aiSearchExecutor.execute {
+     val out = embedTextSiglipInternal(text, mPath, tPath)
+     runOnUiThread { result.success(out) }
+     }
+     }
      else -> result.notImplemented()
      }
      } catch (_: Throwable) {
@@ -1755,6 +1814,313 @@ jobs:
      if (keep != "esrgan") {
      try { esrganOrtSession?.close() } catch (_: Throwable) {}
      esrganOrtSession = null; esrganModelLoadedPath = null
+     }
+     if (keep != "e5") {
+     try { e5OrtSession?.close() } catch (_: Throwable) {}
+     e5OrtSession = null; e5ModelLoadedPath = null
+     }
+     if (keep != "siglip_v") {
+     try { siglipVisSession?.close() } catch (_: Throwable) {}
+     siglipVisSession = null; siglipVisLoadedPath = null
+     }
+     if (keep != "siglip_t") {
+     try { siglipTxtSession?.close() } catch (_: Throwable) {}
+     siglipTxtSession = null; siglipTxtLoadedPath = null
+     }
+     }
+     private fun extractImageOcrBatchInternal(paths: List<String>, tessParent: String, langs: String): Map<String, String> {
+     val out = HashMap<String, String>()
+     if (paths.isEmpty()) return out
+     val rusFile = if (tessParent.isNotEmpty()) File(tessParent, "tessdata/rus.traineddata") else null
+     val engFile = if (tessParent.isNotEmpty()) File(tessParent, "tessdata/eng.traineddata") else null
+     val useTess = rusFile != null && rusFile.exists() && rusFile.length() > 1_000_000L
+     var tess: TessBaseAPI? = null
+     if (useTess) {
+     try {
+     val effLang = if (engFile != null && engFile.exists() && engFile.length() > 1_000_000L && langs.contains("eng")) "rus+eng" else "rus"
+     val api = TessBaseAPI()
+     if (api.init(tessParent, effLang)) tess = api else api.recycle()
+     } catch (_: Throwable) {
+     try { tess?.recycle() } catch (_: Throwable) {}
+     tess = null
+     }
+     }
+     val mlRec = if (tess == null) {
+     if (mlTextRecognizer == null) mlTextRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+     mlTextRecognizer
+     } else null
+     try {
+     for (p in paths) {
+     var bmp: Bitmap? = null
+     try {
+     bmp = decodeScaledBitmapForVision(p, if (tess != null) 1280 else 1024) ?: continue
+     val rawText = if (tess != null) {
+     tess.setImage(bmp)
+     tess.utF8Text ?: ""
+     } else if (mlRec != null) {
+     Tasks.await(mlRec.process(InputImage.fromBitmap(bmp, 0)), 4, TimeUnit.SECONDS)?.text ?: ""
+     } else ""
+     val cleaned = rawText.replace(Regex("\\s+"), " ").trim()
+     out[p] = if (cleaned.length > 1200) cleaned.substring(0, 1200) else cleaned
+     } catch (_: Throwable) {
+     out[p] = ""
+     } finally {
+     try { bmp?.recycle() } catch (_: Throwable) {}
+     }
+     }
+     } finally {
+     try { tess?.recycle() } catch (_: Throwable) {}
+     }
+     return out
+     }
+     private fun loadHfTokenizerVocab(tokPath: String, isUnigramList: Boolean): HashMap<String, Int> {
+     val map = HashMap<String, Int>(262144)
+     val jr = JsonReader(BufferedReader(FileReader(tokPath), 65536))
+     jr.use { r ->
+     r.beginObject()
+     while (r.hasNext()) {
+     if (r.nextName() == "model") {
+     r.beginObject()
+     while (r.hasNext()) {
+     if (r.nextName() == "vocab") {
+     if (isUnigramList) {
+     r.beginArray()
+     var idx = 0
+     while (r.hasNext()) {
+     r.beginArray()
+     val piece = r.nextString()
+     if (r.hasNext()) r.skipValue()
+     while (r.hasNext()) r.skipValue()
+     r.endArray()
+     map[piece] = idx++
+     }
+     r.endArray()
+     } else {
+     r.beginObject()
+     while (r.hasNext()) {
+     val piece = r.nextName()
+     val id = r.nextInt()
+     map[piece] = id
+     }
+     r.endObject()
+     }
+     } else r.skipValue()
+     }
+     r.endObject()
+     } else r.skipValue()
+     }
+     r.endObject()
+     }
+     return map
+     }
+     private fun tokenizeSpGreedy(text: String, vocab: HashMap<String, Int>, maxCore: Int, unkId: Int, byteFallback: Boolean): IntArray {
+     val norm = "\u2581" + text.trim().replace(Regex("\\s+"), "\u2581")
+     val ids = ArrayList<Int>(minOf(maxCore, norm.length + 4))
+     var i = 0
+     val n = norm.length
+     while (i < n && ids.size < maxCore) {
+     var matchedId = -1
+     var matchedLen = 0
+     val maxLen = minOf(24, n - i)
+     for (len in maxLen downTo 1) {
+     val sub = norm.substring(i, i + len)
+     val v = vocab[sub]
+     if (v != null) { matchedId = v; matchedLen = len; break }
+     }
+     if (matchedId >= 0) {
+     ids.add(matchedId)
+     i += matchedLen
+     } else if (byteFallback) {
+     val bytes = norm.substring(i, i + 1).toByteArray(Charsets.UTF_8)
+     for (b in bytes) {
+     if (ids.size >= maxCore) break
+     val hex = String.format(Locale.US, "<0x%02X>", b.toInt() and 0xFF)
+     ids.add(vocab[hex] ?: unkId)
+     }
+     i++
+     } else {
+     ids.add(unkId)
+     i++
+     }
+     }
+     return IntArray(ids.size) { ids[it] }
+     }
+     private fun l2Quantize(vec: FloatArray): ByteArray {
+     var sumSq = 0.0
+     for (v in vec) sumSq += (v * v).toDouble()
+     val inv = if (sumSq > 1e-12) (1.0 / Math.sqrt(sumSq)).toFloat() else 0f
+     val out = ByteArray(vec.size)
+     for (i in vec.indices) out[i] = Math.round(vec[i] * inv * 127f).coerceIn(-127, 127).toByte()
+     return out
+     }
+     private fun extractPooledVec(tensor: OnnxTensor, validTokens: Int): FloatArray? {
+     val shape = (tensor.info as? TensorInfo)?.shape ?: return null
+     val fb = tensor.floatBuffer ?: return null
+     fb.rewind()
+     return if (shape.size == 2) {
+     val d = shape[1].toInt()
+     FloatArray(d) { fb.get() }
+     } else if (shape.size == 3) {
+     val seq = shape[1].toInt()
+     val d = shape[2].toInt()
+     val useSeq = if (validTokens in 1..seq) validTokens else seq
+     val acc = FloatArray(d)
+     for (t in 0 until useSeq) {
+     val off = t * d
+     for (j in 0 until d) acc[j] += fb.get(off + j)
+     }
+     val inv = if (useSeq > 0) 1f / useSeq.toFloat() else 1f
+     for (j in 0 until d) acc[j] *= inv
+     acc
+     } else null
+     }
+     private fun embedTextsE5Internal(texts: List<String>, modelPath: String, tokPath: String): List<ByteArray?> {
+     if (texts.isEmpty() || !File(modelPath).exists() || !File(tokPath).exists()) return List(texts.size) { null }
+     val resList = ArrayList<ByteArray?>(texts.size)
+     synchronized(rmbgLock) {
+     try {
+     closeOtherOnnxSessionsLocked("e5")
+     val vocab = if (e5Vocab != null && e5TokLoadedPath == tokPath) e5Vocab!! else {
+     val v = loadHfTokenizerVocab(tokPath, true)
+     e5Vocab = v; e5TokLoadedPath = tokPath; v
+     }
+     val sess = if (e5OrtSession != null && e5ModelLoadedPath == modelPath) e5OrtSession!! else {
+     try { e5OrtSession?.close() } catch (_: Throwable) {}
+     val s = createOnnxSessionLocked(modelPath)
+     e5OrtSession = s; e5ModelLoadedPath = modelPath; s
+     }
+     val env = OrtEnvironment.getEnvironment()
+     val inNames = sess.inputNames
+     val needTypeIds = inNames.contains("token_type_ids")
+     val outName = sess.outputNames.firstOrNull { it.contains("hidden", true) || it.contains("embed", true) } ?: sess.outputNames.first()
+     for (txt in texts) {
+     try {
+     val core = tokenizeSpGreedy(txt, vocab, 126, 3, false)
+     val seqLen = core.size + 2
+     val ids = LongArray(seqLen)
+     val mask = LongArray(seqLen) { 1L }
+     ids[0] = 0L
+     for (k in core.indices) ids[k + 1] = core[k].toLong()
+     ids[seqLen - 1] = 2L
+     val shape = longArrayOf(1L, seqLen.toLong())
+     val tIds = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), shape)
+     val tMask = OnnxTensor.createTensor(env, LongBuffer.wrap(mask), shape)
+     val tType = if (needTypeIds) OnnxTensor.createTensor(env, LongBuffer.wrap(LongArray(seqLen)), shape) else null
+     try {
+     val feeds = HashMap<String, OnnxTensor>()
+     feeds["input_ids"] = tIds
+     if (inNames.contains("attention_mask")) feeds["attention_mask"] = tMask
+     if (tType != null) feeds["token_type_ids"] = tType
+     sess.run(feeds).use { r ->
+     val outT = r.get(outName).orElse(null) as? OnnxTensor
+     val vec = if (outT != null) extractPooledVec(outT, seqLen) else null
+     resList.add(if (vec != null) l2Quantize(vec) else null)
+     }
+     } finally {
+     try { tIds.close() } catch (_: Throwable) {}
+     try { tMask.close() } catch (_: Throwable) {}
+     try { tType?.close() } catch (_: Throwable) {}
+     }
+     } catch (_: Throwable) { resList.add(null) }
+     }
+     } catch (_: Throwable) {
+     while (resList.size < texts.size) resList.add(null)
+     }
+     }
+     return resList
+     }
+     private fun embedImagesSiglipInternal(paths: List<String>, modelPath: String): Map<String, ByteArray> {
+     val out = HashMap<String, ByteArray>()
+     if (paths.isEmpty() || !File(modelPath).exists()) return out
+     synchronized(rmbgLock) {
+     try {
+     closeOtherOnnxSessionsLocked("siglip_v")
+     val sess = if (siglipVisSession != null && siglipVisLoadedPath == modelPath) siglipVisSession!! else {
+     try { siglipVisSession?.close() } catch (_: Throwable) {}
+     val s = createOnnxSessionLocked(modelPath)
+     siglipVisSession = s; siglipVisLoadedPath = modelPath; s
+     }
+     val env = OrtEnvironment.getEnvironment()
+     val inName = sess.inputNames.firstOrNull { it.contains("pixel", true) } ?: sess.inputNames.first()
+     val outName = sess.outputNames.firstOrNull { it.contains("embed", true) || it.contains("pool", true) } ?: sess.outputNames.first()
+     val sz = 224
+     val nPx = sz * sz
+     val px = IntArray(nPx)
+     val fBuf = FloatArray(3 * nPx)
+     for (p in paths) {
+     var raw: Bitmap? = null
+     var scaled: Bitmap? = null
+     try {
+     raw = decodeScaledBitmapForVision(p, 256) ?: continue
+     scaled = Bitmap.createScaledBitmap(raw, sz, sz, true)
+     scaled.getPixels(px, 0, sz, 0, 0, sz, sz)
+     for (i in 0 until nPx) {
+     val c = px[i]
+     fBuf[i] = ((c shr 16) and 0xFF) / 127.5f - 1f
+     fBuf[nPx + i] = ((c shr 8) and 0xFF) / 127.5f - 1f
+     fBuf[2 * nPx + i] = (c and 0xFF) / 127.5f - 1f
+     }
+     val tIn = OnnxTensor.createTensor(env, FloatBuffer.wrap(fBuf), longArrayOf(1L, 3L, sz.toLong(), sz.toLong()))
+     try {
+     sess.run(mapOf(inName to tIn)).use { r ->
+     val outT = r.get(outName).orElse(null) as? OnnxTensor
+     val vec = if (outT != null) extractPooledVec(outT, 0) else null
+     if (vec != null) out[p] = l2Quantize(vec)
+     }
+     } finally {
+     try { tIn.close() } catch (_: Throwable) {}
+     }
+     } catch (_: Throwable) {
+     } finally {
+     try { scaled?.recycle() } catch (_: Throwable) {}
+     try { raw?.recycle() } catch (_: Throwable) {}
+     }
+     }
+     } catch (_: Throwable) {}
+     }
+     return out
+     }
+     private fun embedTextSiglipInternal(text: String, modelPath: String, tokPath: String): ByteArray? {
+     if (text.isBlank() || !File(modelPath).exists() || !File(tokPath).exists()) return null
+     synchronized(rmbgLock) {
+     try {
+     closeOtherOnnxSessionsLocked("siglip_t")
+     val vocab = if (siglipVocab != null && siglipTokLoadedPath == tokPath) siglipVocab!! else {
+     val v = loadHfTokenizerVocab(tokPath, false)
+     siglipVocab = v; siglipTokLoadedPath = tokPath; v
+     }
+     val sess = if (siglipTxtSession != null && siglipTxtLoadedPath == modelPath) siglipTxtSession!! else {
+     try { siglipTxtSession?.close() } catch (_: Throwable) {}
+     val s = createOnnxSessionLocked(modelPath)
+     siglipTxtSession = s; siglipTxtLoadedPath = modelPath; s
+     }
+     val env = OrtEnvironment.getEnvironment()
+     val inNames = sess.inputNames
+     val outName = sess.outputNames.firstOrNull { it.contains("embed", true) || it.contains("pool", true) } ?: sess.outputNames.first()
+     val core = tokenizeSpGreedy("a photo of " + text.trim().lowercase(Locale.ROOT), vocab, 63, 3, true)
+     val fixed = 64
+     val ids = LongArray(fixed) { 0L }
+     val mask = LongArray(fixed) { 0L }
+     for (k in core.indices) { ids[k] = core[k].toLong(); mask[k] = 1L }
+     ids[core.size] = 1L
+     mask[core.size] = 1L
+     val shape = longArrayOf(1L, fixed.toLong())
+     val tIds = OnnxTensor.createTensor(env, LongBuffer.wrap(ids), shape)
+     val tMask = if (inNames.contains("attention_mask")) OnnxTensor.createTensor(env, LongBuffer.wrap(mask), shape) else null
+     try {
+     val feeds = HashMap<String, OnnxTensor>()
+     feeds["input_ids"] = tIds
+     if (tMask != null) feeds["attention_mask"] = tMask
+     sess.run(feeds).use { r ->
+     val outT = r.get(outName).orElse(null) as? OnnxTensor
+     val vec = if (outT != null) extractPooledVec(outT, core.size + 1) else null
+     return if (vec != null) l2Quantize(vec) else null
+     }
+     } finally {
+     try { tIds.close() } catch (_: Throwable) {}
+     try { tMask?.close() } catch (_: Throwable) {}
+     }
+     } catch (_: Throwable) { return null }
      }
      }
      private fun createOnnxSessionLocked(modelPath: String): OrtSession {
@@ -1917,6 +2283,93 @@ jobs:
      try { bmp?.recycle() } catch (_: Throwable) {}
      }
      }
+     private fun applyMultiScaleHdClarityPx(
+     px: IntArray,
+     w: Int,
+     h: Int,
+     fineAmt: Float,
+     clarityAmt: Float,
+     dehazeAmt: Float,
+     contrastBoost: Float,
+     vibranceBoost: Float
+     ) {
+     val n = w * h
+     if (n < 64) return
+     val lum = FloatArray(n)
+     for (i in 0 until n) {
+     val c = px[i]
+     val r = (c ushr 16) and 0xFF
+     val g = (c ushr 8) and 0xFF
+     val b = c and 0xFF
+     lum[i] = 0.299f * r + 0.587f * g + 0.114f * b
+     }
+     fun boxBlurH(src: FloatArray, dst: FloatArray, rad: Int) {
+     val r = rad.coerceIn(1, maxOf(1, w - 1))
+     val inv = 1f / (2 * r + 1).toFloat()
+     for (y in 0 until h) {
+     val row = y * w
+     var sum = src[row] * (r + 1)
+     for (k in 1..r) sum += src[row + minOf(k, w - 1)]
+     for (x in 0 until w) {
+     dst[row + x] = sum * inv
+     val xOut = maxOf(0, x - r)
+     val xIn = minOf(w - 1, x + r + 1)
+     sum += src[row + xIn] - src[row + xOut]
+     }
+     }
+     }
+     fun boxBlurV(src: FloatArray, dst: FloatArray, rad: Int) {
+     val r = rad.coerceIn(1, maxOf(1, h - 1))
+     val inv = 1f / (2 * r + 1).toFloat()
+     for (x in 0 until w) {
+     var sum = src[x] * (r + 1)
+     for (k in 1..r) sum += src[minOf(k, h - 1) * w + x]
+     for (y in 0 until h) {
+     dst[y * w + x] = sum * inv
+     val yOut = maxOf(0, y - r)
+     val yIn = minOf(h - 1, y + r + 1)
+     sum += src[yIn * w + x] - src[yOut * w + x]
+     }
+     }
+     }
+     val tmp = FloatArray(n)
+     fun gaussBlur(dst: FloatArray, rad: Int) {
+     boxBlurH(lum, tmp, rad)
+     boxBlurV(tmp, dst, rad)
+     boxBlurH(dst, tmp, rad)
+     boxBlurV(tmp, dst, rad)
+     }
+     val longest = maxOf(w, h)
+     val r1 = (longest / 520).coerceIn(2, 5)
+     val r2 = (longest / 170).coerceIn(6, 14)
+     val r3 = (longest / 65).coerceIn(18, 32)
+     val b1 = FloatArray(n); gaussBlur(b1, r1)
+     val b2 = FloatArray(n); gaussBlur(b2, r2)
+     val b3 = FloatArray(n); gaussBlur(b3, r3)
+     for (i in 0 until n) {
+     val c = px[i]
+     val a = (c ushr 24) and 0xFF
+     val r = ((c ushr 16) and 0xFF).toFloat()
+     val g = ((c ushr 8) and 0xFF).toFloat()
+     val b = (c and 0xFF).toFloat()
+     val y0 = lum[i]
+     val d1 = y0 - b1[i]
+     val ad1 = kotlin.math.abs(d1)
+     val g1 = if (ad1 <= 1.6f) 0f else ((ad1 - 1.6f) / 3.0f).coerceIn(0f, 1f)
+     val boost1 = (d1 * fineAmt * g1).coerceIn(-56f, 56f)
+     val boost2 = ((y0 - b2[i]) * clarityAmt).coerceIn(-44f, 44f)
+     val boost3 = ((y0 - b3[i]) * dehazeAmt).coerceIn(-26f, 26f)
+     val yMid = (y0 + boost1 + boost2 + boost3).coerceIn(0f, 255f)
+     val yn = yMid / 255f
+     val yCurve = (yn + contrastBoost * yn * (1f - yn) * (yn - 0.5f) * 4f).coerceIn(0f, 1f)
+     val newY = yCurve * 255f
+     val dy = newY - y0
+     val nr = (r + dy + (r - y0) * vibranceBoost).toInt().coerceIn(0, 255)
+     val ng = (g + dy + (g - y0) * vibranceBoost).toInt().coerceIn(0, 255)
+     val nb = (b + dy + (b - y0) * vibranceBoost).toInt().coerceIn(0, 255)
+     px[i] = (a shl 24) or (nr shl 16) or (ng shl 8) or nb
+     }
+     }
      private fun runEsrganUpscaleOnnxInternal(pngBytes: ByteArray, modelPath: String): Map<String, Any> {
      var bmp: Bitmap? = null
      var outBmp: Bitmap? = null
@@ -1927,7 +2380,7 @@ jobs:
      val decOpts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
      var decoded = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, decOpts)
      ?: return mapOf("ok" to false, "error" to "decode_failed")
-     val maxIn = 384
+     val maxIn = 512
      if (decoded.width > maxIn || decoded.height > maxIn) {
      val sc = maxIn.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
      val nw = (decoded.width * sc).toInt().coerceAtLeast(32)
@@ -2035,8 +2488,9 @@ jobs:
      }
      }
      if (outPx.isEmpty() || outW < 8 || outH < 8) return mapOf("ok" to false, "error" to "empty_out")
+     applyMultiScaleHdClarityPx(outPx, outW, outH, fineAmt = 0.95f, clarityAmt = 0.48f, dehazeAmt = 0.20f, contrastBoost = 0.08f, vibranceBoost = 0.05f)
      outBmp = Bitmap.createBitmap(outPx, outW, outH, Bitmap.Config.ARGB_8888)
-     val maxOut = 1920
+     val maxOut = 2048
      finalBmp = if (outW > maxOut || outH > maxOut) {
      val sc = maxOut.toFloat() / maxOf(outW, outH).toFloat()
      Bitmap.createScaledBitmap(outBmp, (outW * sc).toInt().coerceAtLeast(32), (outH * sc).toInt().coerceAtLeast(32), true)
@@ -2061,43 +2515,18 @@ jobs:
      src = BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size, decOpts)
      ?: return mapOf("ok" to false, "error" to "decode_failed")
      val longest = maxOf(src.width, src.height)
-     val targetLongest = if (longest < 960) minOf(1920, longest * 2) else minOf(1920, longest)
+     val targetLongest = if (longest < 1024) minOf(2048, longest * 2) else minOf(1920, longest)
      val sc = targetLongest.toFloat() / maxOf(1, longest).toFloat()
-     val w = (src.width * sc).toInt().coerceIn(32, 1920)
-     val h = (src.height * sc).toInt().coerceIn(32, 1920)
+     val w = (src.width * sc).toInt().coerceIn(32, 2048)
+     val h = (src.height * sc).toInt().coerceIn(32, 2048)
      up = if (w != src.width || h != src.height) Bitmap.createScaledBitmap(src, w, h, true) else src
      val px = IntArray(w * h)
      up.getPixels(px, 0, w, 0, 0, w, h)
-     val out = IntArray(w * h)
-     val amt = 0.72f
-     for (y in 0 until h) {
-     val ym = maxOf(0, y - 1) * w
-     val y0 = y * w
-     val yp = minOf(h - 1, y + 1) * w
-     for (x in 0 until w) {
-     val xm = maxOf(0, x - 1)
-     val xp = minOf(w - 1, x + 1)
-     val c = px[y0 + x]
-     val a = (c ushr 24) and 0xFF
-     val c1 = px[ym + x]; val c2 = px[yp + x]; val c3 = px[y0 + xm]; val c4 = px[y0 + xp]
-     val c5 = px[ym + xm]; val c6 = px[ym + xp]; val c7 = px[yp + xm]; val c8 = px[yp + xp]
-     fun sharp(shift: Int): Int {
-     val v = (c ushr shift) and 0xFF
-     val blur = (((c1 ushr shift) and 0xFF) * 2 + ((c2 ushr shift) and 0xFF) * 2 +
-     ((c3 ushr shift) and 0xFF) * 2 + ((c4 ushr shift) and 0xFF) * 2 +
-     ((c5 ushr shift) and 0xFF) + ((c6 ushr shift) and 0xFF) +
-     ((c7 ushr shift) and 0xFF) + ((c8 ushr shift) and 0xFF) + v * 4) / 16f
-     val d = v - blur
-     val boosted = if (kotlin.math.abs(d) > 2.5f) v + d * amt else v.toFloat()
-     return boosted.toInt().coerceIn(0, 255)
-     }
-     out[y0 + x] = (a shl 24) or (sharp(16) shl 16) or (sharp(8) shl 8) or sharp(0)
-     }
-     }
-     outBmp = Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+     applyMultiScaleHdClarityPx(px, w, h, fineAmt = 1.95f, clarityAmt = 0.88f, dehazeAmt = 0.32f, contrastBoost = 0.14f, vibranceBoost = 0.08f)
+     outBmp = Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888)
      val baos = ByteArrayOutputStream()
      outBmp.compress(Bitmap.CompressFormat.PNG, 94, baos)
-     return mapOf("ok" to true, "png" to baos.toByteArray(), "width" to w, "height" to h, "engine" to "clarity")
+     return mapOf("ok" to true, "png" to baos.toByteArray(), "width" to w, "height" to h, "engine" to "hd_clarity")
      } catch (t: Throwable) {
      return mapOf("ok" to false, "error" to (t.message ?: "clarity_err"))
      } finally {
@@ -11087,6 +11516,10 @@ jobs:
      mlForegroundSegmenter = null
      } catch (_: Throwable) {}
      try {
+     mlTextRecognizer?.close()
+     mlTextRecognizer = null
+     } catch (_: Throwable) {}
+     try {
      synchronized(rmbgLock) {
      closeOtherOnnxSessionsLocked("none")
      }
@@ -11094,6 +11527,7 @@ jobs:
      try { audioExecutor.shutdown() } catch (_: Throwable) {}
      try { pdfExecutor.shutdown() } catch (_: Throwable) {}
      try { visionExecutor.shutdownNow() } catch (_: Throwable) {}
+     try { aiSearchExecutor.shutdownNow() } catch (_: Throwable) {}
      try { treemapExecutor.shutdownNow() } catch (_: Throwable) {}
      try { thumbExecutor.shutdownNow() } catch (_: Throwable) {}
      try { hashExecutor.shutdownNow() } catch (_: Throwable) {}
@@ -12296,14 +12730,21 @@ jobs:
           repos.gradlePluginPortal()
         } catch (ignored) {}
       }
+      def ensureJitpack = { repos ->
+        try {
+          repos.maven { setUrl("https://jitpack.io") }
+        } catch (ignored) {}
+      }
       gradle.beforeSettings { settings ->
         ensurePluginRepos(settings.pluginManagement.repositories)
         redirectCentral(settings.pluginManagement.repositories)
+        ensureJitpack(settings.dependencyResolutionManagement.repositories)
         redirectCentral(settings.dependencyResolutionManagement.repositories)
       }
       gradle.beforeProject { proj ->
         redirectCentral(proj.buildscript.repositories)
         try {
+          ensureJitpack(proj.repositories)
           redirectCentral(proj.repositories)
         } catch (ignored) {}
       }
