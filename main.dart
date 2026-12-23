@@ -721,7 +721,7 @@ class NativeBridge {
         },
       );
       if (raw == null) return List<Int8List?>.filled(texts.length, null);
-      return raw.map((e) {
+      return raw.map<Int8List?>((e) {
         if (e is Int8List) return e;
         if (e is Uint8List) {
           return Int8List.view(e.buffer, e.offsetInBytes, e.lengthInBytes);
@@ -36462,7 +36462,7 @@ class SherpaOnnxVoiceService {
         if (spec.isOfflineCtc) {
           final offCfg = sherpa_onnx.OfflineRecognizerConfig(
             model: sherpa_onnx.OfflineModelConfig(
-              nemoCtc: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
+              nemo: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
                 model: '${dir.path}/${spec.encoderFile}',
               ),
               tokens: '${dir.path}/${spec.tokensFile}',
