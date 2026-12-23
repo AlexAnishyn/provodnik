@@ -139,6 +139,17 @@ class NativeBridge {
     return null;
   }
 
+  static Future<Map<String, dynamic>?> removeBackgroundNative(Uint8List pngBytes) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'segmentImageSubjects',
+        {'pngBytes': pngBytes, 'foregroundOnly': true},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return null;
+  }
+
   static Future<bool> shareFile(String path) async {
     try {
       final ok = await _channel.invokeMethod<bool>('shareFile', {'path': path});
@@ -8307,6 +8318,8 @@ class AppL10n {
     'Переместить выше': 'Move up',
     'Переместить ниже': 'Move down',
     'Разбивка изображения на слои...': 'Splitting image into layers...',
+    'Удаление фона...': 'Removing background...',
+    'Не удалось убрать фон': 'Failed to remove background',
     'Выберите «Лассо-вырезка» или «Область», чтобы вырезать и двигать объекты': 'Pick Lasso or Region cutout to cut and move objects',
     'Не удалось закодировать слой': 'Failed to encode layer',
     'Не удалось подготовить кадр': 'Failed to prepare frame',
@@ -36243,8 +36256,26 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   @override
   void dispose() {
     _sourceImage?.dispose();
+    final disposed = <ui.Image>{};
+    void disposeImg(ui.Image? img) {
+      if (img != null && disposed.add(img)) {
+        try {
+          img.dispose();
+        } catch (_) {}
+      }
+    }
     for (final l in _layers) {
-      l.image?.dispose();
+      disposeImg(l.image);
+    }
+    for (final s in _undoStack) {
+      for (final l in s.layers) {
+        disposeImg(l.image);
+      }
+    }
+    for (final s in _redoStack) {
+      for (final l in s.layers) {
+        disposeImg(l.image);
+      }
     }
     super.dispose();
   }
@@ -36829,18 +36860,23 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     if (_autoSegmenting || _sourceImage == null) return;
     setState(() {
       _autoSegmenting = true;
-      _autoSegmentStatus = tr('Разбивка изображения на слои...');
+      _autoSegmentStatus = hideBackgroundAfter
+          ? tr('Удаление фона...')
+          : tr('Разбивка изображения на слои...');
     });
     // Даём UI отрисовать индикатор до старта расчётов
     await Future<void>.delayed(const Duration(milliseconds: 16));
     ui.Image? snapImg;
     bool mlSucceeded = false;
     try {
-      snapImg = await _renderBaseSnapshotForCutout(maxS: 960.0);
+      snapImg = await _renderBaseSnapshotForCutout(maxS: hideBackgroundAfter ? 768.0 : 960.0);
       if (snapImg != null && mounted) {
         final pngBd = await snapImg.toByteData(format: ui.ImageByteFormat.png);
         if (pngBd != null) {
-          final mlRes = await NativeBridge.segmentImageSubjects(pngBd.buffer.asUint8List())
+          final pngBytes = pngBd.buffer.asUint8List();
+          final mlRes = await (hideBackgroundAfter
+                  ? NativeBridge.removeBackgroundNative(pngBytes)
+                  : NativeBridge.segmentImageSubjects(pngBytes))
               .timeout(const Duration(seconds: 9), onTimeout: () => null);
           if (mlRes != null && mlRes['ok'] == true && mlRes['subjects'] is List) {
             final rawSubjects = mlRes['subjects'] as List;
@@ -36849,25 +36885,27 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
             final bgBytes = mlRes['bgPng'];
             final newLayers = <_PhotoOverlayLayer>[];
 
-            if (bgBytes is Uint8List && bgBytes.length > 64) {
-              final codec = await ui.instantiateImageCodec(bgBytes);
-              final frame = await codec.getNextFrame();
-              codec.dispose();
-              final bgImg = frame.image;
-              newLayers.add(_PhotoOverlayLayer(
-                id: 'layer_${++_layerSeq}',
-                kind: 'cutout',
-                label: tr('Фон'),
-                pos: const Offset(0.5, 0.5),
-                scale: 1.0,
-                scaleX: 1.0,
-                scaleY: 1.0,
-                isFullCanvas: true,
-                isBackground: true,
-                visible: !hideBackgroundAfter,
-                image: bgImg,
-                aspectRatio: (bgImg.width / math.max<int>(1, bgImg.height)).clamp(0.15, 6.0).toDouble(),
-              ));
+            if (!hideBackgroundAfter && bgBytes is Uint8List && bgBytes.length > 64) {
+              try {
+                final codec = await ui.instantiateImageCodec(bgBytes);
+                final frame = await codec.getNextFrame();
+                codec.dispose();
+                final bgImg = frame.image;
+                newLayers.add(_PhotoOverlayLayer(
+                  id: 'layer_${++_layerSeq}',
+                  kind: 'cutout',
+                  label: tr('Фон'),
+                  pos: const Offset(0.5, 0.5),
+                  scale: 1.0,
+                  scaleX: 1.0,
+                  scaleY: 1.0,
+                  isFullCanvas: true,
+                  isBackground: true,
+                  visible: true,
+                  image: bgImg,
+                  aspectRatio: (bgImg.width / math.max<int>(1, bgImg.height)).clamp(0.15, 6.0).toDouble(),
+                ));
+              } catch (_) {}
             }
 
             int objIdx = 0;
@@ -36881,10 +36919,15 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
               final sh = (entry['h'] as num?)?.toDouble() ?? imgH.toDouble();
               if (sw < 4 || sh < 4) continue;
 
-              final codec = await ui.instantiateImageCodec(sPng);
-              final frame = await codec.getNextFrame();
-              codec.dispose();
-              final sImg = frame.image;
+              ui.Image? sImg;
+              try {
+                final codec = await ui.instantiateImageCodec(sPng);
+                final frame = await codec.getNextFrame();
+                codec.dispose();
+                sImg = frame.image;
+              } catch (_) {
+                continue;
+              }
 
               objIdx++;
               final cxNorm = ((sx + sw * 0.5) / math.max<int>(1, imgW)).clamp(0.01, 0.99).toDouble();
@@ -36969,8 +37012,8 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     ui.Image? workImg;
     ui.Image? hiResImg;
     try {
-      workImg = await _renderBaseSnapshotForCutout(maxS: 180.0);
-      hiResImg = await _renderBaseSnapshotForCutout(maxS: 1024.0);
+      workImg = await _renderBaseSnapshotForCutout(maxS: hideBackgroundAfter ? 150.0 : 180.0);
+      hiResImg = await _renderBaseSnapshotForCutout(maxS: hideBackgroundAfter ? 720.0 : 1024.0);
       if (workImg == null || hiResImg == null || !mounted) return;
 
       final w = workImg.width;
@@ -36984,6 +37027,210 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       final hiRgba = hiData.buffer.asUint8List();
       final hiW = hiResImg.width;
       final hiH = hiResImg.height;
+
+      if (hideBackgroundAfter) {
+        // Быстрый лёгкий офлайн-режим «Убрать фон»: выделяем один чистый объект на прозрачном холсте
+        final borderIdx = <int>[];
+        for (int x = 0; x < w; x++) {
+          borderIdx.add(x);
+          borderIdx.add((h - 1) * w + x);
+        }
+        for (int y = 1; y < h - 1; y++) {
+          borderIdx.add(y * w);
+          borderIdx.add(y * w + (w - 1));
+        }
+        double br = 0.0, bg = 0.0, bb = 0.0;
+        for (final idx in borderIdx) {
+          final o = idx * 4;
+          br += rgba[o];
+          bg += rgba[o + 1];
+          bb += rgba[o + 2];
+        }
+        final bCnt = math.max<int>(1, borderIdx.length);
+        br /= bCnt;
+        bg /= bCnt;
+        bb /= bCnt;
+        double bVar = 0.0;
+        for (final idx in borderIdx) {
+          final o = idx * 4;
+          bVar += (rgba[o] - br).abs() + (rgba[o + 1] - bg).abs() + (rgba[o + 2] - bb).abs();
+        }
+        final tol = (bVar / bCnt * 1.45 + 36.0).clamp(42.0, 120.0).toDouble();
+        final isBg = Uint8List(totalPx);
+        final queue = Int32List(totalPx);
+        int qh = 0, qt = 0;
+        for (final idx in borderIdx) {
+          if (isBg[idx] != 0) continue;
+          final o = idx * 4;
+          final d = (rgba[o] - br).abs() + (rgba[o + 1] - bg).abs() + (rgba[o + 2] - bb).abs();
+          if (d <= tol * 1.25) {
+            isBg[idx] = 1;
+            queue[qt++] = idx;
+          }
+        }
+        while (qh < qt) {
+          final cur = queue[qh++];
+          final cx = cur % w;
+          final cy = cur ~/ w;
+          final co = cur * 4;
+          final r0 = rgba[co].toDouble();
+          final g0 = rgba[co + 1].toDouble();
+          final b0 = rgba[co + 2].toDouble();
+          for (int dir = 0; dir < 4; dir++) {
+            final nx = dir == 0 ? cx - 1 : (dir == 1 ? cx + 1 : cx);
+            final ny = dir == 2 ? cy - 1 : (dir == 3 ? cy + 1 : cy);
+            if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+            final ni = ny * w + nx;
+            if (isBg[ni] != 0) continue;
+            final no = ni * 4;
+            final dStep = (rgba[no] - r0).abs() + (rgba[no + 1] - g0).abs() + (rgba[no + 2] - b0).abs();
+            final dMean = (rgba[no] - br).abs() + (rgba[no + 1] - bg).abs() + (rgba[no + 2] - bb).abs();
+            if (dStep <= 26.0 || (dStep <= 44.0 && dMean <= tol)) {
+              isBg[ni] = 1;
+              queue[qt++] = ni;
+            }
+          }
+        }
+        final fgMask = Float32List(totalPx);
+        int fgPxCount = 0;
+        for (int i = 0; i < totalPx; i++) {
+          if (isBg[i] == 0) {
+            fgMask[i] = 1.0;
+            fgPxCount++;
+          }
+        }
+        if (fgPxCount < math.max<int>(16, (totalPx * 0.006).round())) {
+          throw StateError('empty_fg');
+        }
+        final fgNext = Float32List(totalPx);
+        for (int pass = 0; pass < 2; pass++) {
+          for (int y = 0; y < h; y++) {
+            final row = y * w;
+            for (int x = 0; x < w; x++) {
+              final i = row + x;
+              double s = fgMask[i] * 2.0, ws = 2.0;
+              if (x > 0) {
+                s += fgMask[i - 1];
+                ws += 1.0;
+              }
+              if (x + 1 < w) {
+                s += fgMask[i + 1];
+                ws += 1.0;
+              }
+              if (y > 0) {
+                s += fgMask[i - w];
+                ws += 1.0;
+              }
+              if (y + 1 < h) {
+                s += fgMask[i + w];
+                ws += 1.0;
+              }
+              fgNext[i] = s / ws;
+            }
+          }
+          fgMask.setAll(0, fgNext);
+        }
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        for (int y = 0; y < h; y++) {
+          final row = y * w;
+          for (int x = 0; x < w; x++) {
+            if (fgMask[row + x] > 0.2) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX <= minX + 1 || maxY <= minY + 1) {
+          throw StateError('empty_fg_box');
+        }
+        final fx0 = (((minX - 1).clamp(0, w - 1) * hiW) ~/ w).clamp(0, hiW - 1);
+        final fy0 = (((minY - 1).clamp(0, h - 1) * hiH) ~/ h).clamp(0, hiH - 1);
+        final fx1 = ((((maxX + 2).clamp(1, w)) * hiW) ~/ w).clamp(fx0 + 1, hiW);
+        final fy1 = ((((maxY + 2).clamp(1, h)) * hiH) ~/ h).clamp(fy0 + 1, hiH);
+        final bw = fx1 - fx0;
+        final bh = fy1 - fy0;
+        final outPixels = Uint8List(bw * bh * 4);
+        for (int ly = 0; ly < bh; ly++) {
+          final gy = fy0 + ly;
+          final fyF = (gy / math.max<int>(1, hiH - 1)) * (h - 1);
+          final my0 = fyF.floor().clamp(0, h - 1);
+          final my1 = (my0 + 1).clamp(0, h - 1);
+          final fy = fyF - my0;
+          final r0 = my0 * w;
+          final r1 = my1 * w;
+          for (int lx = 0; lx < bw; lx++) {
+            final gx = fx0 + lx;
+            final fxF = (gx / math.max<int>(1, hiW - 1)) * (w - 1);
+            final mx0 = fxF.floor().clamp(0, w - 1);
+            final mx1 = (mx0 + 1).clamp(0, w - 1);
+            final fx = fxF - mx0;
+            final mv = (fgMask[r0 + mx0] * (1.0 - fx) + fgMask[r0 + mx1] * fx) * (1.0 - fy) +
+                (fgMask[r1 + mx0] * (1.0 - fx) + fgMask[r1 + mx1] * fx) * fy;
+            final af = ((mv - 0.16) / 0.56).clamp(0.0, 1.0);
+            final aByte = (af * 255.0).round().clamp(0, 255);
+            if (aByte > 8) {
+              final srcO = (gy * hiW + gx) * 4;
+              final dstO = (ly * bw + lx) * 4;
+              outPixels[dstO] = hiRgba[srcO];
+              outPixels[dstO + 1] = hiRgba[srcO + 1];
+              outPixels[dstO + 2] = hiRgba[srcO + 2];
+              outPixels[dstO + 3] = aByte;
+            }
+          }
+        }
+        final imgComp = Completer<ui.Image>();
+        ui.decodeImageFromPixels(
+          outPixels,
+          bw,
+          bh,
+          ui.PixelFormat.rgba8888,
+          (decoded) => imgComp.complete(decoded),
+        );
+        final layerImg = await imgComp.future;
+        if (!mounted) {
+          layerImg.dispose();
+          return;
+        }
+        final cxNorm = ((fx0 + bw * 0.5) / math.max<int>(1, hiW)).clamp(0.01, 0.99).toDouble();
+        final cyNorm = ((fy0 + bh * 0.5) / math.max<int>(1, hiH)).clamp(0.01, 0.99).toDouble();
+        final boxW = (bw / math.max<int>(1, hiW)).clamp(0.02, 1.0).toDouble();
+        final boxH = (bh / math.max<int>(1, hiH)).clamp(0.02, 1.0).toDouble();
+        final fgLayer = _PhotoOverlayLayer(
+          id: 'layer_${++_layerSeq}',
+          kind: 'cutout',
+          label: '${tr('Объект')} #1',
+          pos: Offset(cxNorm, cyNorm),
+          scale: 1.0,
+          scaleX: boxW,
+          scaleY: boxH,
+          isFullCanvas: true,
+          isBackground: false,
+          image: layerImg,
+          aspectRatio: (bw / math.max<int>(1, bh)).clamp(0.15, 6.0).toDouble(),
+        );
+        _pushUndo();
+        setState(() {
+          _holes.clear();
+          _layers
+            ..clear()
+            ..add(fgLayer);
+          _hideBaseImage = true;
+          _selectedLayerId = fgLayer.id;
+          _objectMode = 'move';
+          _activeTab = 'objects';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(tr('Фон скрыт! Сохраните как PNG с прозрачностью или добавьте новый фон.')),
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+            backgroundColor: const Color(0xFF10B981),
+          ),
+        );
+        return;
+      }
 
       // 1. Краесберегающее сглаживание (убираем шум матрицы, сохраняя чёткие контуры мелких объектов)
       final rawR = Float32List(totalPx);
@@ -37597,7 +37844,11 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(tr('Не удалось разбить изображение на слои')),
+            content: Text(
+              hideBackgroundAfter
+                  ? tr('Не удалось убрать фон')
+                  : tr('Не удалось разбить изображение на слои'),
+            ),
             behavior: SnackBarBehavior.floating,
           ),
         );
