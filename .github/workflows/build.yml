@@ -12960,7 +12960,8 @@ jobs:
       }
       write_gradle_mirror "https://maven-central.storage-download.googleapis.com/maven2/" ""
       flutter pub get
-      flutter analyze lib --no-fatal-infos --no-fatal-warnings
+      flutter analyze lib --no-fatal-infos --no-fatal-warnings > /tmp/analyze.log || { cat /tmp/analyze.log; echo "=== FATAL ERRORS ==="; grep -E 'error ' /tmp/analyze.log || true; exit 1; }
+      cat /tmp/analyze.log
       BUILD_NUM=$(( 10000 + ${{ github.run_number }} ))
       echo "Сборка v1.8.${{ github.run_number }} (base build-number=$BUILD_NUM)"
       BUILD_OK=0
