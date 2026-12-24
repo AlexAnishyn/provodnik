@@ -8762,7 +8762,7 @@ bool isLargeCompressibleDocument(ExplorerItem item) {
   if (kLargeOfficeZipExts.contains(ext) || kLargeLosslessArchiveDocExts.contains(ext)) {
     return true;
   }
-  return item.category == FileCategory.document;
+  return item.category == FileCategory.doc;
 }
 
 String tr(String ru) => AppL10n.tr(ru);
@@ -19725,7 +19725,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final ext = item.extension.toLowerCase();
     final isOfficeZip = isLargeOfficeZipExt(ext);
-    final isDocLike = item.category == FileCategory.document || isOfficeZip || ext == 'fb2' || ext == 'djvu';
+    final isDocLike = item.category == FileCategory.doc || isOfficeZip || ext == 'fb2' || ext == 'djvu';
     String selectedPreset = 'lossless_visual';
     bool replaceOriginal = false;
 
@@ -19966,7 +19966,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   }) async {
     final ext = item.extension.toLowerCase();
     final isOfficeZip = isLargeOfficeZipExt(ext);
-    final isDocLike = item.category == FileCategory.document || isOfficeZip || ext == 'fb2' || ext == 'djvu';
+    final isDocLike = item.category == FileCategory.doc || isOfficeZip || ext == 'fb2' || ext == 'djvu';
     final dot = item.name.lastIndexOf('.');
     final baseName = dot > 0 ? item.name.substring(0, dot) : item.name;
     final targetDir = (!isSystemProtectedDirPath(item.parentPath) &&
@@ -20853,7 +20853,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     actionTile(
                       icon: Icons.compress_rounded,
                       color: const Color(0xFF10B981),
-                      title: (item.category == FileCategory.document ||
+                      title: (item.category == FileCategory.doc ||
                               isLargeOfficeZipExt(item.extension))
                           ? tr('Сжать документ (без потери качества)')
                           : tr('Сжать файл (без потери качества)'),
@@ -21920,7 +21920,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                               color: Color(0xFF10B981),
                             ),
                             label: Text(
-                              (item.category == FileCategory.document ||
+                              (item.category == FileCategory.doc ||
                                       isLargeOfficeZipExt(item.extension))
                                   ? tr('Сжать документ (без потери качества)')
                                   : tr('Сжать файл (без потери качества)'),
@@ -52264,7 +52264,7 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
       final suffix = idx == 0 ? '' : ' ($idx)';
       if (isOfficeZip) return '${base}_compressed$suffix.$ext';
       if (ext == 'fb2') return '$base$suffix.fb2.zip';
-      return '${_currentName}$suffix.zip';
+      return '$_currentName$suffix.zip';
     }
     String outPath = '$parentDir/${candidateName(0)}';
     int n = 1;
