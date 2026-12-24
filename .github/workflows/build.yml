@@ -1064,6 +1064,29 @@ jobs:
      val paths = call.argument<List<String>>("paths") ?: emptyList()
      result.success(shareFilesInternal(paths))
      }
+     "shareText" -> {
+     val text = call.argument<String>("text") ?: ""
+     val subject = call.argument<String>("subject") ?: ""
+     if (text.isEmpty()) {
+     result.success(false)
+     return@setMethodCallHandler
+     }
+     try {
+     val shareIntent = Intent(Intent.ACTION_SEND).apply {
+     type = "text/plain"
+     putExtra(Intent.EXTRA_TEXT, text)
+     if (subject.isNotEmpty()) putExtra(Intent.EXTRA_SUBJECT, subject)
+     }
+     val title = if (subject.isNotEmpty()) subject else if (isEnUi()) "Share" else "Поделиться"
+     val chooser = Intent.createChooser(shareIntent, title).apply {
+     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+     }
+     startActivity(chooser)
+     result.success(true)
+     } catch (_: Exception) {
+     result.success(false)
+     }
+     }
      "createZip" -> {
      val paths = call.argument<List<String>>("paths") ?: emptyList()
      val outputPath = call.argument<String>("outputPath")
@@ -1745,6 +1768,19 @@ jobs:
      } else {
      pdfCompressExecutor.execute {
      val out = compressPdfInternal(srcPath, outPath, preset)
+     mainHandler.post { try { result.success(out) } catch (_: Throwable) {} }
+     }
+     }
+     }
+     "compressDocument" -> {
+     val srcPath = call.argument<String>("srcPath") ?: ""
+     val outPath = call.argument<String>("outPath") ?: ""
+     val preset = call.argument<String>("preset") ?: "lossless_visual"
+     if (srcPath.isEmpty() || outPath.isEmpty()) {
+     result.success(mapOf("ok" to false, "error" to "bad_args"))
+     } else {
+     pdfCompressExecutor.execute {
+     val out = compressDocumentInternal(srcPath, outPath, preset)
      mainHandler.post { try { result.success(out) } catch (_: Throwable) {} }
      }
      }
@@ -2686,6 +2722,178 @@ jobs:
      } finally {
      try { doc?.close() } catch (_: Throwable) {}
      try { scratchDir.deleteRecursively() } catch (_: Throwable) {}
+     }
+     }
+     private fun compressDocumentInternal(srcPath: String, outPath: String, preset: String): Map<String, Any> {
+     pdfCompressCancelled = false
+     pdfCompressPercent = 1
+     pdfCompressStage = if (isEnUi()) "Analyzing file..." else "Анализ файла..."
+     val srcFile = File(srcPath)
+     if (!srcFile.exists() || !srcFile.isFile) return mapOf("ok" to false, "error" to "Файл не найден")
+     val origBytes = srcFile.length()
+     if (origBytes <= 0L) return mapOf("ok" to false, "error" to "Пустой файл")
+     val ext = srcFile.extension.lowercase()
+     val isZipContainerDoc = ext in setOf("docx", "xlsx", "pptx", "odt", "ods", "odp", "epub")
+     val tmpOut = File("${outPath}.tmp_${System.currentTimeMillis()}")
+     var imagesOptimized = 0
+     try {
+     if (isZipContainerDoc) {
+     val maxImgSide = if (preset == "compact_scans") 1800 else 2400
+     val jpegQuality = if (preset == "compact_scans") 78 else 88
+     ZipFile(srcFile).use { zf ->
+     val entries = zf.entries().toList()
+     val total = entries.size.coerceAtLeast(1)
+     val buf = ByteArray(64 * 1024)
+     ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpOut), 64 * 1024)).use { zos ->
+     zos.setLevel(Deflater.BEST_COMPRESSION)
+     for ((idx, entry) in entries.withIndex()) {
+     if (pdfCompressCancelled) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "cancelled" to true)
+     }
+     val name = entry.name
+     val lowerName = name.lowercase()
+     if (entry.isDirectory) {
+     zos.putNextEntry(ZipEntry(name))
+     zos.closeEntry()
+     continue
+     }
+     if (lowerName == "mimetype") {
+     val raw = zf.getInputStream(entry).use { it.readBytes() }
+     val crc = java.util.zip.CRC32()
+     crc.update(raw)
+     val stored = ZipEntry(name).apply {
+     method = ZipEntry.STORED
+     size = raw.size.toLong()
+     compressedSize = raw.size.toLong()
+     this.crc = crc.value
+     }
+     zos.putNextEntry(stored)
+     zos.write(raw)
+     zos.closeEntry()
+     continue
+     }
+     val isJpg = lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")
+     val isPng = lowerName.endsWith(".png")
+     val inMediaDir = lowerName.contains("media/") || lowerName.contains("pictures/") || lowerName.contains("images/") || lowerName.contains("drawings/")
+     val entrySize = entry.size
+     if ((isJpg || isPng) && inMediaDir && entrySize in (48L * 1024L)..(35L * 1024L * 1024L)) {
+     val rawBytes = zf.getInputStream(entry).use { it.readBytes() }
+     var finalBytes = rawBytes
+     var bmp: Bitmap? = null
+     var scaled: Bitmap? = null
+     try {
+     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+     BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+     if (bounds.outWidth >= 100 && bounds.outHeight >= 100) {
+     var sample = 1
+     while ((bounds.outWidth / sample) > maxImgSide * 2 || (bounds.outHeight / sample) > maxImgSide * 2) sample *= 2
+     val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+     bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decOpts)
+     if (bmp != null) {
+     val longest = maxOf(bmp.width, bmp.height)
+     val workBmp = if (longest > maxImgSide) {
+     val sc = maxImgSide.toFloat() / longest.toFloat()
+     scaled = Bitmap.createScaledBitmap(bmp, maxOf(64, (bmp.width * sc).toInt()), maxOf(64, (bmp.height * sc).toInt()), true)
+     scaled!!
+     } else bmp
+     val baos = ByteArrayOutputStream()
+     val fmt = if (isJpg) Bitmap.CompressFormat.JPEG else Bitmap.CompressFormat.PNG
+     val q = if (isJpg) jpegQuality else 100
+     if (workBmp.compress(fmt, q, baos)) {
+     val cand = baos.toByteArray()
+     if (cand.isNotEmpty() && cand.size < (rawBytes.size * 92) / 100) {
+     finalBytes = cand
+     imagesOptimized++
+     }
+     }
+     }
+     }
+     } catch (_: Throwable) {
+     } finally {
+     if (scaled != null && scaled !== bmp) try { scaled.recycle() } catch (_: Throwable) {}
+     try { bmp?.recycle() } catch (_: Throwable) {}
+     }
+     zos.putNextEntry(ZipEntry(name))
+     zos.write(finalBytes)
+     zos.closeEntry()
+     } else {
+     zos.putNextEntry(ZipEntry(name))
+     zf.getInputStream(entry).use { ins ->
+     var r = ins.read(buf)
+     while (r > 0) {
+     if (pdfCompressCancelled) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "cancelled" to true)
+     }
+     zos.write(buf, 0, r)
+     r = ins.read(buf)
+     }
+     }
+     zos.closeEntry()
+     }
+     pdfCompressPercent = (((idx + 1) * 94) / total).coerceIn(2, 94)
+     pdfCompressStage = if (isEnUi()) "Optimizing ${idx + 1}/$total..." else "Оптимизация ${idx + 1}/$total..."
+     }
+     }
+     }
+     } else {
+     pdfCompressStage = if (isEnUi()) "Lossless compression..." else "Сжатие без потерь..."
+     val buf = ByteArray(64 * 1024)
+     var doneBytes = 0L
+     ZipOutputStream(BufferedOutputStream(FileOutputStream(tmpOut), 64 * 1024)).use { zos ->
+     zos.setLevel(Deflater.BEST_COMPRESSION)
+     zos.putNextEntry(ZipEntry(srcFile.name))
+     FileInputStream(srcFile).use { fis ->
+     var r = fis.read(buf)
+     while (r > 0) {
+     if (pdfCompressCancelled) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "cancelled" to true)
+     }
+     zos.write(buf, 0, r)
+     doneBytes += r
+     pdfCompressPercent = ((doneBytes * 95L) / origBytes).toInt().coerceIn(2, 95)
+     r = fis.read(buf)
+     }
+     }
+     zos.closeEntry()
+     }
+     }
+     if (pdfCompressCancelled) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "cancelled" to true)
+     }
+     pdfCompressPercent = 97
+     pdfCompressStage = if (isEnUi()) "Saving compressed file..." else "Сохранение сжатого файла..."
+     val compBytes = tmpOut.length()
+     if (compBytes <= 0L) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "error" to "Ошибка записи файла")
+     }
+     if (compBytes >= (origBytes * 97L) / 100L) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to true, "alreadyOptimal" to true, "originalBytes" to origBytes, "compressedBytes" to origBytes)
+     }
+     val finalOut = File(outPath)
+     if (finalOut.exists()) try { finalOut.delete() } catch (_: Throwable) {}
+     if (!tmpOut.renameTo(finalOut)) {
+     tmpOut.copyTo(finalOut, overwrite = true)
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     }
+     pdfCompressPercent = 100
+     return mapOf(
+     "ok" to true,
+     "alreadyOptimal" to false,
+     "path" to finalOut.absolutePath,
+     "originalBytes" to origBytes,
+     "compressedBytes" to finalOut.length(),
+     "mode" to (if (isZipContainerDoc) "office_zip" else "lossless_zip"),
+     "imagesOptimized" to imagesOptimized
+     )
+     } catch (t: Throwable) {
+     try { tmpOut.delete() } catch (_: Throwable) {}
+     return mapOf("ok" to false, "error" to (t.message ?: "doc_compress_err"))
      }
      }
      private fun runRmbgOnnxInternal(
