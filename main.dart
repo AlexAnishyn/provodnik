@@ -262,6 +262,22 @@ class NativeBridge {
     }
   }
 
+  static Future<bool> shareText(String text, {String? subject}) async {
+    if (text.trim().isEmpty) return false;
+    try {
+      final ok = await _channel.invokeMethod<bool>(
+        'shareText',
+        {
+          'text': text,
+          if (subject != null && subject.isNotEmpty) 'subject': subject,
+        },
+      );
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<void> notifyMediaScanner(List<String> paths) async {
     if (paths.isEmpty) return;
     try {
@@ -1260,6 +1276,25 @@ class NativeBridge {
       if (raw != null) return Map<String, dynamic>.from(raw);
     } catch (_) {}
     return {'ok': false, 'error': 'pdf_compress_failed'};
+  }
+
+  static Future<Map<String, dynamic>> compressDocument(
+    String srcPath,
+    String outPath, {
+    String preset = 'lossless_visual',
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'compressDocument',
+        {
+          'srcPath': srcPath,
+          'outPath': outPath,
+          'preset': preset,
+        },
+      );
+      if (raw != null) return Map<String, dynamic>.from(raw);
+    } catch (_) {}
+    return {'ok': false, 'error': 'doc_compress_failed'};
   }
 
   static Future<Map<String, dynamic>> getPdfCompressProgress() async {
@@ -8646,11 +8681,89 @@ class AppL10n {
     'По смыслу': 'By meaning',
     'Похоже по фото': 'Visual match',
     'Голосовой ввод': 'Voice input',
+    'Сжать документ (без потери качества)': 'Compress document (lossless)',
+    'Сжать файл (без потери качества)': 'Compress file (lossless)',
+    'Сжать документ': 'Compress document',
+    'Сжать файл': 'Compress file',
+    'Сжатие документа...': 'Compressing document...',
+    'Сжатие документа отменено': 'Document compression canceled',
+    'Не удалось сжать документ': 'Could not compress document',
+    'Файл уже оптимально сжат — уменьшить вес без потери качества не удалось': 'File is already optimally compressed — could not reduce size without quality loss',
+    'Документ сжат': 'Document compressed',
+    'Файл сжат': 'File compressed',
+    'Максимальное сжатие ZIP-структуры и встроенных изображений до 2400px • формат сохраняется': 'Max ZIP recompression & embedded image optimization up to 2400px • keeps exact format',
+    'Компактный документ (Снимки и сканы)': 'Compact document (Photos & scans)',
+    'Сжатие тяжёлых встроенных изображений до 1800px • текст, таблицы и слайды не меняются': 'Optimizes heavy embedded images up to 1800px • text, tables & slides stay intact',
+    '100% без потери качества (Архив ZIP)': '100% lossless quality (ZIP archive)',
+    'Побитово точное максимальное сжатие без изменений содержимого (легко распаковать в любой момент)': 'Bit-exact maximum compression without altering content (easily unpacked anytime)',
+    'Анализ файла...': 'Analyzing file...',
+    'Оптимизация документа...': 'Optimizing document...',
+    'Адрес Wi-Fi передатчика': 'Wi-Fi Transfer Address',
+    'Поделиться адресом': 'Share address',
+    'Поделиться кодом': 'Share code',
+    'Код передачи файлов Проводника': 'Provodnik file transfer code',
   };
 }
 
 /// Порог размера PDF (10 МБ), начиная с которого показывается функция сжатия без потери качества.
 const int kLargePdfCompressMinBytes = 10 * 1024 * 1024;
+
+/// Порог размера крупных документов и файлов (10 МБ) для сжатия без потери качества (по тому же правилу, что и PDF).
+const int kLargeDocCompressMinBytes = kLargePdfCompressMinBytes;
+
+/// ZIP-контейнерные офисные документы и книги (сжимаются с сохранением исходного формата).
+const Set<String> kLargeOfficeZipExts = {
+  'docx',
+  'xlsx',
+  'pptx',
+  'odt',
+  'ods',
+  'odp',
+  'epub',
+};
+
+/// Несжатые крупные документы, книги, таблицы и текстовые файлы (100% сжатие без потерь в ZIP / FB2.ZIP).
+const Set<String> kLargeLosslessArchiveDocExts = {
+  'doc',
+  'xls',
+  'ppt',
+  'rtf',
+  'fb2',
+  'djvu',
+  'txt',
+  'csv',
+  'tsv',
+  'json',
+  'xml',
+  'html',
+  'htm',
+  'md',
+  'log',
+  'sql',
+  'db',
+  'sqlite',
+  'svg',
+  'bmp',
+  'tif',
+  'tiff',
+  'wav',
+  'psd',
+  'indd',
+  'ai',
+};
+
+bool isLargeOfficeZipExt(String ext) => kLargeOfficeZipExts.contains(ext.toLowerCase());
+
+bool isLargeCompressibleDocument(ExplorerItem item) {
+  if (item.isDirectory) return false;
+  if (item.sizeBytes < kLargeDocCompressMinBytes) return false;
+  final ext = item.extension.toLowerCase();
+  if (ext == 'pdf') return false;
+  if (kLargeOfficeZipExts.contains(ext) || kLargeLosslessArchiveDocExts.contains(ext)) {
+    return true;
+  }
+  return item.category == FileCategory.document;
+}
 
 String tr(String ru) => AppL10n.tr(ru);
 
@@ -10886,7 +10999,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (needOcr) {
           unawaited(_ensureOcrIndexForSearch());
         }
-        unawaited(_triggerAiVectorSearch(trimmed, intent));
+        unawaited(_triggerAiVectorSearch(trimmed, targetCategory: intent.targetCategory));
         unawaited(_autoWarmSearchModelsInBackground(
           needOcr: needOcr,
           needE5: true,
@@ -11127,7 +11240,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {}
   }
 
-  Future<void> _triggerAiVectorSearch(String query, _SmartSearchIntent intent) async {
+  Future<void> _triggerAiVectorSearch(String query, {FileCategory? targetCategory}) async {
     final myGen = ++_aiQueryGeneration;
     final e5Paths = await SearchAiModelStore.getCachedE5Paths();
     if (e5Paths != null && mounted && _aiQueryGeneration == myGen) {
@@ -11156,7 +11269,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     final sigPaths = await SearchAiModelStore.getCachedSiglipPaths();
     if (sigPaths != null &&
-        (intent.targetCategory == null || intent.targetCategory == FileCategory.image) &&
+        (targetCategory == null || targetCategory == FileCategory.image) &&
         mounted &&
         _aiQueryGeneration == myGen) {
       if (!_siglipIndexLoaded) {
@@ -11297,7 +11410,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           return;
         }
         if (mounted && _searchQuery.trim().length >= 3) {
-          unawaited(_triggerAiVectorSearch(_searchQuery, _parseSmartSearchIntent(_searchQuery)));
+          unawaited(
+            _triggerAiVectorSearch(
+              _searchQuery,
+              targetCategory: _parseSmartSearchIntent(_searchQuery).targetCategory,
+            ),
+          );
         }
       }
       // 3. Поиск по описанию фотографий (SigLIP 2, ~380 МБ) — только при фото/визуальных запросах
@@ -11308,7 +11426,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           return;
         }
         if (mounted && _searchQuery.trim().length >= 3) {
-          unawaited(_triggerAiVectorSearch(_searchQuery, _parseSmartSearchIntent(_searchQuery)));
+          unawaited(
+            _triggerAiVectorSearch(
+              _searchQuery,
+              targetCategory: _parseSmartSearchIntent(_searchQuery).targetCategory,
+            ),
+          );
         }
       }
     } catch (_) {
@@ -19590,6 +19713,369 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
   }
 
+  Future<void> _showCompressDocumentSheet(ExplorerItem item) async {
+    int origBytes = item.sizeBytes;
+    try {
+      final f = File(item.path);
+      if (await f.exists()) {
+        origBytes = await f.length();
+      }
+    } catch (_) {}
+    if (!mounted) return;
+
+    final ext = item.extension.toLowerCase();
+    final isOfficeZip = isLargeOfficeZipExt(ext);
+    final isDocLike = item.category == FileCategory.document || isOfficeZip || ext == 'fb2' || ext == 'djvu';
+    String selectedPreset = 'lossless_visual';
+    bool replaceOriginal = false;
+
+    final config = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            Widget presetTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+              bool selectable = true,
+            }) {
+              final active = !selectable || selectedPreset == value;
+              return InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: selectable ? () => setSheetState(() => selectedPreset = value) : null,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? const Color(0xFF10B981).withAlpha(24)
+                        : Colors.grey.withAlpha(18),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: active
+                          ? const Color(0xFF10B981)
+                          : Colors.grey.withAlpha(55),
+                      width: active ? 1.6 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        icon,
+                        color: active ? const Color(0xFF10B981) : Colors.grey.shade500,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (active)
+                        const Icon(
+                          Icons.check_circle_rounded,
+                          color: Color(0xFF10B981),
+                          size: 20,
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                18,
+                14,
+                18,
+                math.max<double>(18, MediaQuery.of(ctx).padding.bottom + 14),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withAlpha(110),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withAlpha(28),
+                          borderRadius: BorderRadius.circular(13),
+                        ),
+                        child: const Icon(
+                          Icons.compress_rounded,
+                          color: Color(0xFF10B981),
+                          size: 22,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              isDocLike
+                                  ? tr('Сжать документ (без потери качества)')
+                                  : tr('Сжать файл (без потери качества)'),
+                              style: const TextStyle(
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            Text(
+                              '${item.name} • ${formatBytes(origBytes)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.grey.shade500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  if (isOfficeZip) ...[
+                    presetTile(
+                      value: 'lossless_visual',
+                      title: tr('Без потери качества (Рекомендуется)'),
+                      subtitle: tr(
+                        'Максимальное сжатие ZIP-структуры и встроенных изображений до 2400px • формат сохраняется',
+                      ),
+                      icon: Icons.verified_rounded,
+                    ),
+                    presetTile(
+                      value: 'compact_scans',
+                      title: tr('Компактный документ (Снимки и сканы)'),
+                      subtitle: tr(
+                        'Сжатие тяжёлых встроенных изображений до 1800px • текст, таблицы и слайды не меняются',
+                      ),
+                      icon: Icons.description_rounded,
+                    ),
+                  ] else
+                    presetTile(
+                      value: 'lossless_visual',
+                      title: tr('100% без потери качества (Архив ZIP)'),
+                      subtitle: tr(
+                        'Побитово точное максимальное сжатие без изменений содержимого (легко распаковать в любой момент)',
+                      ),
+                      icon: Icons.verified_rounded,
+                      selectable: false,
+                    ),
+                  if (!isSystemProtectedItem(item))
+                    SwitchListTile.adaptive(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      value: replaceOriginal,
+                      activeThumbColor: const Color(0xFF10B981),
+                      title: Text(
+                        tr('Заменить оригинал после сжатия'),
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      subtitle: Text(
+                        tr('Оригинал безопасно переместится в корзину'),
+                        style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
+                      ),
+                      onChanged: (v) => setSheetState(() => replaceOriginal = v),
+                    ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF10B981),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      onPressed: () => Navigator.pop(ctx, <String, dynamic>{
+                        'preset': selectedPreset,
+                        'replace': replaceOriginal,
+                      }),
+                      icon: const Icon(Icons.compress_rounded, size: 20),
+                      label: Text(
+                        '${isDocLike ? tr('Сжать документ') : tr('Сжать файл')} (${formatBytes(origBytes)})',
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (config == null || !mounted) return;
+    await _runCompressDocument(
+      item,
+      preset: (config['preset'] as String?) ?? 'lossless_visual',
+      replaceOriginal: config['replace'] == true,
+    );
+  }
+
+  Future<void> _runCompressDocument(
+    ExplorerItem item, {
+    required String preset,
+    required bool replaceOriginal,
+  }) async {
+    final ext = item.extension.toLowerCase();
+    final isOfficeZip = isLargeOfficeZipExt(ext);
+    final isDocLike = item.category == FileCategory.document || isOfficeZip || ext == 'fb2' || ext == 'djvu';
+    final dot = item.name.lastIndexOf('.');
+    final baseName = dot > 0 ? item.name.substring(0, dot) : item.name;
+    final targetDir = (!isSystemProtectedDirPath(item.parentPath) &&
+            Directory(item.parentPath).existsSync())
+        ? item.parentPath
+        : _resolveDownloadsDirPath();
+    final outName = isOfficeZip
+        ? '${baseName}_compressed.$ext'
+        : (ext == 'fb2' ? '$baseName.fb2.zip' : '${item.name}.zip');
+    final outPath = _resolveUniquePath(targetDir, outName, false);
+
+    bool running = true;
+    _beginOpProgress(
+      tr('Сжатие документа...'),
+      total: 100,
+      indeterminate: false,
+      immediate: true,
+      subtitle: item.name,
+      detail: tr('Анализ файла...'),
+      onCancel: () {
+        NativeBridge.cancelPdfCompress();
+      },
+    );
+
+    final pollTimer = Timer.periodic(const Duration(milliseconds: 180), (_) async {
+      final p = await NativeBridge.getPdfCompressProgress();
+      if (!mounted || !running) return;
+      final pct = (p['percent'] as num?)?.toInt() ?? 0;
+      final stage = (p['stage'] as String?) ?? '';
+      _updateOpProgress(
+        pct.clamp(0, 100),
+        100,
+        subtitle: item.name,
+        detail: stage.isNotEmpty ? stage : tr('Оптимизация документа...'),
+        indeterminate: false,
+      );
+    });
+
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.compressDocument(
+        item.path,
+        outPath,
+        preset: preset,
+      );
+    } finally {
+      running = false;
+      pollTimer.cancel();
+      _endOpProgress();
+    }
+
+    if (!mounted) return;
+    if (res['cancelled'] == true) {
+      _showSnack(tr('Сжатие документа отменено'));
+      return;
+    }
+    if (res['ok'] != true) {
+      _showSnack(
+        (res['error'] as String?) ?? tr('Не удалось сжать документ'),
+        isError: true,
+      );
+      return;
+    }
+    if (res['alreadyOptimal'] == true) {
+      _showSnack(tr('Файл уже оптимально сжат — уменьшить вес без потери качества не удалось'));
+      return;
+    }
+
+    final origBytes = (res['originalBytes'] as num?)?.toInt() ?? item.sizeBytes;
+    final compBytes = (res['compressedBytes'] as num?)?.toInt() ?? 0;
+    final savedPct = origBytes > 0
+        ? (((origBytes - compBytes) * 100.0) / origBytes).round().clamp(1, 99)
+        : 0;
+
+    String finalPath = outPath;
+    bool replacedDone = false;
+    if (replaceOriginal && !isSystemProtectedItem(item)) {
+      final trashed = await _moveItemToTrash(item);
+      if (trashed) {
+        replacedDone = true;
+        if (isOfficeZip) {
+          try {
+            final targetFinalPath = item.path;
+            if (!File(targetFinalPath).existsSync()) {
+              await File(outPath).rename(targetFinalPath);
+              finalPath = targetFinalPath;
+            }
+          } catch (_) {
+            finalPath = outPath;
+          }
+        }
+      }
+    } else {
+      await _registerCompressedMediaPair(outPath, item.path);
+    }
+
+    _applyCompressedFileStateUpdate(
+      originalItem: item,
+      finalPath: finalPath,
+      replacedOriginal: replacedDone,
+    );
+    await _loadDirectory(_currentPath);
+    unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    _showDoneBanner(
+      '${formatBytes(origBytes)} → ${formatBytes(compBytes)} (−$savedPct%)',
+      title: isDocLike ? tr('Документ сжат') : tr('Файл сжат'),
+    );
+  }
+
   Future<void> _showBatchCompressMediaSheet(List<ExplorerItem> selected) async {
     final targets = selected
         .where(
@@ -20361,6 +20847,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                       onTap: () {
                         Navigator.pop(ctx);
                         _showCompressPdfSheet(item);
+                      },
+                    ),
+                  if (isLargeCompressibleDocument(item))
+                    actionTile(
+                      icon: Icons.compress_rounded,
+                      color: const Color(0xFF10B981),
+                      title: (item.category == FileCategory.document ||
+                              isLargeOfficeZipExt(item.extension))
+                          ? tr('Сжать документ (без потери качества)')
+                          : tr('Сжать файл (без потери качества)'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _showCompressDocumentSheet(item);
                       },
                     ),
                   if (!item.isDirectory && item.category == FileCategory.archive)
@@ -21385,6 +21884,46 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                             ),
                             label: Text(
                               tr('Сжать PDF (без потери качества)'),
+                              style: const TextStyle(
+                                fontSize: 13.2,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF10B981),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (isLargeCompressibleDocument(item) &&
+                          !isVault &&
+                          !effectiveIsTrash &&
+                          !isInsideArchivePreviewCache(item.path)) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showCompressDocumentSheet(item);
+                            },
+                            style: OutlinedButton.styleFrom(
+                              side: BorderSide(
+                                color: const Color(0xFF10B981).withAlpha(160),
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.compress_rounded,
+                              size: 18,
+                              color: Color(0xFF10B981),
+                            ),
+                            label: Text(
+                              (item.category == FileCategory.document ||
+                                      isLargeOfficeZipExt(item.extension))
+                                  ? tr('Сжать документ (без потери качества)')
+                                  : tr('Сжать файл (без потери качества)'),
                               style: const TextStyle(
                                 fontSize: 13.2,
                                 fontWeight: FontWeight.w800,
@@ -36462,7 +37001,7 @@ class SherpaOnnxVoiceService {
         if (spec.isOfflineCtc) {
           final offCfg = sherpa_onnx.OfflineRecognizerConfig(
             model: sherpa_onnx.OfflineModelConfig(
-              nemo: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
+              nemoCtc: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
                 model: '${dir.path}/${spec.encoderFile}',
               ),
               tokens: '${dir.path}/${spec.tokensFile}',
@@ -51553,6 +52092,8 @@ class DocumentViewerScreen extends StatefulWidget {
 class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
   late String _currentPath;
   late String _currentName;
+  int _docFileBytes = 0;
+  bool _compressingDoc = false;
   bool _loading = true;
   bool _editMode = false;
   bool _saving = false;
@@ -51590,8 +52131,234 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
     super.initState();
     _currentPath = widget.item.path;
     _currentName = widget.item.name;
+    _docFileBytes = widget.item.sizeBytes;
     _fullDocCtrl.addListener(_onCursorOrSelectionMoved);
     _loadDoc();
+  }
+
+  Future<void> _showCompressCurrentDocumentSheet() async {
+    if (_compressingDoc || _docFileBytes < kLargeDocCompressMinBytes) return;
+    final ext = _currentExt;
+    final isOfficeZip = isLargeOfficeZipExt(ext);
+    String selectedPreset = 'lossless_visual';
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          Widget tile(String value, String title, String subtitle, IconData icon, {bool selectable = true}) {
+            final active = !selectable || selectedPreset == value;
+            return InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: selectable ? () => setSheetState(() => selectedPreset = value) : null,
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: active ? const Color(0xFF10B981).withAlpha(24) : Colors.grey.withAlpha(18),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: active ? const Color(0xFF10B981) : Colors.grey.withAlpha(55),
+                    width: active ? 1.5 : 1.0,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(icon, color: active ? const Color(0xFF10B981) : Colors.grey.shade500),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: const TextStyle(fontSize: 13.2, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 2),
+                          Text(subtitle, style: TextStyle(fontSize: 11.2, color: Colors.grey.shade500)),
+                        ],
+                      ),
+                    ),
+                    if (active) const Icon(Icons.check_circle_rounded, color: Color(0xFF10B981), size: 20),
+                  ],
+                ),
+              ),
+            );
+          }
+
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              14,
+              18,
+              math.max<double>(18, MediaQuery.of(ctx).padding.bottom + 14),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr('Сжать документ (без потери качества)'),
+                  style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w900),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$_currentName • ${formatBytes(_docFileBytes)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                ),
+                const SizedBox(height: 12),
+                if (isOfficeZip) ...[
+                  tile(
+                    'lossless_visual',
+                    tr('Без потери качества (Рекомендуется)'),
+                    tr('Максимальное сжатие ZIP-структуры и встроенных изображений до 2400px • формат сохраняется'),
+                    Icons.verified_rounded,
+                  ),
+                  tile(
+                    'compact_scans',
+                    tr('Компактный документ (Снимки и сканы)'),
+                    tr('Сжатие тяжёлых встроенных изображений до 1800px • текст, таблицы и слайды не меняются'),
+                    Icons.description_rounded,
+                  ),
+                ] else
+                  tile(
+                    'lossless_visual',
+                    tr('100% без потери качества (Архив ZIP)'),
+                    tr('Побитово точное максимальное сжатие без изменений содержимого (легко распаковать в любой момент)'),
+                    Icons.verified_rounded,
+                    selectable: false,
+                  ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    ),
+                    onPressed: () => Navigator.pop(ctx, selectedPreset),
+                    icon: const Icon(Icons.compress_rounded, size: 19),
+                    label: Text(
+                      '${tr('Сжать документ')} (${formatBytes(_docFileBytes)})',
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (chosen == null || !mounted) return;
+
+    final slash = _currentPath.lastIndexOf('/');
+    final parentDir = slash > 0 ? _currentPath.substring(0, slash) : '/storage/emulated/0/Download';
+    final dot = _currentName.lastIndexOf('.');
+    final base = dot > 0 ? _currentName.substring(0, dot) : _currentName;
+    String candidateName(int idx) {
+      final suffix = idx == 0 ? '' : ' ($idx)';
+      if (isOfficeZip) return '${base}_compressed$suffix.$ext';
+      if (ext == 'fb2') return '$base$suffix.fb2.zip';
+      return '${_currentName}$suffix.zip';
+    }
+    String outPath = '$parentDir/${candidateName(0)}';
+    int n = 1;
+    while (File(outPath).existsSync() && n < 200) {
+      outPath = '$parentDir/${candidateName(n)}';
+      n++;
+    }
+
+    setState(() => _compressingDoc = true);
+    final pctNotifier = ValueNotifier<int>(1);
+    final stageNotifier = ValueNotifier<String>(tr('Анализ файла...'));
+    bool dialogOpen = true;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dCtx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: Text(tr('Сжатие документа...'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+          content: ValueListenableBuilder<int>(
+            valueListenable: pctNotifier,
+            builder: (_, pct, _) => ValueListenableBuilder<String>(
+              valueListenable: stageNotifier,
+              builder: (_, stage, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LinearProgressIndicator(value: (pct / 100.0).clamp(0.02, 1.0)),
+                  const SizedBox(height: 10),
+                  Text('$stage ($pct%)', style: const TextStyle(fontSize: 12.5)),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => NativeBridge.cancelPdfCompress(),
+              child: Text(tr('Отмена')),
+            ),
+          ],
+        ),
+      ),
+    ).then((_) => dialogOpen = false);
+
+    final timer = Timer.periodic(const Duration(milliseconds: 200), (_) async {
+      final p = await NativeBridge.getPdfCompressProgress();
+      if (!mounted) return;
+      pctNotifier.value = ((p['percent'] as num?)?.toInt() ?? 0).clamp(1, 100);
+      final st = (p['stage'] as String?) ?? '';
+      if (st.isNotEmpty) stageNotifier.value = st;
+    });
+
+    Map<String, dynamic> res;
+    try {
+      res = await NativeBridge.compressDocument(_currentPath, outPath, preset: chosen);
+    } finally {
+      timer.cancel();
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      pctNotifier.dispose();
+      stageNotifier.dispose();
+      if (mounted) setState(() => _compressingDoc = false);
+    }
+
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (res['cancelled'] == true) {
+      messenger.showSnackBar(SnackBar(content: Text(tr('Сжатие документа отменено'))));
+      return;
+    }
+    if (res['ok'] != true) {
+      messenger.showSnackBar(
+        SnackBar(content: Text((res['error'] as String?) ?? tr('Не удалось сжать документ'))),
+      );
+      return;
+    }
+    if (res['alreadyOptimal'] == true) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(tr('Файл уже оптимально сжат — уменьшить вес без потери качества не удалось'))),
+      );
+      return;
+    }
+    final origB = (res['originalBytes'] as num?)?.toInt() ?? _docFileBytes;
+    final compB = (res['compressedBytes'] as num?)?.toInt() ?? 0;
+    final pct = origB > 0 ? (((origB - compB) * 100.0) / origB).round().clamp(1, 99) : 0;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          '${tr('Документ сжат')}: ${formatBytes(origB)} → ${formatBytes(compB)} (−$pct%). ${tr('Сжатая копия сохранена рядом с оригиналом')}',
+        ),
+      ),
+    );
   }
 
   Future<void> _renameDocument() async {
@@ -53078,6 +53845,19 @@ class _DocumentViewerScreenState extends State<DocumentViewerScreen> {
             },
           ),
           actions: [
+            if (!_editMode &&
+                _docFileBytes >= kLargeDocCompressMinBytes &&
+                (isLargeOfficeZipExt(_currentExt) ||
+                    kLargeLosslessArchiveDocExts.contains(_currentExt)))
+              IconButton(
+                onPressed: _compressingDoc ? null : _showCompressCurrentDocumentSheet,
+                tooltip: tr('Сжать документ (без потери качества)'),
+                icon: const Icon(
+                  Icons.compress_rounded,
+                  size: 22,
+                  color: Color(0xFF10B981),
+                ),
+              ),
             if (_editMode)
               IconButton(
                 onPressed: _saving ? null : _saveDocument,
@@ -63702,25 +64482,50 @@ class _WifiTransferScreenState extends State<WifiTransferScreen>
                         ),
                       ),
                       const SizedBox(height: 10),
-                      FilledButton.tonalIcon(
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(text: _netShareCode!));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text(tr('Код скопирован в буфер обмена'))),
-                          );
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white.withAlpha(42),
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          FilledButton.tonalIcon(
+                            onPressed: () {
+                              Clipboard.setData(ClipboardData(text: _netShareCode!));
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(tr('Код скопирован в буфер обмена'))),
+                              );
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white.withAlpha(42),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.copy_rounded, size: 17),
+                            label: Text(
+                              tr('Скопировать код'),
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
                           ),
-                        ),
-                        icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: Text(
-                          tr('Скопировать код'),
-                          style: TextStyle(fontWeight: FontWeight.w800),
-                        ),
+                          FilledButton.tonalIcon(
+                            onPressed: () => NativeBridge.shareText(
+                              _netShareCode!,
+                              subject: tr('Код передачи файлов Проводника'),
+                            ),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: Colors.white.withAlpha(56),
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(Icons.share_rounded, size: 17),
+                            label: Text(
+                              tr('Поделиться'),
+                              style: const TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -66571,50 +67376,136 @@ function uploadSingleFile(file, targetDir, onProgress) {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        GestureDetector(
-                          onTap: () {
-                            Clipboard.setData(ClipboardData(text: _serverUrl!));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(tr('Постоянная ссылка скопирована в буфер обмена')),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white.withAlpha(35),
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: Colors.white.withAlpha(80)),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    _serverUrl!,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w900,
-                                      fontFamily: 'monospace',
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: GestureDetector(
+                                onTap: () {
+                                  Clipboard.setData(ClipboardData(text: _serverUrl!));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(tr('Постоянная ссылка скопирована в буфер обмена')),
                                     ),
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withAlpha(35),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: Colors.white.withAlpha(80)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          _serverUrl!,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w900,
+                                            fontFamily: 'monospace',
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      const Icon(
+                                        Icons.copy_rounded,
+                                        color: Colors.white,
+                                        size: 17,
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
-                                const Icon(
-                                  Icons.copy_rounded,
-                                  color: Colors.white,
-                                  size: 17,
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Tooltip(
+                              message: tr('Поделиться адресом'),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () => NativeBridge.shareText(
+                                  _serverUrl!,
+                                  subject: tr('Адрес Wi-Fi передатчика'),
+                                ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withAlpha(54),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: Colors.white.withAlpha(110)),
+                                  ),
+                                  child: const Icon(
+                                    Icons.share_rounded,
+                                    color: Colors.white,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            FilledButton.tonalIcon(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: _serverUrl!));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(tr('Постоянная ссылка скопирована в буфер обмена')),
+                                  ),
+                                );
+                              },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white.withAlpha(38),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                                visualDensity: VisualDensity.compact,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: Text(
+                                tr('Скопировать'),
+                                style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                            FilledButton.tonalIcon(
+                              onPressed: () => NativeBridge.shareText(
+                                _serverUrl!,
+                                subject: tr('Адрес Wi-Fi передатчика'),
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: Colors.white.withAlpha(56),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+                                visualDensity: VisualDensity.compact,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              icon: const Icon(Icons.share_rounded, size: 16),
+                              label: Text(
+                                tr('Поделиться'),
+                                style: const TextStyle(fontSize: 12.2, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         Wrap(
