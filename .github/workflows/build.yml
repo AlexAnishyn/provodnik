@@ -2077,6 +2077,7 @@ jobs:
      private fun embedImagesSiglipInternal(paths: List<String>, modelPath: String): Map<String, ByteArray> {
      val out = HashMap<String, ByteArray>()
      if (paths.isEmpty() || !File(modelPath).exists()) return out
+     val vidExts = setOf("mp4", "mkv", "mov", "avi", "webm", "3gp", "m4v", "ts", "flv", "wmv")
      synchronized(rmbgLock) {
      try {
      closeOtherOnnxSessionsLocked("siglip_v")
@@ -2092,13 +2093,11 @@ jobs:
      val nPx = sz * sz
      val px = IntArray(nPx)
      val fBuf = FloatArray(3 * nPx)
-     for (p in paths) {
-     var raw: Bitmap? = null
-     var scaled: Bitmap? = null
+     fun embedBmp(bmp: Bitmap): FloatArray? {
+     var sc: Bitmap? = null
      try {
-     raw = decodeScaledBitmapForVision(p, 256) ?: continue
-     scaled = Bitmap.createScaledBitmap(raw, sz, sz, true)
-     scaled.getPixels(px, 0, sz, 0, 0, sz, sz)
+     sc = if (bmp.width == sz && bmp.height == sz) bmp else Bitmap.createScaledBitmap(bmp, sz, sz, true)
+     sc.getPixels(px, 0, sz, 0, 0, sz, sz)
      for (i in 0 until nPx) {
      val c = px[i]
      fBuf[i] = ((c shr 16) and 0xFF) / 127.5f - 1f
@@ -2109,15 +2108,65 @@ jobs:
      try {
      sess.run(mapOf(inName to tIn)).use { r ->
      val outT = r.get(outName).orElse(null) as? OnnxTensor
-     val vec = if (outT != null) extractPooledVec(outT, 0) else null
-     if (vec != null) out[p] = l2Quantize(vec)
+     return if (outT != null) extractPooledVec(outT, 0) else null
      }
      } finally {
      try { tIn.close() } catch (_: Throwable) {}
      }
      } catch (_: Throwable) {
+     return null
      } finally {
-     try { scaled?.recycle() } catch (_: Throwable) {}
+     if (sc != null && sc !== bmp) try { sc.recycle() } catch (_: Throwable) {}
+     }
+     }
+     for (p in paths) {
+     val ext = p.substringAfterLast('.', "").lowercase(Locale.ROOT)
+     if (vidExts.contains(ext)) {
+     val retriever = MediaMetadataRetriever()
+     try {
+     try { retriever.setDataSource(p) } catch (_: Exception) {
+     FileInputStream(File(p)).use { fis -> retriever.setDataSource(fis.fd) }
+     }
+     val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+     val timesUs = if (durMs > 2500L) listOf(durMs * 150L, durMs * 500L, durMs * 820L) else listOf(0L)
+     var meanVec: FloatArray? = null
+     var fIdx = 0
+     for (tUs in timesUs) {
+     var fr: Bitmap? = null
+     try {
+     fr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+     retriever.getScaledFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+     ?: retriever.getScaledFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
+     } else {
+     retriever.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+     ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+     }
+     val bmp = fr ?: continue
+     val vec = embedBmp(bmp) ?: continue
+     out["$p::f$fIdx"] = l2Quantize(vec)
+     fIdx++
+     if (meanVec == null) meanVec = vec.copyOf() else {
+     for (k in vec.indices) if (k < meanVec.size) meanVec[k] += vec[k]
+     }
+     } catch (_: Throwable) {
+     } finally {
+     try { fr?.recycle() } catch (_: Throwable) {}
+     }
+     }
+     if (meanVec != null) out[p] = l2Quantize(meanVec)
+     } catch (_: Throwable) {
+     } finally {
+     try { retriever.release() } catch (_: Exception) {}
+     }
+     continue
+     }
+     var raw: Bitmap? = null
+     try {
+     raw = decodeScaledBitmapForVision(p, 256) ?: continue
+     val vec = embedBmp(raw)
+     if (vec != null) out[p] = l2Quantize(vec)
+     } catch (_: Throwable) {
+     } finally {
      try { raw?.recycle() } catch (_: Throwable) {}
      }
      }
@@ -5132,10 +5181,10 @@ jobs:
      }
      if (visionGeneration.get() != startGen) return@Callable Unit
      val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-     val sampleTimesUs = if (durMs > 2500L) {
-     listOf(durMs * 150L, durMs * 500L, durMs * 820L)
-     } else {
-     listOf(0L)
+     val sampleTimesUs = when {
+     durMs > 4000L -> listOf(durMs * 120L, durMs * 380L, durMs * 640L, durMs * 880L)
+     durMs > 1800L -> listOf(durMs * 150L, durMs * 500L, durMs * 820L)
+     else -> listOf(0L)
      }
      var maxFaces = 0
      val labelScores = HashMap<String, Float>()
@@ -5213,6 +5262,7 @@ jobs:
      .map { it.key }
      )
      topLabels.addAll(sceneTags)
+     if (maxFaces > 0) topLabels.add("Person")
      out[path] = mapOf(
      "faces" to maxFaces,
      "labels" to topLabels.toList(),
