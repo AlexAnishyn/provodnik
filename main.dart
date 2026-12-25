@@ -10352,6 +10352,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   // Непрерывный голосовой ввод (включается и выключается только пользователем)
   bool _voiceListening = false;
+  Timer? _voiceSilenceOverwriteTimer;
+  String _lastVoiceDeliveredText = '';
 
   // Офлайн-индекс визуального содержимого фото и видео (лица + объекты ML Kit), текста документов, OCR, E5 и SigLIP 2
   final Map<String, Map<String, dynamic>> _visualIndex = {};
@@ -10953,6 +10955,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     _safeScanAnimTimer?.cancel();
     _safeScanRotationCtrl.dispose();
+    _voiceSilenceOverwriteTimer?.cancel();
     if (_voiceListening) {
       unawaited(SherpaOnnxVoiceService.stop());
       NativeBridge.stopVoiceInput();
@@ -10966,18 +10969,41 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     super.dispose();
   }
 
+  void _armVoiceSilenceOverwriteTimer() {
+    _voiceSilenceOverwriteTimer?.cancel();
+    if (!_voiceListening || _searchController.text.trim().isEmpty) return;
+    _voiceSilenceOverwriteTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted || !_voiceListening) return;
+      if (_searchController.text.trim().isEmpty) return;
+      // Через 3 секунды тишины сбрасываем буфер накопления у голосовых движков,
+      // не очищая поле ввода: следующие слова перезапишут текущий запрос.
+      SherpaOnnxVoiceService.armOverwriteOnNextSpeech();
+      NativeBridge.updateVoiceBaseText('');
+    });
+  }
+
   void _onVoiceSearchResult(String text, bool isFinal) {
     if (!mounted) return;
     final clean = cleanSpokenSearchQuery(text);
+    if (clean.isEmpty) return;
+    final changed = clean != _lastVoiceDeliveredText;
+    _lastVoiceDeliveredText = clean;
     _searchController.value = TextEditingValue(
       text: clean,
       selection: TextSelection.collapsed(offset: clean.length),
     );
     _onSearchQueryUpdated(clean);
+    if (changed || isFinal) {
+      _armVoiceSilenceOverwriteTimer();
+    }
   }
 
   void _onVoiceSearchState(bool listening, String? error) {
     if (!mounted) return;
+    if (!listening) {
+      _voiceSilenceOverwriteTimer?.cancel();
+      _lastVoiceDeliveredText = '';
+    }
     setState(() {
       _voiceListening = listening;
     });
@@ -10988,6 +11014,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _toggleVoiceSearch() async {
     if (_voiceListening) {
+      _voiceSilenceOverwriteTimer?.cancel();
+      _lastVoiceDeliveredText = '';
       setState(() {
         _voiceListening = false;
       });
@@ -11005,9 +11033,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       );
       if (!mounted) return;
       if (sherpaRes['ok'] == true) {
+        _lastVoiceDeliveredText = _searchController.text.trim();
         setState(() {
           _voiceListening = true;
         });
+        _armVoiceSilenceOverwriteTimer();
         return;
       }
     }
@@ -11042,9 +11072,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         );
         if (!mounted) return;
         if (sherpaRes['ok'] == true) {
+          _lastVoiceDeliveredText = _searchController.text.trim();
           setState(() {
             _voiceListening = true;
           });
+          _armVoiceSilenceOverwriteTimer();
           return;
         }
       } else {
@@ -11059,9 +11091,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     if (!mounted) return;
     if (res['ok'] == true) {
+      _lastVoiceDeliveredText = _searchController.text.trim();
       setState(() {
         _voiceListening = true;
       });
+      _armVoiceSilenceOverwriteTimer();
     } else {
       final msg = tr((res['message'] ?? tr('Не удалось включить голосовой ввод')).toString());
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
@@ -11175,7 +11209,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
       // Автоматический OCR на скриншотах и фото + смысловые векторы E5 и SigLIP 2
       // Не запускаем их одновременно с визуальным сканом и не запускаем для чистых фильтров вроде «большой pdf»
-      final hasLexicalTerms = intent.extraKeywords.isNotEmpty || !intent.isSemantic;
+      final hasLexicalTerms =
+          intent.extraKeywords.isNotEmpty || intent.needsVisualScan || !intent.isSemantic;
       final shouldIndexOcrAndAi = trimmed.length >= 3 &&
           !trimmed.startsWith('.') &&
           intent.targetExtensions.isEmpty &&
@@ -11185,7 +11220,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             (intent.targetCategory == null || intent.targetCategory == FileCategory.image);
         final needSiglip = intent.needsVisualScan ||
             _searchTypeFilter == 'image' ||
-            intent.targetCategory == FileCategory.image;
+            _searchTypeFilter == 'video' ||
+            intent.targetCategory == FileCategory.image ||
+            intent.targetCategory == FileCategory.video;
         if (needOcr) {
           unawaited(_ensureOcrIndexForSearch());
         }
@@ -11429,6 +11466,76 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } catch (_) {}
   }
 
+  String _buildSiglipVisualPrompt(String rawQuery) {
+    final norm = _normalizeSpokenAndTypedTerms(
+      rawQuery.replaceAll(RegExp(r'[,.;:!?()"«»\-–—]'), ' '),
+    );
+    if (norm.isEmpty) return rawQuery.trim();
+    const dropWords = <String>{
+      'видео', 'ролик', 'ролики', 'клип', 'клипы', 'фото', 'фотка', 'фотки',
+      'фотография', 'фотографии', 'снимок', 'снимки', 'картинка', 'картинки',
+      'video', 'photo', 'picture', 'image', 'где', 'есть', 'на', 'в', 'с', 'со',
+      'покажи', 'найди', 'найти', 'файл', 'файлы',
+    };
+    const rootToEn = <String, String>{
+      'мам': 'mother woman smiling person',
+      'мамоч': 'mother woman smiling person',
+      'матер': 'mother woman portrait',
+      'пап': 'father man smiling person',
+      'отец': 'father man portrait',
+      'отц': 'father man portrait',
+      'батя': 'father man portrait',
+      'бабуш': 'grandmother older woman',
+      'дедуш': 'grandfather older man',
+      'мужчин': 'man male person portrait',
+      'мужик': 'man male person',
+      'парн': 'young man guy',
+      'парен': 'young man guy',
+      'женщин': 'woman female lady portrait',
+      'девуш': 'young woman girl portrait',
+      'жен': 'woman wife portrait',
+      'ребен': 'child kid baby',
+      'малыш': 'baby toddler child',
+      'дет': 'children kids family',
+      'сын': 'boy son child',
+      'доч': 'girl daughter child',
+      'мальчик': 'boy child',
+      'девоч': 'girl child',
+      'сем': 'family people together',
+      'персонаж': 'character person figure',
+      'геро': 'character person figure',
+      'человек': 'person portrait',
+      'люд': 'people group',
+      'собак': 'dog pet',
+      'кот': 'cat pet',
+      'кош': 'cat pet',
+      'машин': 'car vehicle',
+      'мор': 'sea beach ocean',
+      'пляж': 'beach ocean',
+      'лес': 'forest trees nature',
+      'гор': 'mountains landscape',
+      'снег': 'snow winter',
+      'ед': 'food meal',
+      'цвет': 'flowers bouquet',
+      'ноч': 'night evening',
+      'свадьб': 'wedding bride groom',
+      'праздник': 'celebration party',
+    };
+    final outParts = <String>[];
+    for (final w in norm.split(RegExp(r'\s+'))) {
+      if (w.isEmpty || dropWords.contains(w)) continue;
+      String? mapped;
+      for (final entry in rootToEn.entries) {
+        if (w.startsWith(entry.key)) {
+          mapped = entry.value;
+          break;
+        }
+      }
+      outParts.add(mapped ?? w);
+    }
+    return outParts.isEmpty ? rawQuery.trim() : outParts.join(' ');
+  }
+
   Future<void> _triggerAiVectorSearch(String query, {FileCategory? targetCategory}) async {
     final myGen = ++_aiQueryGeneration;
     final e5Paths = await SearchAiModelStore.getCachedE5Paths();
@@ -11457,16 +11564,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     final sigPaths = await SearchAiModelStore.getCachedSiglipPaths();
-    if (sigPaths != null &&
-        (targetCategory == null || targetCategory == FileCategory.image) &&
-        mounted &&
-        _aiQueryGeneration == myGen) {
+    final allowVisualCategory = targetCategory == null ||
+        targetCategory == FileCategory.image ||
+        targetCategory == FileCategory.video;
+    if (sigPaths != null && allowVisualCategory && mounted && _aiQueryGeneration == myGen) {
       if (!_siglipIndexLoaded) {
         _siglipIndexLoaded = true;
         await _loadVecCache('provodnik_siglip_index.json', _siglipVecIndex);
       }
+      final visualPrompt = _buildSiglipVisualPrompt(query);
       final qVec = await NativeBridge.embedTextSiglipOnnx(
-        query,
+        visualPrompt,
         sigPaths.textModelPath,
         sigPaths.tokenizerPath,
       );
@@ -11535,12 +11643,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _siglipIndexing = true;
     int unsaved = 0;
     try {
-      final imgs = _searchScopePool()
-          .where((e) => !e.isDirectory && e.category == FileCategory.image)
+      final media = _searchScopePool()
+          .where((e) =>
+              !e.isDirectory &&
+              (e.category == FileCategory.image || e.category == FileCategory.video))
           .toList()
         ..sort((a, b) => b.modified.compareTo(a.modified));
-      final pending = imgs.where((f) => !_siglipVecIndex.containsKey(_visualCacheKey(f))).take(240).toList();
-      const batch = 4;
+      final pending = media
+          .where((f) => !_siglipVecIndex.containsKey(_visualCacheKey(f)))
+          .take(260)
+          .toList();
+      const batch = 3;
       for (int i = 0; i < pending.length; i += batch) {
         if (!mounted || _searchQuery.isEmpty) break;
         await _yieldIfSearchBusy();
@@ -11550,13 +11663,20 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           chunk.map((e) => e.path).toList(),
           visionModelPath,
         );
-        for (final img in chunk) {
-          final v = map[img.path];
-          if (v != null) _siglipVecIndex[_visualCacheKey(img)] = v;
+        for (final item in chunk) {
+          final baseKey = _visualCacheKey(item);
+          final v = map[item.path];
+          if (v != null) _siglipVecIndex[baseKey] = v;
+          if (item.category == FileCategory.video) {
+            for (int fi = 0; fi < 3; fi++) {
+              final fv = map['${item.path}::f$fi'];
+              if (fv != null) _siglipVecIndex['$baseKey::f$fi'] = fv;
+            }
+          }
         }
         unsaved += chunk.length;
         _scheduleSearchBgRefresh(force: i + batch >= pending.length);
-        if (unsaved >= 20) {
+        if (unsaved >= 18) {
           unsaved = 0;
           unawaited(_saveVecCache('provodnik_siglip_index.json', _siglipVecIndex));
         }
@@ -11912,82 +12032,100 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     int doneNow = 0;
     int sinceLastSave = 0;
     try {
+      // Чередуем фото и видео, чтобы видеоролики анализировались сразу наравне с фото,
+      // не дожидаясь окончания сканирования сотен фотографий!
       const imgBatch = 4;
-      for (int i = 0; i < pendingImages.length; i += imgBatch) {
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        await _yieldIfSearchBusy();
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        final chunk = pendingImages.sublist(i, math.min(i + imgBatch, pendingImages.length));
-        final batchRes = await NativeBridge.analyzeImagesBatch(
-          chunk.map((e) => e.path).toList(),
-        );
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        for (final img in chunk) {
-          final info = batchRes[img.path];
-          if (info == null) continue;
-          final faces = (info['faces'] as num?)?.toInt() ?? 0;
-          final rawLabels = info['labels'];
-          final labels = rawLabels is List
-              ? rawLabels.map((x) => x.toString()).toList()
-              : <String>[];
-          _visualIndex[_visualCacheKey(img)] = {
-            'faces': faces,
-            'labels': labels,
-          };
-        }
-        doneNow += chunk.length;
-        sinceLastSave += chunk.length;
-        _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
-        _visualProgressNotifier.value = (
-          active: true,
-          done: _visualIndexedCount,
-          total: allMediaCount,
-        );
-        _scheduleSearchBgRefresh(force: i + imgBatch >= pendingImages.length);
-        if (sinceLastSave >= 48) {
-          sinceLastSave = 0;
-          unawaited(_saveVisualIndexCache());
-        }
-        await Future<void>.delayed(const Duration(milliseconds: 160));
-      }
-
       const vidBatch = 2;
-      for (int i = 0; i < pendingVideos.length; i += vidBatch) {
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        await _yieldIfSearchBusy();
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        final chunk = pendingVideos.sublist(i, math.min(i + vidBatch, pendingVideos.length));
-        final batchRes = await NativeBridge.analyzeVideosBatch(
-          chunk.map((e) => e.path).toList(),
-        );
-        if (!mounted || _visualSearchGeneration != myGen) return;
-        for (final vid in chunk) {
-          final info = batchRes[vid.path];
-          if (info == null) continue;
-          final faces = (info['faces'] as num?)?.toInt() ?? 0;
-          final rawLabels = info['labels'];
-          final labels = rawLabels is List
-              ? rawLabels.map((x) => x.toString()).toList()
-              : <String>[];
-          _visualIndex[_visualCacheKey(vid)] = {
-            'faces': faces,
-            'labels': labels,
-          };
+      int imgIdx = 0;
+      int vidIdx = 0;
+      while (imgIdx < pendingImages.length || vidIdx < pendingVideos.length) {
+        if (imgIdx < pendingImages.length) {
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          await _yieldIfSearchBusy();
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          final chunk = pendingImages.sublist(
+            imgIdx,
+            math.min(imgIdx + imgBatch, pendingImages.length),
+          );
+          imgIdx += chunk.length;
+          final batchRes = await NativeBridge.analyzeImagesBatch(
+            chunk.map((e) => e.path).toList(),
+          );
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          for (final img in chunk) {
+            final info = batchRes[img.path];
+            if (info == null) continue;
+            final faces = (info['faces'] as num?)?.toInt() ?? 0;
+            final rawLabels = info['labels'];
+            final labels = rawLabels is List
+                ? rawLabels.map((x) => x.toString()).toList()
+                : <String>[];
+            _visualIndex[_visualCacheKey(img)] = {
+              'faces': faces,
+              'labels': labels,
+            };
+          }
+          doneNow += chunk.length;
+          sinceLastSave += chunk.length;
+          _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
+          _visualProgressNotifier.value = (
+            active: true,
+            done: _visualIndexedCount,
+            total: allMediaCount,
+          );
+          _scheduleSearchBgRefresh(
+            force: imgIdx >= pendingImages.length && vidIdx >= pendingVideos.length,
+          );
+          if (sinceLastSave >= 32) {
+            sinceLastSave = 0;
+            unawaited(_saveVisualIndexCache());
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 140));
         }
-        doneNow += chunk.length;
-        sinceLastSave += chunk.length;
-        _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
-        _visualProgressNotifier.value = (
-          active: true,
-          done: _visualIndexedCount,
-          total: allMediaCount,
-        );
-        _scheduleSearchBgRefresh(force: i + vidBatch >= pendingVideos.length);
-        if (sinceLastSave >= 16) {
-          sinceLastSave = 0;
-          unawaited(_saveVisualIndexCache());
+
+        if (vidIdx < pendingVideos.length) {
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          await _yieldIfSearchBusy();
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          final chunk = pendingVideos.sublist(
+            vidIdx,
+            math.min(vidIdx + vidBatch, pendingVideos.length),
+          );
+          vidIdx += chunk.length;
+          final batchRes = await NativeBridge.analyzeVideosBatch(
+            chunk.map((e) => e.path).toList(),
+          );
+          if (!mounted || _visualSearchGeneration != myGen) return;
+          for (final vid in chunk) {
+            final info = batchRes[vid.path];
+            if (info == null) continue;
+            final faces = (info['faces'] as num?)?.toInt() ?? 0;
+            final rawLabels = info['labels'];
+            final labels = rawLabels is List
+                ? rawLabels.map((x) => x.toString()).toList()
+                : <String>[];
+            _visualIndex[_visualCacheKey(vid)] = {
+              'faces': faces,
+              'labels': labels,
+            };
+          }
+          doneNow += chunk.length;
+          sinceLastSave += chunk.length;
+          _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
+          _visualProgressNotifier.value = (
+            active: true,
+            done: _visualIndexedCount,
+            total: allMediaCount,
+          );
+          _scheduleSearchBgRefresh(
+            force: imgIdx >= pendingImages.length && vidIdx >= pendingVideos.length,
+          );
+          if (sinceLastSave >= 16) {
+            sinceLastSave = 0;
+            unawaited(_saveVisualIndexCache());
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 160));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 180));
       }
       if (_visualSearchGeneration == myGen) {
         await _saveVisualIndexCache();
@@ -12395,16 +12533,39 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     'гитар': ['guitar', 'musical instrument'],
     'пианин': ['piano', 'keyboard', 'musical instrument'],
     'концерт': ['concert', 'stage', 'crowd', 'event', 'performance'],
-    'ребен': ['baby', 'child', 'toddler', 'kid', 'infant'],
-    'ребён': ['baby', 'child', 'toddler', 'kid', 'infant'],
-    'малыш': ['baby', 'infant', 'toddler', 'child'],
-    'дет': ['child', 'baby', 'kid', 'toy', 'playground'],
+    'ребен': ['baby', 'child', 'toddler', 'kid', 'infant', 'person'],
+    'ребён': ['baby', 'child', 'toddler', 'kid', 'infant', 'person'],
+    'малыш': ['baby', 'infant', 'toddler', 'child', 'person'],
+    'дет': ['child', 'baby', 'kid', 'toy', 'playground', 'person'],
+    'мам': ['woman', 'female', 'lady', 'girl', 'person', 'family', 'smile', 'hair', 'dress'],
+    'мамоч': ['woman', 'female', 'lady', 'person', 'family', 'smile', 'hair'],
+    'матер': ['woman', 'female', 'lady', 'person', 'family', 'smile'],
+    'пап': ['man', 'male', 'beard', 'mustache', 'person', 'family', 'smile', 'suit'],
+    'отец': ['man', 'male', 'beard', 'person', 'family', 'smile'],
+    'отц': ['man', 'male', 'beard', 'person', 'family', 'smile'],
+    'батя': ['man', 'male', 'beard', 'person', 'family'],
+    'бабуш': ['woman', 'female', 'person', 'family', 'smile', 'glasses'],
+    'дедуш': ['man', 'male', 'beard', 'person', 'family', 'glasses'],
+    'мужчин': ['man', 'male', 'beard', 'mustache', 'person', 'suit'],
+    'мужик': ['man', 'male', 'beard', 'person'],
+    'парн': ['man', 'male', 'person', 'smile'],
+    'парен': ['man', 'male', 'person', 'smile'],
+    'женщин': ['woman', 'female', 'lady', 'girl', 'person', 'hair', 'dress'],
+    'девуш': ['woman', 'female', 'girl', 'lady', 'person', 'hair', 'dress'],
+    'сын': ['boy', 'child', 'kid', 'person', 'family'],
+    'мальчик': ['boy', 'child', 'kid', 'person'],
+    'доч': ['girl', 'child', 'kid', 'person', 'family'],
+    'девоч': ['girl', 'child', 'kid', 'person'],
+    'брат': ['man', 'boy', 'person', 'family'],
+    'сестр': ['woman', 'girl', 'person', 'family'],
+    'персонаж': ['person', 'cartoon', 'character', 'toy', 'costume', 'face'],
+    'геро': ['person', 'cartoon', 'character', 'costume'],
     'игруш': ['toy', 'plush', 'doll', 'stuffed toy'],
     'коллектив': ['crowd', 'team', 'community', 'event', 'group', 'party'],
     'команд': ['team', 'crowd', 'community', 'sport', 'group'],
     'компан': ['crowd', 'team', 'party', 'event', 'fun', 'community'],
     'толп': ['crowd', 'audience', 'event', 'concert'],
-    'семь': ['family', 'smile', 'fun', 'group'],
+    'семь': ['family', 'smile', 'fun', 'group', 'person'],
     'свадьб': ['wedding', 'bride', 'groom', 'dress', 'bouquet', 'ceremony'],
     'вечерин': ['party', 'event', 'fun', 'crowd', 'celebration'],
     'праздник': ['event', 'party', 'celebration', 'cake', 'balloon', 'fireworks'],
@@ -12424,6 +12585,19 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   static const Map<String, String> _mlLabelToRu = {
     'person': 'Человек',
+    'woman': 'Женщина',
+    'female': 'Женщина',
+    'lady': 'Женщина',
+    'girl': 'Девушка',
+    'man': 'Мужчина',
+    'male': 'Мужчина',
+    'boy': 'Мальчик',
+    'beard': 'Борода',
+    'hair': 'Волосы',
+    'dress': 'Платье',
+    'suit': 'Костюм',
+    'cartoon': 'Персонаж',
+    'costume': 'Персонаж',
     'crowd': 'Коллектив',
     'team': 'Команда',
     'smile': 'Улыбка',
@@ -12892,21 +13066,51 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           w.startsWith('человек') ||
           w.startsWith('лиц') ||
           w.startsWith('персон') ||
+          w.startsWith('геро') ||
           w.startsWith('друз') ||
           w.startsWith('коллег') ||
           w.startsWith('родствен') ||
           w.startsWith('мужчин') ||
+          w.startsWith('мужик') ||
           w.startsWith('женщин') ||
           w.startsWith('девуш') ||
           w.startsWith('парн') ||
+          w.startsWith('парен') ||
+          w.startsWith('мам') ||
+          w.startsWith('матер') ||
+          w.startsWith('пап') ||
+          w.startsWith('отец') ||
+          w.startsWith('отц') ||
+          w.startsWith('батя') ||
+          w.startsWith('бабуш') ||
+          w.startsWith('дедуш') ||
+          w.startsWith('ребен') ||
+          w.startsWith('малыш') ||
+          w.startsWith('сын') ||
+          w.startsWith('доч') ||
+          w.startsWith('мальчик') ||
+          w.startsWith('девоч') ||
+          w.startsWith('брат') ||
+          w.startsWith('сестр') ||
+          w == 'жена' ||
+          w == 'муж' ||
           w == 'people' ||
           w.startsWith('person') ||
           w.startsWith('face') ||
           w.startsWith('friend') ||
+          w.startsWith('mother') ||
+          w.startsWith('father') ||
+          w.startsWith('character') ||
+          w == 'mom' ||
+          w == 'dad' ||
           w == 'man' ||
           w == 'men' ||
           w == 'woman' ||
-          w == 'women',
+          w == 'women' ||
+          w == 'boy' ||
+          w == 'girl' ||
+          w == 'child' ||
+          w == 'baby',
     );
 
     if (normalized.contains('без людей') ||
@@ -13048,7 +13252,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       'про', 'как', 'под', 'над', 'возле', 'рядом', 'около', 'вокруг', 'за',
       'там', 'тут', 'здесь', 'было', 'нарисовано', 'изображено', 'снято',
       'люди', 'людей', 'людьми', 'человек', 'человека', 'лиц', 'лица', 'лицо',
-      'мужчина', 'женщина', 'девушка', 'парень', 'много', 'ровно', 'минимум',
+      'мужчина', 'мужик', 'женщина', 'девушка', 'парень', 'много', 'ровно', 'минимум',
+      'мама', 'мамой', 'мамы', 'маму', 'мамочка', 'мать', 'папа', 'папой', 'папы', 'папу',
+      'отец', 'отца', 'бабушка', 'дедушка', 'жена', 'муж', 'сын', 'дочь', 'дочка',
+      'мальчик', 'девочка', 'брат', 'сестра', 'ребенок', 'малыш', 'дети', 'персонаж', 'герой',
       'вдвоем', 'втроем', 'селфи', 'портрет', 'без', 'пара', 'друзья', 'коллеги',
       'мой', 'моя', 'мои', 'мое', 'моих', 'наш', 'наша', 'наши',
       'новый', 'новая', 'новые', 'старый', 'старая', 'старые', 'свежий', 'свежие',
@@ -23159,8 +23366,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               controller: _searchController,
               onChanged: (v) {
                 if (_voiceListening) {
+                  _lastVoiceDeliveredText = v.trim();
                   NativeBridge.updateVoiceBaseText(v);
                   SherpaOnnxVoiceService.updateBaseText(v);
+                  _armVoiceSilenceOverwriteTimer();
                 }
                 _onSearchQueryUpdated(v);
               },
@@ -23179,6 +23388,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         tooltip: tr('Очистить поиск'),
                         onPressed: () {
                           _searchDebounceTimer?.cancel();
+                          _voiceSilenceOverwriteTimer?.cancel();
+                          _lastVoiceDeliveredText = '';
                           _searchController.clear();
                           if (_voiceListening) {
                             NativeBridge.updateVoiceBaseText('');
@@ -30312,7 +30523,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
-                                      '${formatBytes(t.sizeBytes)} • ${_formatReadablePath(t.originalParent)}',
+                                      '${formatBytes(t.sizeBytes)} • ${formatDateRu(t.deletedAt)}',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(fontSize: 11.5, color: Colors.grey.shade500),
@@ -30686,13 +30897,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               }
             }
           }
+        } else if (matchesAnySearchVariant(lowerName, qVariants)) {
+          score += qVariants.any((v) => lowerName.startsWith(v)) ? 320 : 270;
         } else if (intent.isSemantic && !intent.needsVisualScan) {
           // Чистый фильтр без дополнительных слов (например «большой PDF», «видео 2025», «вчера»)
           if (!f.isDirectory) {
             score += intent.targetExtensions.isNotEmpty ? 180 : 120;
           }
-        } else if (!intent.isSemantic && matchesAnySearchVariant(lowerName, qVariants)) {
-          score += qVariants.any((v) => lowerName.startsWith(v)) ? 260 : 210;
         }
 
         // 2. Умный визуальный анализ фото/видео (лица, скриншоты, ML-метки) — дополняет, но НЕ блокирует совпадения по имени!
@@ -30765,16 +30976,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           }
         }
 
-        // 3. Офлайн-векторный поиск по смыслу (E5 — строгий адаптивный порог без шума) и по фото (SigLIP 2)
+        // 3. Офлайн-векторный поиск по смыслу (E5 — строгий адаптивный порог без шума) и по фото/видео (SigLIP 2)
         if (!f.isDirectory && intent.targetExtensions.isEmpty) {
           final vKey = _visualCacheKey(f);
-          if (activeSiglipQ != null && f.category == FileCategory.image) {
-            final imgVec = _siglipVecIndex[vKey];
-            if (imgVec != null) {
-              final sim = cosineSimInt8(activeSiglipQ, imgVec);
-              if (sim >= siglipMinSim) {
-                score += (sim * 220).round();
+          if (activeSiglipQ != null &&
+              (f.category == FileCategory.image || f.category == FileCategory.video)) {
+            double bestSim = -1.0;
+            final mainVec = _siglipVecIndex[vKey];
+            if (mainVec != null) {
+              bestSim = cosineSimInt8(activeSiglipQ, mainVec);
+            }
+            if (f.category == FileCategory.video) {
+              for (int fi = 0; fi < 3; fi++) {
+                final fv = _siglipVecIndex['$vKey::f$fi'];
+                if (fv != null) {
+                  final s = cosineSimInt8(activeSiglipQ, fv);
+                  if (s > bestSim) bestSim = s;
+                }
               }
+            }
+            if (bestSim >= siglipMinSim) {
+              score += (bestSim * 240).round();
             }
           }
           if (activeE5Q != null && phraseTokens.isNotEmpty) {
@@ -31100,25 +31322,28 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     itemCount: results.length,
                     itemBuilder: (_, i) {
                       final item = results[i];
-                      String? sub;
+                      final sizeAndDate = item.isDirectory
+                          ? tr('Папка • ${_folderSubtitleFor(item)} • ${formatDateRu(item.modified)}')
+                          : '${formatBytes(item.sizeBytes)} • ${formatDateRu(item.modified)}';
+                      String sub = sizeAndDate;
                       if (!item.isDirectory && item.category == FileCategory.audio) {
                         final artist = _artistNameForAudio(item);
                         final meta = _audioMetaCache[item.path];
-                        final titleHint = (meta != null && meta.title.isNotEmpty) ? '${meta.title} • ' : '';
-                        sub = '$artist • $titleHint${formatBytes(item.sizeBytes)}';
+                        final titleHint = (meta != null && meta.title.isNotEmpty) ? ' • ${meta.title}' : '';
+                        sub = '$sizeAndDate • $artist$titleHint';
                       } else if (!item.isDirectory &&
                           (item.category == FileCategory.image ||
                               item.category == FileCategory.video) &&
                           intent.needsVisualScan) {
                         final vis = _visualMatchSummary(item);
                         if (vis != null) {
-                          sub = '$vis • ${formatBytes(item.sizeBytes)}';
+                          sub = '$sizeAndDate • $vis';
                         }
                       }
                       return _buildFileListTile(
                         item,
                         isDark,
-                        showPath: true,
+                        showPath: false,
                         contextItems: results,
                         folderVisualOverride: searchFolderVisuals[item.path],
                         paletteOverride: searchAudioPalettes[item.path],
@@ -37883,6 +38108,14 @@ class SherpaOnnxVoiceService {
 
   static void updateBaseText(String text) {
     _baseText = text.trim();
+  }
+
+  static void armOverwriteOnNextSpeech() {
+    _baseText = '';
+    _lastPartial = '';
+    if (_active) {
+      _workerSendPort?.send(const <String, dynamic>{'cmd': 'reset'});
+    }
   }
 
   static void _handlePcmBytes(Uint8List pcmBytes) {
