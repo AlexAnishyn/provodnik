@@ -4407,6 +4407,8 @@ class ThumbnailCache {
     _cachedBytesTotal += addLen;
   }
 
+  static final Map<String, int> _nullRetryAfterMs = {};
+
   static void _pumpQueue() {
     while (_activeNormal < _maxConcurrentNormal && _pendingNormal.isNotEmpty) {
       // LIFO: сначала грузим самые свежие видимые на экране элементы
@@ -4422,8 +4424,13 @@ class ThumbnailCache {
         maxSize: task.maxSize,
         priority: false,
       ).then((data) {
-        if (data != null || (task.isAlive == null || task.isAlive!())) {
+        if (data != null && data.isNotEmpty) {
+          _nullRetryAfterMs.remove(task.key);
           _storeBytes(task.key, data);
+        } else if (task.isAlive == null || task.isAlive!()) {
+          // Не кэшируем null навсегда (задача могла быть вытеснена из очереди при скролле) —
+          // ставим короткую паузу 3.5с перед повторной попыткой.
+          _nullRetryAfterMs[task.key] = DateTime.now().millisecondsSinceEpoch + 3500;
         }
         if (!task.completer.isCompleted) task.completer.complete(data);
       }).catchError((_) {
@@ -4444,7 +4451,8 @@ class ThumbnailCache {
     bool Function()? isAlive,
   }) async {
     final key = '$type|$maxSize|$path';
-    if (_bytesCache.containsKey(key)) return _bytesCache[key];
+    final cached = _bytesCache[key];
+    if (cached != null) return cached;
 
     if (highPriority) {
       final data = await NativeBridge.getThumbnail(
@@ -4453,8 +4461,18 @@ class ThumbnailCache {
         maxSize: maxSize,
         priority: true,
       );
-      _storeBytes(key, data);
+      if (data != null && data.isNotEmpty) {
+        _nullRetryAfterMs.remove(key);
+        _storeBytes(key, data);
+      } else {
+        _nullRetryAfterMs[key] = DateTime.now().millisecondsSinceEpoch + 5000;
+      }
       return data;
+    }
+
+    final retryAfter = _nullRetryAfterMs[key];
+    if (retryAfter != null && DateTime.now().millisecondsSinceEpoch < retryAfter) {
+      return null;
     }
 
     final existing = _inFlight[key];
@@ -5118,10 +5136,10 @@ class _FileThumbnailWidgetState extends State<FileThumbnailWidget> {
       isAlive: () => mounted && widget.item.path == item.path,
     );
     if (!mounted || widget.item.path != item.path) return;
-    // Если свежесжатое видео вернуло null (например, MediaMuxer/MediaStore ещё финализировал файл),
+    // Если видео или PDF вернул null (очередь вытеснила задачу или файл финализировался),
     // делаем одну быструю повторную попытку с высоким приоритетом.
-    if (bytes == null && thumbType == 'video') {
-      await Future<void>.delayed(const Duration(milliseconds: 420));
+    if (bytes == null && (thumbType == 'video' || thumbType == 'pdf')) {
+      await Future<void>.delayed(Duration(milliseconds: thumbType == 'pdf' ? 280 : 420));
       if (!mounted || widget.item.path != item.path) return;
       bytes = await ThumbnailCache.loadBytes(
         item.path,
@@ -7183,6 +7201,7 @@ class AppL10n {
     'Очистить диапазон': 'Clear range',
     'Отмена': 'Cancel',
     'Отменить': 'Undo',
+    'Удаление отменено': 'Deletion undone',
     'Отмена...': 'Canceling...',
     'Отмена операции...': 'Canceling operation...',
     'ОК': 'OK',
@@ -9069,18 +9088,77 @@ String _translitLatToCyr(String src) {
   return sb.toString();
 }
 
+const Map<String, List<String>> _kSearchConceptSynonyms = {
+  'резюме': ['резюме', 'резуме', 'resume', 'cv', 'curriculum', 'curriculum vitae'],
+  'резуме': ['резюме', 'резуме', 'resume', 'cv', 'curriculum'],
+  'cv': ['cv', 'резюме', 'resume', 'curriculum', 'curriculum vitae'],
+  'сиви': ['cv', 'резюме', 'resume', 'curriculum'],
+  'си ви': ['cv', 'резюме', 'resume', 'curriculum'],
+  'resume': ['resume', 'резюме', 'cv', 'curriculum'],
+  'curriculum': ['curriculum', 'cv', 'резюме', 'resume'],
+  'паспорт': ['паспорт', 'passport'],
+  'passport': ['passport', 'паспорт'],
+  'договор': ['договор', 'контракт', 'соглашение', 'contract', 'agreement'],
+  'контракт': ['контракт', 'договор', 'contract', 'agreement'],
+  'contract': ['contract', 'договор', 'контракт', 'agreement'],
+  'agreement': ['agreement', 'договор', 'соглашение', 'contract'],
+  'счет': ['счет', 'инвойс', 'invoice', 'bill'],
+  'инвойс': ['инвойс', 'счет', 'invoice', 'bill'],
+  'invoice': ['invoice', 'счет', 'инвойс', 'квитанция'],
+  'чек': ['чек', 'квитанция', 'receipt'],
+  'квитанция': ['квитанция', 'чек', 'receipt', 'invoice'],
+  'receipt': ['receipt', 'чек', 'квитанция'],
+  'билет': ['билет', 'ticket', 'boarding'],
+  'ticket': ['ticket', 'билет', 'boarding'],
+  'справка': ['справка', 'сертификат', 'certificate'],
+  'сертификат': ['сертификат', 'диплом', 'certificate', 'diploma'],
+  'диплом': ['диплом', 'сертификат', 'diploma', 'certificate'],
+  'certificate': ['certificate', 'сертификат', 'справка', 'диплом'],
+  'презентация': ['презентация', 'слайды', 'presentation', 'slides'],
+  'presentation': ['presentation', 'презентация', 'слайды'],
+  'отчет': ['отчет', 'report'],
+  'report': ['report', 'отчет'],
+  'инструкция': ['инструкция', 'руководство', 'manual', 'guide'],
+  'manual': ['manual', 'инструкция', 'руководство', 'guide'],
+  'заявление': ['заявление', 'анкета', 'application', 'form'],
+  'анкета': ['анкета', 'заявление', 'form', 'application'],
+};
+
+String _normalizeSpokenAndTypedTerms(String raw) {
+  var work = raw.trim().toLowerCase().replaceAll('ё', 'е');
+  if (work.isEmpty) return work;
+  work = work.replaceAll(RegExp(r'\s+'), ' ');
+  work = work.replaceAll(RegExp(r'(?:^|\s)(?:си\s+ви|си-ви|сиви|си\s+вэ|си\s+в)(?=\s|$)'), ' cv ');
+  return work.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 /// Строит набор вариантов поискового запроса (прямой, фонетический транслит RU↔EN,
-/// алиасы расширений вроде «пдф» → «pdf» и раскладка ЙЦУКЕН↔QWERTY только для длинных слов >= 4 букв,
-/// чтобы короткие форматы вроде «пдф» не превращались в ложные совпадения «gla» / «glasses»).
+/// синонимы документов вроде «резюме» ↔ «cv» ↔ «resume», алиасы расширений вроде «пдф» → «pdf»
+/// и раскладка ЙЦУКЕН↔QWERTY только для длинных слов >= 4 букв).
 List<String> expandUniversalSearchVariants(
   String rawQuery, {
   bool includeKeyboardLayout = true,
 }) {
-  final norm = rawQuery.trim().toLowerCase().replaceAll('ё', 'е');
+  final norm = _normalizeSpokenAndTypedTerms(rawQuery);
   if (norm.isEmpty) return const [];
   final out = <String>{norm};
   final strippedDot = norm.startsWith('.') ? norm.substring(1) : norm;
   if (strippedDot.isNotEmpty) out.add(strippedDot);
+
+  final conceptSyns = _kSearchConceptSynonyms[strippedDot];
+  if (conceptSyns != null) {
+    out.addAll(conceptSyns);
+  } else {
+    final stemmedSyn = stemRussianWord(strippedDot);
+    if (stemmedSyn.length >= 4) {
+      for (final entry in _kSearchConceptSynonyms.entries) {
+        if (entry.key.startsWith(stemmedSyn) || stemmedSyn.startsWith(entry.key)) {
+          out.addAll(entry.value);
+          break;
+        }
+      }
+    }
+  }
 
   final directAlias = _kSearchFormatAliases[strippedDot];
   if (directAlias != null) {
@@ -9126,16 +9204,43 @@ List<String> expandUniversalSearchVariants(
   return out.where((v) => v.isNotEmpty).toList(growable: false);
 }
 
+bool _isSearchWordCharCode(int c) {
+  return (c >= 48 && c <= 57) || // 0-9
+      (c >= 97 && c <= 122) || // a-z
+      (c >= 1072 && c <= 1103) || // а-я
+      c == 1105; // ё
+}
+
+bool _containsWholeSearchToken(String haystack, String token) {
+  final tLen = token.length;
+  final hLen = haystack.length;
+  if (tLen == 0 || tLen > hLen) return false;
+  int start = 0;
+  while (true) {
+    final idx = haystack.indexOf(token, start);
+    if (idx < 0) return false;
+    final leftOk = idx == 0 || !_isSearchWordCharCode(haystack.codeUnitAt(idx - 1));
+    final rightIdx = idx + tLen;
+    final rightOk = rightIdx >= hLen || !_isSearchWordCharCode(haystack.codeUnitAt(rightIdx));
+    if (leftOk && rightOk) return true;
+    start = idx + 1;
+  }
+}
+
 bool matchesAnySearchVariant(String normalizedHaystack, List<String> variants) {
   if (variants.isEmpty || normalizedHaystack.isEmpty) return false;
   for (final v in variants) {
-    if (normalizedHaystack.contains(v)) return true;
+    if (v.length <= 2) {
+      if (_containsWholeSearchToken(normalizedHaystack, v)) return true;
+    } else if (normalizedHaystack.contains(v)) {
+      return true;
+    }
   }
   return false;
 }
 
 /// Очистка голосового поискового запроса от разговорных слов-паразитов
-/// и склейка произнесённых по буквам форматов («пэ дэ эф» → «пдф»).
+/// и склейка произнесённых по буквам форматов («пэ дэ эф» → «пдф», «си ви» → «cv»).
 String cleanSpokenSearchQuery(String raw) {
   var s = raw.trim();
   if (s.isEmpty) return s;
@@ -9158,6 +9263,10 @@ String cleanSpokenSearchQuery(String raw) {
     ['зип архив', 'zip'],
     ['рар архив', 'rar'],
     ['семь зип', '7z'],
+    ['си ви', 'cv'],
+    ['си-ви', 'cv'],
+    ['сиви', 'cv'],
+    ['си вэ', 'cv'],
   ];
   var work = lower;
   for (final pair in spokenFormats) {
@@ -10170,7 +10279,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   bool _doneBannerVisible = false;
   String _doneBannerTitle = tr('Готово');
   String _doneBannerSubtitle = '';
+  String? _doneBannerActionLabel;
+  VoidCallback? _doneBannerOnAction;
   Timer? _doneBannerTimer;
+  Timer? _pendingPermanentDeleteTimer;
+  Future<void> Function()? _pendingPermanentDeleteCommit;
   bool _extractPanelVisible = false;
   bool _extractPanelDone = false;
   bool _extractPanelError = false;
@@ -10313,6 +10426,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         hostContext: kRootNavigatorKey.currentContext ?? overlayCtx,
       );
     };
+    // Тихий фоновый прогрев офлайн-модели речи (в отдельном Isolate) и индекса содержимого PDF/документов
+    Future<void>.delayed(const Duration(milliseconds: 2200), () {
+      if (!mounted) return;
+      unawaited(SherpaOnnxVoiceService.prewarmInBackground(isEn: AppL10n.isEn));
+      unawaited(_ensureDocSnippetIndex(backgroundWarm: true));
+    });
   }
 
   Future<void> _loadCompressedMediaPairs() async {
@@ -10826,6 +10945,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _audioTimer?.cancel();
     _opProgressDelayTimer?.cancel();
     _doneBannerTimer?.cancel();
+    _pendingPermanentDeleteTimer?.cancel();
+    final pendingDeleteCommit = _pendingPermanentDeleteCommit;
+    _pendingPermanentDeleteCommit = null;
+    if (pendingDeleteCommit != null) {
+      unawaited(pendingDeleteCommit());
+    }
     _safeScanAnimTimer?.cancel();
     _safeScanRotationCtrl.dispose();
     if (_voiceListening) {
@@ -10869,6 +10994,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       await SherpaOnnxVoiceService.stop();
       await NativeBridge.stopVoiceInput();
       return;
+    }
+
+    // Мгновенный путь (<50 мс): если модель уже проверена/прогрета в фоне — сразу включаем микрофон!
+    if (SherpaOnnxVoiceService.hasFastReadyModel) {
+      final sherpaRes = await SherpaOnnxVoiceService.start(
+        initialText: _searchController.text,
+        onResult: _onVoiceSearchResult,
+        onState: _onVoiceSearchState,
+      );
+      if (!mounted) return;
+      if (sherpaRes['ok'] == true) {
+        setState(() {
+          _voiceListening = true;
+        });
+        return;
+      }
     }
 
     final engine = await SherpaOnnxVoiceService.getPreferredEngine();
@@ -11106,7 +11247,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     try {
       final dir = await NativeBridge.getConfigDir();
       if (dir == null || dir.isEmpty) return;
-      final f = File('$dir/provodnik_doc_index.json');
+      // v2: реальный текст из PDF через PDFBox (игнорируем старый кэш с сырым %PDF-заголовком)
+      final f = File('$dir/provodnik_doc_index_v2.json');
       if (!await f.exists()) return;
       final raw = jsonDecode(await f.readAsString());
       if (raw is Map) {
@@ -11121,17 +11263,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     try {
       final dir = await NativeBridge.getConfigDir();
       if (dir == null || dir.isEmpty) return;
-      await File('$dir/provodnik_doc_index.json').writeAsString(
+      await File('$dir/provodnik_doc_index_v2.json').writeAsString(
         jsonEncode(_docSnippetIndex),
       );
     } catch (_) {}
   }
 
-  Future<void> _ensureDocSnippetIndex() async {
+  Future<void> _ensureDocSnippetIndex({bool backgroundWarm = false}) async {
     if (_docIndexing) return;
     await _loadDocSnippetCache();
     final docs = _indexedFiles
-        .where((e) => !e.isDirectory && e.category == FileCategory.doc)
+        .where((e) => !e.isDirectory && (e.category == FileCategory.doc || e.extension.toLowerCase() == 'pdf'))
         .toList()
       ..sort((a, b) => b.modified.compareTo(a.modified));
     final pending = docs
@@ -11141,12 +11283,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _docIndexing = true;
     int unsaved = 0;
     try {
-      const batchSize = 6;
-      for (int i = 0; i < pending.length; i += batchSize) {
-        if (!mounted || _searchQuery.isEmpty) break;
+      const batchSize = 5;
+      final limit = backgroundWarm ? math.min(pending.length, 45) : pending.length;
+      for (int i = 0; i < limit; i += batchSize) {
+        if (!mounted || (!backgroundWarm && _searchQuery.isEmpty)) break;
         await _yieldIfSearchBusy();
-        if (!mounted || _searchQuery.isEmpty) break;
-        final chunk = pending.sublist(i, math.min(i + batchSize, pending.length));
+        if (!mounted || (!backgroundWarm && _searchQuery.isEmpty)) break;
+        final chunk = pending.sublist(i, math.min(i + batchSize, limit));
         final res = await NativeBridge.extractDocumentSnippetsBatch(
           chunk.map((e) => e.path).toList(),
         );
@@ -11154,12 +11297,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           _docSnippetIndex[_visualCacheKey(doc)] = (res[doc.path] ?? '').toLowerCase();
         }
         unsaved += chunk.length;
-        _scheduleSearchBgRefresh(force: i + batchSize >= pending.length);
-        if (unsaved >= 30) {
+        if (!backgroundWarm) {
+          _scheduleSearchBgRefresh(force: i + batchSize >= limit);
+        }
+        if (unsaved >= 20) {
           unsaved = 0;
           unawaited(_saveDocSnippetCache());
         }
-        await Future<void>.delayed(const Duration(milliseconds: 160));
+        await Future<void>.delayed(Duration(milliseconds: backgroundWarm ? 260 : 120));
       }
       await _saveDocSnippetCache();
     } finally {
@@ -12398,12 +12543,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     String? sortIntent,
     String summary,
   }) _parseSmartSearchIntent(String query) {
-    final normalized = query
-        .toLowerCase()
-        .replaceAll('ё', 'е')
-        .replaceAll(RegExp(r'[,.;:!?()"«»\-–—]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
+    final normalized = _normalizeSpokenAndTypedTerms(
+      query.replaceAll(RegExp(r'[,.;:!?()"«»\-–—]'), ' '),
+    );
     if (normalized.isEmpty) {
       return (
         isSemantic: false,
@@ -13012,6 +13154,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     } else if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       _autoRefreshTimer?.cancel();
       _autoRefreshTimer = null;
+      if (state == AppLifecycleState.paused && _pendingPermanentDeleteCommit != null) {
+        unawaited(_flushPendingPermanentDeleteNow());
+      }
     }
   }
 
@@ -13025,7 +13170,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
   Future<void> _silentRefresh({bool includeScan = false}) async {
     if (!mounted || !_hasPermission || _isLoading || _silentRefreshing) return;
-    if (_isSelectionMode || _isMoving || _isWorkingZip || _isSortingDownloads) return;
+    if (_isSelectionMode ||
+        _isMoving ||
+        _isWorkingZip ||
+        _isSortingDownloads ||
+        _pendingPermanentDeleteCommit != null) {
+      return;
+    }
     _silentRefreshing = true;
     try {
       final roots = _volumes.map((v) => v.path).toList();
@@ -13591,6 +13742,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     Iterable<String> removedPaths, {
     bool hadDirectory = false,
     bool notifyMedia = true,
+    bool deferDiskCleanup = false,
   }) {
     final pathList = removedPaths.where((p) => p.isNotEmpty).toList();
     if (pathList.isEmpty) return;
@@ -13608,8 +13760,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
     bool tagsChanged = false;
     bool stopActiveAudio = false;
-    for (final p in pathList) {
-      ThumbnailCache.invalidatePath(p);
+    if (!deferDiskCleanup) {
+      for (final p in pathList) {
+        ThumbnailCache.invalidatePath(p);
+      }
     }
 
     // Предварительно собираем размеры удаляемых файлов для мгновенного пересчёта блоков Карты памяти
@@ -13624,8 +13778,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         removedBytesByPath[n.path] = n.sizeBytes;
       }
     }
-    for (final p in pathList) {
-      unawaited(VideoResumeStore.clearPosition(p));
+    if (!deferDiskCleanup) {
+      for (final p in pathList) {
+        unawaited(VideoResumeStore.clearPosition(p));
+      }
     }
 
     List<TreemapNode> pruneTreemapNodesNow(List<TreemapNode> src) {
@@ -13681,7 +13837,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _recentDownloads.removeWhere((e) => isRemoved(e.path));
         final prevRecentLen = _recentOpenedFiles.length;
         _recentOpenedFiles.removeWhere((e) => isRemoved(e.path));
-        if (_recentOpenedFiles.length != prevRecentLen) {
+        if (!deferDiskCleanup && _recentOpenedFiles.length != prevRecentLen) {
           unawaited(_saveRecentOpenedFiles());
         }
         _cleanupCandidates.removeWhere((e) => isRemoved(e.path));
@@ -13744,7 +13900,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         stopActiveAudio = true;
       }
     }
-    if (tagsChanged) {
+    if (!deferDiskCleanup && tagsChanged) {
       unawaited(_saveTags());
     }
     if (stopActiveAudio) {
@@ -13752,15 +13908,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
     kFsMutationRevision.value++;
 
-    if (notifyMedia) {
-      unawaited(NativeBridge.notifyMediaScanner(pathList));
-    }
-    unawaited(_refreshStorageVolumesFast());
-    if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
-      unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
-    }
-    if (hadDirectory) {
-      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    if (!deferDiskCleanup) {
+      if (notifyMedia) {
+        unawaited(NativeBridge.notifyMediaScanner(pathList));
+      }
+      unawaited(_refreshStorageVolumesFast());
+      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+        unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
+      }
+      if (hadDirectory) {
+        unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+      }
     }
   }
 
@@ -14310,18 +14468,209 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
-  void _showDoneBanner(String subtitle, {String title = 'Готово'}) {
+  void _showDoneBanner(
+    String subtitle, {
+    String title = 'Готово',
+    String? actionLabel,
+    VoidCallback? onAction,
+    int? durationMs,
+  }) {
     _doneBannerTimer?.cancel();
     if (!mounted) return;
+    final hasAction = actionLabel != null && onAction != null;
     setState(() {
       _doneBannerTitle = tr(title);
       _doneBannerSubtitle = tr(subtitle);
+      _doneBannerActionLabel = hasAction ? tr(actionLabel) : null;
+      _doneBannerOnAction = hasAction ? onAction : null;
       _doneBannerVisible = true;
     });
-    _doneBannerTimer = Timer(const Duration(milliseconds: 3200), () {
-      if (!mounted) return;
-      setState(() => _doneBannerVisible = false);
+    _doneBannerTimer = Timer(
+      Duration(milliseconds: durationMs ?? (hasAction ? 4600 : 3200)),
+      () {
+        if (!mounted) return;
+        setState(() {
+          _doneBannerVisible = false;
+          _doneBannerActionLabel = null;
+          _doneBannerOnAction = null;
+        });
+      },
+    );
+  }
+
+  Future<void> _flushPendingPermanentDeleteNow() async {
+    _pendingPermanentDeleteTimer?.cancel();
+    _pendingPermanentDeleteTimer = null;
+    final commit = _pendingPermanentDeleteCommit;
+    _pendingPermanentDeleteCommit = null;
+    if (commit == null) return;
+    try {
+      await commit();
+    } catch (_) {}
+  }
+
+  Future<void> _scheduleDeferredPermanentDelete({
+    required String bannerSubtitle,
+    required Future<void> Function() onCommit,
+    required VoidCallback onUndo,
+    int durationMs = 4600,
+  }) async {
+    await _flushPendingPermanentDeleteNow();
+    _pendingPermanentDeleteCommit = onCommit;
+    _pendingPermanentDeleteTimer = Timer(Duration(milliseconds: durationMs), () {
+      unawaited(_flushPendingPermanentDeleteNow());
     });
+    _showDoneBanner(
+      bannerSubtitle,
+      actionLabel: 'Отменить',
+      durationMs: durationMs,
+      onAction: () {
+        _pendingPermanentDeleteTimer?.cancel();
+        _pendingPermanentDeleteTimer = null;
+        final wasPending = _pendingPermanentDeleteCommit != null;
+        _pendingPermanentDeleteCommit = null;
+        if (!wasPending) return;
+        onUndo();
+        _showDoneBanner(tr('Удаление отменено'), durationMs: 2200);
+      },
+    );
+  }
+
+  Future<void> _scheduleDeferredFilePermanentDelete(
+    List<ExplorerItem> targets, {
+    required String bannerSubtitle,
+  }) async {
+    if (targets.isEmpty) return;
+    await _flushPendingPermanentDeleteNow();
+    final targetPaths = targets.map((e) => e.path).toList();
+    final pathSet = targetPaths.toSet();
+    final hadDir = targets.any((e) => e.isDirectory);
+    bool matchesTarget(String p) {
+      if (pathSet.contains(p)) return true;
+      if (hadDir) {
+        for (final r in targetPaths) {
+          if (p.startsWith('$r/')) return true;
+        }
+      }
+      return false;
+    }
+
+    final savedCurrent = _currentEntries.where((e) => matchesTarget(e.path)).toList();
+    final savedIndexed = _indexedFiles.where((e) => matchesTarget(e.path)).toList();
+    final savedDownloads = _recentDownloads.where((e) => matchesTarget(e.path)).toList();
+    final savedRecentOpened = _recentOpenedFiles.where((e) => matchesTarget(e.path)).toList();
+    final savedCleanup = _cleanupCandidates.where((e) => matchesTarget(e.path)).toList();
+    final savedTags = <String, List<String>>{};
+    _fileTags.forEach((k, v) {
+      if (matchesTarget(k)) savedTags[k] = List<String>.from(v);
+    });
+    final savedTreemapPath = _treemapPath;
+    final savedTreemapNodes = List<TreemapNode>.from(_treemapNodes);
+    final savedDuplicates = List<DuplicateGroup>.from(_duplicateGroups);
+
+    void restoreItemsToState(Set<String>? onlyPaths) {
+      bool shouldRestore(String p) => onlyPaths == null || onlyPaths.contains(p);
+      void mergeByPath(List<ExplorerItem> dest, List<ExplorerItem> src) {
+        final existing = dest.map((e) => e.path).toSet();
+        for (final it in src) {
+          if (shouldRestore(it.path) && !existing.contains(it.path)) {
+            dest.add(it);
+            existing.add(it.path);
+          }
+        }
+      }
+
+      _treemapCache.clear();
+      _treemapCacheSig = '';
+      if (mounted) {
+        setState(() {
+          mergeByPath(_currentEntries, savedCurrent);
+          _dirFolderVisuals = buildSiblingFolderVisuals(
+            _sortedItems(_currentEntries),
+            _customFolderColors,
+            contentVisuals: _inferredFolderVisualsFor(_sortedItems(_currentEntries)),
+          );
+          mergeByPath(_indexedFiles, savedIndexed);
+          mergeByPath(_recentDownloads, savedDownloads);
+          mergeByPath(_recentOpenedFiles, savedRecentOpened);
+          mergeByPath(_cleanupCandidates, savedCleanup);
+          savedTags.forEach((k, v) {
+            if (shouldRestore(k)) _fileTags[k] = List<String>.from(v);
+          });
+          if (onlyPaths == null) {
+            if (savedTreemapPath.isNotEmpty) _treemapPath = savedTreemapPath;
+            if (savedTreemapNodes.isNotEmpty) _treemapNodes = savedTreemapNodes;
+            if (savedDuplicates.isNotEmpty) _duplicateGroups = savedDuplicates;
+          }
+          _rebuildFolderStatsCache();
+        });
+      }
+      kFsMutationRevision.value++;
+      if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+        unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
+      }
+    }
+
+    _applyFastRemoveFromState(
+      targetPaths,
+      hadDirectory: hadDir,
+      notifyMedia: false,
+      deferDiskCleanup: true,
+    );
+
+    await _scheduleDeferredPermanentDelete(
+      bannerSubtitle: bannerSubtitle,
+      onUndo: () => restoreItemsToState(null),
+      onCommit: () async {
+        final deletedPaths = <String>[];
+        final failedPaths = <String>{};
+        bool deletedDir = false;
+        for (final item in targets) {
+          try {
+            if (item.isDirectory) {
+              final d = Directory(item.path);
+              if (await d.exists()) {
+                await d.delete(recursive: true);
+              }
+              deletedDir = true;
+            } else {
+              final f = File(item.path);
+              if (await f.exists()) {
+                await f.delete();
+              }
+            }
+            deletedPaths.add(item.path);
+            ThumbnailCache.invalidatePath(item.path);
+            unawaited(VideoResumeStore.clearPosition(item.path));
+          } catch (_) {
+            failedPaths.add(item.path);
+          }
+        }
+        if (failedPaths.isNotEmpty) {
+          restoreItemsToState(failedPaths);
+          if (mounted) {
+            _showSnack(
+              targets.length == 1
+                  ? tr('Не удалось удалить объект')
+                  : tr('Не удалось удалить выбранные объекты'),
+              isError: true,
+            );
+          }
+        }
+        if (deletedPaths.isNotEmpty) {
+          if (savedTags.isNotEmpty) unawaited(_saveTags());
+          if (savedRecentOpened.isNotEmpty) unawaited(_saveRecentOpenedFiles());
+          unawaited(NativeBridge.notifyMediaScanner(deletedPaths));
+          unawaited(_refreshStorageVolumesFast());
+          if (_tabIndex == 3 && _cleanupSubTab == 'treemap') {
+            unawaited(_loadTreemapDirectory(_treemapPath, force: true, silent: true));
+          }
+          if (deletedDir) {
+            unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+          }
+        }
+      },
+    );
   }
 
   Future<void> _executeMoveToCurrentFolder() async {
@@ -14683,43 +15032,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
 
-    _beginOpProgress(
-      tr('Удаление навсегда...'),
-      total: selected.length,
-      subtitle: selected.first.name,
+    await _scheduleDeferredFilePermanentDelete(
+      selected,
+      bannerSubtitle: tr(
+        'Удалено навсегда: ${pluralize(selected.length, 'объект', 'объекта', 'объектов')}',
+      ),
     );
-    int deleted = 0;
-    bool hadDir = false;
-    final deletedPaths = <String>[];
-    int done = 0;
-    for (final item in selected) {
-      _updateOpProgress(done, selected.length, subtitle: item.name);
-      try {
-        if (item.isDirectory) {
-          await Directory(item.path).delete(recursive: true);
-          hadDir = true;
-        } else {
-          await File(item.path).delete();
-        }
-        deletedPaths.add(item.path);
-        deleted++;
-      } catch (_) {}
-      done++;
-      _updateOpProgress(done, selected.length, subtitle: item.name);
-    }
-    if (deletedPaths.isNotEmpty) {
-      _applyFastRemoveFromState(deletedPaths, hadDirectory: hadDir, notifyMedia: true);
-    } else {
-      _clearSelection();
-    }
-    _endOpProgress();
-    if (deleted > 0) {
-      _showDoneBanner(
-        tr('Удалено навсегда: ${pluralize(deleted, 'объект', 'объекта', 'объектов')}'),
-      );
-    } else {
-      _showSnack(tr('Не удалось удалить выбранные объекты'), isError: true);
-    }
   }
 
   Future<void> _zipSelectedItems(
@@ -17995,76 +18313,106 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     if (confirmed != true) return;
 
-    _beginOpProgress(
-      tr('Удаление навсегда...'),
-      total: targets.length,
-      subtitle: targets.first.name,
-    );
-    int removed = 0;
-    int freed = 0;
-    final removedIds = <String>{};
-    int done = 0;
-    for (final item in targets) {
-      _updateOpProgress(done, targets.length, subtitle: item.name);
-      try {
-        if (item.isDirectory) {
-          final d = Directory(item.trashPath);
-          if (await d.exists()) await d.delete(recursive: true);
-        } else {
-          final f = File(item.trashPath);
-          if (await f.exists()) await f.delete();
-        }
-        removed++;
-        freed += item.sizeBytes;
-        removedIds.add(item.id);
-      } catch (_) {}
-      done++;
-      _updateOpProgress(done, targets.length, subtitle: item.name);
-    }
+    await _flushPendingPermanentDeleteNow();
+    final removedIds = targets.map((t) => t.id).toSet();
+    final freed = totalBytes;
     if (mounted) {
       setState(() {
         _trashItems.removeWhere((t) => removedIds.contains(t.id));
         _selectedTrashIds.clear();
         _totalFreedBytesSession += freed;
       });
+    } else {
+      _trashItems.removeWhere((t) => removedIds.contains(t.id));
+      _selectedTrashIds.clear();
+      _totalFreedBytesSession += freed;
     }
     await _saveTrashIndex();
-    unawaited(_refreshStorageVolumesFast());
-    _endOpProgress();
-    _showDoneBanner(
-      tr('Удалено навсегда: $removed • Освобождено ${formatBytes(freed)}'),
+    await _scheduleDeferredPermanentDelete(
+      bannerSubtitle: tr('Удалено навсегда: ${targets.length} • Освобождено ${formatBytes(freed)}'),
+      onUndo: () {
+        if (mounted) {
+          setState(() {
+            final existing = _trashItems.map((t) => t.id).toSet();
+            for (final item in targets) {
+              if (!existing.contains(item.id)) _trashItems.add(item);
+            }
+            _trashItems.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+            _totalFreedBytesSession = math.max(0, _totalFreedBytesSession - freed);
+          });
+        }
+        unawaited(_saveTrashIndex());
+      },
+      onCommit: () async {
+        for (final item in targets) {
+          try {
+            if (item.isDirectory) {
+              final d = Directory(item.trashPath);
+              if (await d.exists()) await d.delete(recursive: true);
+            } else {
+              final f = File(item.trashPath);
+              if (await f.exists()) await f.delete();
+            }
+          } catch (_) {}
+        }
+        unawaited(_refreshStorageVolumesFast());
+      },
     );
   }
 
   Future<void> _deleteTrashItemPermanently(TrashItem item) async {
-    _beginOpProgress(tr('Удаление навсегда...'), total: 1, subtitle: item.name);
-    try {
-      if (item.isDirectory) {
-        final d = Directory(item.trashPath);
-        if (await d.exists()) await d.delete(recursive: true);
-      } else {
-        final f = File(item.trashPath);
-        if (await f.exists()) await f.delete();
-      }
-      if (mounted) {
-        setState(() {
-          _trashItems.removeWhere((t) => t.id == item.id);
-          _selectedTrashIds.remove(item.id);
-          _totalFreedBytesSession += item.sizeBytes;
-        });
-      } else {
+    await _flushPendingPermanentDeleteNow();
+    if (mounted) {
+      setState(() {
         _trashItems.removeWhere((t) => t.id == item.id);
         _selectedTrashIds.remove(item.id);
         _totalFreedBytesSession += item.sizeBytes;
-      }
-      await _saveTrashIndex();
-      unawaited(_refreshStorageVolumesFast());
-      _endOpProgress();
-      _showDoneBanner(tr('Удалено навсегда: ${item.name}'));
-    } catch (_) {
-      _endOpProgress();
-      _showSnack(tr('Не удалось удалить окончательно'), isError: true);
+      });
+    } else {
+      _trashItems.removeWhere((t) => t.id == item.id);
+      _selectedTrashIds.remove(item.id);
+      _totalFreedBytesSession += item.sizeBytes;
     }
+    await _saveTrashIndex();
+    await _scheduleDeferredPermanentDelete(
+      bannerSubtitle: tr('Удалено навсегда: ${item.name}'),
+      onUndo: () {
+        if (mounted) {
+          setState(() {
+            if (!_trashItems.any((t) => t.id == item.id)) {
+              _trashItems.add(item);
+              _trashItems.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+            }
+            _totalFreedBytesSession = math.max(0, _totalFreedBytesSession - item.sizeBytes);
+          });
+        }
+        unawaited(_saveTrashIndex());
+      },
+      onCommit: () async {
+        try {
+          if (item.isDirectory) {
+            final d = Directory(item.trashPath);
+            if (await d.exists()) await d.delete(recursive: true);
+          } else {
+            final f = File(item.trashPath);
+            if (await f.exists()) await f.delete();
+          }
+          unawaited(_refreshStorageVolumesFast());
+        } catch (_) {
+          if (mounted) {
+            setState(() {
+              if (!_trashItems.any((t) => t.id == item.id)) {
+                _trashItems.add(item);
+                _trashItems.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+              }
+              _totalFreedBytesSession = math.max(0, _totalFreedBytesSession - item.sizeBytes);
+            });
+            _showSnack(tr('Не удалось удалить окончательно'), isError: true);
+          }
+          unawaited(_saveTrashIndex());
+        }
+      },
+    );
   }
 
   Future<void> _emptyTrash() async {
@@ -18093,28 +18441,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     );
     if (confirmed != true) return;
 
-    _beginOpProgress(
-      tr('Очистка корзины...'),
-      total: itemsSnapshot.length,
-      subtitle: itemsSnapshot.first.name,
-    );
-    int removed = 0;
-    int done = 0;
-    for (final item in itemsSnapshot) {
-      _updateOpProgress(done, itemsSnapshot.length, subtitle: item.name);
-      try {
-        if (item.isDirectory) {
-          final d = Directory(item.trashPath);
-          if (await d.exists()) await d.delete(recursive: true);
-        } else {
-          final f = File(item.trashPath);
-          if (await f.exists()) await f.delete();
-        }
-        removed++;
-      } catch (_) {}
-      done++;
-      _updateOpProgress(done, itemsSnapshot.length, subtitle: item.name);
-    }
+    await _flushPendingPermanentDeleteNow();
     if (mounted) {
       setState(() {
         _trashItems.clear();
@@ -18127,10 +18454,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       _totalFreedBytesSession += totalBytes;
     }
     await _saveTrashIndex();
-    unawaited(_refreshStorageVolumesFast());
-    _endOpProgress();
-    _showDoneBanner(
-      tr('Корзина очищена • Удалено $removed • Освобождено ${formatBytes(totalBytes)}'),
+    await _scheduleDeferredPermanentDelete(
+      bannerSubtitle: tr(
+        'Корзина очищена • Удалено ${itemsSnapshot.length} • Освобождено ${formatBytes(totalBytes)}',
+      ),
+      onUndo: () {
+        if (mounted) {
+          setState(() {
+            final existing = _trashItems.map((t) => t.id).toSet();
+            for (final item in itemsSnapshot) {
+              if (!existing.contains(item.id)) _trashItems.add(item);
+            }
+            _trashItems.sort((a, b) => b.deletedAt.compareTo(a.deletedAt));
+            _totalFreedBytesSession = math.max(0, _totalFreedBytesSession - totalBytes);
+          });
+        }
+        unawaited(_saveTrashIndex());
+      },
+      onCommit: () async {
+        for (final item in itemsSnapshot) {
+          try {
+            if (item.isDirectory) {
+              final d = Directory(item.trashPath);
+              if (await d.exists()) await d.delete(recursive: true);
+            } else {
+              final f = File(item.trashPath);
+              if (await f.exists()) await f.delete();
+            }
+          } catch (_) {}
+        }
+        unawaited(_refreshStorageVolumesFast());
+      },
     );
   }
 
@@ -18559,24 +18913,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
 
-    _beginOpProgress(tr('Удаление навсегда...'), total: 1, subtitle: item.name);
-    try {
-      if (item.isDirectory) {
-        await Directory(item.path).delete(recursive: true);
-      } else {
-        await File(item.path).delete();
-      }
-      _endOpProgress();
-      _applyFastRemoveFromState(
-        [item.path],
-        hadDirectory: item.isDirectory,
-        notifyMedia: true,
-      );
-      _showDoneBanner(tr('Удалено навсегда: ${item.name}'));
-    } catch (_) {
-      _endOpProgress();
-      _showSnack(tr('Не удалось удалить объект'), isError: true);
-    }
+    await _scheduleDeferredFilePermanentDelete(
+      [item],
+      bannerSubtitle: tr('Удалено навсегда: ${item.name}'),
+    );
   }
 
   Future<bool> _confirmSystemOverride(ExplorerItem item) async {
@@ -30009,8 +30349,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         '$_searchQuery|$_tabIndex|$_currentPath|$_searchTypeFilter|$_searchSortBy|$_searchSortAsc|${scopePool.length}|$_searchDataVersion|${_ocrIndex.length}|${_e5VecIndex.length}|${_siglipVecIndex.length}|$_activeE5QueryText|$_activeSiglipQueryText|${kFsMutationRevision.value}|${_customFolderColors.length}|${_tags.length}|${_fileTags.length}';
 
     if (_searchCacheKey != cacheKey) {
-      final qTokens = q
-          .replaceAll('ё', 'е')
+      final normalizedQ = _normalizeSpokenAndTypedTerms(q);
+      final qTokens = normalizedQ
           .replaceAll(RegExp(r'[,.;:!?()"«»]'), ' ')
           .split(RegExp(r'\s+'))
           .where((t) => t.length >= 2)
@@ -30018,7 +30358,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
       // Предвычисляем варианты раскладки/транслита/алиасов и Snowball-стем ОДИН РАЗ на запрос:
       // для имён файлов допускается раскладка ЙЦУКЕН↔QWERTY (при длине >= 4), а для ML-меток и содержимого — строго без раскладки!
-      final qContentVariants = expandUniversalSearchVariants(q, includeKeyboardLayout: false);
+      final qContentVariants = expandUniversalSearchVariants(normalizedQ, includeKeyboardLayout: false);
       final kwVarCache =
           <String, ({List<String> vars, List<String> contentVars, List<String>? stemVars, String stem})>{};
       ({List<String> vars, List<String> contentVars, List<String>? stemVars, String stem}) varsForKw(
@@ -33368,7 +33708,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               child: GestureDetector(
                 onTap: () {
                   _doneBannerTimer?.cancel();
-                  setState(() => _doneBannerVisible = false);
+                  setState(() {
+                    _doneBannerVisible = false;
+                    _doneBannerActionLabel = null;
+                    _doneBannerOnAction = null;
+                  });
+                  if (_pendingPermanentDeleteCommit != null) {
+                    unawaited(_flushPendingPermanentDeleteNow());
+                  }
                 },
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
@@ -33431,6 +33778,52 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                           ],
                         ),
                       ),
+                      if (_doneBannerActionLabel != null && _doneBannerOnAction != null) ...[
+                        const SizedBox(width: 10),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            final cb = _doneBannerOnAction;
+                            _doneBannerTimer?.cancel();
+                            setState(() {
+                              _doneBannerVisible = false;
+                              _doneBannerActionLabel = null;
+                              _doneBannerOnAction = null;
+                            });
+                            cb?.call();
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withAlpha(46),
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Colors.white.withAlpha(120),
+                                width: 1,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.undo_rounded,
+                                  color: Colors.white,
+                                  size: 16,
+                                ),
+                                const SizedBox(width: 5),
+                                Text(
+                                  _doneBannerActionLabel!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 12.6,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -36814,6 +37207,256 @@ class SherpaVoiceModelSpec {
       : <String>[encoderFile, decoderFile, joinerFile, tokensFile];
 }
 
+void _sherpaVoiceWorkerEntry(SendPort mainPort) {
+  final rx = ReceivePort();
+  mainPort.send(rx.sendPort);
+
+  bool bindingsInit = false;
+  sherpa_onnx.OnlineRecognizer? onlineRec;
+  sherpa_onnx.OnlineStream? onlineStream;
+  sherpa_onnx.OfflineRecognizer? offlineRec;
+  String? loadedId;
+  bool isOfflineMode = false;
+  final offlineSamples = <double>[];
+  int silentChunks = 0;
+  int lastDecodedSamples = 0;
+  String lastPartial = '';
+  final pendingRawPcm = <Uint8List>[];
+
+  void disposeRec() {
+    try {
+      onlineStream?.free();
+    } catch (_) {}
+    onlineStream = null;
+    try {
+      onlineRec?.free();
+    } catch (_) {}
+    onlineRec = null;
+    try {
+      offlineRec?.free();
+    } catch (_) {}
+    offlineRec = null;
+    offlineSamples.clear();
+    silentChunks = 0;
+    lastDecodedSamples = 0;
+    lastPartial = '';
+    loadedId = null;
+  }
+
+  String decodeOffline() {
+    final off = offlineRec;
+    if (off == null || offlineSamples.length < 3200) return '';
+    final st = off.createStream();
+    try {
+      final f32 = Float32List.fromList(offlineSamples);
+      st.acceptWaveform(samples: f32, sampleRate: 16000);
+      off.decode(st);
+      return off.getResult(st).text.trim();
+    } catch (_) {
+      return '';
+    } finally {
+      try {
+        st.free();
+      } catch (_) {}
+    }
+  }
+
+  void processPcm(Uint8List pcmBytes) {
+    final sampleCount = pcmBytes.length ~/ 2;
+    if (sampleCount <= 0) return;
+    if (offlineRec == null && onlineRec == null) {
+      if (pendingRawPcm.length < 160) {
+        pendingRawPcm.add(pcmBytes);
+      }
+      return;
+    }
+
+    final bd = ByteData.sublistView(pcmBytes);
+    final floats = Float32List(sampleCount);
+    double energy = 0.0;
+    for (int i = 0; i < sampleCount; i++) {
+      final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
+      floats[i] = v;
+      energy += v * v;
+    }
+
+    if (isOfflineMode && offlineRec != null) {
+      final rms = math.sqrt(energy / sampleCount);
+      if (rms < 0.012) {
+        silentChunks++;
+      } else {
+        silentChunks = 0;
+      }
+      for (int i = 0; i < sampleCount; i++) {
+        offlineSamples.add(floats[i]);
+      }
+      if (offlineSamples.length > 16000 * 18) {
+        final txt = decodeOffline();
+        if (txt.isNotEmpty) {
+          lastPartial = '';
+          mainPort.send(<String, dynamic>{'type': 'text', 'text': txt, 'isFinal': true});
+        }
+        offlineSamples.clear();
+        lastDecodedSamples = 0;
+        silentChunks = 0;
+        return;
+      }
+      final hasSpeech = offlineSamples.length >= 6400;
+      if (hasSpeech && silentChunks >= 7) {
+        final txt = decodeOffline();
+        if (txt.isNotEmpty) {
+          lastPartial = '';
+          mainPort.send(<String, dynamic>{'type': 'text', 'text': txt, 'isFinal': true});
+        }
+        offlineSamples.clear();
+        lastDecodedSamples = 0;
+        silentChunks = 0;
+      } else if (offlineSamples.length - lastDecodedSamples >= 40000) {
+        lastDecodedSamples = offlineSamples.length;
+        final partial = decodeOffline();
+        if (partial.isNotEmpty && partial != lastPartial) {
+          lastPartial = partial;
+          mainPort.send(<String, dynamic>{'type': 'text', 'text': partial, 'isFinal': false});
+        }
+      }
+      return;
+    }
+
+    final rec = onlineRec;
+    var st = onlineStream;
+    if (rec == null) return;
+    st ??= onlineStream = rec.createStream();
+    try {
+      st.acceptWaveform(samples: floats, sampleRate: 16000);
+      while (rec.isReady(st)) {
+        rec.decode(st);
+      }
+      final partial = rec.getResult(st).text.trim();
+      if (rec.isEndpoint(st)) {
+        if (partial.isNotEmpty) {
+          lastPartial = '';
+          mainPort.send(<String, dynamic>{'type': 'text', 'text': partial, 'isFinal': true});
+        }
+        rec.reset(st);
+      } else if (partial.isNotEmpty && partial != lastPartial) {
+        lastPartial = partial;
+        mainPort.send(<String, dynamic>{'type': 'text', 'text': partial, 'isFinal': false});
+      }
+    } catch (_) {}
+  }
+
+  rx.listen((dynamic rawMsg) {
+    if (rawMsg is! Map) return;
+    final cmd = rawMsg['cmd']?.toString();
+    if (cmd == 'load') {
+      final id = rawMsg['id']?.toString() ?? '';
+      final offline = rawMsg['isOffline'] == true;
+      final enc = rawMsg['encoder']?.toString() ?? '';
+      final dec = rawMsg['decoder']?.toString() ?? '';
+      final join = rawMsg['joiner']?.toString() ?? '';
+      final tok = rawMsg['tokens']?.toString() ?? '';
+      if (loadedId == id && (offline ? offlineRec != null : onlineRec != null)) {
+        mainPort.send(<String, dynamic>{'type': 'loaded', 'ok': true, 'id': id});
+        return;
+      }
+      try {
+        if (!bindingsInit) {
+          sherpa_onnx.initBindings();
+          bindingsInit = true;
+        }
+        disposeRec();
+        isOfflineMode = offline;
+        if (offline) {
+          final offCfg = sherpa_onnx.OfflineRecognizerConfig(
+            model: sherpa_onnx.OfflineModelConfig(
+              nemoCtc: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(model: enc),
+              tokens: tok,
+              numThreads: 2,
+              provider: 'cpu',
+              debug: false,
+            ),
+            decodingMethod: 'greedy_search',
+          );
+          offlineRec = sherpa_onnx.OfflineRecognizer(offCfg);
+        } else {
+          final cfg = sherpa_onnx.OnlineRecognizerConfig(
+            feat: const sherpa_onnx.FeatureConfig(sampleRate: 16000, featureDim: 80),
+            model: sherpa_onnx.OnlineModelConfig(
+              transducer: sherpa_onnx.OnlineTransducerModelConfig(
+                encoder: enc,
+                decoder: dec,
+                joiner: join,
+              ),
+              tokens: tok,
+              numThreads: 2,
+              provider: 'cpu',
+              debug: false,
+            ),
+            decodingMethod: 'greedy_search',
+            maxActivePaths: 4,
+            enableEndpoint: true,
+            rule1MinTrailingSilence: 2.2,
+            rule2MinTrailingSilence: 1.0,
+            rule3MinUtteranceLength: 18.0,
+          );
+          onlineRec = sherpa_onnx.OnlineRecognizer(cfg);
+          onlineStream = onlineRec!.createStream();
+        }
+        loadedId = id;
+        mainPort.send(<String, dynamic>{'type': 'loaded', 'ok': true, 'id': id});
+        if (pendingRawPcm.isNotEmpty) {
+          final queued = List<Uint8List>.from(pendingRawPcm);
+          pendingRawPcm.clear();
+          for (final q in queued) {
+            processPcm(q);
+          }
+        }
+      } catch (_) {
+        disposeRec();
+        mainPort.send(<String, dynamic>{'type': 'loaded', 'ok': false, 'id': id});
+      }
+    } else if (cmd == 'reset') {
+      offlineSamples.clear();
+      silentChunks = 0;
+      lastDecodedSamples = 0;
+      lastPartial = '';
+      pendingRawPcm.clear();
+      if (onlineRec != null) {
+        try {
+          onlineStream?.free();
+        } catch (_) {}
+        onlineStream = onlineRec!.createStream();
+      }
+    } else if (cmd == 'pcm') {
+      final td = rawMsg['bytes'];
+      if (td is TransferableTypedData) {
+        processPcm(td.materialize().asUint8List());
+      }
+    } else if (cmd == 'flush') {
+      if (isOfflineMode && offlineRec != null && offlineSamples.length >= 3200) {
+        final tail = decodeOffline();
+        if (tail.isNotEmpty) {
+          mainPort.send(<String, dynamic>{'type': 'text', 'text': tail, 'isFinal': true});
+        }
+        offlineSamples.clear();
+        silentChunks = 0;
+        lastDecodedSamples = 0;
+      } else if (onlineRec != null && onlineStream != null) {
+        try {
+          final tail = onlineRec!.getResult(onlineStream!).text.trim();
+          if (tail.isNotEmpty) {
+            mainPort.send(<String, dynamic>{'type': 'text', 'text': tail, 'isFinal': true});
+          }
+        } catch (_) {}
+      }
+      pendingRawPcm.clear();
+      mainPort.send(const <String, dynamic>{'type': 'flushed'});
+    } else if (cmd == 'dispose') {
+      disposeRec();
+    }
+  });
+}
+
 class SherpaOnnxVoiceService {
   static const String _engineKey = 'voice_engine'; // 'sherpa' | 'system'
   static const String _modelKey = 'voice_sherpa_model';
@@ -36861,20 +37504,82 @@ class SherpaOnnxVoiceService {
     ),
   ];
 
-  static bool _bindingsInit = false;
-  static sherpa_onnx.OnlineRecognizer? _recognizer;
-  static sherpa_onnx.OnlineStream? _stream;
-  static sherpa_onnx.OfflineRecognizer? _offlineRecognizer;
-  static final List<double> _offlineSamples = <double>[];
-  static int _offlineSilentChunks = 0;
-  static int _offlineLastDecodedSamples = 0;
+  static Isolate? _workerIsolate;
+  static SendPort? _workerSendPort;
+  static ReceivePort? _workerReceivePort;
+  static Completer<SendPort?>? _workerBootCompleter;
   static String? _loadedModelId;
+  static bool _workerReadyForModel = false;
+  static SherpaVoiceModelSpec? _cachedReadySpec;
+  static String? _cachedReadyDirPath;
   static bool _active = false;
   static String _baseText = '';
   static String _lastPartial = '';
   static void Function(String text, bool isFinal)? _onResult;
   static void Function(bool listening, String? error)? _onState;
   static bool _downloadCancelled = false;
+  static Completer<void>? _flushCompleter;
+  static final List<Uint8List> _preWorkerPcmQueue = <Uint8List>[];
+
+  static bool get hasFastReadyModel =>
+      _cachedReadySpec != null && _cachedReadyDirPath != null;
+
+  static Future<SendPort?> _ensureWorker() async {
+    if (_workerSendPort != null) return _workerSendPort;
+    if (_workerBootCompleter != null) return _workerBootCompleter!.future;
+    final comp = Completer<SendPort?>();
+    _workerBootCompleter = comp;
+    try {
+      final rp = ReceivePort();
+      _workerReceivePort = rp;
+      rp.listen((dynamic msg) {
+        if (msg is SendPort) {
+          _workerSendPort = msg;
+          if (!comp.isCompleted) comp.complete(msg);
+          return;
+        }
+        if (msg is Map) {
+          final type = msg['type']?.toString();
+          if (type == 'loaded') {
+            _workerReadyForModel = msg['ok'] == true;
+            if (!_workerReadyForModel) {
+              _loadedModelId = null;
+            }
+          } else if (type == 'text') {
+            final txt = (msg['text'] ?? '').toString().trim();
+            final isFinal = msg['isFinal'] == true;
+            if (txt.isNotEmpty) {
+              if (isFinal) {
+                _baseText = _joinVoiceText(_baseText, txt);
+                _lastPartial = '';
+                _onResult?.call(_baseText, true);
+              } else if (_active && txt != _lastPartial) {
+                _lastPartial = txt;
+                _onResult?.call(_joinVoiceText(_baseText, txt), false);
+              }
+            }
+          } else if (type == 'flushed') {
+            final fc = _flushCompleter;
+            _flushCompleter = null;
+            if (fc != null && !fc.isCompleted) fc.complete();
+          }
+        }
+      });
+      _workerIsolate = await Isolate.spawn<SendPort>(
+        _sherpaVoiceWorkerEntry,
+        rp.sendPort,
+        debugName: 'sherpa_voice_worker',
+      );
+      return await comp.future.timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => null,
+      );
+    } catch (_) {
+      if (!comp.isCompleted) comp.complete(null);
+      _workerBootCompleter = null;
+      return null;
+    }
+  }
 
   static Future<File?> _configFile() async {
     try {
@@ -36932,6 +37637,50 @@ class SherpaOnnxVoiceService {
     final cfg = await _readConfig();
     cfg[_modelKey] = modelId;
     await _writeConfig(cfg);
+    _cachedReadySpec = null;
+    _cachedReadyDirPath = null;
+  }
+
+  /// Предварительный прогрев уже скачанной модели в фоновом Isolate, чтобы микрофон включался мгновенно (<100 мс).
+  static Future<void> prewarmInBackground({required bool isEn}) async {
+    try {
+      final engine = await getPreferredEngine();
+      if (engine != 'sherpa') return;
+      final preferred = await getSelectedModel();
+      SherpaVoiceModelSpec? ready;
+      if (await isModelInstalled(preferred)) {
+        ready = preferred;
+      } else {
+        final candidates = isEn ? const ['en_zipformer'] : const ['ru_gigaam_v2', 'ru_zipformer'];
+        for (final id in candidates) {
+          final spec = models.firstWhere((m) => m.id == id, orElse: () => models.first);
+          if (await isModelInstalled(spec)) {
+            ready = spec;
+            await setSelectedModel(spec.id);
+            break;
+          }
+        }
+      }
+      if (ready == null) return;
+      final dir = await _modelDir(ready);
+      if (dir == null) return;
+      _cachedReadySpec = ready;
+      _cachedReadyDirPath = dir.path;
+      if (_loadedModelId == ready.id && _workerReadyForModel) return;
+      final port = await _ensureWorker();
+      if (port == null) return;
+      _loadedModelId = ready.id;
+      _workerReadyForModel = false;
+      port.send(<String, dynamic>{
+        'cmd': 'load',
+        'id': ready.id,
+        'isOffline': ready.isOfflineCtc,
+        'encoder': '${dir.path}/${ready.encoderFile}',
+        'decoder': ready.decoderFile.isNotEmpty ? '${dir.path}/${ready.decoderFile}' : '',
+        'joiner': ready.joinerFile.isNotEmpty ? '${dir.path}/${ready.joinerFile}' : '',
+        'tokens': '${dir.path}/${ready.tokensFile}',
+      });
+    } catch (_) {}
   }
 
   /// Тихо скачивает и активирует лучшую офлайн-модель речи в фоне (без кнопок и диалогов).
@@ -36944,6 +37693,7 @@ class SherpaOnnxVoiceService {
     if (await isModelInstalled(spec)) {
       await setSelectedModel(spec.id);
       await setPreferredEngine('sherpa');
+      unawaited(prewarmInBackground(isEn: isEn));
       return;
     }
     _autoWarmingVoice = true;
@@ -36952,6 +37702,7 @@ class SherpaOnnxVoiceService {
       if (ok) {
         await setSelectedModel(spec.id);
         await setPreferredEngine('sherpa');
+        unawaited(prewarmInBackground(isEn: isEn));
       } else {
         _lastVoiceWarmFailMs = DateTime.now().millisecondsSinceEpoch;
       }
@@ -36988,6 +37739,10 @@ class SherpaOnnxVoiceService {
     if (_loadedModelId == spec.id) {
       await stop();
       _disposeRecognizer();
+    }
+    if (_cachedReadySpec?.id == spec.id) {
+      _cachedReadySpec = null;
+      _cachedReadyDirPath = null;
     }
     final d = await _modelDir(spec);
     if (d != null && await d.exists()) {
@@ -37113,22 +37868,9 @@ class SherpaOnnxVoiceService {
   }
 
   static void _disposeRecognizer() {
-    try {
-      _stream?.free();
-    } catch (_) {}
-    _stream = null;
-    try {
-      _recognizer?.free();
-    } catch (_) {}
-    _recognizer = null;
-    try {
-      _offlineRecognizer?.free();
-    } catch (_) {}
-    _offlineRecognizer = null;
-    _offlineSamples.clear();
-    _offlineSilentChunks = 0;
-    _offlineLastDecodedSamples = 0;
+    _workerSendPort?.send(const <String, dynamic>{'cmd': 'dispose'});
     _loadedModelId = null;
+    _workerReadyForModel = false;
   }
 
   static String _joinVoiceText(String base, String addition) {
@@ -37143,107 +37885,28 @@ class SherpaOnnxVoiceService {
     _baseText = text.trim();
   }
 
-  static String _decodeOfflineBuffer() {
-    final off = _offlineRecognizer;
-    if (off == null || _offlineSamples.length < 3200) return '';
-    final stream = off.createStream();
-    try {
-      final f32 = Float32List.fromList(_offlineSamples);
-      stream.acceptWaveform(samples: f32, sampleRate: 16000);
-      off.decode(stream);
-      return off.getResult(stream).text.trim();
-    } catch (_) {
-      return '';
-    } finally {
-      try {
-        stream.free();
-      } catch (_) {}
-    }
-  }
-
   static void _handlePcmBytes(Uint8List pcmBytes) {
-    if (!_active) return;
-    final sampleCount = pcmBytes.length ~/ 2;
-    if (sampleCount <= 0) return;
-
-    final bd = ByteData.sublistView(pcmBytes);
-    final floats = Float32List(sampleCount);
-    double energy = 0.0;
-    for (int i = 0; i < sampleCount; i++) {
-      final v = bd.getInt16(i * 2, Endian.little) / 32768.0;
-      floats[i] = v;
-      energy += v * v;
-    }
-
-    // Режим Sber GigaAM v2 (Offline NeMo CTC): буферизуем 16 кГц PCM и декодируем на паузах / каждые 1.5с
-    if (_offlineRecognizer != null) {
-      final rms = math.sqrt(energy / sampleCount);
-      if (rms < 0.012) {
-        _offlineSilentChunks++;
-      } else {
-        _offlineSilentChunks = 0;
-      }
-      for (int i = 0; i < sampleCount; i++) {
-        _offlineSamples.add(floats[i]);
-      }
-      // Ограничиваем одно высказывание до ~18 секунд
-      if (_offlineSamples.length > 16000 * 18) {
-        final txt = _decodeOfflineBuffer();
-        if (txt.isNotEmpty) {
-          _baseText = _joinVoiceText(_baseText, txt);
-          _lastPartial = '';
-          _onResult?.call(_baseText, true);
-        }
-        _offlineSamples.clear();
-        _offlineLastDecodedSamples = 0;
-        _offlineSilentChunks = 0;
-        return;
-      }
-      final hasSpeech = _offlineSamples.length >= 6400;
-      if (hasSpeech && _offlineSilentChunks >= 9) {
-        final txt = _decodeOfflineBuffer();
-        if (txt.isNotEmpty) {
-          _baseText = _joinVoiceText(_baseText, txt);
-          _lastPartial = '';
-          _onResult?.call(_baseText, true);
-        }
-        _offlineSamples.clear();
-        _offlineLastDecodedSamples = 0;
-        _offlineSilentChunks = 0;
-      } else if (_offlineSamples.length - _offlineLastDecodedSamples >= 56000) {
-        _offlineLastDecodedSamples = _offlineSamples.length;
-        final partial = _decodeOfflineBuffer();
-        if (partial.isNotEmpty && partial != _lastPartial) {
-          _lastPartial = partial;
-          _onResult?.call(_joinVoiceText(_baseText, partial), false);
-        }
+    if (!_active || pcmBytes.isEmpty) return;
+    final port = _workerSendPort;
+    if (port == null) {
+      if (_preWorkerPcmQueue.length < 120) {
+        _preWorkerPcmQueue.add(pcmBytes);
       }
       return;
     }
-
-    final rec = _recognizer;
-    final st = _stream;
-    if (rec == null || st == null) return;
-
-    try {
-      st.acceptWaveform(samples: floats, sampleRate: 16000);
-      while (rec.isReady(st)) {
-        rec.decode(st);
+    if (_preWorkerPcmQueue.isNotEmpty) {
+      for (final q in _preWorkerPcmQueue) {
+        port.send(<String, dynamic>{
+          'cmd': 'pcm',
+          'bytes': TransferableTypedData.fromList(<Uint8List>[q]),
+        });
       }
-      final partial = rec.getResult(st).text.trim();
-      final isEp = rec.isEndpoint(st);
-      if (isEp) {
-        if (partial.isNotEmpty) {
-          _baseText = _joinVoiceText(_baseText, partial);
-          _lastPartial = '';
-          _onResult?.call(_baseText, true);
-        }
-        rec.reset(st);
-      } else if (partial.isNotEmpty && partial != _lastPartial) {
-        _lastPartial = partial;
-        _onResult?.call(_joinVoiceText(_baseText, partial), false);
-      }
-    } catch (_) {}
+      _preWorkerPcmQueue.clear();
+    }
+    port.send(<String, dynamic>{
+      'cmd': 'pcm',
+      'bytes': TransferableTypedData.fromList(<Uint8List>[pcmBytes]),
+    });
   }
 
   static Future<Map<String, dynamic>> start({
@@ -37252,75 +37915,21 @@ class SherpaOnnxVoiceService {
     required void Function(bool listening, String? error) onState,
   }) async {
     await stop();
-    final spec = await getSelectedModel();
-    final dir = await _modelDir(spec);
-    if (dir == null || !await isModelInstalled(spec)) {
-      return {'ok': false, 'message': tr('Модель sherpa-onnx не скачана')};
+    SherpaVoiceModelSpec? spec = _cachedReadySpec;
+    String? dirPath = _cachedReadyDirPath;
+    if (spec == null || dirPath == null) {
+      final sel = await getSelectedModel();
+      final d = await _modelDir(sel);
+      if (d == null || !await isModelInstalled(sel)) {
+        return {'ok': false, 'message': tr('Модель sherpa-onnx не скачана')};
+      }
+      spec = sel;
+      dirPath = d.path;
+      _cachedReadySpec = spec;
+      _cachedReadyDirPath = dirPath;
     }
 
-    try {
-      if (!_bindingsInit) {
-        sherpa_onnx.initBindings();
-        _bindingsInit = true;
-      }
-      final needReload = _loadedModelId != spec.id ||
-          (spec.isOfflineCtc ? _offlineRecognizer == null : _recognizer == null);
-      if (needReload) {
-        _disposeRecognizer();
-        if (spec.isOfflineCtc) {
-          final offCfg = sherpa_onnx.OfflineRecognizerConfig(
-            model: sherpa_onnx.OfflineModelConfig(
-              nemoCtc: sherpa_onnx.OfflineNemoEncDecCtcModelConfig(
-                model: '${dir.path}/${spec.encoderFile}',
-              ),
-              tokens: '${dir.path}/${spec.tokensFile}',
-              numThreads: 2,
-              provider: 'cpu',
-              debug: false,
-            ),
-            decodingMethod: 'greedy_search',
-          );
-          _offlineRecognizer = sherpa_onnx.OfflineRecognizer(offCfg);
-        } else {
-          final cfg = sherpa_onnx.OnlineRecognizerConfig(
-            feat: const sherpa_onnx.FeatureConfig(sampleRate: 16000, featureDim: 80),
-            model: sherpa_onnx.OnlineModelConfig(
-              transducer: sherpa_onnx.OnlineTransducerModelConfig(
-                encoder: '${dir.path}/${spec.encoderFile}',
-                decoder: '${dir.path}/${spec.decoderFile}',
-                joiner: '${dir.path}/${spec.joinerFile}',
-              ),
-              tokens: '${dir.path}/${spec.tokensFile}',
-              numThreads: 2,
-              provider: 'cpu',
-              debug: false,
-            ),
-            decodingMethod: 'greedy_search',
-            maxActivePaths: 4,
-            enableEndpoint: true,
-            rule1MinTrailingSilence: 2.2,
-            rule2MinTrailingSilence: 1.0,
-            rule3MinUtteranceLength: 18.0,
-          );
-          _recognizer = sherpa_onnx.OnlineRecognizer(cfg);
-        }
-        _loadedModelId = spec.id;
-      }
-      if (spec.isOfflineCtc) {
-        _offlineSamples.clear();
-        _offlineSilentChunks = 0;
-        _offlineLastDecodedSamples = 0;
-      } else {
-        try {
-          _stream?.free();
-        } catch (_) {}
-        _stream = _recognizer!.createStream();
-      }
-    } catch (e) {
-      _disposeRecognizer();
-      return {'ok': false, 'message': '${tr('Ошибка запуска sherpa-onnx')}: $e'};
-    }
-
+    // 1. Запускаем запись микрофона НЕМЕДЛЕННО (<50 мс), не блокируя UI-поток загрузкой ONNX-модели!
     _baseText = initialText.trim();
     _lastPartial = '';
     _onResult = onResult;
@@ -37336,6 +37945,39 @@ class SherpaOnnxVoiceService {
       return micRes;
     }
     _onState?.call(true, null);
+
+    // 2. В отдельном фоновом Isolate убеждаемся, что распознаватель загружен и сброшен;
+    //    если модель ещё догружается — входящий PCM буферизуется и распознается без потери слов!
+    final chosenSpec = spec;
+    final chosenDir = dirPath;
+    unawaited(() async {
+      final port = await _ensureWorker();
+      if (port == null || !_active) return;
+      if (_loadedModelId != chosenSpec.id) {
+        _loadedModelId = chosenSpec.id;
+        _workerReadyForModel = false;
+        port.send(<String, dynamic>{
+          'cmd': 'load',
+          'id': chosenSpec.id,
+          'isOffline': chosenSpec.isOfflineCtc,
+          'encoder': '$chosenDir/${chosenSpec.encoderFile}',
+          'decoder': chosenSpec.decoderFile.isNotEmpty ? '$chosenDir/${chosenSpec.decoderFile}' : '',
+          'joiner': chosenSpec.joinerFile.isNotEmpty ? '$chosenDir/${chosenSpec.joinerFile}' : '',
+          'tokens': '$chosenDir/${chosenSpec.tokensFile}',
+        });
+      }
+      port.send(const <String, dynamic>{'cmd': 'reset'});
+      if (_preWorkerPcmQueue.isNotEmpty) {
+        for (final q in _preWorkerPcmQueue) {
+          port.send(<String, dynamic>{
+            'cmd': 'pcm',
+            'bytes': TransferableTypedData.fromList(<Uint8List>[q]),
+          });
+        }
+        _preWorkerPcmQueue.clear();
+      }
+    }());
+
     return {'ok': true, 'engine': 'sherpa'};
   }
 
@@ -37344,28 +37986,13 @@ class SherpaOnnxVoiceService {
     _active = false;
     NativeBridge.setVoicePcmHandler(null);
     await NativeBridge.stopPcmCapture();
-    if (wasActive && _offlineRecognizer != null && _offlineSamples.length >= 3200) {
-      final tail = _decodeOfflineBuffer();
-      if (tail.isNotEmpty) {
-        _baseText = _joinVoiceText(_baseText, tail);
-        _onResult?.call(_baseText, true);
-      }
-      _offlineSamples.clear();
-      _offlineSilentChunks = 0;
-      _offlineLastDecodedSamples = 0;
-    } else if (wasActive && _recognizer != null && _stream != null) {
-      try {
-        final tail = _recognizer!.getResult(_stream!).text.trim();
-        if (tail.isNotEmpty) {
-          _baseText = _joinVoiceText(_baseText, tail);
-          _onResult?.call(_baseText, true);
-        }
-      } catch (_) {}
+    if (wasActive && _workerSendPort != null) {
+      final fc = Completer<void>();
+      _flushCompleter = fc;
+      _workerSendPort!.send(const <String, dynamic>{'cmd': 'flush'});
+      await fc.future.timeout(const Duration(milliseconds: 1800), onTimeout: () {});
+      _flushCompleter = null;
     }
-    try {
-      _stream?.free();
-    } catch (_) {}
-    _stream = null;
     _onResult = null;
     _onState = null;
   }
@@ -38709,6 +39336,16 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   bool _flipV = false;
   String? _activeCropHandle; // tl | tr | bl | br | move
   Offset? _cropDragLastNorm;
+
+  // Масштабирование и панорамирование холста двумя пальцами (1.0x–5.0x)
+  double _viewZoom = 1.0;
+  Offset _viewPan = Offset.zero;
+  bool _isViewportPinching = false;
+  bool _isViewportPanning = false;
+  double _pinchStartZoom = 1.0;
+  Offset _pinchStartPan = Offset.zero;
+  Offset _pinchStartCanvasFocal = Offset.zero;
+  Offset _panStartFocal = Offset.zero;
 
   // Рамки
   String _frameId = 'none';
@@ -42310,9 +42947,58 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
     });
   }
 
+  Offset _viewportToCanvasPx(Offset vpLocal) {
+    final c = Offset(_lastCanvasSize.width * 0.5, _lastCanvasSize.height * 0.5);
+    final z = _viewZoom <= 1.0001 ? 1.0 : _viewZoom;
+    return c + (vpLocal - c - _viewPan) / z;
+  }
+
+  Offset _clampViewPan(Offset pan, double zoom) {
+    if (zoom <= 1.001) return Offset.zero;
+    final maxDx = _lastCanvasSize.width * (zoom - 1.0) * 0.5;
+    final maxDy = _lastCanvasSize.height * (zoom - 1.0) * 0.5;
+    return Offset(
+      pan.dx.clamp(-maxDx, maxDx).toDouble(),
+      pan.dy.clamp(-maxDy, maxDy).toDouble(),
+    );
+  }
+
+  void _resetViewportZoom() {
+    if (_viewZoom == 1.0 && _viewPan == Offset.zero) return;
+    setState(() {
+      _viewZoom = 1.0;
+      _viewPan = Offset.zero;
+    });
+  }
+
+  void _beginViewportPinch(Offset vpFocal) {
+    _isViewportPinching = true;
+    _isViewportPanning = false;
+    _pinchStartZoom = _viewZoom;
+    _pinchStartPan = _viewPan;
+    _pinchStartCanvasFocal = _viewportToCanvasPx(vpFocal);
+  }
+
   void _handleCanvasScaleStart(ScaleStartDetails d) {
-    final localPx = d.localFocalPoint;
+    final vpLocal = d.localFocalPoint;
+    final localPx = _viewportToCanvasPx(vpLocal);
     final norm = _toNorm(localPx);
+
+    // 0. Двухпальцевый зум/панорамирование области холста (как в Photoshop):
+    // если пользователь НЕ масштабирует выбранный подвижный слой напрямую, щипок всегда приближает холст!
+    final selForPinch = _selectedLayer;
+    final pinchTargetsLayer = selForPinch != null &&
+        selForPinch.visible &&
+        !selForPinch.locked &&
+        !selForPinch.isBackground &&
+        _activeTab != 'draw' &&
+        _activeTab != 'crop' &&
+        !(_activeTab == 'objects' && (_objectMode == 'lasso' || _objectMode == 'rect_cut')) &&
+        _hitTestLayer(localPx, skipBackground: true)?.id == selForPinch.id;
+    if (d.pointerCount >= 2 && !pinchTargetsLayer) {
+      _beginViewportPinch(vpLocal);
+      return;
+    }
 
     // 1. Режим кадрирования (4 угла + 4 края + перетаскивание области)
     if (_activeTab == 'crop') {
@@ -42436,11 +43122,55 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
       if (_selectedLayerId != null) {
         setState(() => _selectedLayerId = null);
       }
+      // Если экран приближен (>1x), перетаскивание одним пальцем по пустой области двигает увеличенный участок
+      if (_viewZoom > 1.02 && d.pointerCount == 1) {
+        _isViewportPanning = true;
+        _pinchStartPan = _viewPan;
+        _panStartFocal = vpLocal;
+      }
     }
   }
 
   void _handleCanvasScaleUpdate(ScaleUpdateDetails d) {
-    final localPx = d.localFocalPoint;
+    final vpLocal = d.localFocalPoint;
+
+    // Если второй палец опустился на 20–40 мс позже первого — плавно отменяем случайную микроточку и включаем зум!
+    if (!_isViewportPinching && d.pointerCount >= 2 && _activeLayerHandle == null) {
+      if (_liveStroke != null && _liveStroke!.points.length <= 4) {
+        _strokes.remove(_liveStroke);
+        _liveStroke = null;
+      }
+      if (_eraserMaskPoints.length <= 4) {
+        _eraserMaskPoints = <Offset>[];
+      }
+      if (_activeLassoNorm.length <= 5) {
+        _activeLassoNorm = <Offset>[];
+        _rectCutStartNorm = null;
+      }
+      _activeCropHandle = null;
+      _cropDragLastNorm = null;
+      _beginViewportPinch(vpLocal);
+    }
+
+    if (_isViewportPinching) {
+      final c = Offset(_lastCanvasSize.width * 0.5, _lastCanvasSize.height * 0.5);
+      final nextZoom = (_pinchStartZoom * d.scale).clamp(1.0, 5.0).toDouble();
+      final rawPan = vpLocal - c - (_pinchStartCanvasFocal - c) * nextZoom;
+      final clampedPan = _clampViewPan(rawPan, nextZoom);
+      setState(() {
+        _viewZoom = nextZoom <= 1.01 ? 1.0 : nextZoom;
+        _viewPan = nextZoom <= 1.01 ? Offset.zero : clampedPan;
+      });
+      return;
+    }
+
+    if (_isViewportPanning) {
+      final nextPan = _clampViewPan(_pinchStartPan + (vpLocal - _panStartFocal), _viewZoom);
+      setState(() => _viewPan = nextPan);
+      return;
+    }
+
+    final localPx = _viewportToCanvasPx(vpLocal);
     final norm = _toNorm(localPx);
 
     if (_activeTab == 'crop' && _activeCropHandle != null && _cropDragLastNorm != null) {
@@ -42610,6 +43340,12 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
   }
 
   void _handleCanvasScaleEnd(ScaleEndDetails d) {
+    final wasViewportGesture = _isViewportPinching || _isViewportPanning;
+    _isViewportPinching = false;
+    _isViewportPanning = false;
+    if (wasViewportGesture) {
+      return;
+    }
     _activeCropHandle = null;
     _cropDragLastNorm = null;
     _liveStroke = null;
@@ -43757,48 +44493,92 @@ class _PhotoEditorScreenState extends State<PhotoEditorScreen> {
                                 return Stack(
                                   alignment: Alignment.center,
                                   children: [
-                                    GestureDetector(
-                                      behavior: HitTestBehavior.opaque,
-                                      onScaleStart: _handleCanvasScaleStart,
-                                      onScaleUpdate: _handleCanvasScaleUpdate,
-                                      onScaleEnd: _handleCanvasScaleEnd,
-                                      child: SizedBox(
-                                        key: _canvasKey,
-                                        width: cw,
-                                        height: ch,
-                                        child: CustomPaint(
-                                          painter: _PhotoStudioCanvasPainter(
-                                            image: (_comparingOriginal &&
-                                                    _initialOriginalImage != null)
-                                                ? _initialOriginalImage!
-                                                : _sourceImage!,
-                                            filter: _currentFilter,
-                                            filterIntensity: _filterIntensity,
-                                            adj: _adj,
-                                            cropNorm: _cropNorm,
-                                            quarterTurns: _quarterTurns,
-                                            straightenDeg: _straightenDeg,
-                                            flipH: _flipH,
-                                            flipV: _flipV,
-                                            frameId: _frameId,
-                                            frameWidthNorm: _frameWidthNorm,
-                                            frameColor: _frameColor,
-                                            polaroidCaption: _polaroidCaption,
-                                            strokes: _strokes,
-                                            holes: _holes,
-                                            layers: _layers,
-                                            showOriginalOnly: _comparingOriginal,
-                                            hideBaseImage: _hideBaseImage,
-                                            selectedLayerId: _selectedLayerId,
-                                            activeLassoNorm: _activeLassoNorm,
-                                            activeEraserNorm: _eraserMaskPoints,
-                                            activeEraserWidthNorm: math.max<double>(0.020, _drawWidthNorm * 1.15),
-                                            activeCropPreviewNorm: _activeTab == 'crop' ? _draftCropNorm : null,
-                                            cropMode: _activeTab == 'crop',
+                                    ClipRect(
+                                      child: GestureDetector(
+                                        behavior: HitTestBehavior.opaque,
+                                        onScaleStart: _handleCanvasScaleStart,
+                                        onScaleUpdate: _handleCanvasScaleUpdate,
+                                        onScaleEnd: _handleCanvasScaleEnd,
+                                        child: Transform(
+                                          alignment: Alignment.center,
+                                          transform: Matrix4(
+                                            _viewZoom, 0, 0, 0,
+                                            0, _viewZoom, 0, 0,
+                                            0, 0, 1, 0,
+                                            _viewPan.dx, _viewPan.dy, 0, 1,
+                                          ),
+                                          child: SizedBox(
+                                            key: _canvasKey,
+                                            width: cw,
+                                            height: ch,
+                                            child: CustomPaint(
+                                              painter: _PhotoStudioCanvasPainter(
+                                                image: (_comparingOriginal &&
+                                                        _initialOriginalImage != null)
+                                                    ? _initialOriginalImage!
+                                                    : _sourceImage!,
+                                                filter: _currentFilter,
+                                                filterIntensity: _filterIntensity,
+                                                adj: _adj,
+                                                cropNorm: _cropNorm,
+                                                quarterTurns: _quarterTurns,
+                                                straightenDeg: _straightenDeg,
+                                                flipH: _flipH,
+                                                flipV: _flipV,
+                                                frameId: _frameId,
+                                                frameWidthNorm: _frameWidthNorm,
+                                                frameColor: _frameColor,
+                                                polaroidCaption: _polaroidCaption,
+                                                strokes: _strokes,
+                                                holes: _holes,
+                                                layers: _layers,
+                                                showOriginalOnly: _comparingOriginal,
+                                                hideBaseImage: _hideBaseImage,
+                                                selectedLayerId: _selectedLayerId,
+                                                activeLassoNorm: _activeLassoNorm,
+                                                activeEraserNorm: _eraserMaskPoints,
+                                                activeEraserWidthNorm: math.max<double>(0.020, _drawWidthNorm * 1.15),
+                                                activeCropPreviewNorm: _activeTab == 'crop' ? _draftCropNorm : null,
+                                                cropMode: _activeTab == 'crop',
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
+                                    if (_viewZoom > 1.03)
+                                      Positioned(
+                                        top: 8,
+                                        right: 8,
+                                        child: GestureDetector(
+                                          onTap: _resetViewportZoom,
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xCC0F172A),
+                                              borderRadius: BorderRadius.circular(14),
+                                              border: Border.all(color: Colors.white.withAlpha(65)),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(Icons.zoom_in_rounded, color: Color(0xFF38BDF8), size: 14),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  '${_viewZoom.toStringAsFixed(1)}x',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 5),
+                                                const Icon(Icons.refresh_rounded, color: Colors.white70, size: 13),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
                                     if (_autoSegmenting)
                                       Positioned(
                                         bottom: 12,
@@ -45580,6 +46360,48 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
   late String _activeTitle;
   int _activeInitialPos = 0;
 
+  // Приближение области экрана пальцами в полноэкранном видеоплеере (1.0x–5.0x)
+  double _videoZoom = 1.0;
+  double _videoPanX = 0.0;
+  double _videoPanY = 0.0;
+  double _videoPinchStartZoom = 1.0;
+  double _videoPinchStartPanX = 0.0;
+  double _videoPinchStartPanY = 0.0;
+  Offset _videoPinchStartFocal = Offset.zero;
+  bool _videoPinching = false;
+  double _videoLastDoubleTapDx = 0.0;
+
+  void _applyVideoZoomPan(double zoom, double panX, double panY, {bool showBadge = false}) {
+    final z = zoom <= 1.02 ? 1.0 : zoom.clamp(1.0, 5.0).toDouble();
+    final px = z <= 1.0 ? 0.0 : panX;
+    final py = z <= 1.0 ? 0.0 : panY;
+    setState(() {
+      _videoZoom = z;
+      _videoPanX = px;
+      _videoPanY = py;
+      if (showBadge) {
+        _seekBadgeText = '${z.toStringAsFixed(1)}x';
+      }
+    });
+    if (showBadge) {
+      _seekBadgeTimer?.cancel();
+      _seekBadgeTimer = Timer(const Duration(milliseconds: 850), () {
+        if (mounted) setState(() => _seekBadgeText = null);
+      });
+    }
+    final dpr = MediaQuery.of(context).devicePixelRatio;
+    _channel?.invokeMethod('setZoomPan', {
+      'zoom': z,
+      'panX': px * dpr,
+      'panY': py * dpr,
+    });
+  }
+
+  void _resetVideoZoom() {
+    if (_videoZoom == 1.0 && _videoPanX == 0.0 && _videoPanY == 0.0) return;
+    _applyVideoZoomPan(1.0, 0.0, 0.0, showBadge: true);
+  }
+
   void _syncScreenAwake(bool keepOn) {
     if (_screenAwake == keepOn) return;
     _screenAwake = keepOn;
@@ -46032,51 +46854,91 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
             creationParamsCodec: const StandardMessageCodec(),
             onPlatformViewCreated: _onPlatformViewCreated,
           ),
-          // Жесты: одиночный тап — HUD; двойной тап слева/справа — перемотка ±10 сек
+          // Жесты: тап — HUD; двойной тап слева/справа — ±10 сек;
+          // в полноэкранном развороте — щипок двумя пальцами для приближения области (1x–5x) и панорамирование
           Positioned.fill(
-            child: Row(
-              children: [
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () {
-                      if (_locked) {
-                        _revealHud();
-                        return;
-                      }
-                      setState(() {
-                        _showControls = !_showControls;
-                        if (!_showControls) _showVolumeSlider = false;
-                      });
-                      if (_showControls) _scheduleHudAutoHide();
-                    },
-                    onDoubleTap: _locked
-                        ? null
-                        : () => _seekTo(_positionMs - 10000, badge: tr('-10 сек')),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-                Expanded(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () {
-                      if (_locked) {
-                        _revealHud();
-                        return;
-                      }
-                      setState(() {
-                        _showControls = !_showControls;
-                        if (!_showControls) _showVolumeSlider = false;
-                      });
-                      if (_showControls) _scheduleHudAutoHide();
-                    },
-                    onDoubleTap: _locked
-                        ? null
-                        : () => _seekTo(_positionMs + 10000, badge: tr('+10 сек')),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (_, vpBox) {
+                final vpW = math.max(1.0, vpBox.maxWidth);
+                final vpH = math.max(1.0, vpBox.maxHeight);
+                return GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () {
+                    if (_locked) {
+                      _revealHud();
+                      return;
+                    }
+                    setState(() {
+                      _showControls = !_showControls;
+                      if (!_showControls) _showVolumeSlider = false;
+                    });
+                    if (_showControls) _scheduleHudAutoHide();
+                  },
+                  onDoubleTapDown: (d) => _videoLastDoubleTapDx = d.localPosition.dx,
+                  onDoubleTap: _locked
+                      ? null
+                      : () {
+                          if (_videoLastDoubleTapDx < vpW * 0.5) {
+                            _seekTo(_positionMs - 10000, badge: tr('-10 сек'));
+                          } else {
+                            _seekTo(_positionMs + 10000, badge: tr('+10 сек'));
+                          }
+                        },
+                  onScaleStart: (!isFs || _locked)
+                      ? null
+                      : (d) {
+                          if (d.pointerCount >= 2 || _videoZoom > 1.02) {
+                            _videoPinching = true;
+                            _videoPinchStartZoom = _videoZoom;
+                            _videoPinchStartPanX = _videoPanX;
+                            _videoPinchStartPanY = _videoPanY;
+                            _videoPinchStartFocal = d.localFocalPoint;
+                          }
+                        },
+                  onScaleUpdate: (!isFs || _locked)
+                      ? null
+                      : (d) {
+                          if (!_videoPinching && d.pointerCount >= 2) {
+                            _videoPinching = true;
+                            _videoPinchStartZoom = _videoZoom;
+                            _videoPinchStartPanX = _videoPanX;
+                            _videoPinchStartPanY = _videoPanY;
+                            _videoPinchStartFocal = d.localFocalPoint;
+                          }
+                          if (!_videoPinching) return;
+                          final nextZ = d.pointerCount >= 2
+                              ? (_videoPinchStartZoom * d.scale).clamp(1.0, 5.0).toDouble()
+                              : _videoZoom;
+                          final cx = vpW * 0.5;
+                          final cy = vpH * 0.5;
+                          double nextPx;
+                          double nextPy;
+                          if (d.pointerCount >= 2) {
+                            final startSceneX = cx + (_videoPinchStartFocal.dx - cx - _videoPinchStartPanX) / _videoPinchStartZoom;
+                            final startSceneY = cy + (_videoPinchStartFocal.dy - cy - _videoPinchStartPanY) / _videoPinchStartZoom;
+                            nextPx = d.localFocalPoint.dx - cx - (startSceneX - cx) * nextZ;
+                            nextPy = d.localFocalPoint.dy - cy - (startSceneY - cy) * nextZ;
+                          } else {
+                            nextPx = _videoPinchStartPanX + (d.localFocalPoint.dx - _videoPinchStartFocal.dx);
+                            nextPy = _videoPinchStartPanY + (d.localFocalPoint.dy - _videoPinchStartFocal.dy);
+                          }
+                          final maxPx = vpW * (nextZ - 1.0) * 0.5;
+                          final maxPy = vpH * (nextZ - 1.0) * 0.5;
+                          _applyVideoZoomPan(
+                            nextZ,
+                            nextPx.clamp(-maxPx, maxPx).toDouble(),
+                            nextPy.clamp(-maxPy, maxPy).toDouble(),
+                            showBadge: d.pointerCount >= 2,
+                          );
+                        },
+                  onScaleEnd: (!isFs || _locked)
+                      ? null
+                      : (_) {
+                          _videoPinching = false;
+                        },
+                  child: const SizedBox.expand(),
+                );
+              },
             ),
           ),
           if (_seekBadgeText != null)
@@ -46256,6 +47118,24 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
                       ),
                     ),
                     const SizedBox(width: 6),
+                    if (_videoZoom > 1.02)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: TextButton(
+                          onPressed: _resetVideoZoom,
+                          style: TextButton.styleFrom(
+                            backgroundColor: const Color(0xFF06B6D4).withAlpha(185),
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(44, 32),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                          child: Text(
+                            '${_videoZoom.toStringAsFixed(1)}x ↺',
+                            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w900),
+                          ),
+                        ),
+                      ),
                     IconButton(
                       onPressed: _cycleAspect,
                       tooltip: tr('Соотношение сторон ($_aspectMode)'),
