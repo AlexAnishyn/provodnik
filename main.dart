@@ -9293,17 +9293,22 @@ int damerauLevenshtein(String a, String b, int maxDist) {
   return prev1[lb];
 }
 
+final RegExp _kFuzzyWordSplitRe = RegExp(r'[^а-яa-z0-9]+');
+
 /// Проверка совпадения поискового слова с текстом с допуском 1–2 опечаток.
 bool fuzzyTokenMatchesText(String queryToken, String normalizedText) {
   final q = queryToken.trim().toLowerCase().replaceAll('ё', 'е');
   if (q.length < 4 || normalizedText.isEmpty) return false;
   final maxDist = q.length >= 7 ? 2 : 1;
-  final words = normalizedText.split(RegExp(r'[^а-яa-z0-9]+'));
+  final q0 = q.codeUnitAt(0);
+  final words = normalizedText.split(_kFuzzyWordSplitRe);
+  int checked = 0;
   for (final w in words) {
     if (w.length < 3) continue;
+    if (++checked > 28) break;
     if ((w.length - q.length).abs() > maxDist) continue;
-    if (w.codeUnitAt(0) != q.codeUnitAt(0) &&
-        (w.length < 2 || q.length < 2 || w.codeUnitAt(1) != q.codeUnitAt(0))) {
+    if (w.codeUnitAt(0) != q0 &&
+        (w.length < 2 || w.codeUnitAt(1) != q0)) {
       continue;
     }
     if (damerauLevenshtein(q, w, maxDist) <= maxDist) return true;
@@ -10058,6 +10063,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   int _cachedSearchTotalMedia = 0;
   int _searchDataVersion = 0;
   int _lastSearchBgUiTickMs = 0;
+  bool _isSearchScrolling = false;
+  Timer? _searchScrollSettleTimer;
+  bool _searchRefreshPendingAfterScroll = false;
+  Timer? _autoWarmDelayTimer;
+  final ValueNotifier<({bool active, int done, int total})> _visualProgressNotifier =
+      ValueNotifier<({bool active, int done, int total})>((active: false, done: 0, total: 0));
   String _cleanupSubTab = 'smart'; // 'smart' | 'duplicates' | 'treemap'
   String _cleanupFilter = 'all'; // 'all' | 'unused' | 'junk' | 'apk' | 'large'
   final Set<String> _selectedCleanupPaths = {};
@@ -10808,6 +10819,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   void dispose() {
     _autoRefreshTimer?.cancel();
     _searchDebounceTimer?.cancel();
+    _searchScrollSettleTimer?.cancel();
+    _autoWarmDelayTimer?.cancel();
+    _visualProgressNotifier.dispose();
     _extractAutoHideTimer?.cancel();
     _audioTimer?.cancel();
     _opProgressDelayTimer?.cancel();
@@ -10917,6 +10931,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _visualSearchGeneration++;
     _visualIndexingTarget = null;
     unawaited(NativeBridge.cancelVisionAnalysis());
+    _visualProgressNotifier.value = (active: false, done: 0, total: 0);
     if (_visualIndexing || _visualTotalToIndex > 0) {
       if (mounted) {
         setState(() {
@@ -10932,9 +10947,37 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  /// Пауза фоновой индексации, пока пользователь активно прокручивает список или диктует запрос.
+  Future<void> _yieldIfSearchBusy() async {
+    int guard = 0;
+    while (mounted && (_isSearchScrolling || _voiceListening) && guard < 40) {
+      guard++;
+      await Future<void>.delayed(const Duration(milliseconds: 220));
+    }
+  }
+
+  /// Мягкое обновление результатов поиска без рывков прокрутки.
+  void _scheduleSearchBgRefresh({bool force = false}) {
+    _searchDataVersion++;
+    if (!mounted || _searchQuery.isEmpty) return;
+    if (_isSearchScrolling || _voiceListening) {
+      _searchRefreshPendingAfterScroll = true;
+      return;
+    }
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (force || nowMs - _lastSearchBgUiTickMs >= 1800) {
+      _lastSearchBgUiTickMs = nowMs;
+      _searchRefreshPendingAfterScroll = false;
+      setState(() {});
+    } else {
+      _searchRefreshPendingAfterScroll = true;
+    }
+  }
+
   void _onSearchQueryUpdated(String raw) {
     final trimmed = raw.trim();
     _searchDebounceTimer?.cancel();
+    _autoWarmDelayTimer?.cancel();
     if (trimmed.isEmpty) {
       _cancelVisualSearch();
       if (_searchQuery.isNotEmpty || _searchCacheKey.isNotEmpty) {
@@ -10950,8 +10993,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       return;
     }
 
-    // Дебаунс 140 мс: быстрый ввод букв не тормозит UI пересчётом всего индекса на каждый символ
-    _searchDebounceTimer = Timer(const Duration(milliseconds: 140), () {
+    // Дебаунс 220 мс: плавный ввод без лишних пересчётов индекса на каждую букву
+    _searchDebounceTimer = Timer(const Duration(milliseconds: 220), () {
       if (!mounted) return;
       final prevQuery = _searchQuery;
       setState(() => _searchQuery = trimmed);
@@ -10978,21 +11021,27 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         _cancelVisualSearch();
       }
 
-      // Индексируем текст документов только для текстовых запросов (не для чистых расширений/медиа)
+      // Индексируем текст документов только когда есть текстовые ключевые слова (не для «большой pdf» / чистых фильтров)
       final shouldIndexDocs = trimmed.length >= 3 &&
           !trimmed.contains('.') &&
           intent.targetExtensions.isEmpty &&
           !intent.needsVisualScan &&
+          intent.extraKeywords.isNotEmpty &&
           (intent.targetCategory == null || intent.targetCategory == FileCategory.doc);
       if (shouldIndexDocs) {
         unawaited(_ensureDocSnippetIndex());
       }
+
       // Автоматический OCR на скриншотах и фото + смысловые векторы E5 и SigLIP 2
+      // Не запускаем их одновременно с визуальным сканом и не запускаем для чистых фильтров вроде «большой pdf»
+      final hasLexicalTerms = intent.extraKeywords.isNotEmpty || !intent.isSemantic;
       final shouldIndexOcrAndAi = trimmed.length >= 3 &&
           !trimmed.startsWith('.') &&
-          intent.targetExtensions.isEmpty;
+          intent.targetExtensions.isEmpty &&
+          hasLexicalTerms;
       if (shouldIndexOcrAndAi) {
-        final needOcr = intent.targetCategory == null || intent.targetCategory == FileCategory.image;
+        final needOcr = !intent.needsVisualScan &&
+            (intent.targetCategory == null || intent.targetCategory == FileCategory.image);
         final needSiglip = intent.needsVisualScan ||
             _searchTypeFilter == 'image' ||
             intent.targetCategory == FileCategory.image;
@@ -11000,11 +11049,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           unawaited(_ensureOcrIndexForSearch());
         }
         unawaited(_triggerAiVectorSearch(trimmed, targetCategory: intent.targetCategory));
-        unawaited(_autoWarmSearchModelsInBackground(
-          needOcr: needOcr,
-          needE5: true,
-          needSiglip: needSiglip,
-        ));
+        _autoWarmDelayTimer = Timer(const Duration(milliseconds: 1800), () {
+          if (!mounted || _searchQuery.isEmpty || _voiceListening) return;
+          unawaited(_autoWarmSearchModelsInBackground(
+            needOcr: needOcr,
+            needE5: true,
+            needSiglip: needSiglip,
+          ));
+        });
       } else {
         _activeE5QueryVec = null;
         _activeE5QueryText = '';
@@ -11089,8 +11141,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     _docIndexing = true;
     int unsaved = 0;
     try {
-      const batchSize = 8;
+      const batchSize = 6;
       for (int i = 0; i < pending.length; i += batchSize) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        await _yieldIfSearchBusy();
         if (!mounted || _searchQuery.isEmpty) break;
         final chunk = pending.sublist(i, math.min(i + batchSize, pending.length));
         final res = await NativeBridge.extractDocumentSnippetsBatch(
@@ -11100,17 +11154,12 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           _docSnippetIndex[_visualCacheKey(doc)] = (res[doc.path] ?? '').toLowerCase();
         }
         unsaved += chunk.length;
-        _searchDataVersion++;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1100 || i + batchSize >= pending.length)) {
-          _lastSearchBgUiTickMs = nowMs;
-          setState(() {});
-        }
-        if (unsaved >= 32) {
+        _scheduleSearchBgRefresh(force: i + batchSize >= pending.length);
+        if (unsaved >= 30) {
           unsaved = 0;
           unawaited(_saveDocSnippetCache());
         }
-        await Future<void>.delayed(const Duration(milliseconds: 90));
+        await Future<void>.delayed(const Duration(milliseconds: 160));
       }
       await _saveDocSnippetCache();
     } finally {
@@ -11174,12 +11223,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }).take(400).toList();
     if (pending.isEmpty) return;
     _ocrIndexing = true;
-    if (mounted) setState(() {});
     int unsaved = 0;
     try {
-      const batch = 5;
+      const batch = 3;
       for (int i = 0; i < pending.length; i += batch) {
-        if (!mounted || _searchQuery.isEmpty) break;
+        if (!mounted || _searchQuery.isEmpty || _visualIndexing) break;
+        await _yieldIfSearchBusy();
+        if (!mounted || _searchQuery.isEmpty || _visualIndexing) break;
         final chunk = pending.sublist(i, math.min(i + batch, pending.length));
         final res = await NativeBridge.extractImageOcrBatch(
           chunk.map((e) => e.path).toList(),
@@ -11191,22 +11241,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           _ocrIndex[_visualCacheKey(img)] = '$prefix$txt';
         }
         unsaved += chunk.length;
-        _searchDataVersion++;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (mounted && _searchQuery.isNotEmpty && (nowMs - _lastSearchBgUiTickMs >= 1200 || i + batch >= pending.length)) {
-          _lastSearchBgUiTickMs = nowMs;
-          setState(() {});
-        }
-        if (unsaved >= 20) {
+        _scheduleSearchBgRefresh(force: i + batch >= pending.length);
+        if (unsaved >= 24) {
           unsaved = 0;
           unawaited(_saveOcrIndexCache());
         }
-        await Future<void>.delayed(const Duration(milliseconds: 110));
+        await Future<void>.delayed(const Duration(milliseconds: 220));
       }
       await _saveOcrIndexCache();
     } finally {
       _ocrIndexing = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -11299,7 +11343,6 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
   Future<void> _ensureE5IndexBatch(String modelPath, String tokPath) async {
     if (_e5Indexing) return;
     _e5Indexing = true;
-    if (mounted) setState(() {});
     int unsaved = 0;
     try {
       final pool = _searchScopePool()
@@ -11307,8 +11350,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           .toList()
         ..sort((a, b) => b.modified.compareTo(a.modified));
       final pending = pool.where((f) => !_e5VecIndex.containsKey(_visualCacheKey(f))).take(350).toList();
-      const batch = 12;
+      const batch = 8;
       for (int i = 0; i < pending.length; i += batch) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        await _yieldIfSearchBusy();
         if (!mounted || _searchQuery.isEmpty) break;
         final chunk = pending.sublist(i, math.min(i + batch, pending.length));
         final texts = chunk.map((f) {
@@ -11327,25 +11372,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           if (v != null) _e5VecIndex[_visualCacheKey(chunk[j])] = v;
         }
         unsaved += chunk.length;
-        _searchDataVersion++;
-        if (mounted && _searchQuery.isNotEmpty) setState(() {});
-        if (unsaved >= 36) {
+        _scheduleSearchBgRefresh(force: i + batch >= pending.length);
+        if (unsaved >= 32) {
           unsaved = 0;
           unawaited(_saveVecCache('provodnik_e5_index.json', _e5VecIndex));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await Future<void>.delayed(const Duration(milliseconds: 220));
       }
       await _saveVecCache('provodnik_e5_index.json', _e5VecIndex);
     } finally {
       _e5Indexing = false;
-      if (mounted) setState(() {});
     }
   }
 
   Future<void> _ensureSiglipIndexBatch(String visionModelPath) async {
     if (_siglipIndexing) return;
     _siglipIndexing = true;
-    if (mounted) setState(() {});
     int unsaved = 0;
     try {
       final imgs = _searchScopePool()
@@ -11353,8 +11395,10 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           .toList()
         ..sort((a, b) => b.modified.compareTo(a.modified));
       final pending = imgs.where((f) => !_siglipVecIndex.containsKey(_visualCacheKey(f))).take(240).toList();
-      const batch = 6;
+      const batch = 4;
       for (int i = 0; i < pending.length; i += batch) {
+        if (!mounted || _searchQuery.isEmpty) break;
+        await _yieldIfSearchBusy();
         if (!mounted || _searchQuery.isEmpty) break;
         final chunk = pending.sublist(i, math.min(i + batch, pending.length));
         final map = await NativeBridge.embedImagesSiglipOnnx(
@@ -11366,18 +11410,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           if (v != null) _siglipVecIndex[_visualCacheKey(img)] = v;
         }
         unsaved += chunk.length;
-        _searchDataVersion++;
-        if (mounted && _searchQuery.isNotEmpty) setState(() {});
-        if (unsaved >= 18) {
+        _scheduleSearchBgRefresh(force: i + batch >= pending.length);
+        if (unsaved >= 20) {
           unsaved = 0;
           unawaited(_saveVecCache('provodnik_siglip_index.json', _siglipVecIndex));
         }
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await Future<void>.delayed(const Duration(milliseconds: 240));
       }
       await _saveVecCache('provodnik_siglip_index.json', _siglipVecIndex);
     } finally {
       _siglipIndexing = false;
-      if (mounted) setState(() {});
     }
   }
 
@@ -11713,19 +11755,22 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
 
     final alreadyDone = math.max(0, allMediaCount - totalPending);
+    _visualIndexedCount = alreadyDone;
+    _visualTotalToIndex = allMediaCount;
+    _visualProgressNotifier.value = (active: true, done: alreadyDone, total: allMediaCount);
     if (mounted) {
       setState(() {
         _visualIndexing = true;
-        _visualIndexedCount = alreadyDone;
-        _visualTotalToIndex = allMediaCount;
       });
     }
 
     int doneNow = 0;
     int sinceLastSave = 0;
     try {
-      const imgBatch = 8;
+      const imgBatch = 4;
       for (int i = 0; i < pendingImages.length; i += imgBatch) {
+        if (!mounted || _visualSearchGeneration != myGen) return;
+        await _yieldIfSearchBusy();
         if (!mounted || _visualSearchGeneration != myGen) return;
         final chunk = pendingImages.sublist(i, math.min(i + imgBatch, pendingImages.length));
         final batchRes = await NativeBridge.analyzeImagesBatch(
@@ -11747,25 +11792,24 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         doneNow += chunk.length;
         sinceLastSave += chunk.length;
-        _searchDataVersion++;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (mounted &&
-            _visualSearchGeneration == myGen &&
-            (nowMs - _lastSearchBgUiTickMs >= 1100 || i + imgBatch >= pendingImages.length)) {
-          _lastSearchBgUiTickMs = nowMs;
-          setState(() {
-            _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
-          });
-        }
+        _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
+        _visualProgressNotifier.value = (
+          active: true,
+          done: _visualIndexedCount,
+          total: allMediaCount,
+        );
+        _scheduleSearchBgRefresh(force: i + imgBatch >= pendingImages.length);
         if (sinceLastSave >= 48) {
           sinceLastSave = 0;
           unawaited(_saveVisualIndexCache());
         }
-        await Future<void>.delayed(const Duration(milliseconds: 90));
+        await Future<void>.delayed(const Duration(milliseconds: 160));
       }
 
-      const vidBatch = 4;
+      const vidBatch = 2;
       for (int i = 0; i < pendingVideos.length; i += vidBatch) {
+        if (!mounted || _visualSearchGeneration != myGen) return;
+        await _yieldIfSearchBusy();
         if (!mounted || _visualSearchGeneration != myGen) return;
         final chunk = pendingVideos.sublist(i, math.min(i + vidBatch, pendingVideos.length));
         final batchRes = await NativeBridge.analyzeVideosBatch(
@@ -11787,21 +11831,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
         doneNow += chunk.length;
         sinceLastSave += chunk.length;
-        _searchDataVersion++;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (mounted &&
-            _visualSearchGeneration == myGen &&
-            (nowMs - _lastSearchBgUiTickMs >= 1100 || i + vidBatch >= pendingVideos.length)) {
-          _lastSearchBgUiTickMs = nowMs;
-          setState(() {
-            _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
-          });
-        }
+        _visualIndexedCount = math.min(allMediaCount, alreadyDone + doneNow);
+        _visualProgressNotifier.value = (
+          active: true,
+          done: _visualIndexedCount,
+          total: allMediaCount,
+        );
+        _scheduleSearchBgRefresh(force: i + vidBatch >= pendingVideos.length);
         if (sinceLastSave >= 16) {
           sinceLastSave = 0;
           unawaited(_saveVisualIndexCache());
         }
-        await Future<void>.delayed(const Duration(milliseconds: 110));
+        await Future<void>.delayed(const Duration(milliseconds: 180));
       }
       if (_visualSearchGeneration == myGen) {
         await _saveVisualIndexCache();
@@ -11809,6 +11850,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     } finally {
       if (mounted && _visualSearchGeneration == myGen) {
+        _visualProgressNotifier.value = (
+          active: false,
+          done: _visualIndexedCount,
+          total: _visualTotalToIndex,
+        );
         _searchDataVersion++;
         setState(() => _visualIndexing = false);
       }
@@ -12348,6 +12394,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     DateTime? maxDate,
     int? minSizeBytes,
     int? maxSizeBytes,
+    bool softSizeFilter,
+    String? sortIntent,
     String summary,
   }) _parseSmartSearchIntent(String query) {
     final normalized = query
@@ -12373,6 +12421,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         maxDate: null,
         minSizeBytes: null,
         maxSizeBytes: null,
+        softSizeFilter: false,
+        sortIntent: null,
         summary: '',
       );
     }
@@ -12390,8 +12440,43 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     DateTime? maxDate;
     int? minSizeBytes;
     int? maxSizeBytes;
+    bool softSizeFilter = false;
+    String? sortIntent;
     final matchedWordIndexes = <int>{};
     final now = DateTime.now();
+
+    // 0. Явные числовые размеры («больше 50 мб», «от 20 mb», «меньше 5 мб», «до 500 кб», «от 1 гб»)
+    for (int i = 0; i < words.length; i++) {
+      final w = words[i];
+      final numVal = double.tryParse(w.replaceAll(',', '.'));
+      if (numVal == null || numVal <= 0 || i + 1 >= words.length) continue;
+      final unit = words[i + 1];
+      int? mult;
+      if (unit == 'кб' || unit == 'kb' || unit.startsWith('килобайт')) {
+        mult = 1024;
+      } else if (unit == 'мб' || unit == 'mb' || unit.startsWith('мегабайт')) {
+        mult = 1024 * 1024;
+      } else if (unit == 'гб' || unit == 'gb' || unit.startsWith('гигабайт')) {
+        mult = 1024 * 1024 * 1024;
+      }
+      if (mult == null) continue;
+      final bytes = (numVal * mult).round();
+      final prev = i > 0 ? words[i - 1] : '';
+      if (prev == 'меньше' || prev == 'менее' || prev == 'до' || prev == '<' || prev == 'under' || prev == 'less') {
+        maxSizeBytes = bytes;
+        softSizeFilter = false;
+        sortIntent ??= 'size_asc';
+        matchedWordIndexes.addAll([i - 1, i, i + 1]);
+      } else {
+        minSizeBytes = bytes;
+        softSizeFilter = false;
+        sortIntent ??= 'size_desc';
+        if (i > 0 && (prev == 'больше' || prev == 'более' || prev == 'от' || prev == 'свыше' || prev == '>' || prev == 'over' || prev == 'more')) {
+          matchedWordIndexes.add(i - 1);
+        }
+        matchedWordIndexes.addAll([i, i + 1]);
+      }
+    }
 
     // 1. Определяем запрашиваемый тип файла, дату, сезон и размер
     const monthRoots = <String, int>{
@@ -12404,6 +12489,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       'october': 10, 'oct': 10, 'november': 11, 'nov': 11, 'december': 12, 'dec': 12,
     };
     for (int i = 0; i < words.length; i++) {
+      if (matchedWordIndexes.contains(i)) continue;
       final w = words[i];
       if (w.startsWith('изображен') ||
           w.startsWith('фото') ||
@@ -12577,19 +12663,44 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       } else if (w.startsWith('крупн') ||
           w.startsWith('больш') ||
           w.startsWith('тяжел') ||
+          w.startsWith('огромн') ||
+          w.startsWith('гигантск') ||
+          w.startsWith('массивн') ||
+          w.startsWith('весом') ||
           w == 'large' ||
+          w == 'largest' ||
           w == 'big' ||
+          w == 'biggest' ||
           w == 'heavy' ||
           w == 'huge') {
         if (w != 'больше') {
-          minSizeBytes = 10 * 1024 * 1024;
+          minSizeBytes ??= 5 * 1024 * 1024;
+          softSizeFilter = true;
+          sortIntent ??= 'size_desc';
           matchedWordIndexes.add(i);
         }
       } else if (w.startsWith('маленьк') ||
           w.startsWith('мелк') ||
+          w.startsWith('небольш') ||
+          w.startsWith('крошечн') ||
+          w.startsWith('легк') ||
           w == 'small' ||
+          w == 'smallest' ||
           w == 'tiny') {
-        maxSizeBytes = 500 * 1024;
+        maxSizeBytes ??= 500 * 1024;
+        softSizeFilter = true;
+        sortIntent ??= 'size_asc';
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('последн') ||
+          w.startsWith('недавн') ||
+          w.startsWith('свеж') ||
+          w == 'latest' ||
+          w == 'recent' ||
+          w == 'newest') {
+        sortIntent ??= 'date_desc';
+        matchedWordIndexes.add(i);
+      } else if (w.startsWith('стар') || w.startsWith('давн') || w == 'oldest' || w == 'old') {
+        sortIntent ??= 'date_asc';
         matchedWordIndexes.add(i);
       } else if (w.startsWith('весн') || w.startsWith('весенн') || w == 'spring') {
         filterMonths.addAll(const [3, 4, 5]);
@@ -12602,7 +12713,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         matchedWordIndexes.add(i);
       } else if (w.startsWith('зим') || w == 'winter') {
         filterMonths.addAll(const [12, 1, 2]);
-        wantedLabels.addAll(const ['snow', 'winter', 'ice']);
+        if (targetCat == FileCategory.image || targetCat == FileCategory.video) {
+          wantedLabels.addAll(const ['snow', 'winter', 'ice']);
+        }
         matchedWordIndexes.add(i);
       } else {
         final yr = int.tryParse(w);
@@ -12618,6 +12731,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
             }
           }
         }
+      }
+    }
+
+    // Если мягкий порог «большой» без явных МБ: для видео/архивов/всех — 10 МБ, для документов/фото — 2 МБ
+    if (softSizeFilter && minSizeBytes != null) {
+      if (targetCat == FileCategory.doc || targetCat == FileCategory.image) {
+        minSizeBytes = 2 * 1024 * 1024;
+      } else {
+        minSizeBytes = 10 * 1024 * 1024;
       }
     }
 
@@ -12746,12 +12868,29 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
     }
 
-    // 3. Сопоставляем смысловые визуальные теги (ML Kit 400+ категорий)
+    // 3. Сопоставляем смысловые визуальные теги (ML Kit 400+ категорий).
+    // Слова из названий документов/книг/обычных файлов («книга», «договор», «таблица», «билет», «работа» и т.д.)
+    // НЕ должны блокировать поиск по имени файла и включать ML-скан, если пользователь не просил именно фото/видео!
+    const docOrGeneralRoots = <String>{
+      'книг', 'договор', 'чек', 'квитанц', 'паспорт', 'билет', 'справк', 'таблиц',
+      'бумаг', 'тетрад', 'работ', 'учеб', 'школ', 'музык', 'деньг', 'карт', 'дом',
+      'город', 'телефон', 'смартфон', 'компьютер', 'ноутбук', 'офис', 'улиц',
+      'комнат', 'стол', 'часы', 'окн', 'двер', 'экран', 'купюр', 'камер',
+    };
+    final explicitMediaTarget = targetCat == FileCategory.image ||
+        targetCat == FileCategory.video ||
+        wantsScreenshot ||
+        _searchTypeFilter == 'image' ||
+        _searchTypeFilter == 'video';
     for (int i = 0; i < words.length; i++) {
+      if (matchedWordIndexes.contains(i)) continue;
       final w = words[i];
       if (w.length < 2) continue;
       for (final entry in _ruToMlLabels.entries) {
         if (w.startsWith(entry.key)) {
+          if (docOrGeneralRoots.contains(entry.key) && !explicitMediaTarget) {
+            continue;
+          }
           wantedLabels.addAll(entry.value);
           matchedWordIndexes.add(i);
         }
@@ -12789,7 +12928,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         minDate != null ||
         maxDate != null ||
         minSizeBytes != null ||
-        maxSizeBytes != null;
+        maxSizeBytes != null ||
+        sortIntent != null;
     final needsVisualScan =
         minFaces != null || maxFaces != null || wantedLabels.isNotEmpty || wantsScreenshot;
     final isSemantic = needsVisualScan ||
@@ -12834,6 +12974,8 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       maxDate: maxDate,
       minSizeBytes: minSizeBytes,
       maxSizeBytes: maxSizeBytes,
+      softSizeFilter: softSizeFilter,
+      sortIntent: sortIntent,
       summary: parts.join(' • '),
     );
   }
@@ -16712,12 +16854,17 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           return;
         }
         final completed = st['completed'] == true;
-        setState(() {
-          _audioPlaying = st['isPlaying'] == true;
-          _audioPositionMs = (st['positionMs'] as num?)?.toInt() ?? 0;
-          _audioDurationMs =
-              (st['durationMs'] as num?)?.toInt() ?? _audioDurationMs;
-        });
+        final nextPlaying = st['isPlaying'] == true;
+        final nextPos = (st['positionMs'] as num?)?.toInt() ?? 0;
+        final nextDur = (st['durationMs'] as num?)?.toInt() ?? _audioDurationMs;
+        final playingChanged = _audioPlaying != nextPlaying;
+        _audioPlaying = nextPlaying;
+        _audioPositionMs = nextPos;
+        _audioDurationMs = nextDur;
+        // Обновляем мини-плеер и шторку через kAudioPlayerTick БЕЗ пересборки всего дерева поиска каждые 450 мс!
+        if (playingChanged) {
+          setState(() {});
+        }
         kAudioPlayerTick.value++;
         if (completed && !_audioHandlingComplete && _audioRepeatMode != 'one') {
           _audioHandlingComplete = true;
@@ -29906,7 +30053,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final activeE5Q = _activeE5QueryText == _searchQuery ? _activeE5QueryVec : null;
       final activeSiglipQ = _activeSiglipQueryText == _searchQuery ? _activeSiglipQueryVec : null;
 
-      // Если активен SigLIP 2, находим максимальную схожесть для адаптивного порога (исключая шум)
+      // Если активен E5 / SigLIP 2, находим максимальную схожесть для адаптивного порога (исключая шум)
+      double maxE5Sim = 0.0;
+      if (activeE5Q != null && _e5VecIndex.isNotEmpty) {
+        for (final v in _e5VecIndex.values) {
+          final sim = cosineSimInt8(activeE5Q, v);
+          if (sim > maxE5Sim) maxE5Sim = sim;
+        }
+      }
+      final e5MinSim = math.max(0.855, maxE5Sim - 0.032);
+
       double maxSiglipSim = 0.0;
       if (activeSiglipQ != null && _siglipVecIndex.isNotEmpty) {
         for (final v in _siglipVecIndex.values) {
@@ -29916,7 +30072,18 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       }
       final siglipMinSim = math.max(0.13, maxSiglipSim - 0.055);
 
+      // Значимые слова запроса для фразового и многословного поиска
+      final phraseTokens = intent.isSemantic ? intent.extraKeywords : qTokens;
+      final phraseJoined = phraseTokens.join(' ');
+      final phraseVariants = phraseJoined.isNotEmpty
+          ? expandUniversalSearchVariants(phraseJoined)
+          : const <String>[];
+      final phraseContentVariants = phraseJoined.isNotEmpty
+          ? expandUniversalSearchVariants(phraseJoined, includeKeyboardLayout: false)
+          : const <String>[];
+
       final scoredResults = <({ExplorerItem item, int score})>[];
+      final e5FallbackCandidates = <({ExplorerItem item, int score})>[];
       int mediaInScopeCount = 0;
 
       for (final f in scopePool) {
@@ -29963,7 +30130,7 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           }
         }
 
-        // Фильтры по дате и размеру (если указаны в запросе)
+        // Фильтры по дате и жёсткому числовому размеру (мягкие «большой»/«маленький» применяются адаптивно ниже!)
         if (intent.filterYear != null && f.modified.year != intent.filterYear) {
           continue;
         }
@@ -29977,11 +30144,13 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         if (intent.maxDate != null && f.modified.isAfter(intent.maxDate!)) {
           continue;
         }
-        if (intent.minSizeBytes != null &&
+        if (!intent.softSizeFilter &&
+            intent.minSizeBytes != null &&
             (f.isDirectory || f.sizeBytes < intent.minSizeBytes!)) {
           continue;
         }
-        if (intent.maxSizeBytes != null &&
+        if (!intent.softSizeFilter &&
+            intent.maxSizeBytes != null &&
             (f.isDirectory || f.sizeBytes > intent.maxSizeBytes!)) {
           continue;
         }
@@ -30071,6 +30240,15 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           }
         }
 
+        bool keywordMatchesName(String kw) {
+          final entry = varsForKw(kw);
+          if (matchesAnySearchVariant(lowerName, entry.vars)) return true;
+          final stemVars = entry.stemVars;
+          if (stemVars != null && matchesAnySearchVariant(lowerName, stemVars)) return true;
+          if (kw.length >= 4 && fuzzyTokenMatchesText(kw, lowerName)) return true;
+          return false;
+        }
+
         bool keywordMatchesAnySource(String kw) {
           final entry = varsForKw(kw);
           final kVars = entry.vars;
@@ -30122,54 +30300,64 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
 
         int score = 0;
 
-        // 1. Точное совпадение по имени/тегу/содержимому/OCR (без ложных попаданий в ML-метки через раскладку!)
-        final allowDirectMatch = !intent.isSemantic ||
-            (intent.extraKeywords.isEmpty && !intent.needsVisualScan);
-        if (allowDirectMatch) {
-          if (intent.targetExtensions.isNotEmpty &&
-              !f.isDirectory &&
-              intent.targetExtensions.contains(itemExt)) {
-            score += 150;
-          } else if (matchesAnySearchVariant(lowerName, qVariants)) {
-            score += qVariants.any((v) => lowerName.startsWith(v)) ? 140 : 110;
+        // 1. ВСЕГДА проверяем точное фразовое и многословное совпадение по имени файла/тегам/содержимому/OCR
+        if (phraseTokens.isNotEmpty) {
+          if (matchesAnySearchVariant(lowerName, phraseVariants) ||
+              matchesAnySearchVariant(lowerName, qVariants)) {
+            final starts = phraseVariants.any((v) => lowerName.startsWith(v)) ||
+                qVariants.any((v) => lowerName.startsWith(v));
+            score += starts ? 380 : 340;
+          } else if (phraseTokens.length > 1 && phraseTokens.every(keywordMatchesName)) {
+            score += 260;
+            // Бонус за сохранение порядка слов в имени файла («дигитальная книга»)
+            int lastPos = -1;
+            bool inOrder = true;
+            for (final tk in phraseTokens) {
+              final stem = varsForKw(tk).stem;
+              final probe = stem.length >= 3 ? stem : tk;
+              final pos = lowerName.indexOf(probe, lastPos + 1);
+              if (pos < 0) {
+                inOrder = false;
+                break;
+              }
+              lastPos = pos;
+            }
+            if (inOrder) score += 40;
           } else {
             final uTags = getUserTagNames();
-            if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, qVariants))) {
-              score += 95;
+            if (uTags.isNotEmpty && uTags.any((t) => matchesAnySearchVariant(t, phraseVariants))) {
+              score += 220;
             } else {
               final aHay = getAudioHaystack();
-              if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, qContentVariants)) {
-                score += 90;
+              if (aHay.isNotEmpty && matchesAnySearchVariant(aHay, phraseContentVariants)) {
+                score += 210;
               } else {
                 final ocrTxt = getOcrText();
-                if (ocrTxt.isNotEmpty && matchesAnySearchVariant(ocrTxt, qContentVariants)) {
-                  score += 88;
+                if (ocrTxt.isNotEmpty && matchesAnySearchVariant(ocrTxt, phraseContentVariants)) {
+                  score += 205;
                 } else {
                   final dSnip = getDocSnippet();
-                  if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, qContentVariants)) {
-                    score += 85;
-                  } else if (intent.targetExtensions.isEmpty && intent.targetCategory == null) {
-                    loadVisualIfNeeded();
-                    if ((labels.isNotEmpty &&
-                            labels.any((l) => matchesAnySearchVariant(l, qContentVariants))) ||
-                        (ruLabels.isNotEmpty &&
-                            ruLabels.any((r) => matchesAnySearchVariant(r, qContentVariants)))) {
-                      score += 80;
-                    } else if (qTokens.length > 1 && qTokens.every(keywordMatchesAnySource)) {
-                      score += 75;
-                    } else if (qTokens.length == 1 && keywordMatchesAnySource(qTokens.first)) {
-                      score += 70;
-                    }
+                  if (dSnip.isNotEmpty && matchesAnySearchVariant(dSnip, phraseContentVariants)) {
+                    score += 200;
+                  } else if (phraseTokens.every(keywordMatchesAnySource)) {
+                    score += phraseTokens.length > 1 ? 185 : 155;
                   }
                 }
               }
             }
           }
+        } else if (intent.isSemantic && !intent.needsVisualScan) {
+          // Чистый фильтр без дополнительных слов (например «большой PDF», «видео 2025», «вчера»)
+          if (!f.isDirectory) {
+            score += intent.targetExtensions.isNotEmpty ? 180 : 120;
+          }
+        } else if (!intent.isSemantic && matchesAnySearchVariant(lowerName, qVariants)) {
+          score += qVariants.any((v) => lowerName.startsWith(v)) ? 260 : 210;
         }
 
-        // 2. Умный семантический анализ фото, видео и документов (ML Kit + расширения + даты/размеры/лица)
-        if (intent.isSemantic) {
-          bool semanticOk = !f.isDirectory;
+        // 2. Умный визуальный анализ фото/видео (лица, скриншоты, ML-метки) — дополняет, но НЕ блокирует совпадения по имени!
+        if (intent.needsVisualScan && !f.isDirectory) {
+          bool semanticOk = f.category == FileCategory.image || f.category == FileCategory.video;
           if (semanticOk &&
               intent.targetExtensions.isNotEmpty &&
               !intent.targetExtensions.contains(itemExt)) {
@@ -30180,12 +30368,9 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               f.category != intent.targetCategory) {
             semanticOk = false;
           }
-
-          if (semanticOk && intent.needsVisualScan) {
+          if (semanticOk) {
             loadVisualIfNeeded();
-            if (f.category != FileCategory.image && f.category != FileCategory.video) {
-              semanticOk = false;
-            } else if (visualInfo == null) {
+            if (visualInfo == null) {
               final isScreenName = lowerName.contains('screenshot') ||
                   lowerName.contains('screen') ||
                   getLowerParentName().contains('screenshot');
@@ -30222,12 +30407,11 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                 if (matchedLabelCount == 0 && !faceAlreadySatisfied) {
                   semanticOk = false;
                 } else {
-                  score += matchedLabelCount * 22;
+                  score += matchedLabelCount * 24;
                 }
               }
             }
           }
-
           if (semanticOk && intent.extraKeywords.isNotEmpty) {
             final matchedExtra = intent.extraKeywords.where(keywordMatchesAnySource).length;
             if (matchedExtra < intent.extraKeywords.length) {
@@ -30236,30 +30420,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
               score += matchedExtra * 35;
             }
           }
-
           if (semanticOk) {
-            score += intent.targetExtensions.isNotEmpty ? 90 : 55;
+            score += 95;
           }
         }
 
-        // 3. Офлайн-векторный поиск по смыслу (multilingual-e5-small) и свободному описанию фото (SigLIP 2)
+        // 3. Офлайн-векторный поиск по смыслу (E5 — строгий адаптивный порог без шума) и по фото (SigLIP 2)
         if (!f.isDirectory && intent.targetExtensions.isEmpty) {
           final vKey = _visualCacheKey(f);
-          if (activeE5Q != null) {
-            final fVec = _e5VecIndex[vKey];
-            if (fVec != null) {
-              final sim = cosineSimInt8(activeE5Q, fVec);
-              if (sim >= 0.79) {
-                score += (sim * 76).round();
-              }
-            }
-          }
           if (activeSiglipQ != null && f.category == FileCategory.image) {
             final imgVec = _siglipVecIndex[vKey];
             if (imgVec != null) {
               final sim = cosineSimInt8(activeSiglipQ, imgVec);
               if (sim >= siglipMinSim) {
-                score += (sim * 280).round();
+                score += (sim * 220).round();
+              }
+            }
+          }
+          if (activeE5Q != null && phraseTokens.isNotEmpty) {
+            final fVec = _e5VecIndex[vKey];
+            if (fVec != null) {
+              final sim = cosineSimInt8(activeE5Q, fVec);
+              if (sim >= e5MinSim) {
+                final e5Score = (sim * 80).round();
+                if (score > 0) {
+                  score += (e5Score ~/ 2);
+                } else {
+                  e5FallbackCandidates.add((item: f, score: e5Score));
+                }
               }
             }
           }
@@ -30270,10 +30458,61 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
         }
       }
 
+      // E5-синонимы добавляем только как аккуратную подсказку, если прямых совпадений мало (не засоряем точные фразы!)
+      if (scoredResults.length < 8 && e5FallbackCandidates.isNotEmpty) {
+        e5FallbackCandidates.sort((a, b) => b.score.compareTo(a.score));
+        final need = math.min(12, e5FallbackCandidates.length);
+        scoredResults.addAll(e5FallbackCandidates.take(need));
+      }
+
+      // Адаптивный мягкий фильтр размера («большой PDF» / «маленькие фото»):
+      // если есть файлы крупнее порога — показываем их, а если все файлы меньше порога — НЕ выдаём пустой список,
+      // а показываем все подходящие файлы, отсортированные от самого большого к меньшему!
+      if (intent.softSizeFilter && scoredResults.isNotEmpty) {
+        if (intent.minSizeBytes != null) {
+          final bigOnly = scoredResults
+              .where((e) => !e.item.isDirectory && e.item.sizeBytes >= intent.minSizeBytes!)
+              .toList();
+          if (bigOnly.isNotEmpty) {
+            scoredResults
+              ..clear()
+              ..addAll(bigOnly);
+          }
+        } else if (intent.maxSizeBytes != null) {
+          final smallOnly = scoredResults
+              .where((e) => !e.item.isDirectory && e.item.sizeBytes <= intent.maxSizeBytes!)
+              .toList();
+          if (smallOnly.isNotEmpty) {
+            scoredResults
+              ..clear()
+              ..addAll(smallOnly);
+          }
+        }
+      }
+
       if (_searchSortBy == 'relevance') {
         scoredResults.sort((a, b) {
+          // Для чистых запросов размера/даты («большой PDF», «последние фото») сортируем строго по размеру/дате!
+          if (phraseTokens.isEmpty && intent.sortIntent != null) {
+            if (intent.sortIntent == 'size_desc') {
+              return b.item.sizeBytes.compareTo(a.item.sizeBytes);
+            } else if (intent.sortIntent == 'size_asc') {
+              return a.item.sizeBytes.compareTo(b.item.sizeBytes);
+            } else if (intent.sortIntent == 'date_desc') {
+              return b.item.modified.compareTo(a.item.modified);
+            } else if (intent.sortIntent == 'date_asc') {
+              return a.item.modified.compareTo(b.item.modified);
+            }
+          }
           final sc = b.score.compareTo(a.score);
           if (sc != 0) return sc;
+          if (intent.sortIntent == 'size_desc') {
+            return b.item.sizeBytes.compareTo(a.item.sizeBytes);
+          } else if (intent.sortIntent == 'size_asc') {
+            return a.item.sizeBytes.compareTo(b.item.sizeBytes);
+          } else if (intent.sortIntent == 'date_asc') {
+            return a.item.modified.compareTo(b.item.modified);
+          }
           return b.item.modified.compareTo(a.item.modified);
         });
       } else {
@@ -30285,11 +30524,14 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
       final computedResults = scoredResults.map((e) => e.item).toList();
       _cachedSearchResults = computedResults;
       _cachedSearchAudioPalettes = buildAudioPalettesForList(computedResults);
-      _cachedSearchFolderVisuals = buildSiblingFolderVisuals(
-        computedResults,
-        _customFolderColors,
-        contentVisuals: _inferredFolderVisualsFor(computedResults),
-      );
+      final folderSlice = computedResults.where((e) => e.isDirectory).take(24).toList();
+      _cachedSearchFolderVisuals = folderSlice.isEmpty
+          ? const {}
+          : buildSiblingFolderVisuals(
+              folderSlice,
+              _customFolderColors,
+              contentVisuals: _inferredFolderVisualsFor(folderSlice),
+            );
       _cachedSearchTotalMedia = mediaInScopeCount;
       _searchCacheKey = cacheKey;
     }
@@ -30371,86 +30613,94 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
           ),
         ),
         if (intent.needsVisualScan || _visualIndexing) ...[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6366F1).withAlpha(isDark ? 34 : 20),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: const Color(0xFF6366F1).withAlpha(90),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+          ValueListenableBuilder<({bool active, int done, int total})>(
+            valueListenable: _visualProgressNotifier,
+            builder: (_, prog, _) {
+              final scanning = _visualIndexing || prog.active;
+              final doneCnt = prog.active ? prog.done : _visualIndexedCount;
+              final totCnt = prog.active ? prog.total : _visualTotalToIndex;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 2),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF6366F1).withAlpha(isDark ? 34 : 20),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: const Color(0xFF6366F1).withAlpha(90),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 16,
-                        color: Color(0xFF6366F1),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 16,
+                            color: Color(0xFF6366F1),
+                          ),
+                          const SizedBox(width: 7),
+                          Expanded(
+                            child: Text(
+                              scanning
+                                  ? tr('Быстрый анализ $targetMediaLabel: $doneCnt из $totCnt...')
+                                  : tr('Умный поиск${intent.summary.isNotEmpty ? ' · ${intent.summary}' : ''} (проверено $totalMediaInScope $targetMediaLabel)'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.8,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (scanning)
+                            TextButton(
+                              onPressed: _cancelVisualSearch,
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 26),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                tr('Стоп'),
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                              ),
+                            )
+                          else if (totalMediaInScope > 0)
+                            TextButton(
+                              onPressed: () => _ensureVisualIndexForSearch(
+                                force: true,
+                                targetCategory: intent.targetCategory,
+                              ),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                minimumSize: const Size(0, 26),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: Text(
+                                tr('Перескан'),
+                                style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                        ],
                       ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          _visualIndexing
-                              ? tr('Быстрый анализ $targetMediaLabel: $_visualIndexedCount из $_visualTotalToIndex...')
-                              : tr('Умный поиск${intent.summary.isNotEmpty ? ' · ${intent.summary}' : ''} (проверено $totalMediaInScope $targetMediaLabel)'),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 11.8,
-                            fontWeight: FontWeight.w700,
+                      if (scanning && totCnt > 0) ...[
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: (doneCnt / totCnt).clamp(0.0, 1.0),
+                            minHeight: 5,
+                            color: const Color(0xFF6366F1),
                           ),
                         ),
-                      ),
-                      if (_visualIndexing)
-                        TextButton(
-                          onPressed: _cancelVisualSearch,
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 26),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: Text(
-                            tr('Стоп'),
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                          ),
-                        )
-                      else if (totalMediaInScope > 0)
-                        TextButton(
-                          onPressed: () => _ensureVisualIndexForSearch(
-                            force: true,
-                            targetCategory: intent.targetCategory,
-                          ),
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 26),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                          child: Text(
-                            tr('Перескан'),
-                            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w800),
-                          ),
-                        ),
+                      ],
                     ],
                   ),
-                  if (_visualIndexing && _visualTotalToIndex > 0) ...[
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: LinearProgressIndicator(
-                        value: (_visualIndexedCount / _visualTotalToIndex).clamp(0.0, 1.0),
-                        minHeight: 5,
-                        color: const Color(0xFF6366F1),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ],
         const SizedBox(height: 6),
@@ -30484,39 +30734,58 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                     ),
                   ),
                 )
-              : ListView.builder(
-                  key: const PageStorageKey<String>('search_results_list'),
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
-                  addAutomaticKeepAlives: false,
-                  addRepaintBoundaries: true,
-                  itemCount: results.length,
-                  itemBuilder: (_, i) {
-                    final item = results[i];
-                    String? sub;
-                    if (!item.isDirectory && item.category == FileCategory.audio) {
-                      final artist = _artistNameForAudio(item);
-                      final meta = _audioMetaCache[item.path];
-                      final titleHint = (meta != null && meta.title.isNotEmpty) ? '${meta.title} • ' : '';
-                      sub = '$artist • $titleHint${formatBytes(item.sizeBytes)}';
-                    } else if (!item.isDirectory &&
-                        (item.category == FileCategory.image ||
-                            item.category == FileCategory.video) &&
-                        intent.needsVisualScan) {
-                      final vis = _visualMatchSummary(item);
-                      if (vis != null) {
-                        sub = '$vis • ${formatBytes(item.sizeBytes)}';
-                      }
+              : NotificationListener<ScrollNotification>(
+                  onNotification: (n) {
+                    if (n is ScrollStartNotification || n is ScrollUpdateNotification) {
+                      _isSearchScrolling = true;
+                      _searchScrollSettleTimer?.cancel();
+                    } else if (n is ScrollEndNotification) {
+                      _searchScrollSettleTimer?.cancel();
+                      _searchScrollSettleTimer = Timer(const Duration(milliseconds: 420), () {
+                        _isSearchScrolling = false;
+                        if (mounted && _searchRefreshPendingAfterScroll && _searchQuery.isNotEmpty) {
+                          _searchRefreshPendingAfterScroll = false;
+                          _lastSearchBgUiTickMs = DateTime.now().millisecondsSinceEpoch;
+                          setState(() {});
+                        }
+                      });
                     }
-                    return _buildFileListTile(
-                      item,
-                      isDark,
-                      showPath: true,
-                      contextItems: results,
-                      folderVisualOverride: searchFolderVisuals[item.path],
-                      paletteOverride: searchAudioPalettes[item.path],
-                      subtitleOverride: sub,
-                    );
+                    return false;
                   },
+                  child: ListView.builder(
+                    key: const PageStorageKey<String>('search_results_list'),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 116),
+                    addAutomaticKeepAlives: false,
+                    addRepaintBoundaries: true,
+                    itemCount: results.length,
+                    itemBuilder: (_, i) {
+                      final item = results[i];
+                      String? sub;
+                      if (!item.isDirectory && item.category == FileCategory.audio) {
+                        final artist = _artistNameForAudio(item);
+                        final meta = _audioMetaCache[item.path];
+                        final titleHint = (meta != null && meta.title.isNotEmpty) ? '${meta.title} • ' : '';
+                        sub = '$artist • $titleHint${formatBytes(item.sizeBytes)}';
+                      } else if (!item.isDirectory &&
+                          (item.category == FileCategory.image ||
+                              item.category == FileCategory.video) &&
+                          intent.needsVisualScan) {
+                        final vis = _visualMatchSummary(item);
+                        if (vis != null) {
+                          sub = '$vis • ${formatBytes(item.sizeBytes)}';
+                        }
+                      }
+                      return _buildFileListTile(
+                        item,
+                        isDark,
+                        showPath: true,
+                        contextItems: results,
+                        folderVisualOverride: searchFolderVisuals[item.path],
+                        paletteOverride: searchAudioPalettes[item.path],
+                        subtitleOverride: sub,
+                      );
+                    },
+                  ),
                 ),
         ),
       ],
@@ -36941,7 +37210,7 @@ class SherpaOnnxVoiceService {
         _offlineSamples.clear();
         _offlineLastDecodedSamples = 0;
         _offlineSilentChunks = 0;
-      } else if (_offlineSamples.length - _offlineLastDecodedSamples >= 24000) {
+      } else if (_offlineSamples.length - _offlineLastDecodedSamples >= 56000) {
         _offlineLastDecodedSamples = _offlineSamples.length;
         final partial = _decodeOfflineBuffer();
         if (partial.isNotEmpty && partial != _lastPartial) {
