@@ -579,6 +579,8 @@ jobs:
      import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
      import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
      import com.tom_roush.pdfbox.pdmodel.graphics.state.PDExtendedGraphicsState
+     import com.tom_roush.pdfbox.rendering.ImageType
+     import com.tom_roush.pdfbox.rendering.PDFRenderer as PdfBoxRenderer
      import com.tom_roush.pdfbox.text.PDFTextStripper
      import com.tom_roush.pdfbox.text.TextPosition
      import com.tom_roush.pdfbox.util.Matrix as PdfMatrix
@@ -1373,7 +1375,7 @@ jobs:
      }
      }
      } else {
-     while (thumbQueue.size >= 18) {
+     while (thumbQueue.size >= 40) {
      val dropped = thumbQueue.pollLast()
      if (dropped is ThumbTask) {
      dropped.onCancel()
@@ -5233,20 +5235,84 @@ jobs:
      } catch (_: Throwable) {}
      return HashMap(out)
      }
+     private fun loadPdfDocSafe(file: File): PDDocument? {
+     ensurePdfBoxInit()
+     return try {
+     PDDocument.load(file, "", MemoryUsageSetting.setupTempFileOnly())
+     } catch (_: Throwable) {
+     try {
+     PDDocument.load(file, MemoryUsageSetting.setupTempFileOnly())
+     } catch (_: Throwable) {
+     try { PDDocument.load(file) } catch (_: Throwable) { null }
+     }
+     }
+     }
+     private fun extractPdfTextInternal(file: File, maxPages: Int = 8, maxChars: Int = 4000): String {
+     val doc = loadPdfDocSafe(file) ?: return ""
+     return try {
+     val count = doc.numberOfPages
+     if (count <= 0) return ""
+     val stripper = PDFTextStripper()
+     stripper.sortByPosition = true
+     stripper.startPage = 1
+     stripper.endPage = minOf(count, maxPages)
+     val raw = stripper.getText(doc) ?: ""
+     raw.replace(Regex("\\s+"), " ").trim().take(maxChars)
+     } catch (_: Throwable) {
+     ""
+     } finally {
+     try { doc.close() } catch (_: Throwable) {}
+     }
+     }
+     private fun extractZipOfficeSnippet(file: File, ext: String, maxChars: Int = 4000): String {
+     val sb = StringBuilder()
+     val tagRe = Regex("<[^>]+>")
+     try {
+     java.util.zip.ZipFile(file).use { zf ->
+     val entries = zf.entries()
+     while (entries.hasMoreElements() && sb.length < maxChars) {
+     val e = entries.nextElement()
+     val n = e.name.lowercase(Locale.ROOT)
+     val want = when (ext) {
+     "pptx", "ppsx" -> n.startsWith("ppt/slides/slide") && n.endsWith(".xml")
+     "xlsx", "xlsm" -> n == "xl/sharedstrings.xml" || (n.startsWith("xl/worksheets/sheet") && n.endsWith(".xml"))
+     "epub" -> n.endsWith(".xhtml") || n.endsWith(".html") || n.endsWith(".htm")
+     else -> false
+     }
+     if (!want || e.isDirectory || e.size > 2L * 1024L * 1024L) continue
+     val xml = zf.getInputStream(e).bufferedReader(Charsets.UTF_8).use { it.readText() }
+     val clean = xml.replace(tagRe, " ")
+     .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+     .replace("&quot;", "\"").replace("&apos;", "'").replace("&nbsp;", " ")
+     .replace(Regex("\\s+"), " ").trim()
+     if (clean.isNotEmpty()) {
+     if (sb.isNotEmpty()) sb.append(' ')
+     sb.append(clean.take(maxChars - sb.length))
+     }
+     }
+     }
+     } catch (_: Throwable) {}
+     return sb.toString().trim().take(maxChars)
+     }
      private fun extractDocumentSnippetsBatchInternal(paths: List<String>): Map<String, String> {
      val out = HashMap<String, String>()
      for (path in paths) {
      try {
      val f = File(path)
-     if (!f.exists() || !f.isFile || f.length() > 16L * 1024L * 1024L) continue
+     if (!f.exists() || !f.isFile || f.length() > 48L * 1024L * 1024L) continue
      val ext = f.extension.lowercase(Locale.ROOT)
      val sb = StringBuilder()
-     if (ext in listOf("txt", "md", "csv", "tsv", "json", "xml", "log", "html", "htm", "yaml", "yml")) {
+     if (ext == "pdf") {
+     sb.append(extractPdfTextInternal(f, maxPages = 8, maxChars = 4000))
+     } else if (ext in listOf("pptx", "ppsx", "xlsx", "xlsm", "epub")) {
+     sb.append(extractZipOfficeSnippet(f, ext, maxChars = 4000))
+     } else if (ext in listOf("txt", "md", "csv", "tsv", "json", "xml", "log", "html", "htm", "yaml", "yml")) {
      FileInputStream(f).use { fis ->
-     val buf = ByteArray(4096)
+     val buf = ByteArray(12288)
      val read = fis.read(buf)
      if (read > 0) {
-     sb.append(String(buf, 0, read, Charset.forName("UTF-8")))
+     val utf = String(buf, 0, read, Charsets.UTF_8)
+     sb.append(if (utf.contains('\uFFFD')) String(buf, 0, read, Charset.forName("windows-1251")) else utf)
      }
      }
      } else {
@@ -5258,11 +5324,11 @@ jobs:
      val t = m["text"] as? String ?: continue
      if (sb.length > 0) sb.append(' ')
      sb.append(t)
-     if (sb.length >= 1600) break
+     if (sb.length >= 4200) break
      }
      }
      }
-     val snippet = sb.toString().replace(Regex("\\s+"), " ").trim().take(1500)
+     val snippet = sb.toString().replace(Regex("\\s+"), " ").trim().take(4000)
      if (snippet.isNotEmpty()) {
      out[path] = snippet
      }
@@ -8931,32 +8997,7 @@ jobs:
      }
      }
      "pdf" -> {
-     val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-     val renderer = PdfRenderer(pfd)
-     try {
-     if (renderer.pageCount <= 0) return null
-     val page = renderer.openPage(0)
-     try {
-     val ratio = minOf(
-     maxSize.toFloat() / page.width.coerceAtLeast(1),
-     maxSize.toFloat() / page.height.coerceAtLeast(1)
-     )
-     val w = (page.width * ratio).toInt().coerceAtLeast(1)
-     val h = (page.height * ratio).toInt().coerceAtLeast(1)
-     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-     bmp.eraseColor(Color.WHITE)
-     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-     val out = ByteArrayOutputStream()
-     bmp.compress(Bitmap.CompressFormat.JPEG, 82, out)
-     bmp.recycle()
-     out.toByteArray()
-     } finally {
-     page.close()
-     }
-     } finally {
-     renderer.close()
-     pfd.close()
-     }
+     renderPdfThumbnailRobust(file, maxSize)
      }
      "doc" -> {
      renderDocumentPreviewThumbnail(file, maxSize)
@@ -9036,6 +9077,71 @@ jobs:
      null
      }
      }
+     private fun renderPdfPageWithPdfBox(file: File, pageIndex: Int, targetMaxDim: Int): ByteArray? {
+     val doc = loadPdfDocSafe(file) ?: return null
+     return try {
+     if (pageIndex < 0 || pageIndex >= doc.numberOfPages) return null
+     val page = doc.getPage(pageIndex)
+     val media = page.cropBox ?: page.mediaBox
+     val maxPt = maxOf(media?.width ?: 595f, media?.height ?: 842f).coerceAtLeast(72f)
+     val dpi = ((targetMaxDim.toFloat() / maxPt) * 72f).coerceIn(28f, 160f)
+     val rendered = PdfBoxRenderer(doc).renderImageWithDPI(pageIndex, dpi, ImageType.RGB)
+     val scaled = scaleBitmap(rendered, targetMaxDim)
+     val out = ByteArrayOutputStream()
+     scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+     if (scaled != rendered) scaled.recycle()
+     rendered.recycle()
+     val res = out.toByteArray()
+     if (res.isNotEmpty()) res else null
+     } catch (_: Throwable) {
+     null
+     } finally {
+     try { doc.close() } catch (_: Throwable) {}
+     }
+     }
+     private fun renderPdfThumbnailRobust(file: File, maxSize: Int): ByteArray? {
+     val safeMax = maxSize.coerceIn(120, 480)
+     val nativeBytes = try {
+     val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+     try {
+     val renderer = PdfRenderer(pfd)
+     try {
+     if (renderer.pageCount <= 0) null else {
+     val page = renderer.openPage(0)
+     try {
+     val pw = page.width.coerceAtLeast(1)
+     val ph = page.height.coerceAtLeast(1)
+     val ratio = minOf(safeMax.toFloat() / pw, safeMax.toFloat() / ph)
+     val w = (pw * ratio).toInt().coerceIn(32, safeMax)
+     val h = (ph * ratio).toInt().coerceIn(32, safeMax)
+     val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+     try {
+     bmp.eraseColor(Color.WHITE)
+     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+     val out = ByteArrayOutputStream()
+     bmp.compress(Bitmap.CompressFormat.JPEG, 84, out)
+     out.toByteArray().takeIf { it.isNotEmpty() }
+     } finally {
+     bmp.recycle()
+     }
+     } finally {
+     page.close()
+     }
+     }
+     } finally {
+     renderer.close()
+     }
+     } finally {
+     pfd.close()
+     }
+     } catch (_: Throwable) {
+     null
+     }
+     if (nativeBytes != null) return nativeBytes
+     val boxBytes = renderPdfPageWithPdfBox(file, 0, safeMax)
+     if (boxBytes != null) return boxBytes
+     return renderDocumentPreviewThumbnail(file, safeMax)
+     }
      private fun renderDocumentPreviewThumbnail(file: File, maxSize: Int): ByteArray? {
      return try {
      val ext = file.extension.lowercase(Locale.ROOT)
@@ -9044,10 +9150,12 @@ jobs:
      val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
      val canvas = Canvas(bmp)
      canvas.drawColor(Color.WHITE)
+     val isPdf = ext == "pdf"
      val isSheet = ext in listOf("xlsx", "xls", "ods", "csv", "tsv")
      val isSlides = ext in listOf("pptx", "ppt", "odp")
      val isWord = ext in listOf("docx", "doc", "rtf", "odt")
      val accentColor = when {
+     isPdf -> Color.parseColor("#DC2626")
      isSheet -> Color.parseColor("#16A34A")
      isSlides -> Color.parseColor("#EA580C")
      isWord -> Color.parseColor("#2563EB")
@@ -9169,18 +9277,19 @@ jobs:
      }
      }
      private fun getPdfPageCountInternal(path: String): Int {
-     return try {
-     val renderer = openCachedPdfOnExecutor(path) ?: return 0
-     renderer.pageCount
-     } catch (_: Throwable) {
-     0
-     }
+     val nativeCount = try {
+     openCachedPdfOnExecutor(path)?.pageCount ?: 0
+     } catch (_: Throwable) { 0 }
+     if (nativeCount > 0) return nativeCount
+     val doc = loadPdfDocSafe(File(path)) ?: return 0
+     return try { doc.numberOfPages } catch (_: Throwable) { 0 } finally { try { doc.close() } catch (_: Throwable) {} }
      }
      private fun getPdfInfoInternal(path: String): Map<String, Any>? {
-     return try {
-     val renderer = openCachedPdfOnExecutor(path) ?: return null
+     val nativeInfo = try {
+     val renderer = openCachedPdfOnExecutor(path)
+     if (renderer == null) null else {
      val count = renderer.pageCount
-     if (count <= 0) return null
+     if (count <= 0) null else {
      val ratios = ArrayList<Double>(count)
      val sampleLimit = minOf(count, 8)
      var fallbackRatio = 1.414
@@ -9199,21 +9308,30 @@ jobs:
      } catch (_: Throwable) {}
      ratios.add(r)
      }
-     while (ratios.size < count) {
-     ratios.add(fallbackRatio)
+     while (ratios.size < count) ratios.add(fallbackRatio)
+     mapOf("pageCount" to count, "ratios" to ratios)
      }
-     mapOf(
-     "pageCount" to count,
-     "ratios" to ratios
-     )
-     } catch (_: Throwable) {
-     null
      }
+     } catch (_: Throwable) { null }
+     if (nativeInfo != null) return nativeInfo
+     val doc = loadPdfDocSafe(File(path)) ?: return null
+     return try {
+     val count = doc.numberOfPages
+     if (count <= 0) return null
+     val ratios = ArrayList<Double>(count)
+     for (i in 0 until count) {
+     val box = doc.getPage(i).cropBox ?: doc.getPage(i).mediaBox
+     val pw = (box?.width ?: 595f).coerceAtLeast(1f)
+     val ph = (box?.height ?: 842f).coerceAtLeast(1f)
+     ratios.add((ph.toDouble() / pw.toDouble()).coerceIn(0.45, 2.5))
+     }
+     mapOf("pageCount" to count, "ratios" to ratios)
+     } catch (_: Throwable) { null } finally { try { doc.close() } catch (_: Throwable) {} }
      }
      private fun renderPdfPageInternal(path: String, pageIndex: Int, widthPx: Int): ByteArray? {
-     return try {
-     val renderer = openCachedPdfOnExecutor(path) ?: return null
-     if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+     val nativeBytes = try {
+     val renderer = openCachedPdfOnExecutor(path)
+     if (renderer == null || pageIndex < 0 || pageIndex >= renderer.pageCount) null else {
      val page = renderer.openPage(pageIndex)
      try {
      val pw = page.width.coerceAtLeast(1)
@@ -9235,9 +9353,10 @@ jobs:
      } finally {
      page.close()
      }
-     } catch (_: Throwable) {
-     null
      }
+     } catch (_: Throwable) { null }
+     if (nativeBytes != null) return nativeBytes
+     return renderPdfPageWithPdfBox(File(path), pageIndex, widthPx.coerceIn(360, 1440))
      }
      private fun renderPdfPageToFileInternal(path: String, pageIndex: Int, widthPx: Int): String? {
      return try {
@@ -9252,8 +9371,9 @@ jobs:
      if (outFile.exists() && outFile.length() > 128L) {
      return outFile.absolutePath
      }
-     val renderer = openCachedPdfOnExecutor(path) ?: return null
-     if (pageIndex < 0 || pageIndex >= renderer.pageCount) return null
+     var renderedOk = false
+     val renderer = openCachedPdfOnExecutor(path)
+     if (renderer != null && pageIndex >= 0 && pageIndex < renderer.pageCount) {
      val page = renderer.openPage(pageIndex)
      try {
      val pw = page.width.coerceAtLeast(1)
@@ -9275,12 +9395,20 @@ jobs:
      tmp.copyTo(outFile, overwrite = true)
      tmp.delete()
      }
+     renderedOk = true
      }
      } finally {
      bmp.recycle()
      }
      } finally {
      page.close()
+     }
+     }
+     if (!renderedOk) {
+     val boxBytes = renderPdfPageWithPdfBox(file, pageIndex, bucketW)
+     if (boxBytes != null && boxBytes.isNotEmpty()) {
+     FileOutputStream(outFile).use { it.write(boxBytes) }
+     }
      }
      try {
      val existing = cacheRoot.listFiles()
@@ -11570,7 +11698,13 @@ jobs:
      headAscii.contains("<w:wordDocument", ignoreCase = true) ||
      headAscii.contains("<w:document", ignoreCase = true) ||
      headAscii.contains("<FictionBook", ignoreCase = true)
-     if (isZipMagic || ext == "docx" || ext == "docm" || ext == "dotx" || ext == "dotm" || ext == "odt") {
+     val isPdfMagic = headAscii.startsWith("%PDF-")
+     if (isPdfMagic || ext == "pdf") {
+     val pdfTxt = extractPdfTextInternal(file, maxPages = 16, maxChars = 24000)
+     if (pdfTxt.isNotEmpty()) {
+     paragraphs.add(mapOf("text" to pdfTxt, "isHeading" to false, "level" to 0))
+     }
+     } else if (isZipMagic || ext == "docx" || ext == "docm" || ext == "dotx" || ext == "dotm" || ext == "odt") {
      paragraphs.addAll(parseDocxZipToParagraphs(file))
      } else if (isRtfMagic || ext == "rtf") {
      val rawBytes = file.readBytes().let { if (it.size > 4 * 1024 * 1024) it.copyOf(4 * 1024 * 1024) else it }
@@ -12662,6 +12796,9 @@ jobs:
      @Volatile private var speed: Float = 1.0f
      @Volatile private var looping: Boolean = false
      @Volatile private var aspectMode: String = "fit"
+     @Volatile private var userZoom: Float = 1.0f
+     @Volatile private var userPanX: Float = 0f
+     @Volatile private var userPanY: Float = 0f
      init {
      container.addView(textureView)
      textureView.surfaceTextureListener = this
@@ -12736,6 +12873,18 @@ jobs:
      "setAspectMode" -> {
      val mode = call.argument<String>("mode") ?: "fit"
      aspectMode = mode
+     container.post {
+     applyAspectRatioTransform()
+     try { result.success(true) } catch (_: Throwable) {}
+     }
+     }
+     "setZoomPan" -> {
+     val z = ((call.argument<Number>("zoom")?.toFloat()) ?: 1.0f).coerceIn(1.0f, 5.0f)
+     val px = (call.argument<Number>("panX")?.toFloat()) ?: 0f
+     val py = (call.argument<Number>("panY")?.toFloat()) ?: 0f
+     userZoom = z
+     userPanX = if (z <= 1.001f) 0f else px
+     userPanY = if (z <= 1.001f) 0f else py
      container.post {
      applyAspectRatioTransform()
      try { result.success(true) } catch (_: Throwable) {}
@@ -12880,6 +13029,15 @@ jobs:
      }
      val matrix = Matrix()
      matrix.setScale(sx, sy, vw / 2f, vh / 2f)
+     val z = userZoom.coerceIn(1.0f, 5.0f)
+     if (z > 1.001f) {
+     matrix.postScale(z, z, vw / 2f, vh / 2f)
+     val maxPx = (vw * (z - 1f)) / 2f
+     val maxPy = (vh * (z - 1f)) / 2f
+     val cx = userPanX.coerceIn(-maxPx, maxPx)
+     val cy = userPanY.coerceIn(-maxPy, maxPy)
+     matrix.postTranslate(cx, cy)
+     }
      textureView.setTransform(matrix)
      }
      private fun releaseExoPlayer() {
