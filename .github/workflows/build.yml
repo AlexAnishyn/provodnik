@@ -651,13 +651,20 @@ jobs:
      private val priorityThumbExecutor = Executors.newFixedThreadPool(2)
      private val hashExecutor = Executors.newFixedThreadPool(2)
      private val ioExecutor = Executors.newFixedThreadPool(4)
-     private val docIndexExecutor = Executors.newSingleThreadExecutor()
+     private fun bgThreadFactory(name: String): java.util.concurrent.ThreadFactory =
+     java.util.concurrent.ThreadFactory { r ->
+     Thread({
+     try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) {}
+     r.run()
+     }, name).apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+     }
+     private val docIndexExecutor = Executors.newSingleThreadExecutor(bgThreadFactory("prov-doc"))
      private val treemapExecutor = Executors.newFixedThreadPool(4)
      private val audioExecutor = Executors.newSingleThreadExecutor()
      private val pdfExecutor = Executors.newSingleThreadExecutor()
      @Volatile private var pdfBoxInitialized = false
-     private val visionExecutor = Executors.newFixedThreadPool(2)
-     private val visionWorkerPool = Executors.newFixedThreadPool(4)
+     private val visionExecutor = Executors.newSingleThreadExecutor(bgThreadFactory("prov-vision"))
+     private val visionWorkerPool = Executors.newFixedThreadPool(2, bgThreadFactory("prov-vis-w"))
      private val visionGeneration = AtomicInteger(0)
      private var nativeChannel: MethodChannel? = null
      @Volatile private var pendingExternalPayload: Map<String, Any>? = null
@@ -2022,7 +2029,7 @@ jobs:
      }
      val sess = if (e5OrtSession != null && e5ModelLoadedPath == modelPath) e5OrtSession!! else {
      try { e5OrtSession?.close() } catch (_: Throwable) {}
-     val s = createOnnxSessionLocked(modelPath)
+     val s = createOnnxSessionLocked(modelPath, bgSearch = true)
      e5OrtSession = s; e5ModelLoadedPath = modelPath; s
      }
      val env = OrtEnvironment.getEnvironment()
@@ -2073,7 +2080,7 @@ jobs:
      closeOtherOnnxSessionsLocked("siglip_v")
      val sess = if (siglipVisSession != null && siglipVisLoadedPath == modelPath) siglipVisSession!! else {
      try { siglipVisSession?.close() } catch (_: Throwable) {}
-     val s = createOnnxSessionLocked(modelPath)
+     val s = createOnnxSessionLocked(modelPath, bgSearch = true)
      siglipVisSession = s; siglipVisLoadedPath = modelPath; s
      }
      val env = OrtEnvironment.getEnvironment()
@@ -2127,7 +2134,7 @@ jobs:
      }
      val sess = if (siglipTxtSession != null && siglipTxtLoadedPath == modelPath) siglipTxtSession!! else {
      try { siglipTxtSession?.close() } catch (_: Throwable) {}
-     val s = createOnnxSessionLocked(modelPath)
+     val s = createOnnxSessionLocked(modelPath, bgSearch = true)
      siglipTxtSession = s; siglipTxtLoadedPath = modelPath; s
      }
      val env = OrtEnvironment.getEnvironment()
@@ -2159,11 +2166,12 @@ jobs:
      } catch (_: Throwable) { return null }
      }
      }
-     private fun createOnnxSessionLocked(modelPath: String): OrtSession {
+     private fun createOnnxSessionLocked(modelPath: String, bgSearch: Boolean = false): OrtSession {
      val env = OrtEnvironment.getEnvironment()
      val opts = OrtSession.SessionOptions().apply {
      setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-     setIntraOpNumThreads(minOf(4, maxOf(2, Runtime.getRuntime().availableProcessors() / 2)))
+     setIntraOpNumThreads(if (bgSearch) 1 else minOf(4, maxOf(2, Runtime.getRuntime().availableProcessors() / 2)))
+     if (bgSearch) setInterOpNumThreads(1)
      setMemoryPatternOptimization(true)
      }
      return env.createSession(modelPath, opts)
