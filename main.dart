@@ -473,6 +473,107 @@ class NativeBridge {
     }
   }
 
+  static Future<List<Uint8List>> getVideoFilmstrip(
+    String path, {
+    int count = 9,
+  }) async {
+    try {
+      final raw = await _channel.invokeMethod<List<dynamic>>(
+        'getVideoFilmstrip',
+        {'path': path, 'count': count},
+      );
+      if (raw != null) {
+        return raw.whereType<Uint8List>().toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  static Future<Map<String, dynamic>> editVideo({
+    required String inputPath,
+    required String outputPath,
+    int startMs = 0,
+    int endMs = -1,
+    int rotationDeg = 0,
+    bool flipH = false,
+    bool flipV = false,
+    double aspectRatio = 0.0,
+    int targetHeight = 0,
+    double speed = 1.0,
+    bool muteAudio = false,
+    bool audioOnly = false,
+    bool autoEnhance = false,
+    String filterPreset = 'none',
+    double brightness = 0.0,
+    double contrast = 0.0,
+    double saturation = 0.0,
+    String codec = 'h264',
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'editVideo',
+        {
+          'inputPath': inputPath,
+          'outputPath': outputPath,
+          'startMs': startMs,
+          'endMs': endMs,
+          'rotationDeg': rotationDeg,
+          'flipH': flipH,
+          'flipV': flipV,
+          'aspectRatio': aspectRatio,
+          'targetHeight': targetHeight,
+          'speed': speed,
+          'muteAudio': muteAudio,
+          'audioOnly': audioOnly,
+          'autoEnhance': autoEnhance,
+          'filterPreset': filterPreset,
+          'brightness': brightness,
+          'contrast': contrast,
+          'saturation': saturation,
+          'codec': codec,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } on MissingPluginException {
+      return {
+        'ok': false,
+        'error': tr('Обновите .github/workflows/build-apk.yml в репозитории и пересоберите APK'),
+      };
+    } on PlatformException catch (e) {
+      return {
+        'ok': false,
+        'error': e.message ?? tr('Ошибка обработки видео'),
+      };
+    } catch (e) {
+      return {'ok': false, 'error': '${tr('Ошибка обработки видео')}: $e'};
+    }
+    return {'ok': false, 'error': tr('Не удалось запустить видеоредактор')};
+  }
+
+  static Future<Map<String, dynamic>> getVideoEditProgress() async {
+    try {
+      final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
+        'getVideoEditProgress',
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {}
+    return {
+      'active': false,
+      'cancelled': false,
+      'percent': 0,
+      'stage': '',
+    };
+  }
+
+  static Future<bool> cancelVideoEdit() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('cancelVideoEdit');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<Map<String, dynamic>> getImageInfo(String path) async {
     try {
       final res = await _channel.invokeMethod<Map<dynamic, dynamic>>(
@@ -8721,6 +8822,42 @@ class AppL10n {
     'Поделиться адресом': 'Share address',
     'Поделиться кодом': 'Share code',
     'Код передачи файлов Проводника': 'Provodnik file transfer code',
+    'Видеостудия': 'Video Studio',
+    'Редактировать видео': 'Edit video',
+    'Обрезка': 'Trim',
+    'Качество': 'Quality',
+    'Скорость': 'Speed',
+    'Звук': 'Audio',
+    'Начало': 'Start',
+    'Конец': 'End',
+    'Итоговая длительность': 'Output duration',
+    'Соотношение сторон': 'Aspect ratio',
+    'Формат сохранения': 'Output format',
+    'Улучшить качество (HD)': 'Enhance quality (HD)',
+    'Повышает резкость, контраст, сочность и битрейт': 'Boosts clarity, contrast, vibrancy and bitrate',
+    'Цветовой фильтр': 'Color filter',
+    'Убрать звук': 'Mute audio',
+    'Удалить звуковую дорожку из видео': 'Remove audio track from video',
+    'Извлечь только аудио (M4A)': 'Extract audio only (M4A)',
+    'Сохранит только звуковую дорожку в формате M4A': 'Saves only the audio track as M4A',
+    'Скорость воспроизведения': 'Playback speed',
+    'Сохранить видео': 'Save video',
+    'Обработка видео...': 'Processing video...',
+    'Извлечение аудио...': 'Extracting audio...',
+    'Отменить обработку': 'Cancel processing',
+    'Видео сохранено': 'Video saved',
+    'Аудио извлечено': 'Audio extracted',
+    'Обработка отменена': 'Processing cancelled',
+    'Ошибка обработки видео': 'Video processing error',
+    'Нет изменений для сохранения': 'No changes to save',
+    'Исходник не изменён, создастся новый файл рядом': 'Original stays intact, a new file is created nearby',
+    'Перезапишет текущий видеофайл': 'Overwrites the current video file',
+    'Кодек': 'Codec',
+    'Компактный HEVC': 'Compact HEVC',
+    'Совместимый H.264': 'Compatible H.264',
+    'Только аудио M4A': 'Audio only M4A',
+    'Потяните края для обрезки по времени': 'Drag handles to trim timeline',
+    'Не удалось запустить видеоредактор': 'Could not start video editor',
   };
 }
 
@@ -17592,6 +17729,23 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
     }
   }
 
+  Future<void> _openVideoEditor(ExplorerItem item) async {
+    final nav = kRootNavigatorKey.currentState ?? Navigator.of(context);
+    final savedPath = await nav.push<String>(
+      MaterialPageRoute<String>(
+        builder: (_) => VideoEditorScreen(
+          videoPath: item.path,
+          videoName: item.name,
+        ),
+      ),
+    );
+    if (savedPath != null && mounted) {
+      ThumbnailCache.clear();
+      unawaited(_loadDirectory(_currentPath));
+      unawaited(_scanAllVolumes(showFeedback: false, silent: true));
+    }
+  }
+
   Future<void> _openTextEditor(
     ExplorerItem item, {
     bool allowVaultFile = false,
@@ -21501,6 +21655,16 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                         _playAudioItem(item, playlist: _currentEntries);
                       },
                     ),
+                  if (!item.isDirectory && item.category == FileCategory.video && !isSystem)
+                    actionTile(
+                      icon: Icons.content_cut_rounded,
+                      color: const Color(0xFF06B6D4),
+                      title: tr('Редактировать видео'),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _openVideoEditor(item);
+                      },
+                    ),
                   if (!item.isDirectory && item.category == FileCategory.video)
                     actionTile(
                       icon: Icons.compress_rounded,
@@ -22311,6 +22475,34 @@ class _ExplorerHomeScreenState extends State<ExplorerHomeScreen>
                                   icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
                                   label: Text(
                                     tr('Фотошоп'),
+                                    maxLines: 1,
+                                    softWrap: false,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                          ] else if (item.category == FileCategory.video && !isVault) ...[
+                            Expanded(
+                              child: SizedBox(
+                                height: 46,
+                                child: FilledButton.icon(
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    await _openVideoEditor(item);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: const Color(0xFF06B6D4),
+                                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                  icon: const Icon(Icons.content_cut_rounded, size: 18),
+                                  label: Text(
+                                    tr('Редактор'),
                                     maxLines: 1,
                                     softWrap: false,
                                     overflow: TextOverflow.ellipsis,
@@ -47370,6 +47562,42 @@ class _InlineVideoPlayerWidgetState extends State<InlineVideoPlayerWidget>
                         ),
                       ),
                     IconButton(
+                      onPressed: () async {
+                        _hudTimer?.cancel();
+                        try {
+                          await _channel?.invokeMethod('pause');
+                        } catch (_) {}
+                        if (!mounted) return;
+                        final savedPath = await Navigator.of(context).push<String>(
+                          MaterialPageRoute<String>(
+                            builder: (_) => VideoEditorScreen(
+                              videoPath: _activePath,
+                              videoName: _activeTitle,
+                            ),
+                          ),
+                        );
+                        if (!mounted) return;
+                        if (savedPath != null && savedPath.isNotEmpty) {
+                          final lowerSaved = savedPath.toLowerCase();
+                          if (!lowerSaved.endsWith('.m4a')) {
+                            _pollTimer?.cancel();
+                            _channel = null;
+                            setState(() {
+                              _activePath = savedPath;
+                              _activeTitle = savedPath.split('/').last;
+                              _activeInitialPos = 0;
+                              _prepared = false;
+                              _isPlaying = false;
+                              _hasError = false;
+                            });
+                          }
+                        }
+                        _scheduleHudAutoHide();
+                      },
+                      tooltip: tr('Редактировать видео'),
+                      icon: const Icon(Icons.content_cut_rounded, color: Colors.white, size: 25),
+                    ),
+                    IconButton(
                       onPressed: _cycleAspect,
                       tooltip: tr('Соотношение сторон ($_aspectMode)'),
                       icon: Icon(
@@ -47868,6 +48096,1657 @@ class _FullScreenVideoScreenState extends State<FullScreenVideoScreen> {
       ),
     );
   }
+}
+
+/* =========================================================================
+   11.4.5. ВИДЕОСТУДИЯ (РЕДАКТОР ВИДЕО НА БАЗЕ ANDROIDX MEDIA3 TRANSFORMER)
+   ========================================================================= */
+
+class VideoEditorScreen extends StatefulWidget {
+  final String videoPath;
+  final String videoName;
+
+  const VideoEditorScreen({
+    super.key,
+    required this.videoPath,
+    required this.videoName,
+  });
+
+  @override
+  State<VideoEditorScreen> createState() => _VideoEditorScreenState();
+}
+
+class _VideoEditorScreenState extends State<VideoEditorScreen> {
+  MethodChannel? _playerChannel;
+  Timer? _pollTimer;
+  bool _polling = false;
+  bool _prepared = false;
+  bool _isPlaying = false;
+  int _positionMs = 0;
+  int _durationMs = 0;
+
+  // Кадры плёнки для визуальной шкалы обрезки
+  List<Uint8List> _filmstrip = const [];
+  bool _loadingFilmstrip = true;
+
+  // Вкладка: 0 Обрезка, 1 Формат, 2 Качество, 3 Скорость, 4 Звук
+  int _tabIndex = 0;
+
+  // Параметры обрезки
+  int _startMs = 0;
+  int _endMs = 0;
+
+  // Геометрия и формат
+  int _rotationDeg = 0;
+  bool _flipH = false;
+  bool _flipV = false;
+  double _aspectRatio = 0.0; // 0 = оригинал
+  int _targetHeight = 0; // 0 = оригинал, 1080, 720, 480
+  String _codec = 'h264'; // 'h264' | 'hevc'
+
+  // Качество и цветокоррекция
+  bool _autoEnhance = false;
+  String _filterPreset = 'none'; // none | cinema | vivid | warm | cool | bw
+  double _brightness = 0.0; // -0.5 .. 0.5
+  double _contrast = 0.0; // -0.5 .. 0.5
+  double _saturation = 0.0; // -1.0 .. 1.0
+
+  // Скорость и звук
+  double _speed = 1.0;
+  bool _muteAudio = false;
+  bool _audioOnly = false;
+
+  bool _exporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadInitialMetadata());
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    try {
+      _playerChannel?.invokeMethod('pause');
+    } catch (_) {}
+    super.dispose();
+  }
+
+  Future<void> _loadInitialMetadata() async {
+    final info = await NativeBridge.getVideoInfo(widget.videoPath);
+    if (!mounted) return;
+    final dur = (info['durationMs'] as num?)?.toInt() ?? 0;
+    if (dur > 0 && _durationMs <= 0) {
+      setState(() {
+        _durationMs = dur;
+        _endMs = dur;
+      });
+    }
+    final frames = await NativeBridge.getVideoFilmstrip(widget.videoPath, count: 10);
+    if (!mounted) return;
+    setState(() {
+      _filmstrip = frames;
+      _loadingFilmstrip = false;
+    });
+  }
+
+  bool get _isTrimmed =>
+      _durationMs > 0 && (_startMs > 120 || (_endMs > 0 && _endMs < _durationMs - 120));
+
+  bool get _hasChanges =>
+      _isTrimmed ||
+      _rotationDeg != 0 ||
+      _flipH ||
+      _flipV ||
+      _aspectRatio > 0.05 ||
+      _targetHeight > 0 ||
+      _codec != 'h264' ||
+      _autoEnhance ||
+      _filterPreset != 'none' ||
+      _brightness.abs() > 0.01 ||
+      _contrast.abs() > 0.01 ||
+      _saturation.abs() > 0.01 ||
+      (_speed - 1.0).abs() > 0.02 ||
+      _muteAudio ||
+      _audioOnly;
+
+  int get _effectiveEndMs => _endMs > _startMs ? _endMs : _durationMs;
+
+  int get _outputDurationMs {
+    final span = math.max(0, _effectiveEndMs - _startMs);
+    if (span <= 0) return 0;
+    return (span / _speed).round();
+  }
+
+  void _resetAll() {
+    setState(() {
+      _startMs = 0;
+      _endMs = _durationMs;
+      _rotationDeg = 0;
+      _flipH = false;
+      _flipV = false;
+      _aspectRatio = 0.0;
+      _targetHeight = 0;
+      _codec = 'h264';
+      _autoEnhance = false;
+      _filterPreset = 'none';
+      _brightness = 0.0;
+      _contrast = 0.0;
+      _saturation = 0.0;
+      _speed = 1.0;
+      _muteAudio = false;
+      _audioOnly = false;
+    });
+    _playerChannel?.invokeMethod('setSpeed', {'speed': 1.0});
+    _playerChannel?.invokeMethod('setVolume', {'volume': 1.0});
+    unawaited(_seekTo(0));
+  }
+
+  void _onPlatformViewCreated(int viewId) {
+    _playerChannel = MethodChannel('com.provodnik.app/video_player_$viewId');
+    _playerChannel?.invokeMethod('setSpeed', {'speed': _speed});
+    _playerChannel?.invokeMethod('setVolume', {'volume': _muteAudio ? 0.0 : 1.0});
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 220), (_) async {
+      if (_polling || !mounted || _playerChannel == null) return;
+      _polling = true;
+      try {
+        final raw = await _playerChannel!.invokeMethod<Map<dynamic, dynamic>>('status');
+        if (!mounted || raw == null) return;
+        final nowPrepared = raw['prepared'] == true;
+        final nowPlaying = raw['isPlaying'] == true;
+        final nextPos = (raw['positionMs'] as num?)?.toInt() ?? _positionMs;
+        final nextDur = (raw['durationMs'] as num?)?.toInt() ?? _durationMs;
+        setState(() {
+          _prepared = nowPrepared;
+          _isPlaying = nowPlaying;
+          _positionMs = nextPos;
+          if (nextDur > 0 && _durationMs <= 0) {
+            _durationMs = nextDur;
+            if (_endMs <= 0) _endMs = nextDur;
+          }
+        });
+        // Автоцикл воспроизведения внутри выделенного фрагмента обрезки
+        final stopAt = _effectiveEndMs;
+        if (nowPlaying && stopAt > _startMs + 300 && nextPos >= stopAt - 120) {
+          await _seekTo(_startMs);
+        }
+      } catch (_) {
+      } finally {
+        _polling = false;
+      }
+    });
+  }
+
+  Future<void> _togglePlay() async {
+    final ch = _playerChannel;
+    if (ch == null) return;
+    try {
+      if (_isPlaying) {
+        await ch.invokeMethod('pause');
+      } else {
+        final stopAt = _effectiveEndMs;
+        if (_positionMs < _startMs || (stopAt > _startMs && _positionMs >= stopAt - 200)) {
+          await ch.invokeMethod('seekTo', {'positionMs': _startMs});
+        }
+        await ch.invokeMethod('play');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _seekTo(int ms) async {
+    final clamped = _durationMs > 0
+        ? ms.clamp(0, _durationMs).toInt()
+        : math.max<int>(0, ms);
+    setState(() => _positionMs = clamped);
+    try {
+      await _playerChannel?.invokeMethod('seekTo', {'positionMs': clamped});
+    } catch (_) {}
+  }
+
+  void _setTrimStart(int ms) {
+    if (_durationMs <= 0) return;
+    final minGap = math.min<int>(500, _durationMs ~/ 4);
+    final maxStart = math.max<int>(0, _effectiveEndMs - minGap);
+    final next = ms.clamp(0, maxStart).toInt();
+    setState(() => _startMs = next);
+    if (_positionMs < next || !_isPlaying) {
+      unawaited(_seekTo(next));
+    }
+  }
+
+  void _setTrimEnd(int ms) {
+    if (_durationMs <= 0) return;
+    final minGap = math.min<int>(500, _durationMs ~/ 4);
+    final minEnd = math.min<int>(_durationMs, _startMs + minGap);
+    final next = ms.clamp(minEnd, _durationMs).toInt();
+    setState(() => _endMs = next);
+    if (_positionMs > next || !_isPlaying) {
+      unawaited(_seekTo(next));
+    }
+  }
+
+  List<double> _buildPreviewColorMatrix() {
+    double b = _brightness;
+    double c = _contrast;
+    double s = 1.0 + _saturation;
+    double rScale = 1.0;
+    double gScale = 1.0;
+    double bScale = 1.0;
+
+    if (_autoEnhance) {
+      b += 0.05;
+      c += 0.16;
+      s += 0.18;
+    }
+    switch (_filterPreset) {
+      case 'bw':
+        s = 0.0;
+        break;
+      case 'warm':
+        rScale = 1.09;
+        gScale = 1.02;
+        bScale = 0.88;
+        break;
+      case 'cool':
+        rScale = 0.90;
+        gScale = 1.01;
+        bScale = 1.12;
+        break;
+      case 'vivid':
+        c += 0.16;
+        s += 0.32;
+        break;
+      case 'cinema':
+        c += 0.20;
+        s -= 0.14;
+        rScale = 1.04;
+        gScale = 0.99;
+        bScale = 0.92;
+        break;
+    }
+    s = s.clamp(0.0, 2.2).toDouble();
+    final contrastFactor = (1.0 + c).clamp(0.3, 2.0).toDouble();
+    final brightOffset = (b * 110.0) + 128.0 * (1.0 - contrastFactor);
+
+    const lr = 0.2126;
+    const lg = 0.7152;
+    const lb = 0.0722;
+    final sr = (1.0 - s) * lr;
+    final sg = (1.0 - s) * lg;
+    final sb = (1.0 - s) * lb;
+
+    final cr = contrastFactor * rScale;
+    final cg = contrastFactor * gScale;
+    final cb = contrastFactor * bScale;
+
+    return <double>[
+      (sr + s) * cr, sg * cr, sb * cr, 0, brightOffset,
+      sr * cg, (sg + s) * cg, sb * cg, 0, brightOffset,
+      sr * cb, sg * cb, (sb + s) * cb, 0, brightOffset,
+      0, 0, 0, 1, 0,
+    ];
+  }
+
+  String _fmtDuration(int ms) {
+    final totalTenths = (ms / 100).round().clamp(0, 3599990).toInt();
+    final totalSec = totalTenths ~/ 10;
+    final tenths = totalTenths % 10;
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '$h:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '$m:${s.toString().padLeft(2, '0')}.$tenths';
+  }
+
+  String _buildOutputPath({required bool replaceOriginal}) {
+    if (replaceOriginal && !_audioOnly) {
+      return widget.videoPath;
+    }
+    final sep = widget.videoPath.lastIndexOf('/');
+    final dir = sep > 0 ? widget.videoPath.substring(0, sep) : '';
+    final dot = widget.videoName.lastIndexOf('.');
+    final base = dot > 0 ? widget.videoName.substring(0, dot) : widget.videoName;
+    final ext = _audioOnly ? '.m4a' : '.mp4';
+    final suffix = _audioOnly ? '_audio' : '_edit';
+    var candidate = dir.isNotEmpty ? '$dir/$base$suffix$ext' : '$base$suffix$ext';
+    var n = 2;
+    while (File(candidate).existsSync()) {
+      candidate = dir.isNotEmpty ? '$dir/$base${suffix}_$n$ext' : '$base${suffix}_$n$ext';
+      n++;
+    }
+    return candidate;
+  }
+
+  Future<void> _openSaveSheet() async {
+    if (_exporting) return;
+    if (!_hasChanges) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Нет изменений для сохранения')),
+          backgroundColor: const Color(0xFF334155),
+        ),
+      );
+      return;
+    }
+    try {
+      await _playerChannel?.invokeMethod('pause');
+    } catch (_) {}
+    if (!mounted) return;
+    final mode = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: const Color(0xFF111827),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  tr('Сохранить видео'),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                ListTile(
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  tileColor: const Color(0xFF1E293B),
+                  leading: const Icon(Icons.file_copy_rounded, color: Color(0xFF06B6D4)),
+                  title: Text(
+                    tr('Сохранить как копию'),
+                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    tr('Исходник не изменён, создастся новый файл рядом'),
+                    style: const TextStyle(color: Colors.white60, fontSize: 12),
+                  ),
+                  onTap: () => Navigator.pop(ctx, 'copy'),
+                ),
+                if (!_audioOnly) ...[
+                  const SizedBox(height: 10),
+                  ListTile(
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    tileColor: const Color(0xFF1E293B),
+                    leading: const Icon(Icons.save_rounded, color: Color(0xFFF59E0B)),
+                    title: Text(
+                      tr('Заменить оригинал'),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      tr('Перезапишет текущий видеофайл'),
+                      style: const TextStyle(color: Colors.white60, fontSize: 12),
+                    ),
+                    onTap: () => Navigator.pop(ctx, 'replace'),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: Text(tr('Отмена'), style: const TextStyle(color: Colors.white70)),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || mode == null) return;
+    await _runExport(replaceOriginal: mode == 'replace');
+  }
+
+  Future<void> _runExport({required bool replaceOriginal}) async {
+    final outputPath = _buildOutputPath(replaceOriginal: replaceOriginal);
+    setState(() => _exporting = true);
+    int pct = 0;
+    String stage = _audioOnly ? tr('Извлечение аудио...') : tr('Обработка видео...');
+    StateSetter? dialogSetState;
+    Timer? progressTimer;
+    bool dialogOpen = true;
+
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dCtx) {
+          return PopScope(
+            canPop: false,
+            child: StatefulBuilder(
+              builder: (_, setDState) {
+                dialogSetState = setDState;
+                return AlertDialog(
+                  backgroundColor: const Color(0xFF111827),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                  title: Text(
+                    _audioOnly ? tr('Извлечение аудио...') : tr('Обработка видео...'),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: LinearProgressIndicator(
+                          value: pct > 0 ? (pct / 100.0).clamp(0.0, 1.0).toDouble() : null,
+                          minHeight: 8,
+                          backgroundColor: Colors.white12,
+                          color: const Color(0xFF06B6D4),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              stage,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white70, fontSize: 13),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            '$pct%',
+                            style: const TextStyle(
+                              color: Color(0xFF38BDF8),
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        unawaited(NativeBridge.cancelVideoEdit());
+                      },
+                      child: Text(
+                        tr('Отменить обработку'),
+                        style: const TextStyle(color: Color(0xFFF87171)),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          );
+        },
+      ).whenComplete(() {
+        dialogOpen = false;
+      }),
+    );
+
+    progressTimer = Timer.periodic(const Duration(milliseconds: 180), (_) async {
+      final p = await NativeBridge.getVideoEditProgress();
+      if (!mounted || !dialogOpen) return;
+      final nextPct = (p['percent'] as num?)?.toInt() ?? pct;
+      final nextStage = (p['stage'] as String?) ?? '';
+      dialogSetState?.call(() {
+        pct = nextPct;
+        if (nextStage.isNotEmpty) stage = nextStage;
+      });
+    });
+
+    final res = await NativeBridge.editVideo(
+      inputPath: widget.videoPath,
+      outputPath: outputPath,
+      startMs: _isTrimmed ? _startMs : 0,
+      endMs: _isTrimmed ? _effectiveEndMs : -1,
+      rotationDeg: _rotationDeg,
+      flipH: _flipH,
+      flipV: _flipV,
+      aspectRatio: _aspectRatio,
+      targetHeight: _targetHeight,
+      speed: _speed,
+      muteAudio: _muteAudio,
+      audioOnly: _audioOnly,
+      autoEnhance: _autoEnhance,
+      filterPreset: _filterPreset,
+      brightness: _brightness,
+      contrast: _contrast,
+      saturation: _saturation,
+      codec: _codec,
+    );
+
+    progressTimer.cancel();
+    if (mounted && dialogOpen) {
+      Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!mounted) return;
+    setState(() => _exporting = false);
+
+    if (res['ok'] == true) {
+      final saved = (res['outputPath'] as String?) ?? outputPath;
+      final savedName = saved.split('/').last;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${_audioOnly ? tr('Аудио извлечено') : tr('Видео сохранено')}: $savedName',
+          ),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+      Navigator.of(context).pop(saved);
+    } else if (res['cancelled'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(tr('Обработка отменена')),
+          backgroundColor: const Color(0xFF475569),
+        ),
+      );
+    } else {
+      final err = (res['error'] as String?) ?? tr('Ошибка обработки видео');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(err),
+          backgroundColor: const Color(0xFFE11D48),
+        ),
+      );
+    }
+  }
+
+  Widget _buildPreviewStage() {
+    final matrix = _buildPreviewColorMatrix();
+    final previewVideo = ColorFiltered(
+      colorFilter: ColorFilter.matrix(matrix),
+      child: Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.identity()
+          ..rotateZ(_rotationDeg * math.pi / 180.0)
+          ..scaleByDouble(_flipH ? -1.0 : 1.0, _flipV ? -1.0 : 1.0, 1.0, 1.0),
+        child: AndroidView(
+          key: ValueKey('ve_${widget.videoPath}'),
+          viewType: 'com.provodnik.app/video_player',
+          creationParams: <String, dynamic>{
+            'path': widget.videoPath,
+            'autoPlay': false,
+            'initialPositionMs': 0,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          onPlatformViewCreated: _onPlatformViewCreated,
+        ),
+      ),
+    );
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      decoration: BoxDecoration(
+        color: Colors.black,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          previewVideo,
+          if (_aspectRatio > 0.05)
+            IgnorePointer(
+              child: CustomPaint(
+                painter: _VideoCropOverlayPainter(targetRatio: _aspectRatio),
+              ),
+            ),
+          if (_audioOnly)
+            IgnorePointer(
+              child: Container(
+                color: Colors.black.withAlpha(150),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.audiotrack_rounded, color: Color(0xFF38BDF8), size: 46),
+                      const SizedBox(height: 8),
+                      Text(
+                        tr('Только аудио M4A'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: _togglePlay,
+              child: Center(
+                child: AnimatedOpacity(
+                  opacity: _isPlaying ? 0.0 : 1.0,
+                  duration: const Duration(milliseconds: 180),
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: Colors.black.withAlpha(165),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white30, width: 1.5),
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      color: Colors.white,
+                      size: 36,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          // Нижняя строка состояния таймкода и активных эффектов
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 10,
+            child: Row(
+              children: [
+                GestureDetector(
+                  onTap: _togglePlay,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withAlpha(185),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 16,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '${_fmtDuration(_positionMs)} / ${_fmtDuration(_durationMs)}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                if (_autoEnhance)
+                  _previewBadge('HD+', const Color(0xFF10B981)),
+                if ((_speed - 1.0).abs() > 0.02)
+                  _previewBadge('${_speed}x', const Color(0xFF06B6D4)),
+                if (_muteAudio && !_audioOnly)
+                  _previewBadge('Mute', const Color(0xFFF59E0B)),
+              ],
+            ),
+          ),
+          if (!_prepared)
+            const Center(
+              child: SizedBox(
+                width: 28,
+                height: 28,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: Color(0xFF38BDF8),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _previewBadge(String label, Color color) {
+    return Container(
+      margin: const EdgeInsets.only(left: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withAlpha(215),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTrimTab() {
+    final dur = math.max<int>(1, _durationMs);
+    final startFrac = (_startMs / dur).clamp(0.0, 1.0).toDouble();
+    final endFrac = (_effectiveEndMs / dur).clamp(startFrac, 1.0).toDouble();
+    final posFrac = (_positionMs / dur).clamp(0.0, 1.0).toDouble();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              '${tr('Начало')}: ${_fmtDuration(_startMs)}',
+              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              '${tr('Итоговая длительность')}: ${_fmtDuration(_outputDurationMs)}',
+              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              '${tr('Конец')}: ${_fmtDuration(_effectiveEndMs)}',
+              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 58,
+          child: LayoutBuilder(
+            builder: (_, box) {
+              const handleW = 16.0;
+              final trackW = math.max<double>(40.0, box.maxWidth - handleW * 2);
+              final leftPx = handleW + trackW * startFrac;
+              final rightPx = handleW + trackW * endFrac;
+              final playPx = handleW + trackW * posFrac;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  // Плёнка кадров
+                  Positioned(
+                    left: handleW,
+                    right: handleW,
+                    top: 4,
+                    bottom: 4,
+                    child: GestureDetector(
+                      onTapDown: (d) {
+                        final f = (d.localPosition.dx / trackW).clamp(0.0, 1.0).toDouble();
+                        unawaited(_seekTo((f * dur).round()));
+                      },
+                      onHorizontalDragUpdate: (d) {
+                        final f = (d.localPosition.dx / trackW).clamp(0.0, 1.0).toDouble();
+                        unawaited(_seekTo((f * dur).round()));
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          color: const Color(0xFF1E293B),
+                          child: _filmstrip.isNotEmpty
+                              ? Row(
+                                  children: _filmstrip
+                                      .map(
+                                        (bytes) => Expanded(
+                                          child: Image.memory(
+                                            bytes,
+                                            fit: BoxFit.cover,
+                                            height: double.infinity,
+                                            gaplessPlayback: true,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                )
+                              : Center(
+                                  child: Text(
+                                    _loadingFilmstrip
+                                        ? '...'
+                                        : tr('Потяните края для обрезки по времени'),
+                                    style: const TextStyle(color: Colors.white54, fontSize: 12),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Затемнение слева и справа от выбранного фрагмента
+                  Positioned(
+                    left: handleW,
+                    top: 4,
+                    bottom: 4,
+                    width: math.max(0.0, leftPx - handleW),
+                    child: IgnorePointer(
+                      child: Container(color: Colors.black.withAlpha(165)),
+                    ),
+                  ),
+                  Positioned(
+                    left: rightPx,
+                    right: handleW,
+                    top: 4,
+                    bottom: 4,
+                    child: IgnorePointer(
+                      child: Container(color: Colors.black.withAlpha(165)),
+                    ),
+                  ),
+                  // Активная рамка выделения
+                  Positioned(
+                    left: leftPx,
+                    width: math.max(2.0, rightPx - leftPx),
+                    top: 4,
+                    bottom: 4,
+                    child: IgnorePointer(
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.symmetric(
+                            horizontal: BorderSide(color: const Color(0xFF06B6D4), width: 3),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Линия текущей позиции (playhead)
+                  Positioned(
+                    left: playPx - 1.5,
+                    top: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 3,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Левая ручка обрезки
+                  Positioned(
+                    left: leftPx - handleW,
+                    top: 2,
+                    bottom: 2,
+                    width: handleW + 8,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (d) {
+                        final deltaMs = (d.delta.dx / trackW * dur).round();
+                        _setTrimStart(_startMs + deltaMs);
+                      },
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          width: handleW,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF06B6D4),
+                            borderRadius: BorderRadius.horizontal(left: Radius.circular(8)),
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.drag_indicator_rounded, color: Colors.white, size: 13),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  // Правая ручка обрезки
+                  Positioned(
+                    left: rightPx - 8,
+                    top: 2,
+                    bottom: 2,
+                    width: handleW + 8,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onHorizontalDragUpdate: (d) {
+                        final deltaMs = (d.delta.dx / trackW * dur).round();
+                        _setTrimEnd(_effectiveEndMs + deltaMs);
+                      },
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: Container(
+                          width: handleW,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFF06B6D4),
+                            borderRadius: BorderRadius.horizontal(right: Radius.circular(8)),
+                          ),
+                          child: const Center(
+                            child: Icon(Icons.drag_indicator_rounded, color: Colors.white, size: 13),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Row(
+              children: [
+                _nudgeBtn('-0.5s', () => _setTrimStart(_startMs - 500)),
+                const SizedBox(width: 6),
+                _nudgeBtn('+0.5s', () => _setTrimStart(_startMs + 500)),
+              ],
+            ),
+            Row(
+              children: [
+                _nudgeBtn('-0.5s', () => _setTrimEnd(_effectiveEndMs - 500)),
+                const SizedBox(width: 6),
+                _nudgeBtn('+0.5s', () => _setTrimEnd(_effectiveEndMs + 500)),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _nudgeBtn(String label, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: Text(
+          label,
+          style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w700),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFormatTab() {
+    final ratios = <(String, double)>[
+      (tr('Оригинал'), 0.0),
+      ('16:9', 16.0 / 9.0),
+      ('9:16', 9.0 / 16.0),
+      ('1:1', 1.0),
+      ('4:3', 4.0 / 3.0),
+      ('4:5', 4.0 / 5.0),
+    ];
+    final resolutions = <(String, int)>[
+      (tr('Оригинал'), 0),
+      ('1080p', 1080),
+      ('720p', 720),
+      ('480p', 480),
+    ];
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              _actionChip(
+                icon: Icons.rotate_right_rounded,
+                label: tr('Повернуть 90°'),
+                active: _rotationDeg != 0,
+                onTap: () => setState(() => _rotationDeg = (_rotationDeg + 90) % 360),
+              ),
+              const SizedBox(width: 8),
+              _actionChip(
+                icon: Icons.flip_rounded,
+                label: tr('Отразить Г'),
+                active: _flipH,
+                onTap: () => setState(() => _flipH = !_flipH),
+              ),
+              const SizedBox(width: 8),
+              _actionChip(
+                icon: Icons.swap_vert_rounded,
+                label: tr('Отразить В'),
+                active: _flipV,
+                onTap: () => setState(() => _flipV = !_flipV),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            tr('Соотношение сторон'),
+            style: const TextStyle(color: Colors.white60, fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: ratios.map((r) {
+                final selected = (_aspectRatio - r.$2).abs() < 0.02;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _selectChip(
+                    label: r.$1,
+                    selected: selected,
+                    onTap: () => setState(() {
+                      _aspectRatio = r.$2;
+                      _audioOnly = false;
+                    }),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('Разрешение'),
+                      style: const TextStyle(color: Colors.white60, fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: resolutions.map((res) {
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: _selectChip(
+                              label: res.$1,
+                              selected: _targetHeight == res.$2 && !_audioOnly,
+                              onTap: () => setState(() {
+                                _targetHeight = res.$2;
+                                _audioOnly = false;
+                              }),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            tr('Формат сохранения'),
+            style: const TextStyle(color: Colors.white60, fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _selectChip(
+                  label: tr('Совместимый H.264'),
+                  selected: !_audioOnly && _codec == 'h264',
+                  onTap: () => setState(() {
+                    _audioOnly = false;
+                    _codec = 'h264';
+                  }),
+                ),
+                const SizedBox(width: 6),
+                _selectChip(
+                  label: tr('Компактный HEVC'),
+                  selected: !_audioOnly && _codec == 'hevc',
+                  onTap: () => setState(() {
+                    _audioOnly = false;
+                    _codec = 'hevc';
+                  }),
+                ),
+                const SizedBox(width: 6),
+                _selectChip(
+                  label: tr('Только аудио M4A'),
+                  selected: _audioOnly,
+                  onTap: () => setState(() {
+                    _audioOnly = true;
+                    _muteAudio = false;
+                    _playerChannel?.invokeMethod('setVolume', {'volume': 1.0});
+                  }),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQualityTab() {
+    final presets = <(String, String)>[
+      ('none', tr('Оригинал')),
+      ('cinema', tr('Кино')),
+      ('vivid', tr('Яркий')),
+      ('warm', tr('Тёплый')),
+      ('cool', tr('Холодный')),
+      ('bw', tr('Ч/Б')),
+    ];
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GestureDetector(
+            onTap: () => setState(() {
+              _autoEnhance = !_autoEnhance;
+              if (_autoEnhance) _audioOnly = false;
+            }),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _autoEnhance
+                    ? const Color(0xFF10B981).withAlpha(42)
+                    : const Color(0xFF1E293B),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: _autoEnhance ? const Color(0xFF10B981) : Colors.white12,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.auto_fix_high_rounded,
+                    color: _autoEnhance ? const Color(0xFF34D399) : Colors.white70,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          tr('Улучшить качество (HD)'),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        Text(
+                          tr('Повышает резкость, контраст, сочность и битрейт'),
+                          style: const TextStyle(color: Colors.white60, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch(
+                    value: _autoEnhance,
+                    activeThumbColor: const Color(0xFF10B981),
+                    onChanged: (v) => setState(() {
+                      _autoEnhance = v;
+                      if (v) _audioOnly = false;
+                    }),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: presets.map((p) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: _selectChip(
+                    label: p.$2,
+                    selected: _filterPreset == p.$1,
+                    onTap: () => setState(() {
+                      _filterPreset = p.$1;
+                      _audioOnly = false;
+                    }),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 6),
+          _sliderRow(
+            label: tr('Яркость'),
+            value: _brightness,
+            min: -0.5,
+            max: 0.5,
+            onChanged: (v) => setState(() => _brightness = v),
+          ),
+          _sliderRow(
+            label: tr('Контраст'),
+            value: _contrast,
+            min: -0.5,
+            max: 0.5,
+            onChanged: (v) => setState(() => _contrast = v),
+          ),
+          _sliderRow(
+            label: tr('Насыщенность'),
+            value: _saturation,
+            min: -1.0,
+            max: 1.0,
+            onChanged: (v) => setState(() => _saturation = v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sliderRow({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> onChanged,
+  }) {
+    final pct = (value * 100).round();
+    return Row(
+      children: [
+        SizedBox(
+          width: 96,
+          child: Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+            ),
+            child: Slider(
+              value: value.clamp(min, max).toDouble(),
+              min: min,
+              max: max,
+              activeColor: const Color(0xFF06B6D4),
+              inactiveColor: Colors.white12,
+              onChanged: onChanged,
+            ),
+          ),
+        ),
+        SizedBox(
+          width: 38,
+          child: Text(
+            '${pct > 0 ? '+' : ''}$pct',
+            textAlign: TextAlign.right,
+            style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSpeedTab() {
+    const speeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              tr('Скорость воспроизведения'),
+              style: const TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            Text(
+              '${_speed}x  •  ${_fmtDuration(_outputDurationMs)}',
+              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 13, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: speeds.map((sp) {
+            final selected = (_speed - sp).abs() < 0.02;
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: _selectChip(
+                  label: '${sp}x',
+                  selected: selected,
+                  onTap: () {
+                    setState(() => _speed = sp);
+                    _playerChannel?.invokeMethod('setSpeed', {'speed': sp});
+                  },
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAudioTab() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          tileColor: const Color(0xFF1E293B),
+          secondary: Icon(
+            _muteAudio ? Icons.volume_off_rounded : Icons.volume_up_rounded,
+            color: _muteAudio ? const Color(0xFFF59E0B) : Colors.white70,
+          ),
+          title: Text(
+            tr('Убрать звук'),
+            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
+            tr('Удалить звуковую дорожку из видео'),
+            style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+          ),
+          activeThumbColor: const Color(0xFFF59E0B),
+          value: _muteAudio,
+          onChanged: (v) {
+            setState(() {
+              _muteAudio = v;
+              if (v) _audioOnly = false;
+            });
+            _playerChannel?.invokeMethod('setVolume', {'volume': v ? 0.0 : 1.0});
+          },
+        ),
+        const SizedBox(height: 10),
+        SwitchListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          tileColor: const Color(0xFF1E293B),
+          secondary: Icon(
+            Icons.audiotrack_rounded,
+            color: _audioOnly ? const Color(0xFF06B6D4) : Colors.white70,
+          ),
+          title: Text(
+            tr('Извлечь только аудио (M4A)'),
+            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700),
+          ),
+          subtitle: Text(
+            tr('Сохранит только звуковую дорожку в формате M4A'),
+            style: const TextStyle(color: Colors.white60, fontSize: 11.5),
+          ),
+          activeThumbColor: const Color(0xFF06B6D4),
+          value: _audioOnly,
+          onChanged: (v) {
+            setState(() {
+              _audioOnly = v;
+              if (v) _muteAudio = false;
+            });
+            if (v) {
+              _playerChannel?.invokeMethod('setVolume', {'volume': 1.0});
+            }
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _actionChip({
+    required IconData icon,
+    required String label,
+    required bool active,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            color: active ? const Color(0xFF06B6D4).withAlpha(45) : const Color(0xFF1E293B),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: active ? const Color(0xFF06B6D4) : Colors.white12,
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: active ? const Color(0xFF38BDF8) : Colors.white70, size: 16),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: active ? Colors.white : Colors.white70,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _selectChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFF06B6D4) : const Color(0xFF1E293B),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected ? const Color(0xFF38BDF8) : Colors.white12,
+          ),
+        ),
+        child: Center(
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: selected ? Colors.white : Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveTabBody() {
+    switch (_tabIndex) {
+      case 0:
+        return _buildTrimTab();
+      case 1:
+        return _buildFormatTab();
+      case 2:
+        return _buildQualityTab();
+      case 3:
+        return _buildSpeedTab();
+      case 4:
+        return _buildAudioTab();
+      default:
+        return _buildTrimTab();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = <(IconData, String)>[
+      (Icons.content_cut_rounded, tr('Обрезка')),
+      (Icons.aspect_ratio_rounded, tr('Формат')),
+      (Icons.auto_fix_high_rounded, tr('Качество')),
+      (Icons.speed_rounded, tr('Скорость')),
+      (Icons.volume_up_rounded, tr('Звук')),
+    ];
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B0F17),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF0B0F17),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tr('Видеостудия'),
+              style: const TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              widget.videoName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: Colors.white54, fontSize: 11.5),
+            ),
+          ],
+        ),
+        actions: [
+          if (_hasChanges)
+            IconButton(
+              onPressed: _resetAll,
+              tooltip: tr('Сбросить'),
+              icon: const Icon(Icons.refresh_rounded, color: Colors.white70),
+            ),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: FilledButton(
+              onPressed: _exporting ? null : _openSaveSheet,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF06B6D4),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+              child: Text(
+                tr('Сохранить'),
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Expanded(child: _buildPreviewStage()),
+            Container(
+              constraints: const BoxConstraints(maxHeight: 235),
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+              decoration: const BoxDecoration(
+                color: Color(0xFF111827),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                border: Border(top: BorderSide(color: Colors.white10)),
+              ),
+              child: _buildActiveTabBody(),
+            ),
+            Container(
+              color: const Color(0xFF0F172A),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+              child: Row(
+                children: List.generate(tabs.length, (i) {
+                  final active = _tabIndex == i;
+                  return Expanded(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => setState(() => _tabIndex = i),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        decoration: BoxDecoration(
+                          color: active ? const Color(0xFF06B6D4).withAlpha(35) : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              tabs[i].$1,
+                              size: 20,
+                              color: active ? const Color(0xFF38BDF8) : Colors.white60,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              tabs[i].$2,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: active ? Colors.white : Colors.white60,
+                                fontSize: 11,
+                                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoCropOverlayPainter extends CustomPainter {
+  final double targetRatio;
+
+  const _VideoCropOverlayPainter({required this.targetRatio});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (targetRatio <= 0 || size.width <= 0 || size.height <= 0) return;
+    final boxRatio = size.width / size.height;
+    double cropW = size.width;
+    double cropH = size.height;
+    if (boxRatio > targetRatio) {
+      cropW = size.height * targetRatio;
+    } else {
+      cropH = size.width / targetRatio;
+    }
+    final rect = Rect.fromCenter(
+      center: Offset(size.width / 2, size.height / 2),
+      width: cropW,
+      height: cropH,
+    );
+    final mask = Path()
+      ..addRect(Offset.zero & size)
+      ..addRect(rect)
+      ..fillType = PathFillType.evenOdd;
+    canvas.drawPath(mask, Paint()..color = Colors.black.withAlpha(155));
+    canvas.drawRect(
+      rect,
+      Paint()
+        ..color = const Color(0xFF38BDF8)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _VideoCropOverlayPainter oldDelegate) =>
+      (oldDelegate.targetRatio - targetRatio).abs() > 0.001;
 }
 
 /* =========================================================================
