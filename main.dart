@@ -498,6 +498,7 @@ class NativeBridge {
     bool flipH = false,
     bool flipV = false,
     double aspectRatio = 0.0,
+    String fitMode = 'crop',
     int targetHeight = 0,
     double speed = 1.0,
     bool muteAudio = false,
@@ -521,6 +522,7 @@ class NativeBridge {
           'flipH': flipH,
           'flipV': flipV,
           'aspectRatio': aspectRatio,
+          'fitMode': fitMode,
           'targetHeight': targetHeight,
           'speed': speed,
           'muteAudio': muteAudio,
@@ -8858,6 +8860,11 @@ class AppL10n {
     'Только аудио M4A': 'Audio only M4A',
     'Потяните края для обрезки по времени': 'Drag handles to trim timeline',
     'Не удалось запустить видеоредактор': 'Could not start video editor',
+    'Вписать целиком': 'Fit whole video',
+    'Заполнить': 'Fill frame',
+    'Вписано целиком': 'Fitted whole',
+    'Заполнено': 'Filled',
+    'Сбросить в 0': 'Reset to 0',
   };
 }
 
@@ -48141,8 +48148,28 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   bool _flipH = false;
   bool _flipV = false;
   double _aspectRatio = 0.0; // 0 = оригинал
+  bool _fitWholeVideo = false; // false = заполнить с обрезкой, true = вписать целиком
   int _targetHeight = 0; // 0 = оригинал, 1080, 720, 480
   String _codec = 'h264'; // 'h264' | 'hevc'
+
+  // Приближение пальцами предпросмотра (1.0x..5.0x) и панорамирование
+  double _previewZoom = 1.0;
+  double _previewPanX = 0.0;
+  double _previewPanY = 0.0;
+  double _pinchStartZoom = 1.0;
+  double _pinchStartPanX = 0.0;
+  double _pinchStartPanY = 0.0;
+  Offset _pinchStartFocal = Offset.zero;
+  bool _pinchDidToggleFit = false;
+  bool _pinchInProgress = false;
+
+  // Плавная покадровая перемотка при перетаскивании ползунков обрезки
+  bool _isScrubbingTrim = false;
+  bool _seekInFlight = false;
+  int? _queuedSeekMs;
+  bool _queuedSeekFast = true;
+  String? _floatingBadgeText;
+  Timer? _floatingBadgeTimer;
 
   // Качество и цветокоррекция
   bool _autoEnhance = false;
@@ -48167,10 +48194,53 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _floatingBadgeTimer?.cancel();
     try {
       _playerChannel?.invokeMethod('pause');
     } catch (_) {}
     super.dispose();
+  }
+
+  void _showFloatingBadge(String text, {bool autoHide = true}) {
+    _floatingBadgeTimer?.cancel();
+    setState(() => _floatingBadgeText = text);
+    if (autoHide) {
+      _floatingBadgeTimer = Timer(const Duration(milliseconds: 950), () {
+        if (mounted && !_isScrubbingTrim) {
+          setState(() => _floatingBadgeText = null);
+        }
+      });
+    }
+  }
+
+  void _syncPlayerAspectMode() {
+    final mode = (_aspectRatio > 0.05 && !_fitWholeVideo) ? 'fill' : 'fit';
+    _playerChannel?.invokeMethod('setAspectMode', {'mode': mode});
+  }
+
+  void _applyPreviewZoomPan(double zoom, double panX, double panY, {bool showBadge = false}) {
+    final z = zoom <= 1.02 ? 1.0 : zoom.clamp(1.0, 5.0).toDouble();
+    final px = z <= 1.0 ? 0.0 : panX;
+    final py = z <= 1.0 ? 0.0 : panY;
+    setState(() {
+      _previewZoom = z;
+      _previewPanX = px;
+      _previewPanY = py;
+    });
+    if (showBadge) {
+      _showFloatingBadge('${z.toStringAsFixed(1)}x');
+    }
+    final dpr = MediaQuery.of(context).devicePixelRatio;
+    _playerChannel?.invokeMethod('setZoomPan', {
+      'zoom': z,
+      'panX': px * dpr,
+      'panY': py * dpr,
+    });
+  }
+
+  void _resetPreviewZoom() {
+    if (_previewZoom == 1.0 && _previewPanX == 0.0 && _previewPanY == 0.0) return;
+    _applyPreviewZoomPan(1.0, 0.0, 0.0, showBadge: true);
   }
 
   Future<void> _loadInitialMetadata() async {
@@ -48214,7 +48284,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
   int get _effectiveEndMs => _endMs > _startMs ? _endMs : _durationMs;
 
   int get _outputDurationMs {
-    final span = math.max(0, _effectiveEndMs - _startMs);
+    final span = math.max<int>(0, _effectiveEndMs - _startMs);
     if (span <= 0) return 0;
     return (span / _speed).round();
   }
@@ -48227,6 +48297,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       _flipH = false;
       _flipV = false;
       _aspectRatio = 0.0;
+      _fitWholeVideo = false;
       _targetHeight = 0;
       _codec = 'h264';
       _autoEnhance = false;
@@ -48238,6 +48309,8 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       _muteAudio = false;
       _audioOnly = false;
     });
+    _resetPreviewZoom();
+    _syncPlayerAspectMode();
     _playerChannel?.invokeMethod('setSpeed', {'speed': 1.0});
     _playerChannel?.invokeMethod('setVolume', {'volume': 1.0});
     unawaited(_seekTo(0));
@@ -48247,6 +48320,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     _playerChannel = MethodChannel('com.provodnik.app/video_player_$viewId');
     _playerChannel?.invokeMethod('setSpeed', {'speed': _speed});
     _playerChannel?.invokeMethod('setVolume', {'volume': _muteAudio ? 0.0 : 1.0});
+    _syncPlayerAspectMode();
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(milliseconds: 220), (_) async {
       if (_polling || !mounted || _playerChannel == null) return;
@@ -48261,7 +48335,9 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         setState(() {
           _prepared = nowPrepared;
           _isPlaying = nowPlaying;
-          _positionMs = nextPos;
+          if (!_isScrubbingTrim) {
+            _positionMs = nextPos;
+          }
           if (nextDur > 0 && _durationMs <= 0) {
             _durationMs = nextDur;
             if (_endMs <= 0) _endMs = nextDur;
@@ -48269,7 +48345,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         });
         // Автоцикл воспроизведения внутри выделенного фрагмента обрезки
         final stopAt = _effectiveEndMs;
-        if (nowPlaying && stopAt > _startMs + 300 && nextPos >= stopAt - 120) {
+        if (!_isScrubbingTrim && nowPlaying && stopAt > _startMs + 300 && nextPos >= stopAt - 120) {
           await _seekTo(_startMs);
         }
       } catch (_) {
@@ -48288,43 +48364,100 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       } else {
         final stopAt = _effectiveEndMs;
         if (_positionMs < _startMs || (stopAt > _startMs && _positionMs >= stopAt - 200)) {
-          await ch.invokeMethod('seekTo', {'positionMs': _startMs});
+          await ch.invokeMethod('seekTo', {'positionMs': _startMs, 'fast': false});
         }
         await ch.invokeMethod('play');
       }
     } catch (_) {}
   }
 
-  Future<void> _seekTo(int ms) async {
+  Future<void> _seekTo(int ms, {bool fast = false}) async {
     final clamped = _durationMs > 0
         ? ms.clamp(0, _durationMs).toInt()
         : math.max<int>(0, ms);
-    setState(() => _positionMs = clamped);
+    if (mounted) {
+      setState(() => _positionMs = clamped);
+    }
+    if (_seekInFlight) {
+      _queuedSeekMs = clamped;
+      _queuedSeekFast = fast;
+      return;
+    }
+    _seekInFlight = true;
     try {
-      await _playerChannel?.invokeMethod('seekTo', {'positionMs': clamped});
-    } catch (_) {}
+      int target = clamped;
+      bool useFast = fast;
+      while (mounted && _playerChannel != null) {
+        try {
+          await _playerChannel!.invokeMethod('seekTo', {
+            'positionMs': target,
+            'fast': useFast,
+          });
+        } catch (_) {}
+        if (useFast) {
+          // Даём декодеру отрисовать кадр на TextureView при быстром перетаскивании
+          await Future<void>.delayed(const Duration(milliseconds: 55));
+        }
+        final next = _queuedSeekMs;
+        if (next == null) break;
+        target = next;
+        useFast = _queuedSeekFast;
+        _queuedSeekMs = null;
+      }
+    } finally {
+      _seekInFlight = false;
+    }
   }
 
-  void _setTrimStart(int ms) {
+  void _beginTrimScrub(int targetMs) {
+    _isScrubbingTrim = true;
+    if (_isPlaying) {
+      unawaited(_playerChannel?.invokeMethod('pause'));
+      setState(() => _isPlaying = false);
+    }
+    _showFloatingBadge(_fmtDuration(targetMs), autoHide: false);
+    unawaited(_seekTo(targetMs, fast: true));
+  }
+
+  void _endTrimScrub(int exactMs) {
+    _isScrubbingTrim = false;
+    _floatingBadgeTimer?.cancel();
+    if (mounted) setState(() => _floatingBadgeText = null);
+    unawaited(_seekTo(exactMs, fast: false));
+  }
+
+  void _setTrimStart(int ms, {bool scrubbing = false}) {
     if (_durationMs <= 0) return;
     final minGap = math.min<int>(500, _durationMs ~/ 4);
     final maxStart = math.max<int>(0, _effectiveEndMs - minGap);
     final next = ms.clamp(0, maxStart).toInt();
-    setState(() => _startMs = next);
-    if (_positionMs < next || !_isPlaying) {
-      unawaited(_seekTo(next));
+    setState(() {
+      _startMs = next;
+      _positionMs = next;
+      if (scrubbing) _floatingBadgeText = _fmtDuration(next);
+    });
+    if (!scrubbing && _isPlaying) {
+      unawaited(_playerChannel?.invokeMethod('pause'));
+      setState(() => _isPlaying = false);
     }
+    unawaited(_seekTo(next, fast: scrubbing));
   }
 
-  void _setTrimEnd(int ms) {
+  void _setTrimEnd(int ms, {bool scrubbing = false}) {
     if (_durationMs <= 0) return;
     final minGap = math.min<int>(500, _durationMs ~/ 4);
     final minEnd = math.min<int>(_durationMs, _startMs + minGap);
     final next = ms.clamp(minEnd, _durationMs).toInt();
-    setState(() => _endMs = next);
-    if (_positionMs > next || !_isPlaying) {
-      unawaited(_seekTo(next));
+    setState(() {
+      _endMs = next;
+      _positionMs = next;
+      if (scrubbing) _floatingBadgeText = _fmtDuration(next);
+    });
+    if (!scrubbing && _isPlaying) {
+      unawaited(_playerChannel?.invokeMethod('pause'));
+      setState(() => _isPlaying = false);
     }
+    unawaited(_seekTo(next, fast: scrubbing));
   }
 
   List<double> _buildPreviewColorMatrix() {
@@ -48625,6 +48758,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       flipH: _flipH,
       flipV: _flipV,
       aspectRatio: _aspectRatio,
+      fitMode: _fitWholeVideo ? 'fit' : 'crop',
       targetHeight: _targetHeight,
       speed: _speed,
       muteAudio: _muteAudio,
@@ -48676,7 +48810,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
 
   Widget _buildPreviewStage() {
     final matrix = _buildPreviewColorMatrix();
-    final previewVideo = ColorFiltered(
+    final rawVideo = ColorFiltered(
       colorFilter: ColorFilter.matrix(matrix),
       child: Transform(
         alignment: Alignment.center,
@@ -48697,6 +48831,27 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       ),
     );
 
+    final framedVideo = _aspectRatio > 0.05
+        ? Container(
+            color: const Color(0xFF060910),
+            alignment: Alignment.center,
+            child: AspectRatio(
+              aspectRatio: _aspectRatio,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.black,
+                  border: Border.all(
+                    color: const Color(0xFF38BDF8).withAlpha(185),
+                    width: 1.5,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: rawVideo,
+              ),
+            ),
+          )
+        : rawVideo;
+
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 6, 12, 8),
       decoration: BoxDecoration(
@@ -48705,123 +48860,285 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
         border: Border.all(color: Colors.white12),
       ),
       clipBehavior: Clip.antiAlias,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          previewVideo,
-          if (_aspectRatio > 0.05)
-            IgnorePointer(
-              child: CustomPaint(
-                painter: _VideoCropOverlayPainter(targetRatio: _aspectRatio),
-              ),
-            ),
-          if (_audioOnly)
-            IgnorePointer(
-              child: Container(
-                color: Colors.black.withAlpha(150),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.audiotrack_rounded, color: Color(0xFF38BDF8), size: 46),
-                      const SizedBox(height: 8),
-                      Text(
-                        tr('Только аудио M4A'),
-                        style: const TextStyle(
+      child: LayoutBuilder(
+        builder: (_, vpBox) {
+          final vpW = math.max<double>(1.0, vpBox.maxWidth);
+          final vpH = math.max<double>(1.0, vpBox.maxHeight);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              framedVideo,
+              if (_audioOnly)
+                IgnorePointer(
+                  child: Container(
+                    color: Colors.black.withAlpha(150),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.audiotrack_rounded, color: Color(0xFF38BDF8), size: 46),
+                          const SizedBox(height: 8),
+                          Text(
+                            tr('Только аудио M4A'),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              // Жесты: тап — пауза/пуск, двойной тап — 2.5x/1x, щипок — увеличение до 5x или «Вписать/Заполнить»
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: _togglePlay,
+                  onDoubleTap: () {
+                    if (_previewZoom > 1.05) {
+                      _resetPreviewZoom();
+                    } else {
+                      _applyPreviewZoomPan(2.5, 0.0, 0.0, showBadge: true);
+                    }
+                  },
+                  onScaleStart: (d) {
+                    _pinchInProgress = d.pointerCount >= 2 || _previewZoom > 1.02;
+                    _pinchStartZoom = _previewZoom;
+                    _pinchStartPanX = _previewPanX;
+                    _pinchStartPanY = _previewPanY;
+                    _pinchStartFocal = d.localFocalPoint;
+                    _pinchDidToggleFit = false;
+                  },
+                  onScaleUpdate: (d) {
+                    if (!_pinchInProgress && d.pointerCount < 2 && _previewZoom <= 1.02) {
+                      return;
+                    }
+                    // В режиме выбранного соотношения сторон: сведение пальцев вписывает видео целиком,
+                    // разведение — заполняет кадр и продолжает приближать для просмотра деталей.
+                    if (_aspectRatio > 0.05 && d.pointerCount >= 2 && !_pinchDidToggleFit) {
+                      if (_pinchStartZoom <= 1.05 && !_fitWholeVideo && d.scale < 0.84) {
+                        _pinchDidToggleFit = true;
+                        setState(() => _fitWholeVideo = true);
+                        _syncPlayerAspectMode();
+                        _showFloatingBadge(tr('Вписано целиком'));
+                        return;
+                      }
+                      if (_pinchStartZoom <= 1.05 && _fitWholeVideo && d.scale > 1.18) {
+                        _pinchDidToggleFit = true;
+                        setState(() => _fitWholeVideo = false);
+                        _syncPlayerAspectMode();
+                        _showFloatingBadge(tr('Заполнено'));
+                        return;
+                      }
+                    }
+                    final nextZoom = d.pointerCount >= 2
+                        ? (_pinchStartZoom * d.scale).clamp(1.0, 5.0).toDouble()
+                        : _previewZoom;
+                    if (nextZoom <= 1.02 && _previewZoom <= 1.02) return;
+                    final focalDelta = d.localFocalPoint - _pinchStartFocal;
+                    final maxPx = (vpW * (nextZoom - 1.0)) / 2.0;
+                    final maxPy = (vpH * (nextZoom - 1.0)) / 2.0;
+                    final nextPanX = (_pinchStartPanX + focalDelta.dx)
+                        .clamp(-maxPx, maxPx)
+                        .toDouble();
+                    final nextPanY = (_pinchStartPanY + focalDelta.dy)
+                        .clamp(-maxPy, maxPy)
+                        .toDouble();
+                    _applyPreviewZoomPan(
+                      nextZoom,
+                      nextPanX,
+                      nextPanY,
+                      showBadge: d.pointerCount >= 2,
+                    );
+                  },
+                  onScaleEnd: (_) {
+                    _pinchInProgress = false;
+                    _pinchDidToggleFit = false;
+                  },
+                  child: Center(
+                    child: AnimatedOpacity(
+                      opacity: (_isPlaying || _isScrubbingTrim) ? 0.0 : 1.0,
+                      duration: const Duration(milliseconds: 180),
+                      child: Container(
+                        width: 58,
+                        height: 58,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(160),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white30, width: 1.5),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
                           color: Colors.white,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
+                          size: 34,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          Positioned.fill(
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: _togglePlay,
-              child: Center(
-                child: AnimatedOpacity(
-                  opacity: _isPlaying ? 0.0 : 1.0,
-                  duration: const Duration(milliseconds: 180),
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      color: Colors.black.withAlpha(165),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white30, width: 1.5),
-                    ),
-                    child: const Icon(
-                      Icons.play_arrow_rounded,
-                      color: Colors.white,
-                      size: 36,
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-          // Нижняя строка состояния таймкода и активных эффектов
-          Positioned(
-            left: 10,
-            right: 10,
-            bottom: 10,
-            child: Row(
-              children: [
-                GestureDetector(
-                  onTap: _togglePlay,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withAlpha(185),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                          color: Colors.white,
-                          size: 16,
+              // Плашка времени при скраббинге обрезки / масштабе / смене режима вписывания
+              if (_floatingBadgeText != null)
+                Positioned(
+                  top: 12,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(205),
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: const Color(0xFF38BDF8).withAlpha(180)),
                         ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '${_fmtDuration(_positionMs)} / ${_fmtDuration(_durationMs)}',
+                        child: Text(
+                          _floatingBadgeText!,
                           style: const TextStyle(
                             color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [ui.FontFeature.tabularFigures()],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
-                if (_autoEnhance)
-                  _previewBadge('HD+', const Color(0xFF10B981)),
-                if ((_speed - 1.0).abs() > 0.02)
-                  _previewBadge('${_speed}x', const Color(0xFF06B6D4)),
-                if (_muteAudio && !_audioOnly)
-                  _previewBadge('Mute', const Color(0xFFF59E0B)),
-              ],
-            ),
-          ),
-          if (!_prepared)
-            const Center(
-              child: SizedBox(
-                width: 28,
-                height: 28,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: Color(0xFF38BDF8),
+              // Верхние быстрые кнопки предпросмотра: сброс зума и быстрый переключатель Вписать/Заполнить
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_aspectRatio > 0.05 && !_audioOnly)
+                      GestureDetector(
+                        onTap: () {
+                          setState(() => _fitWholeVideo = !_fitWholeVideo);
+                          _syncPlayerAspectMode();
+                          _showFloatingBadge(
+                            _fitWholeVideo ? tr('Вписано целиком') : tr('Заполнено'),
+                          );
+                        },
+                        child: Container(
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: _fitWholeVideo
+                                ? const Color(0xFF06B6D4).withAlpha(220)
+                                : Colors.black.withAlpha(180),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _fitWholeVideo
+                                    ? Icons.fit_screen_rounded
+                                    : Icons.crop_free_rounded,
+                                color: Colors.white,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _fitWholeVideo ? tr('Вписать целиком') : tr('Заполнить'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    if (_previewZoom > 1.02)
+                      GestureDetector(
+                        onTap: _resetPreviewZoom,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF06B6D4).withAlpha(220),
+                            borderRadius: BorderRadius.circular(11),
+                          ),
+                          child: Text(
+                            '${_previewZoom.toStringAsFixed(1)}x ↺',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ),
-        ],
+              // Нижняя строка состояния таймкода и активных эффектов
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 10,
+                child: Row(
+                  children: [
+                    GestureDetector(
+                      onTap: _togglePlay,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withAlpha(185),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '${_fmtDuration(_positionMs)} / ${_fmtDuration(_durationMs)}',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                fontFeatures: [ui.FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (_autoEnhance)
+                      _previewBadge('HD+', const Color(0xFF10B981)),
+                    if ((_speed - 1.0).abs() > 0.02)
+                      _previewBadge('${_speed}x', const Color(0xFF06B6D4)),
+                    if (_muteAudio && !_audioOnly)
+                      _previewBadge('Mute', const Color(0xFFF59E0B)),
+                  ],
+                ),
+              ),
+              if (!_prepared)
+                const Center(
+                  child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: Color(0xFF38BDF8),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -48854,22 +49171,87 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              '${tr('Начало')}: ${_fmtDuration(_startMs)}',
-              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700),
-            ),
-            Text(
-              '${tr('Итоговая длительность')}: ${_fmtDuration(_outputDurationMs)}',
-              style: const TextStyle(color: Colors.white, fontSize: 12.5, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              '${tr('Конец')}: ${_fmtDuration(_effectiveEndMs)}',
-              style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 12.5, fontWeight: FontWeight.w700),
-            ),
-          ],
+        // Органичная 3-колоночная строка таймкодов с воздухом и без скученности
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr('Начало'),
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _fmtDuration(_startMs),
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [ui.FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1E293B),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.white12),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.content_cut_rounded, color: Color(0xFF38BDF8), size: 13),
+                    const SizedBox(width: 6),
+                    Text(
+                      _fmtDuration(_outputDurationMs),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [ui.FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      tr('Конец'),
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      _fmtDuration(_effectiveEndMs),
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        fontFeatures: [ui.FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 10),
         SizedBox(
@@ -48893,12 +49275,23 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                     child: GestureDetector(
                       onTapDown: (d) {
                         final f = (d.localPosition.dx / trackW).clamp(0.0, 1.0).toDouble();
-                        unawaited(_seekTo((f * dur).round()));
+                        unawaited(_seekTo((f * dur).round(), fast: false));
+                      },
+                      onHorizontalDragStart: (d) {
+                        final f = (d.localPosition.dx / trackW).clamp(0.0, 1.0).toDouble();
+                        _beginTrimScrub((f * dur).round());
                       },
                       onHorizontalDragUpdate: (d) {
                         final f = (d.localPosition.dx / trackW).clamp(0.0, 1.0).toDouble();
-                        unawaited(_seekTo((f * dur).round()));
+                        final t = (f * dur).round();
+                        setState(() {
+                          _positionMs = t;
+                          _floatingBadgeText = _fmtDuration(t);
+                        });
+                        unawaited(_seekTo(t, fast: true));
                       },
+                      onHorizontalDragEnd: (_) => _endTrimScrub(_positionMs),
+                      onHorizontalDragCancel: () => _endTrimScrub(_positionMs),
                       child: ClipRRect(
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
@@ -48935,7 +49328,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                     left: handleW,
                     top: 4,
                     bottom: 4,
-                    width: math.max(0.0, leftPx - handleW),
+                    width: math.max<double>(0.0, leftPx - handleW),
                     child: IgnorePointer(
                       child: Container(color: Colors.black.withAlpha(165)),
                     ),
@@ -48952,7 +49345,7 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                   // Активная рамка выделения
                   Positioned(
                     left: leftPx,
-                    width: math.max(2.0, rightPx - leftPx),
+                    width: math.max<double>(2.0, rightPx - leftPx),
                     top: 4,
                     bottom: 4,
                     child: IgnorePointer(
@@ -48980,18 +49373,21 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                       ),
                     ),
                   ),
-                  // Левая ручка обрезки
+                  // Левая ручка обрезки (показывает кадр в реальном времени)
                   Positioned(
                     left: leftPx - handleW,
                     top: 2,
                     bottom: 2,
-                    width: handleW + 8,
+                    width: handleW + 10,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _beginTrimScrub(_startMs),
                       onHorizontalDragUpdate: (d) {
                         final deltaMs = (d.delta.dx / trackW * dur).round();
-                        _setTrimStart(_startMs + deltaMs);
+                        _setTrimStart(_startMs + deltaMs, scrubbing: true);
                       },
+                      onHorizontalDragEnd: (_) => _endTrimScrub(_startMs),
+                      onHorizontalDragCancel: () => _endTrimScrub(_startMs),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Container(
@@ -49007,18 +49403,21 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                       ),
                     ),
                   ),
-                  // Правая ручка обрезки
+                  // Правая ручка обрезки (показывает кадр в реальном времени)
                   Positioned(
-                    left: rightPx - 8,
+                    left: rightPx - 10,
                     top: 2,
                     bottom: 2,
-                    width: handleW + 8,
+                    width: handleW + 10,
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
+                      onHorizontalDragStart: (_) => _beginTrimScrub(_effectiveEndMs),
                       onHorizontalDragUpdate: (d) {
                         final deltaMs = (d.delta.dx / trackW * dur).round();
-                        _setTrimEnd(_effectiveEndMs + deltaMs);
+                        _setTrimEnd(_effectiveEndMs + deltaMs, scrubbing: true);
                       },
+                      onHorizontalDragEnd: (_) => _endTrimScrub(_effectiveEndMs),
+                      onHorizontalDragCancel: () => _endTrimScrub(_effectiveEndMs),
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: Container(
@@ -49141,15 +49540,47 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
                   child: _selectChip(
                     label: r.$1,
                     selected: selected,
-                    onTap: () => setState(() {
-                      _aspectRatio = r.$2;
-                      _audioOnly = false;
-                    }),
+                    onTap: () {
+                      setState(() {
+                        _aspectRatio = r.$2;
+                        if (r.$2 <= 0.05) _fitWholeVideo = false;
+                        _audioOnly = false;
+                      });
+                      _syncPlayerAspectMode();
+                    },
                   ),
                 );
               }).toList(),
             ),
           ),
+          if (_aspectRatio > 0.05) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                _actionChip(
+                  icon: Icons.crop_free_rounded,
+                  label: tr('Заполнить'),
+                  active: !_fitWholeVideo,
+                  onTap: () {
+                    setState(() => _fitWholeVideo = false);
+                    _syncPlayerAspectMode();
+                    _showFloatingBadge(tr('Заполнено'));
+                  },
+                ),
+                const SizedBox(width: 8),
+                _actionChip(
+                  icon: Icons.fit_screen_rounded,
+                  label: tr('Вписать целиком'),
+                  active: _fitWholeVideo,
+                  onTap: () {
+                    setState(() => _fitWholeVideo = true);
+                    _syncPlayerAspectMode();
+                    _showFloatingBadge(tr('Вписано целиком'));
+                  },
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           Row(
             children: [
@@ -49353,38 +49784,100 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
     required ValueChanged<double> onChanged,
   }) {
     final pct = (value * 100).round();
+    final isModified = value.abs() > 0.005;
+    final snapZeroRadius = (max - min) * 0.04;
     return Row(
       children: [
-        SizedBox(
-          width: 96,
-          child: Text(
-            label,
-            style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w600),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: isModified ? () => onChanged(0.0) : null,
+          child: SizedBox(
+            width: 96,
+            child: Text(
+              label,
+              style: TextStyle(
+                color: isModified ? Colors.white : Colors.white70,
+                fontSize: 12,
+                fontWeight: isModified ? FontWeight.w700 : FontWeight.w600,
+              ),
+            ),
           ),
         ),
         Expanded(
-          child: SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 3,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-            ),
-            child: Slider(
-              value: value.clamp(min, max).toDouble(),
-              min: min,
-              max: max,
-              activeColor: const Color(0xFF06B6D4),
-              inactiveColor: Colors.white12,
-              onChanged: onChanged,
-            ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Центральная засечка нуля для лёгкого визуального ориентира
+              IgnorePointer(
+                child: Container(
+                  width: 2,
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: isModified ? Colors.white38 : const Color(0xFF38BDF8).withAlpha(180),
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ),
+              SliderTheme(
+                data: SliderTheme.of(context).copyWith(
+                  trackHeight: 3,
+                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                ),
+                child: Slider(
+                  value: value.clamp(min, max).toDouble(),
+                  min: min,
+                  max: max,
+                  activeColor: const Color(0xFF06B6D4),
+                  inactiveColor: Colors.white12,
+                  onChanged: (v) {
+                    // Магнитное прилипание к точному нулю рядом с центром
+                    final snapped = v.abs() <= snapZeroRadius ? 0.0 : v;
+                    onChanged(snapped);
+                  },
+                ),
+              ),
+            ],
           ),
         ),
-        SizedBox(
-          width: 38,
-          child: Text(
-            '${pct > 0 ? '+' : ''}$pct',
-            textAlign: TextAlign.right,
-            style: const TextStyle(color: Colors.white70, fontSize: 11.5, fontWeight: FontWeight.w700),
+        const SizedBox(width: 4),
+        Tooltip(
+          message: tr('Сбросить в 0'),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: isModified ? () => onChanged(0.0) : null,
+            child: Container(
+              width: 50,
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+              decoration: BoxDecoration(
+                color: isModified
+                    ? const Color(0xFF06B6D4).withAlpha(45)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                border: isModified
+                    ? Border.all(color: const Color(0xFF06B6D4).withAlpha(150))
+                    : null,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '${pct > 0 ? '+' : ''}$pct',
+                    style: TextStyle(
+                      color: isModified ? const Color(0xFF38BDF8) : Colors.white60,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (isModified) ...[
+                    const SizedBox(width: 2),
+                    const Icon(Icons.replay_rounded, color: Color(0xFF38BDF8), size: 11),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ],
@@ -49707,46 +50200,6 @@ class _VideoEditorScreenState extends State<VideoEditorScreen> {
       ),
     );
   }
-}
-
-class _VideoCropOverlayPainter extends CustomPainter {
-  final double targetRatio;
-
-  const _VideoCropOverlayPainter({required this.targetRatio});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (targetRatio <= 0 || size.width <= 0 || size.height <= 0) return;
-    final boxRatio = size.width / size.height;
-    double cropW = size.width;
-    double cropH = size.height;
-    if (boxRatio > targetRatio) {
-      cropW = size.height * targetRatio;
-    } else {
-      cropH = size.width / targetRatio;
-    }
-    final rect = Rect.fromCenter(
-      center: Offset(size.width / 2, size.height / 2),
-      width: cropW,
-      height: cropH,
-    );
-    final mask = Path()
-      ..addRect(Offset.zero & size)
-      ..addRect(rect)
-      ..fillType = PathFillType.evenOdd;
-    canvas.drawPath(mask, Paint()..color = Colors.black.withAlpha(155));
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = const Color(0xFF38BDF8)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _VideoCropOverlayPainter oldDelegate) =>
-      (oldDelegate.targetRatio - targetRatio).abs() > 0.001;
 }
 
 /* =========================================================================
