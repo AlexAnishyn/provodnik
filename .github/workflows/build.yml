@@ -631,6 +631,7 @@ jobs:
      import androidx.media3.effect.ScaleAndRotateTransformation
      import androidx.media3.effect.SpeedChangeEffect
      import androidx.media3.exoplayer.ExoPlayer
+     import androidx.media3.exoplayer.SeekParameters
      import androidx.media3.transformer.Composition
      import androidx.media3.transformer.DefaultEncoderFactory
      import androidx.media3.transformer.EditedMediaItem
@@ -6673,8 +6674,7 @@ jobs:
      Intent(Intent.ACTION_SEND).apply {
      type = guessMime(file)
      putExtra(Intent.EXTRA_STREAM, uri)
-     putExtra(Intent.EXTRA_SUBJECT, file.name)
-     clipData = ClipData.newRawUri(file.name, uri)
+     clipData = ClipData.newRawUri(null, uri)
      addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION) } } else {
      val mimes = files.map { guessMime(it) }.toSet()
      val commonMime = if (mimes.size == 1) {
@@ -6685,7 +6685,7 @@ jobs:
      Intent(Intent.ACTION_SEND_MULTIPLE).apply {
      type = commonMime
      putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-     val cd = ClipData.newRawUri(files.first().name, uris.first())
+     val cd = ClipData.newRawUri(null, uris.first())
      for (i in 1 until uris.size) {
      cd.addItem(ClipData.Item(uris[i])) }
      clipData = cd
@@ -10706,6 +10706,7 @@ jobs:
      val flipH = args["flipH"] as? Boolean ?: false
      val flipV = args["flipV"] as? Boolean ?: false
      val aspectRatio = (args["aspectRatio"] as? Number)?.toFloat() ?: 0f
+     val fitMode = (args["fitMode"] as? String ?: "crop").lowercase(Locale.ROOT)
      val targetHeight = (args["targetHeight"] as? Number)?.toInt() ?: 0
      val speed = ((args["speed"] as? Number)?.toFloat() ?: 1.0f).coerceIn(0.25f, 4.0f)
      val muteAudio = args["muteAudio"] as? Boolean ?: false
@@ -10746,7 +10747,8 @@ jobs:
      .setScale(if (flipH) -1f else 1f, if (flipV) -1f else 1f)
      .build()) }
      if (aspectRatio > 0.1f) {
-     vEffects.add(Presentation.createForAspectRatio(aspectRatio, Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP)) }
+     val layoutMode = if (fitMode == "fit") Presentation.LAYOUT_SCALE_TO_FIT else Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+     vEffects.add(Presentation.createForAspectRatio(aspectRatio, layoutMode)) }
      if (targetHeight > 0) {
      vEffects.add(Presentation.createForHeight(targetHeight)) }
      var effLightPct = brightness * 55f
@@ -11095,8 +11097,10 @@ jobs:
      try { result.success(true) } catch (_: Throwable) {} }
      "seekTo" -> {
      val pos = (call.argument<Int>("positionMs") ?: 0).coerceAtLeast(0)
+     val fast = call.argument<Boolean>("fast") ?: false
      container.post {
      try {
+     player?.setSeekParameters(if (fast) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
      player?.seekTo(pos.toLong())
      completed = false
      } catch (_: Throwable) {}
